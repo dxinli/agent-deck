@@ -1,6 +1,7 @@
 // Terminal slice: availability per folder, the fixed bottom terminal's mount rules, login and run requests.
 // Shell Terminal is fixed in the Bottom panel.
-import type { CliName, TerminalListResult } from "@agent-deck/protocol";
+import { LOCAL_SIDE, type CliName, type TerminalListResult } from "@agent-deck/protocol";
+import { terminalOwnerKey } from "@web/terminal-panel-model.ts";
 import { t } from "@/lib/runes/i18n.svelte";
 import type { App, TermSlice } from "./app-types.ts";
 import { watch } from "./runes.svelte.ts";
@@ -18,28 +19,39 @@ export function createTerm(app: App): TermSlice {
   let terminalTick = $state(0);
   let termFocusReq = $state(0);
   const panelCwd = () => app.panels.panelCwd;
+  const panelSide = () => app.panels.panelSide;
+  const keyOf = (side: string, cwd: string | undefined) => (cwd ? terminalOwnerKey(side, cwd) : undefined);
+  const panelKey = () => keyOf(panelSide(), panelCwd());
+  /** Whether the panel's Side is ready; an older daemon without side.list is tried anyway (clear error from the daemon). */
+  const sideReadyNow = () => {
+    const side = panelSide();
+    if (side === LOCAL_SIDE || !app.conn.sides) return true;
+    return app.conn.sides.find((s) => s.id === side)?.state === "ready";
+  };
 
   // While a folder's shells are unknown the last known answer stays (no collapse and remount for one terminal.list round trip).
   let lastAvail = false;
   const termAvail = $derived.by(() => {
-    const cwd = panelCwd();
-    const known = !!cwd && (hasShells[cwd] !== undefined || termWanted.has(cwd));
-    if (known) lastAvail = hasShells[cwd!] === true || termWanted.has(cwd!);
-    return known ? lastAvail : lastAvail && !!cwd;
+    const key = panelKey();
+    const known = !!key && (hasShells[key] !== undefined || termWanted.has(key));
+    if (known) lastAvail = hasShells[key!] === true || termWanted.has(key!);
+    return known ? lastAvail : lastAvail && !!key;
   });
   watch(
-    () => [panelCwd(), app.conn.status, app.conn.connectionEpoch],
+    () => [panelKey(), app.conn.status, app.conn.connectionEpoch, sideReadyNow()],
     () => {
       const cwd = panelCwd();
-      if (!cwd || app.conn.status !== "connected") return;
+      const side = panelSide();
+      const key = keyOf(side, cwd);
+      if (!cwd || !key || app.conn.status !== "connected") return;
       let live = true;
-      app.conn.client!.request<TerminalListResult>({ type: "terminal.list", cwd }).then(
+      app.conn.client!.request<TerminalListResult>({ type: "terminal.list", cwd, ...(side !== LOCAL_SIDE && { side }) }).then(
         (r) => {
           if (!live) return;
           const any = !!r.terminals?.length;
-          if (hasShells[cwd] !== any) hasShells = { ...hasShells, [cwd]: any };
+          if (hasShells[key] !== any) hasShells = { ...hasShells, [key]: any };
           // Its shells ended elsewhere (another browser, a daemon restart): no empty terminal for this folder unless an open is pending.
-          if (!any && spawnFor !== cwd) unwant(cwd);
+          if (!any && spawnFor !== key) unwant(cwd, side);
         },
         () => {},
       );
@@ -47,19 +59,25 @@ export function createTerm(app: App): TermSlice {
     },
   );
   watch(
-    () => panelCwd(),
+    () => panelKey(),
     () => {
       spawnFor = undefined;
     },
   );
-  const unwant = (cwd: string) => void (termWanted.has(cwd) && (termWanted = new Set([...termWanted].filter((c) => c !== cwd))));
-  const wantTerminal = (cwd: string) => void (termWanted.has(cwd) || (termWanted = new Set(termWanted).add(cwd)));
+  const unwant = (cwd: string, side = panelSide()) => {
+    const key = terminalOwnerKey(side, cwd);
+    if (termWanted.has(key)) termWanted = new Set([...termWanted].filter((k) => k !== key));
+  };
+  const wantTerminal = (cwd: string) => {
+    const key = terminalOwnerKey(panelSide(), cwd);
+    if (!termWanted.has(key)) termWanted = new Set(termWanted).add(key);
+  };
   /** An active open (Toggle terminal, New terminal, the terminal entry): the terminal shows and starts a shell if the folder has none. */
   const askTerminal = () => {
     const cwd = panelCwd();
     if (!cwd) return;
     wantTerminal(cwd);
-    spawnFor = cwd;
+    spawnFor = terminalOwnerKey(panelSide(), cwd);
   };
 
   // The terminal stays mounted (hidden) while the bottom panel is open, so hiding and showing the panel keeps it as it was.

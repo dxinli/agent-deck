@@ -3,16 +3,17 @@
 // forwarded tui.attach, resolves tui:<sessionId> terminals by (side, sessionId), stamps streaming frames with their Side,
 // and keeps Hub-local TUI Sessions unchanged when Sides are configured.
 import { EventEmitter } from "node:events";
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { CLI_CAPABILITY_KEYS, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ServerMessage, type SessionListItem } from "@agent-deck/protocol";
 import { createProjects } from "../src/projects.ts";
 import { createDaemon } from "../src/server.ts";
+import { createTerminals, nodePtyRoot, type Terminals } from "../src/terminals.ts";
 import { createSettings } from "../src/settings.ts";
 import { createRouter, createSides, runSide, wslSide, type SideProcess } from "../src/sides.ts";
 import type { TuiListener, TuiManager, TuiSessionRow } from "../src/tui-session/manager.ts";
@@ -107,7 +108,7 @@ function fakeTui(prefix: string) {
 }
 
 /** A Side daemon in this process, wired like the attach server: frames written by the Hub are recorded in `frames`. */
-function inProcessTuiSide(root: string, tui: ReturnType<typeof fakeTui>) {
+function inProcessTuiSide(root: string, tui: ReturnType<typeof fakeTui>, extra: Partial<Parameters<typeof createDaemon>[0]> = {}) {
   const side = createDaemon({
     webRoot,
     token: "",
@@ -120,6 +121,7 @@ function inProcessTuiSide(root: string, tui: ReturnType<typeof fakeTui>) {
     appSettings: createSettings(),
     projects: createProjects(),
     tui: tui.mgr,
+    ...extra,
   });
   const stdin = new PassThrough();
   const stdout = new PassThrough();
@@ -167,12 +169,83 @@ afterEach(() => {
   for (const f of closeAll.splice(0).reverse()) f();
 });
 
-async function startHub(sides: ReturnType<typeof createSides>, localTui = fakeTui("local")) {
-  const hub = createDaemon({ webRoot, token, roots: [dir("hub-roots-")], projects: createProjects(), sides, tui: localTui.mgr });
+async function startHub(sides: ReturnType<typeof createSides>, localTui = fakeTui("local"), localTerminals?: Terminals) {
+  const root = dir("hub-roots-");
+  const hub = createDaemon({ webRoot, token, roots: [root], projects: createProjects(), sides, tui: localTui.mgr, ...(localTerminals && { terminals: localTerminals }) });
   await new Promise<void>((r) => hub.listen(0, "127.0.0.1", r));
   const { port } = hub.address() as AddressInfo;
   closeAll.push(() => void hub.close());
-  return { hub, port, localTui };
+  return { hub, port, localTui, root };
+}
+
+type FakePty = {
+  fd: number;
+  _socket: { destroyed: boolean };
+  file: string;
+  resizes: { cols: number; rows: number }[];
+  killed: number;
+  onData(cb: (data: string) => void): void;
+  onExit(cb: (e: { exitCode: number }) => void): void;
+  resize(cols: number, rows: number): void;
+  kill(): void;
+  emit(data: string): void;
+  read(): string;
+};
+
+/** A fake node-pty set for daemon tests: input goes to a temp file, output is emitted by the test, resize/kill are recorded. */
+function fakeTerminals() {
+  const dirPath = dir("pty-");
+  const ptys: FakePty[] = [];
+  const fds: number[] = [];
+  let n = 0;
+  const spawn = () => {
+    const file = join(dirPath, `pt-${++n}`);
+    const fd = openSync(file, "w+");
+    fds.push(fd);
+    let dataCb: ((d: string) => void) | undefined;
+    let exitCb: ((e: { exitCode: number }) => void) | undefined;
+    const pty: FakePty = {
+      fd,
+      _socket: { destroyed: false },
+      file,
+      resizes: [],
+      killed: 0,
+      onData(cb) {
+        dataCb = cb;
+      },
+      onExit(cb) {
+        exitCb = cb;
+      },
+      resize(cols, rows) {
+        pty.resizes.push({ cols, rows });
+      },
+      kill() {
+        pty.killed++;
+        queueMicrotask(() => exitCb?.({ exitCode: 0 }));
+      },
+      emit(data) {
+        dataCb?.(data);
+      },
+      read() {
+        return readFileSync(file, "utf8");
+      },
+    };
+    ptys.push(pty);
+    return pty;
+  };
+  const terminals = createTerminals(nodePtyRoot(), "linux", spawn as never);
+  return {
+    terminals,
+    ptys,
+    close() {
+      for (const fd of fds)
+        try {
+          closeSync(fd);
+        } catch {
+          // already closed
+        }
+    },
+  };
 }
 
 async function client(port: number) {
@@ -520,5 +593,192 @@ describe("tui.attach.result handling and Side event routing (Hub router seam)", 
     expect(side.frames.join("")).not.toContain('"type":"tui.attach"');
     expect(side.frames.join("")).not.toContain('"type":"terminal.input"');
     expect(sent.some((m) => m.type === "error")).toBe(false);
+  });
+});
+
+describe("Side Shell Terminals (daemon WebSocket + in-process Side)", () => {
+  const startSide = (root: string, tui: ReturnType<typeof fakeTui>, terms: ReturnType<typeof fakeTerminals>) => {
+    const side = inProcessTuiSide(root, tui, { terminals: terms.terminals });
+    closeAll.push(() => terms.close());
+    return side;
+  };
+
+  it("creates, lists, attaches, inputs, resizes, streams and closes a Side shell terminal, stamped with its Side", async () => {
+    const sideRoot = dir("side-shell-");
+    const sideTui = fakeTui("side");
+    const sideTerms = fakeTerminals();
+    const side = startSide(sideRoot, sideTui, sideTerms);
+    const hubTerms = fakeTerminals();
+    closeAll.push(() => hubTerms.close());
+    const sides = createSides({ targets: [wslSide("Ubuntu")], spawn: () => side.proc, posixLocal: true, discoverMs: 0, discover: async () => [] });
+    closeAll.push(() => sides.close());
+    const { port, root: hubRoot } = await startHub(sides, fakeTui("local"), hubTerms.terminals);
+    const c = await client(port);
+    expect(await c.request({ type: "side.start", side: "wsl:Ubuntu" })).toMatchObject({ type: "reply" });
+
+    const created = (await c.request({ type: "terminal.create", cwd: sideRoot, cols: 80, rows: 24, side: "wsl:Ubuntu" })) as any;
+    expect(created).toMatchObject({ type: "reply", side: "wsl:Ubuntu", result: { terminal: { title: "Terminal 1", side: "wsl:Ubuntu" } } });
+    const id = created.result.terminal.id as string;
+    expect(sides.terminalSide.get(id)).toBe("wsl:Ubuntu");
+    expect(sideTerms.ptys).toHaveLength(1);
+    expect(hubTerms.ptys).toHaveLength(0);
+    // The forwarded request carries no side (the Side knows itself).
+    const forwarded = side.frames.flatMap((chunk) => chunk.split("\n").filter(Boolean).map((l) => JSON.parse(l) as { m?: Record<string, unknown> }));
+    expect(forwarded.filter((f) => f.m).every((f) => !("side" in f.m!))).toBe(true);
+
+    expect(await c.request({ type: "terminal.list", cwd: sideRoot, side: "wsl:Ubuntu" })).toMatchObject({
+      type: "reply",
+      side: "wsl:Ubuntu",
+      result: { terminals: [{ id, title: "Terminal 1", side: "wsl:Ubuntu" }] },
+    });
+    expect(await c.request({ type: "terminal.attach", terminalId: id, side: "wsl:Ubuntu" })).toMatchObject({ type: "reply", result: { buffer: "" } });
+    expect(await c.request({ type: "terminal.input", terminalId: id, data: "echo hi\n", side: "wsl:Ubuntu" })).toMatchObject({ type: "reply" });
+    await vi.waitFor(() => expect(sideTerms.ptys[0]!.read()).toBe("echo hi\n"));
+    expect(await c.request({ type: "terminal.resize", terminalId: id, cols: 120, rows: 40, side: "wsl:Ubuntu" })).toMatchObject({ type: "reply" });
+    expect(sideTerms.ptys[0]!.resizes).toEqual([{ cols: 120, rows: 40 }]);
+
+    sideTerms.ptys[0]!.emit("side shell output\n");
+    expect(await c.waitFor((m) => m.type === "terminal.output" && m.terminalId === id)).toMatchObject({
+      type: "terminal.output",
+      terminalId: id,
+      data: "side shell output\n",
+      side: "wsl:Ubuntu",
+    });
+
+    // The Hub-local list stays local: no Side terminal leaks into it and the reply is not side-stamped.
+    const local = (await c.request({ type: "terminal.list", cwd: hubRoot })) as any;
+    expect(local).toMatchObject({ type: "reply", result: { terminals: [] } });
+    expect(local).not.toHaveProperty("side");
+    expect(hubTerms.ptys).toHaveLength(0);
+
+    expect(await c.request({ type: "terminal.close", terminalId: id, side: "wsl:Ubuntu" })).toMatchObject({ type: "reply" });
+    expect(await c.waitFor((m) => m.type === "terminal.exit" && m.terminalId === id)).toMatchObject({ type: "terminal.exit", terminalId: id, exitCode: 0, side: "wsl:Ubuntu" });
+    await vi.waitFor(() => expect(sides.terminalSide.get(id)).toBeUndefined());
+    expect(((await c.request({ type: "terminal.list", cwd: sideRoot, side: "wsl:Ubuntu" })) as any).result.terminals).toEqual([]);
+  });
+
+  it("keeps Hub-local Shell Terminals local when Sides are configured", async () => {
+    const sideRoot = dir("side-shell-local-");
+    const sideTui = fakeTui("side");
+    const sideTerms = fakeTerminals();
+    const side = startSide(sideRoot, sideTui, sideTerms);
+    const hubTerms = fakeTerminals();
+    closeAll.push(() => hubTerms.close());
+    const sides = createSides({ targets: [wslSide("Ubuntu")], spawn: () => side.proc, posixLocal: true, discoverMs: 0, discover: async () => [] });
+    closeAll.push(() => sides.close());
+    const { port, root: hubRoot } = await startHub(sides, fakeTui("local"), hubTerms.terminals);
+    const c = await client(port);
+    expect(await c.request({ type: "side.start", side: "wsl:Ubuntu" })).toMatchObject({ type: "reply" });
+    side.frames.length = 0;
+
+    const created = (await c.request({ type: "terminal.create", cwd: hubRoot, cols: 80, rows: 24 })) as any;
+    expect(created).toMatchObject({ type: "reply", result: { terminal: { title: "Terminal 1" } } });
+    expect(created).not.toHaveProperty("side");
+    expect(created.result.terminal).not.toHaveProperty("side");
+    const id = created.result.terminal.id as string;
+    expect(hubTerms.ptys).toHaveLength(1);
+    expect(sideTerms.ptys).toHaveLength(0);
+    expect(side.frames.join("")).not.toContain('"type":"terminal.create"');
+    expect(await c.request({ type: "terminal.list", cwd: hubRoot })).toMatchObject({ type: "reply", result: { terminals: [{ id, title: "Terminal 1" }] } });
+    expect(await c.request({ type: "terminal.attach", terminalId: id })).toMatchObject({ type: "reply", result: { buffer: "" } });
+    expect(await c.request({ type: "terminal.input", terminalId: id, data: "local\n" })).toMatchObject({ type: "reply" });
+    await vi.waitFor(() => expect(hubTerms.ptys[0]!.read()).toBe("local\n"));
+    expect(await c.request({ type: "terminal.resize", terminalId: id, cols: 90, rows: 30 })).toMatchObject({ type: "reply" });
+    expect(hubTerms.ptys[0]!.resizes).toEqual([{ cols: 90, rows: 30 }]);
+    hubTerms.ptys[0]!.emit("hub output\n");
+    const out = await c.waitFor((m) => m.type === "terminal.output" && m.terminalId === id);
+    expect(out).toMatchObject({ type: "terminal.output", terminalId: id, data: "hub output\n" });
+    expect(out).not.toHaveProperty("side");
+    expect(await c.request({ type: "terminal.close", terminalId: id })).toMatchObject({ type: "reply" });
+    const exit = await c.waitFor((m) => m.type === "terminal.exit" && m.terminalId === id);
+    expect(exit).not.toHaveProperty("side");
+    expect(side.frames.join("")).not.toContain('"type":"terminal.');
+  });
+
+  it("refuses unknown and offline Sides with clear errors instead of falling back to the Hub", async () => {
+    const hubTerms = fakeTerminals();
+    closeAll.push(() => hubTerms.close());
+    const sides = createSides({ targets: [wslSide("Ubuntu")], spawn: () => scriptedSide(() => ({})).proc, posixLocal: true, discoverMs: 0, discover: async () => [] });
+    closeAll.push(() => sides.close());
+    const { port, root: hubRoot } = await startHub(sides, fakeTui("local"), hubTerms.terminals);
+    const c = await client(port);
+
+    // A Hub-local terminal exists and is untouched by the refused Side requests.
+    const local = (await c.request({ type: "terminal.create", cwd: hubRoot, cols: 80, rows: 24 })) as any;
+    expect(local).toMatchObject({ type: "reply" });
+    const localId = local.result.terminal.id as string;
+    expect(hubTerms.ptys).toHaveLength(1);
+
+    const requests = [
+      { type: "terminal.create", cwd: hubRoot, cols: 80, rows: 24 },
+      { type: "terminal.list", cwd: hubRoot },
+      { type: "terminal.attach", terminalId: "missing-terminal" },
+      { type: "terminal.detach", terminalId: "missing-terminal" },
+      { type: "terminal.input", terminalId: "missing-terminal", data: "x" },
+      { type: "terminal.resize", terminalId: "missing-terminal", cols: 80, rows: 24 },
+      { type: "terminal.close", terminalId: "missing-terminal" },
+    ];
+    // The configured WSL side is offline: every request is refused with side_not_ready (never routed to the Hub).
+    for (const msg of requests) expect(await c.request({ ...msg, side: "wsl:Ubuntu" }), msg.type).toMatchObject({ type: "error", code: "side_not_ready" });
+    // An unknown Side is refused with unknown_side even when the cwd is inside the Hub's own roots.
+    for (const msg of requests) expect(await c.request({ ...msg, side: "wsl:Nope" }), msg.type).toMatchObject({ type: "error", code: "unknown_side" });
+    expect(hubTerms.ptys).toHaveLength(1);
+    expect(sides.terminalSide.has(localId)).toBe(false);
+    expect(await c.request({ type: "terminal.list", cwd: hubRoot })).toMatchObject({ type: "reply", result: { terminals: [{ id: localId }] } });
+  });
+
+  it("re-lists and streams Side Shell Terminals again after the Side reconnects, with no stale terminal ownership", async () => {
+    const sideRoot = dir("side-shell-reconnect-");
+    const spawned: { proc: SideProcess; terms: ReturnType<typeof fakeTerminals> }[] = [];
+    const makeSide = () => {
+      const terms = fakeTerminals();
+      const side = startSide(sideRoot, fakeTui(`side-${spawned.length + 1}`), terms);
+      const entry = { proc: side.proc, terms };
+      spawned.push(entry);
+      return entry;
+    };
+    const sides = createSides({
+      targets: [wslSide("Ubuntu")],
+      spawn: () => makeSide().proc,
+      posixLocal: true,
+      discoverMs: 0,
+      discover: async () => [],
+      reconnectMs: [150, 150, 150],
+    });
+    closeAll.push(() => sides.close());
+    const hubTerms = fakeTerminals();
+    closeAll.push(() => hubTerms.close());
+    const { port } = await startHub(sides, fakeTui("local"), hubTerms.terminals);
+    const c = await client(port);
+    expect(await c.request({ type: "side.start", side: "wsl:Ubuntu" })).toMatchObject({ type: "reply" });
+    expect(spawned).toHaveLength(1);
+
+    const createdA = (await c.request({ type: "terminal.create", cwd: sideRoot, cols: 80, rows: 24, side: "wsl:Ubuntu" })) as any;
+    const idA = createdA.result.terminal.id as string;
+    expect(await c.request({ type: "terminal.attach", terminalId: idA, side: "wsl:Ubuntu" })).toMatchObject({ type: "reply" });
+
+    // Drop the Side pipe: the configured Side reconnects (offline window, then a fresh Side daemon).
+    spawned[0]!.proc.kill();
+    await vi.waitFor(() => expect(sides.list().find((s) => s.id === "wsl:Ubuntu")?.state).toBe("reconnecting"));
+    expect(await c.request({ type: "terminal.list", cwd: sideRoot, side: "wsl:Ubuntu" })).toMatchObject({ type: "error", code: "side_not_ready" });
+    await vi.waitFor(() => expect(spawned.length).toBe(2), { timeout: 4000 });
+    await vi.waitFor(async () => expect(await c.request({ type: "terminal.list", cwd: sideRoot, side: "wsl:Ubuntu" })).toMatchObject({ type: "reply" }), { timeout: 4000 });
+    expect(sides.list().find((s) => s.id === "wsl:Ubuntu")?.state).toBe("ready");
+    // The fresh Side has no terminals yet; the old terminal is refused there, never resolved on the Hub.
+    expect(((await c.request({ type: "terminal.list", cwd: sideRoot, side: "wsl:Ubuntu" })) as any).result.terminals).toEqual([]);
+    expect(await c.request({ type: "terminal.attach", terminalId: idA, side: "wsl:Ubuntu" })).toMatchObject({ type: "error", code: "unknown_terminal" });
+    expect(hubTerms.ptys).toHaveLength(0);
+
+    const createdB = (await c.request({ type: "terminal.create", cwd: sideRoot, cols: 80, rows: 24, side: "wsl:Ubuntu" })) as any;
+    expect(createdB).toMatchObject({ type: "reply", side: "wsl:Ubuntu", result: { terminal: { side: "wsl:Ubuntu" } } });
+    const idB = createdB.result.terminal.id as string;
+    expect(await c.request({ type: "terminal.attach", terminalId: idB, side: "wsl:Ubuntu" })).toMatchObject({ type: "reply" });
+    spawned[1]!.terms.ptys[0]!.emit("after reconnect\n");
+    expect(await c.waitFor((m) => m.type === "terminal.output" && m.terminalId === idB)).toMatchObject({
+      type: "terminal.output",
+      terminalId: idB,
+      data: "after reconnect\n",
+      side: "wsl:Ubuntu",
+    });
   });
 });

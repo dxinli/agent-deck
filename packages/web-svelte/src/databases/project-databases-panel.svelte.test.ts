@@ -297,4 +297,59 @@ describe("Project Databases pane", () => {
     expect.soft(forgets[0], "forgets[0]").toMatchObject({ type: "databases.forget", sourceKey: withPassword.key });
     await vi.waitFor(() => expect(q("project-databases-endpoint-address")).toBeNull());
   });
+
+  it("follows its current Side: Side requests carry side, switching Side uses that Side's Project sources, and connection/forget carry the Side", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const sideSource = source({ key: "project:/p/shop:compose.yaml:side-db", service: "side-db", port: 5433, address: "127.0.0.1:5433" });
+    const lists: Req[] = [];
+    const connections: Req[] = [];
+    const forgets: Req[] = [];
+    replies["databases.list"] = (m: Req) => {
+      lists.push(m);
+      return m.side === "wsl:Ubuntu"
+        ? listOf([sideSource], { tailscale: { enabled: true, hostname: "hub.example.ts.net" }, endpoints: [{ sourceKey: sideSource.key, state: { status: "allocated", port: 15432, host: "hub.example.ts.net", address: "hub.example.ts.net:15432", active: true } }] })
+        : listOf([source()]);
+    };
+    replies["databases.connection"] = (m: Req) => {
+      connections.push(m);
+      return {
+        descriptor: {
+          sourceKey: m.sourceKey,
+          kind: "postgres",
+          host: "127.0.0.1",
+          port: 5433,
+          user: "alice",
+          database: "shop",
+          endpoint: { host: "hub.example.ts.net", port: 15432, address: "hub.example.ts.net:15432" },
+        },
+      };
+    };
+    replies["databases.forget"] = (m: Req) => {
+      forgets.push(m);
+      return { sourceKey: m.sourceKey, retiredPort: 15432 };
+    };
+    const m = await mount({ side: "wsl:Ubuntu" });
+    await vi.waitFor(() => expect(q("project-databases-source")).not.toBeNull());
+    expect.soft(lists[0], "Side list carries its side").toMatchObject({ type: "databases.list", side: "wsl:Ubuntu" });
+    expect.soft(q("project-databases")!.textContent, "Side source shown").toContain("127.0.0.1:5433");
+    expect.soft(q("project-databases")!.textContent, "Hub source not mixed in").not.toContain("127.0.0.1:5432");
+
+    await m.render({ side: "local" });
+    await vi.waitFor(() => expect(q("project-databases-source")?.dataset.sourceKey).toBe(source().key));
+    expect.soft(lists.at(-1), "Hub list has no side field").not.toHaveProperty("side");
+    expect.soft(q("project-databases")!.textContent, "Hub source shown").toContain("127.0.0.1:5432");
+
+    await m.render({ side: "wsl:Ubuntu" });
+    await vi.waitFor(() => expect(q("project-databases-source")?.dataset.sourceKey).toBe(sideSource.key));
+    await click(q("project-databases-copy-dsn"));
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalled());
+    expect.soft(connections.at(-1), "connection carries the Side").toMatchObject({ type: "databases.connection", side: "wsl:Ubuntu", sourceKey: sideSource.key });
+    await vi.waitFor(() => expect(q("project-databases-forget")).not.toBeNull());
+    await click(q("project-databases-forget"));
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="project-databases-forget-confirm"]')).not.toBeNull());
+    await click(document.querySelector('[data-testid="project-databases-forget-confirm"]'));
+    await vi.waitFor(() => expect(forgets).toHaveLength(1));
+    expect.soft(forgets[0], "forget carries the Side").toMatchObject({ type: "databases.forget", side: "wsl:Ubuntu", sourceKey: sideSource.key });
+  });
 });

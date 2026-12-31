@@ -25,8 +25,8 @@ describe("Hub routing table", () => {
     expect(routeOf("daemon.stop")).toEqual({ by: "hub" });
     expect(routeOf("daemon.restart")).toEqual({ by: "hub" });
   });
-  it("databases.list, databases.connection and databases.forget stay on the Hub when a Side has the same source", () => {
-    for (const t of ["databases.list", "databases.connection", "databases.forget"]) expect(routeOf(t)).toEqual({ by: "hub" });
+  it("databases.list, databases.connection and databases.forget follow the target side; absent/local is the Hub", { tags: ["contract"] }, () => {
+    for (const t of ["databases.list", "databases.connection", "databases.forget"]) expect(routeOf(t)).toEqual({ by: "named" });
   });
   it("session.list pulls one node: routed by its optional side, never fanned out", { tags: ["contract"] }, () => {
     expect(routeOf("session.list")).toEqual({ by: "named" });
@@ -53,6 +53,14 @@ describe("Hub routing table", () => {
     expect(routeOf("fs.media")).toEqual({ by: "path", onSide: "media" });
     expect(routeOf("fs.htmlPreview")).toEqual({ by: "path", onSide: "page" });
     expect(routeOf("fs.openExternal")).toEqual({ by: "path", onSide: "openApp" });
+  });
+  it("terminal routes follow their node: create/list by folder, terminal actions by ownership (explicit side first)", { tags: ["contract"] }, () => {
+    expect(routeOf("terminal.create")).toEqual({ by: "path" });
+    expect(routeOf("terminal.list")).toEqual({ by: "path" });
+    for (const t of ["terminal.attach", "terminal.detach", "terminal.input", "terminal.resize", "terminal.close"]) expect(routeOf(t)).toEqual({ by: "terminal" });
+  });
+  it("addons stay on the Hub: list, install and approval are never forwarded to a Side", { tags: ["contract"] }, () => {
+    for (const t of ["addons.list", "addons.install", "addons.discover", "addons.approve", "addons.setEnabled", "addons.uninstall", "addons.update"]) expect(routeOf(t)).toEqual({ by: "hub" });
   });
   it("Settings Side discovery and management stay on the Hub, never forwarded to a Side", () => {
     for (const t of ["side.discover", "side.check", "side.list", "side.remove", "side.start", "side.updateRemote", "side.prefs", "ssh.add"]) expect(routeOf(t)).toEqual({ by: "hub" });

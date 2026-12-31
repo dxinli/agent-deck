@@ -44,7 +44,7 @@ export function connectAreas(ctx: DaemonContext, conn: Connection) {
   const project = createProjectArea(ctx, conn);
   const work = createWorkArea(ctx);
   const machine = createMachineArea(ctx, conn);
-  const databases = createDatabasesArea(ctx);
+  const databases = createDatabasesArea(ctx, conn);
   const sessions = createSessionsArea(ctx, conn);
   // Every dispatched type has a handler: a missing key is a typecheck error.
   ({ ...settings.handlers, ...daemon.handlers, ...git.handlers, ...worktree.handlers, ...files.handlers, ...terminal.handlers, ...tui.handlers, ...config.handlers, ...project.handlers, ...work.handlers, ...machine.handlers, ...databases.handlers, ...sessions.handlers }) satisfies Handlers<DispatchedType>;

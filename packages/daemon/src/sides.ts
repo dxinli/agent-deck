@@ -2,12 +2,14 @@
 // through the Hub of that machine: `agent-deck side --attach` (the bridge, side-attach.ts) connects the stdio of wsl.exe, docker exec or ssh to the attach
 // socket of the Hub there (or first starts one), and the wire protocol runs over it without HTTP. The hub routes each
 // browser request to the side that owns its session, terminal or path; one URL, one pairing, one page for every side.
-// Frames are JSON lines. hub -> side: {c, o} opens virtual connection c, {c, m} a client message, {c, x} closes it.
-// side -> hub: {ready} once listening, {c, m} a server message, {push} a Web Push payload. Other stdout lines are ignored.
+// Frames are JSON lines. hub -> side: {c, o} opens virtual connection c, {c, m} a client message, {c, x} closes it;
+// {db: {r, op: "open" | data | close}} streams one Hub Data endpoint connection to a Side source (ADR-0046).
+// side -> hub: {ready} once listening, {c, m} a server message, {push} a Web Push payload, {db: {r, ...}} relay frames. Other stdout lines are ignored.
 // Git of a WSL project the hub opened by its Windows path: hub -> side {g, git: {cwd, args, env, input?, timeout?, maxBuffer?, killTree?}} runs git in
 // the side; side -> hub {g, out: <base64 stdout>, err, error?: {message, code?, killed, signal?}} answers it (`wsl-git.ts`).
 import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
+import { connect, type Socket } from "node:net";
 import { homedir, hostname as osHostname } from "node:os";
 import { join, posix } from "node:path";
 import type { Readable, Writable } from "node:stream";
@@ -23,7 +25,9 @@ import { HUB_PROBE, parseHub } from "./hub-probe.ts";
 import { discoverSideCandidates, handshakeCandidate, localFingerprint, type SideHandshakeResult } from "./side-handshake.ts";
 import { MEDIA_PIECE_TIMEOUT_MS } from "./media.ts";
 import type { Push } from "./push.ts";
-import { logPrefix, MAX_SIDE_LINE_CHARS, parseSideFrame, schemaOverlap, SIDE_SCHEMA, type Schema } from "./side-frame.ts";
+import { EndpointStoreError, type DatabasesEndpointManager } from "./databases-endpoints.ts";
+import { parseSideDatabasesConnection, parseSideDatabasesForget, parseSideDatabasesList } from "./databases-side.ts";
+import { DB_RELAY_CHUNK_BYTES, logPrefix, MAX_SIDE_LINE_CHARS, parseHubDbFrame, parseSideFrame, schemaOverlap, SIDE_SCHEMA, type HubDbFrame, type Schema, type SideDbFrame } from "./side-frame.ts";
 import { routeOf, type Route } from "./side-routes.ts";
 import { sideSettings } from "./settings.ts";
 /** Server messages that stream before the reply of their request (`reqId`): a Side's are relayed until the reply or error. */
@@ -622,6 +626,8 @@ function lines(stream: Readable, onLine: (line: string) => void, max = Infinity,
 }
 
 type GitCall = { ok: (o: GitRunOutput) => void; fail: (e: Error) => void; timer: NodeJS.Timeout };
+type DbRelayEntry = { frame: (f: SideDbFrame) => void; fail: (message: string) => void };
+type SideRelayEntry = { closed: boolean; done: boolean; opened: boolean; socket?: Socket; pending: Buffer[]; pendingBytes: number };
 type Side = SideInfo & { /** GH-523: the side has a session running or waiting for the user (its `running` frame). */ running?: boolean; proc?: SideProcess; starting?: Promise<void>; conns: Map<number, (m: ServerMessage) => void>; gits: Map<number, GitCall>; killTree?: boolean; /** `reconnecting`: when the pipe dropped, and the attach tries since. */ lost?: { at: number; tries: number }; /** `updateRemote` runs: a mismatch or an ended pipe is not final, the Hub there is replaced and this Hub attaches again. */ updatingRemote?: boolean; /** Counts the ready frames of this Side (an update waits for the next one). */ gen?: number; /** The remote Hub was started by an attach (its `ready` frame): only such a Hub gets this Hub's settings and its Grace period. */ startedBy?: "attach"; beat?: ReturnType<typeof setInterval>; /** Removed from the Hub while a process was running: its late exit is ignored. */ removed?: boolean };
 
 let nextGit = 0;
@@ -714,6 +720,14 @@ export function createSides(opts: {
   const changed = () => changeListeners.forEach((l) => l());
   const runningListeners = new Set<() => void>();
   let nextConn = 1;
+  let nextDbRelay = 0;
+  /** Hub Data endpoint relays in flight per Side id (ADR-0046), keyed by the Side pipe relay id. */
+  const dbRelays = new Map<string, Map<number, DbRelayEntry>>();
+  const relaysOf = (id: string) => dbRelays.get(id) ?? dbRelays.set(id, new Map()).get(id)!;
+  const failDbRelays = (id: string, message: string) => {
+    for (const entry of dbRelays.get(id)?.values() ?? []) entry.fail(message);
+    dbRelays.delete(id);
+  };
   /** Sides with "Start with Agent Deck" on: they start again with the next daemon start (a saved ID not seen yet stays saved). */
   const saved = new Map((opts.saved ?? []).map((e) => [e.id, e]));
   const persist = () => opts.save?.([...saved.values()]);
@@ -1103,8 +1117,9 @@ export function createSides(opts: {
           // A side notifies for its own sessions only (GH-279): not for one another side owns.
           const owner = sessionSide.get(f.push.sessionId);
           if (!owner || owner === s.id) opts.onPush?.(f.push);
-        }
-        else s.conns.get(f.c)?.(f.m);
+        } else if (f.kind === "db") {
+          dbRelays.get(s.id)?.get(f.r)?.frame(f);
+        } else s.conns.get(f.c)?.(f.m);
       }, opts.maxLineChars ?? MAX_SIDE_LINE_CHARS, () => console.error(`side ${s.id}: dropped a line (too long, more than ${opts.maxLineChars ?? MAX_SIDE_LINE_CHARS} chars)`));
       proc.on("exit", (code) => {
         clearInterval(s.beat);
@@ -1119,6 +1134,7 @@ export function createSides(opts: {
             s.gits.delete(gid);
           }
           for (const reqId of [...(requestsOf.get(s.id) ?? [])]) forgetRequest(reqId);
+          failDbRelays(s.id, `${s.label} was removed`);
           if (s.state !== "ready") reject(Object.assign(new Error(`${s.label} was removed`), setupCode && { setup: setupCode }));
           routers.forEach((r) => r.detach(s.id));
           return;
@@ -1187,6 +1203,7 @@ export function createSides(opts: {
           s.gits.delete(gid);
         }
         for (const reqId of [...(requestsOf.get(s.id) ?? [])]) forgetRequest(reqId);
+        failDbRelays(s.id, `${s.label} stopped`);
         // A mismatch rejects with what the row says (both versions, the way out), not the setup code.
         if (!wasReady) reject(Object.assign(new Error(mismatched && !updating ? mismatchText : message), setupCode && { setup: setupCode }));
         routers.forEach((r) => r.detach(s.id));
@@ -1211,6 +1228,90 @@ export function createSides(opts: {
         write(s, { c, x: 1 });
       },
     };
+  }
+
+  /**
+   * Streams one Hub Data endpoint TCP connection to a source on a ready Side over its pipe (ADR-0046): the Side resolves the
+   * source's actual target on every open and pipes the bytes; resolves once the Side connected, rejects otherwise.
+   */
+  function connectDatabaseRelay(id: string, sourceKey: string, client: Socket): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const s = sides.get(id);
+      if (s?.state !== "ready" || !s.proc) return reject(new Error(`${id} is not running`));
+      const r = ++nextDbRelay;
+      const relays = relaysOf(id);
+      let opened = false;
+      let settled = false;
+      let cleaned = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        clearTimeout(timer);
+        if (relays.get(r) === entry) relays.delete(r);
+        client.off("close", onClientClose);
+        client.off("error", onClientError);
+        client.off("data", onClientData);
+      };
+      const fail = (message: string) => {
+        if (cleaned) return;
+        if (!opened) write(s, { db: { r, close: 1 } });
+        cleanup();
+        if (!settled) {
+          settled = true;
+          reject(new Error(message));
+        }
+        if (!client.destroyed) client.destroy();
+      };
+      const onClientClose = () => {
+        if (cleaned) return;
+        write(s, { db: { r, close: 1 } });
+        cleanup();
+        if (!settled) {
+          settled = true;
+          reject(new Error("connection closed"));
+        }
+      };
+      const onClientError = () => onClientClose();
+      const onClientData = (chunk: Buffer | string) => {
+        if (cleaned) return;
+        const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+        for (let i = 0; i < buf.length; i += DB_RELAY_CHUNK_BYTES) write(s, { db: { r, data: buf.subarray(i, i + DB_RELAY_CHUNK_BYTES).toString("base64") } });
+      };
+      const entry: DbRelayEntry = {
+        frame: (f) => {
+          if (cleaned) return;
+          if ("ok" in f) {
+            opened = true;
+            clearTimeout(timer);
+            if (!settled) {
+              settled = true;
+              resolve();
+            }
+            return;
+          }
+          if ("error" in f) return fail(f.error || "database relay failed");
+          if ("data" in f) {
+            if (client.destroyed) return;
+            const buf = Buffer.from(f.data, "base64");
+            if (buf.length) client.write(buf);
+            return;
+          }
+          if ("close" in f) {
+            cleanup();
+            if (!client.destroyed) client.destroy();
+          }
+        },
+        fail,
+      };
+      client.once("close", onClientClose);
+      client.once("error", onClientError);
+      client.on("data", onClientData);
+      relays.set(r, entry);
+      timer = setTimeout(() => fail("database relay open timed out"), 10_000);
+      timer.unref?.();
+      write(s, { db: { r, op: "open", sourceKey } });
+    });
   }
 
   const exists = opts.localPathExists ?? ((p: string) => !!opts.posixLocal && existsSync(p));
@@ -1555,6 +1656,7 @@ export function createSides(opts: {
         Object.assign(s, { state: "off", proc: undefined, starting: undefined, message: undefined, running: false });
       }
       for (const reqId of [...(requestsOf.get(id) ?? [])]) forgetRequest(reqId);
+      failDbRelays(id, `${s?.label ?? id} was removed`);
       requestsOf.delete(id);
       clashed.delete(id);
       for (const [key, owner] of [...sessionSide]) if (owner === id) sessionSide.delete(key);
@@ -1609,6 +1711,7 @@ export function createSides(opts: {
     sshAvailable: !!opts.addSshHost,
     posixLocal: !!opts.posixLocal,
     open,
+    connectDatabaseRelay,
     learn,
     requestSide,
     noteRequest,
@@ -1640,6 +1743,7 @@ export function createSides(opts: {
       clearInterval(poll);
       timers.forEach((t) => clearTimeout(t));
       timers.clear();
+      for (const id of [...dbRelays.keys()]) failDbRelays(id, "closed");
       sides.forEach((s) => s.proc?.kill());
     },
   };
@@ -1687,6 +1791,8 @@ export function createRouter(opts: {
   page?: (id: string, msg: ClientMessage, call: (m: ClientMessage) => Promise<ServerMessage>) => Promise<ServerMessage>;
   /** fs.openExternal / machine.openExternal of an SSH Side for a Host-local browser (ADR 0032): validates the path on the Side and opens it in the Hub machine's editor (Remote-SSH); `call` asks that Side. Absent: refused with side_unsupported. */
   remoteApp?: (id: string, msg: Extract<ClientMessage, { type: "fs.openExternal" | "machine.openExternal" }>, call: (m: ClientMessage) => Promise<ServerMessage>) => Promise<ServerMessage>;
+  /** Hub-owned Data endpoint store/relays (ADR-0046): Side `databases.*` requests get their endpoints allocated on the Hub. */
+  databaseEndpoints?: DatabasesEndpointManager;
 }) {
   const { sides, send } = opts;
   const conns = new Map<string, Conn>();
@@ -1791,6 +1897,17 @@ export function createRouter(opts: {
     if (!(await claimSession(id, m.sessionId))) return send(conflict(m));
     send({ ...m, side: id });
   }
+  /** A forwarded Side terminal reply names its Side on each TerminalInfo (ADR 0046). */
+  const stampTerminalReply = (id: string, kind: string, m: Extract<ServerMessage, { type: "reply" }>): ServerMessage => {
+    if (kind !== "terminal.create" && kind !== "terminal.list") return m;
+    const r = m.result as { terminal?: unknown; terminals?: unknown } | null;
+    if (!r || typeof r !== "object") return m;
+    const withSide = (t: unknown) => (t && typeof t === "object" && !Array.isArray(t) ? { ...(t as object), side: id } : t);
+    const terminal = Object.hasOwn(r, "terminal") ? withSide(r.terminal) : undefined;
+    const terminals = Array.isArray(r.terminals) ? r.terminals.map(withSide) : undefined;
+    if (terminal === undefined && terminals === undefined) return m;
+    return { ...m, result: { ...r, ...(terminal !== undefined && { terminal }), ...(terminals !== undefined && { terminals }) } };
+  };
   /** One message of side `id`, after the ones before it (a claim may wait for the local check). */
   const onSide = async (id: string, m: ServerMessage) => {
     if (m.type === "tui.attach.result") return handleAttachResult(id, m);
@@ -1813,7 +1930,10 @@ export function createRouter(opts: {
         // A search streams results before its reply.
         if (!isStreamed(m)) f.delete(reqId);
       }
-      if (m.type === "reply" && !(await noteReply(id, m, kind))) return send(conflict(m));
+      if (m.type === "reply") {
+        if (!(await noteReply(id, m, kind))) return send(conflict(m));
+        return send(withSide(id, stampTerminalReply(id, kind, m)));
+      }
       return send(withSide(id, m));
     }
     // The browser's connection has the Hub's identity and epoch (GH-771); a side's hello would replace it.
@@ -1825,6 +1945,8 @@ export function createRouter(opts: {
     if (owner && owner !== id) return;
     // A side deletes its own sessions from the list only.
     if (m.type === "sessions.changed" && m.deleted !== undefined && sides.sessionSide.get(m.deleted) !== id) return send({ type: "sessions.changed", side: id });
+    // A shell terminal's exit ends its ownership entry (TUI `tui:` terminals resolve by session ownership instead).
+    if (m.type === "terminal.exit" && tuiSessionOf(m.terminalId) === undefined && sides.terminalSide.get(m.terminalId) === id) sides.terminalSide.delete(m.terminalId);
     send(withSide(id, m));
   };
   const router: Router = {
@@ -1868,6 +1990,54 @@ export function createRouter(opts: {
       c.send({ ...msg, reqId } as ClientMessage);
     });
   const call = (id: string, msg: ClientMessage) => (id === LOCAL_SIDE ? opts.localCall(msg) : sideCall(id, msg));
+
+  /** `databases.*` on a Side (ADR-0046): the Side returns its raw sources/descriptor/Project scope; the Hub allocates/listens the Data endpoint and relays bytes through the Side pipe. */
+  async function sideDatabases(id: string, msg: Msg): Promise<void> {
+    const manager = opts.databaseEndpoints;
+    if (!manager) return send({ type: "error", reqId: msg.reqId, code: "side_unsupported", message: "Databases are not available for Sides" });
+    const { side: _side, ...rest } = msg;
+    const reply = await sideCall(id, rest as ClientMessage);
+    if (reply.type !== "reply") return send(reply.type === "error" ? { ...reply, reqId: msg.reqId } : reply);
+    const bad = () => send({ type: "error", reqId: msg.reqId, code: "bad_side_reply", message: "the Side sent an unusable databases reply" });
+    const fail = (error: unknown) => {
+      if (error instanceof EndpointStoreError) return send({ type: "error", reqId: msg.reqId, code: error.code, message: error.message });
+      send({ type: "error", reqId: msg.reqId, code: "endpoint_allocation_failed", message: error instanceof Error ? error.message : String(error) });
+    };
+    if (msg.type === "databases.list") {
+      const parsed = parseSideDatabasesList(reply.result);
+      if (!parsed) return bad();
+      const sources = [...parsed.machine.sources, ...parsed.projects.sources];
+      try {
+        const result = await manager.listResult({ machine: parsed.machine, projects: parsed.projects }, sources, { side: id, projectCwds: parsed.projectCwds });
+        return send({ type: "reply", reqId: msg.reqId, result });
+      } catch (error) {
+        return fail(error);
+      }
+    }
+    if (msg.type === "databases.connection") {
+      const sourceKey = typeof msg.sourceKey === "string" ? msg.sourceKey : "";
+      const parsed = parseSideDatabasesConnection(reply.result);
+      if (!parsed || (parsed.source && parsed.source.key !== sourceKey)) return bad();
+      const descriptor = parsed.descriptor ?? { sourceKey, kind: "other" as const, host: "", port: 0 };
+      try {
+        const result = await manager.connection(sourceKey, parsed.source ?? undefined, descriptor, msg.includePassword === true, { side: id, projectCwds: parsed.projectCwds });
+        return send({ type: "reply", reqId: msg.reqId, result });
+      } catch (error) {
+        return fail(error);
+      }
+    }
+    if (msg.type === "databases.forget") {
+      const sourceKey = typeof msg.sourceKey === "string" ? msg.sourceKey : "";
+      const parsed = parseSideDatabasesForget(reply.result);
+      if (!parsed) return bad();
+      try {
+        const result = await manager.forget(sourceKey, parsed.known, { side: id, projectCwds: parsed.projectCwds });
+        return send({ type: "reply", reqId: msg.reqId, result });
+      } catch (error) {
+        return fail(error);
+      }
+    }
+  }
 
   /** A cross-Side Filesystem copy (ADR 0015): the source is walked and streamed through the Hub; the destination is created
    *  only after every entry has been validated, and a failed copy removes what this call created, never an existing target. */
@@ -2296,6 +2466,7 @@ export function createRouter(opts: {
           }
           return opts.local(msg);
         }
+        if (msg.type === "databases.list" || msg.type === "databases.connection" || msg.type === "databases.forget") return sideDatabases(id as string, msg);
         const { side: _side, ...rest } = msg;
         // `machine.*` handlers need the target Side: an explicit route injects the validated Side instead of stripping it.
         const body = route.by === "explicit" ? ({ ...rest, side: id } as ClientMessage) : (rest as ClientMessage);
@@ -2385,24 +2556,114 @@ export class SideSocket extends EventEmitter {
  * writes their messages to `output`. `ready` goes into the first frame (schema range, version, build, who started this Hub).
  * `heartbeatMs`: a `{"hb":1}` frame both ways every period; no frame from the other end for 3 periods ends the pipe.
  */
-export function runSide(opts: { ready?: { schema: Schema; version: string; build?: string; startedBy?: "attach" }; input: Readable; output: Writable; accept: (ws: SideSocket, machineTrust?: boolean) => void; onEnd?: () => void; git?: GitRunner; heartbeatMs?: number; /** The attaching Hub's Grace period (`{"grace":ms}`, sent on attach). */ onGrace?: (ms: number) => void }) {
+export function runSide(opts: {
+  ready?: { schema: Schema; version: string; build?: string; startedBy?: "attach" };
+  input: Readable;
+  output: Writable;
+  accept: (ws: SideSocket, machineTrust?: boolean) => void;
+  onEnd?: () => void;
+  git?: GitRunner;
+  heartbeatMs?: number;
+  /** The attaching Hub's Grace period (`{"grace":ms}`, sent on attach). */
+  onGrace?: (ms: number) => void;
+  /** Resolves the actual target of a Data source on this Side (ADR-0046) for each relay connection; absent: the relay is unavailable. */
+  databaseTarget?: (sourceKey: string) => Promise<{ host: string; port: number } | undefined>;
+}) {
   const sockets = new Map<number, SideSocket>();
+  const sideDbRelays = new Map<number, SideRelayEntry>();
   let ended = false;
   let beat: ReturnType<typeof setInterval> | undefined;
   let seen = Date.now();
   const write = (s: string) => void (!ended && opts.output.write(s + "\n"));
+  const writeDb = (frame: object) => write(JSON.stringify({ db: frame }));
+  const handleHubDb = (db: HubDbFrame) => {
+    if (db.kind === "open") {
+      if (sideDbRelays.has(db.r)) return void writeDb({ r: db.r, error: "duplicate relay" });
+      const entry: SideRelayEntry = { closed: false, done: false, opened: false, pending: [], pendingBytes: 0 };
+      sideDbRelays.set(db.r, entry);
+      const fail = (message: string) => {
+        if (entry.done) return;
+        entry.done = true;
+        sideDbRelays.delete(db.r);
+        entry.socket?.destroy();
+        writeDb({ r: db.r, error: message });
+      };
+      if (!opts.databaseTarget) return fail("databases relay is not available");
+      void opts.databaseTarget(db.sourceKey).then(
+        (target) => {
+          if (entry.done || entry.closed) return;
+          if (!target) return fail("source unavailable");
+          const sock = connect(target.port, target.host);
+          entry.socket = sock;
+          sock.once("connect", () => {
+            if (entry.done || entry.closed) return sock.destroy();
+            entry.opened = true;
+            writeDb({ r: db.r, ok: true });
+            for (const chunk of entry.pending) sock.write(chunk);
+            entry.pending = [];
+            entry.pendingBytes = 0;
+          });
+          sock.on("data", (chunk: Buffer | string) => {
+            if (entry.done || entry.closed || !entry.opened) return;
+            const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+            for (let i = 0; i < buf.length; i += DB_RELAY_CHUNK_BYTES) writeDb({ r: db.r, data: buf.subarray(i, i + DB_RELAY_CHUNK_BYTES).toString("base64") });
+          });
+          const finish = () => {
+            if (entry.done || entry.closed) return;
+            entry.done = true;
+            sideDbRelays.delete(db.r);
+            writeDb({ r: db.r, ...(entry.opened ? { close: true } : { error: "connection failed" }) });
+          };
+          sock.once("error", finish);
+          sock.once("close", finish);
+        },
+        () => fail("source unavailable"),
+      );
+      return;
+    }
+    const entry = sideDbRelays.get(db.r);
+    if (!entry || entry.done || entry.closed) return;
+    if (db.kind === "close") {
+      entry.closed = true;
+      entry.done = true;
+      sideDbRelays.delete(db.r);
+      entry.socket?.destroy();
+      return;
+    }
+    const buf = Buffer.from(db.data, "base64");
+    if (!buf.length) return;
+    if (entry.socket && !entry.socket.destroyed && entry.opened) {
+      entry.socket.write(buf);
+      return;
+    }
+    entry.pending.push(buf);
+    entry.pendingBytes += buf.length;
+    if (entry.pendingBytes > 1_000_000) {
+      entry.closed = true;
+      entry.done = true;
+      sideDbRelays.delete(db.r);
+      entry.socket?.destroy();
+      writeDb({ r: db.r, error: "relay buffer exceeded" });
+    }
+  };
   /** The pipe is over (EOF, error or missed heartbeats): its virtual connections close like a closed browser tab; sessions and terminals live on. */
   const end = () => {
     if (ended) return;
     ended = true;
     clearInterval(beat);
     sockets.forEach((s) => s.close());
+    for (const entry of sideDbRelays.values()) {
+      entry.closed = true;
+      entry.done = true;
+      entry.socket?.destroy();
+    }
+    sideDbRelays.clear();
     opts.input.destroy();
     opts.output.end();
     opts.onEnd?.();
   };
   lines(opts.input, (line) => {
-    let f: { c?: number; o?: unknown; t?: unknown; m?: unknown; x?: unknown; g?: number; git?: GitRunOptions; hb?: unknown; grace?: unknown; hello?: unknown };
+    let f: { c?: number; o?: unknown; t?: unknown; m?: unknown; x?: unknown; g?: number; git?: GitRunOptions; hb?: unknown; grace?: unknown; hello?: unknown; db?: unknown };
     try {
       f = JSON.parse(line);
     } catch {
@@ -2424,6 +2685,11 @@ export function runSide(opts: { ready?: { schema: Schema; version: string; build
         (r) => answer({ out: r.stdout.toString("base64"), err: r.stderr }),
         (e: Error & { stdout?: Buffer; stderr?: string; code?: string | number; killed?: boolean; signal?: string }) => answer({ out: (e.stdout ?? Buffer.alloc(0)).toString("base64"), err: e.stderr ?? "", error: { message: e.message, code: e.code, killed: !!e.killed, signal: e.signal } }),
       );
+      return;
+    }
+    if (f.db !== undefined) {
+      const db = parseHubDbFrame(f.db);
+      if (db) handleHubDb(db);
       return;
     }
     if (typeof f.c !== "number") return;

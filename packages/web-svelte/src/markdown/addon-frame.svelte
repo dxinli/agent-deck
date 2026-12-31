@@ -33,13 +33,17 @@
     role: AddonRole;
     view: string;
     sessionId: string;
+    /** The current session's owning Side (`"local"` for this Hub; "" in a renderer). */
+    side?: string;
+    /** The current session's folder ("" in a renderer). */
+    cwd?: string;
     session?: SessionView;
     onHeight?: (px: number) => void;
     class?: string;
     style?: string;
     hidden?: boolean;
   };
-  let { handle, addon, entry, role, view, sessionId, session, onHeight, class: className, style, hidden }: Props = $props();
+  let { handle, addon, entry, role, view, sessionId, side = "", cwd = "", session, onHeight, class: className, style, hidden }: Props = $props();
   const api = AddonApiContext.get();
   const theme = colorTheme();
   const isDark = dark();
@@ -113,7 +117,7 @@
 
   function onload() {
     sent = undefined;
-    postTo(frame, { type: "init", addon: addon.name, view, role, session: sessionId, theme: theme.current, mode: isDark.current ? "dark" : "light" });
+    postTo(frame, { type: "init", addon: addon.name, view, role, session: sessionId, side, cwd, theme: theme.current, mode: isDark.current ? "dark" : "light" });
     loaded = true;
     for (const m of queue.splice(0)) postTo(frame, m);
   }

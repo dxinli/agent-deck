@@ -37,7 +37,7 @@ import { claudeEnv, setClaudeToken, usesOauthToken } from "./claude-env.ts";
 import { externalProviders, hasExternalClaudeProvider, hasExternalCodexProvider } from "./external-provider.ts";
 import { defaultCliFor, historySettings, jiraSettings, projectOverrides } from "./project-overrides.ts";
 import { TEST_ARGS, TEST_TIMEOUT_MS, testOutcome } from "./claude-test.ts";
-import { createTerminals } from "./terminals.ts";
+import { createTerminals, type Terminals } from "./terminals.ts";
 import { createTuiManager, type TuiManager } from "./tui-session/manager.ts";
 import { createHookEndpoint, type HookEndpoint } from "./tui-hooks/endpoint.ts";
 import { ConfigError, createConfig, runCli, timed, type CliRunner } from "./config.ts";
@@ -64,7 +64,7 @@ import { serveStatic } from "./static.ts";
 import { machineFacts } from "./machine-facts.ts";
 import { createTranscriptStampCache, type Scanned } from "./session-scan.ts";
 import { resolveDatabasesEnvironment, resolveSourceTarget, type DatabasesEnvironment } from "./databases.ts";
-import { createDatabasesEndpointManager, isVisibleProjectSource } from "./databases-endpoints.ts";
+import { createDatabasesEndpointManager, isVisibleProjectSource, parseEndpointStoreKey } from "./databases-endpoints.ts";
 
 /**
  * What the connection handler and the keep-alive pinger use of a socket. Both a `ws` WebSocket and a side's SideSocket (sides.ts)
@@ -207,6 +207,8 @@ export function createDaemon(opts: {
   keepAwake?: KeepAwake;
   /** Test seam: the TUI Session manager (a fake stands in for tmux and the Attach PTY, C11). */
   tui?: TuiManager;
+  /** Test seam: the shell terminal manager (a fake stands in for node-pty). */
+  terminals?: Terminals;
   /** Test seam: the CLI adapter (default: the Claude Code adapter configured from projectsDir/claudeDir). */
   cliAdapter?: CliAdapter;
   /** Test seam: every CLI adapter, by id or list (default: Claude Code + Codex adapters). */
@@ -263,7 +265,7 @@ export function createDaemon(opts: {
   const appSettings = opts.appSettings ?? createSettings();
   const connections = new Set<Conn>();
   const lifecycle: DaemonLifecycle = opts.lifecycle ?? { stop: () => {}, restart: () => {}, managedBySystemd: false, launcher: false, attached: false };
-  const terminals = createTerminals();
+  const terminals = opts.terminals ?? createTerminals();
   const reposCache = createReposCache();
   const lastOpen = new Map<string, string[]>();
   const dropRepoCaches = () => (reposCache.clear(), clearSearchCache());
@@ -290,7 +292,12 @@ export function createDaemon(opts: {
   const databaseEndpoints = createDatabasesEndpointManager(databases, {
     tailscaleEnabled: databases.tailscaleEnabled,
     ...(databases.tailscaleHostname ? { tailscaleHostname: databases.tailscaleHostname } : {}),
-    resolveTarget: (sourceKey) => resolveSourceTarget(databases, allowedProjectCwds(), sourceKey),
+    resolveTarget: async (storeKey) => {
+      const parsed = parseEndpointStoreKey(storeKey);
+      if (parsed.side) return { side: parsed.side, sourceKey: parsed.sourceKey };
+      return resolveSourceTarget(databases, allowedProjectCwds(), parsed.sourceKey);
+    },
+    connectSide: (side, sourceKey, client) => (opts.sides ? opts.sides.connectDatabaseRelay(side, sourceKey, client) : Promise.reject(new Error("Sides are not configured"))),
     visibleSource: (sourceKey) => isVisibleProjectSource(sourceKey, allowedProjectCwds()),
   });
   const sessionCwd = (cwd: string) => (process.platform === "win32" && allowed(cwd)) || cwd;
@@ -1477,6 +1484,7 @@ export function createDaemon(opts: {
         media: sideMedia,
         page: sidePage,
         remoteApp: sideRemoteApp,
+        databaseEndpoints,
         mediaTimeoutMs: opts.sideCallTimeoutMs,
       });
     ws.on("message", (data) =>
@@ -1513,6 +1521,8 @@ export function createDaemon(opts: {
   http.on("close", () => (void stopEndpoints().catch(() => {}), clearInterval(sleepTimer), addons?.close(), opts.keepAwake?.close(), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), tui.close()));
   return Object.assign(http, {
     accept,
+    /** The actual target of a Discovered source on this daemon (Side database relay, ADR-0046): resolved per connection. */
+    databaseTarget: (sourceKey: string) => resolveSourceTarget(databases, allowedProjectCwds(), sourceKey),
     transcriptCaches: () => [],
     loadedSessions: () => [] as string[],
     /** Browser connections: the real WebSocket clients, not the virtual connections of attached Hubs. */
