@@ -9,6 +9,13 @@ export type WorkflowActionId = (typeof WORKFLOW_ACTION_IDS)[number];
 
 export const isWorkflowActionId = (v: unknown): v is WorkflowActionId => typeof v === "string" && (WORKFLOW_ACTION_IDS as readonly string[]).includes(v);
 
+/** Follow-up actions a Workflow run can send to its existing Session (not part of the mattpocock action catalog). */
+export const WORKFLOW_RUN_ACTION_IDS = ["publish-notes"] as const;
+export type WorkflowRunActionId = (typeof WORKFLOW_RUN_ACTION_IDS)[number];
+export type WorkflowInvokeActionId = WorkflowActionId | WorkflowRunActionId;
+export const isWorkflowInvokeActionId = (v: unknown): v is WorkflowInvokeActionId =>
+  isWorkflowActionId(v) || (typeof v === "string" && (WORKFLOW_RUN_ACTION_IDS as readonly string[]).includes(v));
+
 /** The target an action works on: none (Grilling), a Spec key, a Ticket id or a Grilling run. */
 export type WorkflowActionTargetKind = "none" | "spec" | "ticket" | "grilling";
 /** What completing the action is expected to produce in the Work list (or project files). */
@@ -40,7 +47,7 @@ export const WORKFLOW_ACTIONS: Readonly<Record<WorkflowActionId, WorkflowActionD
  * Actions whose execution is wired in this build. The catalog already describes every built-in action so later slices
  * only enable execution/UI and settings; availability and the daemon both filter by this list.
  */
-export const WORKFLOW_ACTIONS_SUPPORTED: readonly WorkflowActionId[] = ["to-tickets"];
+export const WORKFLOW_ACTIONS_SUPPORTED: readonly WorkflowActionId[] = ["grill-with-docs", "to-tickets"];
 
 /** The target reference shown in prompts (and session names): GitHub issue number or a local `.scratch` file path. */
 export type WorkflowRef = { source: "github"; id: string } | { source: "local"; path: string };
@@ -64,6 +71,39 @@ export function workflowActionPrompt(action: WorkflowActionId | WorkflowActionDe
   const def = typeof action === "string" ? WORKFLOW_ACTIONS[action] : action;
   const args = def.takesRef && ref ? formatWorkflowRef(ref) : undefined;
   return skillInvocation(cli, def.skill, args);
+}
+
+/** The relative path of a Grilling run's publish-notes Artifact (a local HTML page under `.scratch`). */
+export function grillingArtifactPath(slug: string): string {
+  return `.scratch/${slug}/grilling.html`;
+}
+
+/**
+ * Kebab-case slug for a Grilling topic: ASCII lowercase, whitespace/symbols collapsed to `-`; empty or non-ASCII results
+ * fall back to `grill-YYYYMMDD` so Chinese topics still get a safe `.scratch` directory. `now` is injectable for tests.
+ */
+export function grillSlug(topic: string, now: Date | number | (() => Date | number) = new Date()): string {
+  const raw = typeof topic === "string" ? topic.trim().toLowerCase() : "";
+  const slug = raw
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-+|-+$/g, "");
+  if (!slug || /[^\x00-\x7F]/.test(slug)) {
+    const stamp = typeof now === "function" ? now() : now;
+    const d = stamp instanceof Date ? stamp : new Date(stamp);
+    const ymd = `${String(d.getFullYear()).padStart(4, "0")}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
+    return `grill-${ymd}`;
+  }
+  return slug;
+}
+
+/** The initial prompt of a Grilling Session: `/grill-with-docs <topic>` plus the workbench's slug/artifact conventions. */
+export function grillingPrompt(topic: string, slug: string): string {
+  return `/grill-with-docs ${topic.trim()} (workbench conventions: feature slug: ${slug}; when you receive the publish-notes instruction, write the summary to ${grillingArtifactPath(slug)})`;
+}
+
+/** The fixed publish-notes prompt sent to an idle Grilling Session; the agent writes the HTML, never the daemon. */
+export function grillingPublishPrompt(slug: string): string {
+  return `Publish the grilling notes (publish-notes): write a self-contained single-file HTML page at ${grillingArtifactPath(slug)} and overwrite it, covering the discussion decisions and the ADR and CONTEXT points changed or added by this Session (with a diff summary), with an Updated timestamp inside the page`;
 }
 
 /** The created Session's name: `<action> <ref>` (`to-tickets #125`, `to-tickets login-flow`). */
@@ -105,8 +145,8 @@ export function availableWorkflowActions(target: WorkflowTargetInfo, supported: 
   return [];
 }
 
-/** A target reference in the wire and persisted metadata: Work Spec key (`github:<id>` / `scratch:<slug>`) or Ticket id. */
-export type WorkflowTarget = { kind: "spec"; key: string } | { kind: "ticket"; id: string };
+/** A target reference in the wire and persisted metadata: Work Spec key (`github:<id>` / `scratch:<slug>`), Ticket id or Grilling Session. */
+export type WorkflowTarget = { kind: "spec"; key: string } | { kind: "ticket"; id: string } | { kind: "grilling"; sessionId: string };
 
 export type WorkflowRunStatus = "running" | "waiting" | "complete" | "exited";
 
@@ -155,8 +195,8 @@ export type WorkflowRunSummary = {
   targetKey?: string;
   status: WorkflowRunStatus;
   expected?: WorkflowExpectedArtifact;
-  /** Follow-up Workflow actions currently possible on this run (e.g. release notes / to-spec); empty in the core slice. */
-  actions: WorkflowActionId[];
+  /** Follow-up actions currently possible on this run (e.g. publish-notes on an idle Grilling run; to-spec in later slices). */
+  actions: WorkflowInvokeActionId[];
   /** Session title and base state for the run row. */
   title: string;
   sessionState: SessionState;
@@ -211,6 +251,7 @@ export function normaliseWorkflowMeta(raw: unknown): WorkflowRunMeta | undefined
     const t = r.target as Record<string, unknown>;
     if (t.kind === "spec" && str(t.key, 4096)) out.target = { kind: "spec", key: t.key };
     else if (t.kind === "ticket" && str(t.id, 512)) out.target = { kind: "ticket", id: t.id };
+    else if (t.kind === "grilling" && str(t.sessionId, 512)) out.target = { kind: "grilling", sessionId: t.sessionId };
   }
   if (str(r.targetKey, 4096)) out.targetKey = r.targetKey;
   if (r.expected === "none" || r.expected === "new-spec" || r.expected === "new-ticket" || r.expected === "grilling-artifact") out.expected = r.expected;

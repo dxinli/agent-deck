@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -36,11 +36,12 @@ const scratchTicket = (cwd: string, feature: string, file: string, text = "# 01:
   writeFileSync(join(cwd, ".scratch", feature, "issues", file), text);
 };
 
-function fakeTui(o: { createFailure?: { code: string; message: string }; createGate?: Promise<void> } = {}) {
+function fakeTui(o: { createFailure?: { code: string; message: string }; createGate?: Promise<void>; promptFailure?: { code: string; message: string } } = {}) {
   let seq = 0;
   const rows = new Map<string, SessionListItem>();
   const workflows = new Map<string, WorkflowRunMeta>();
   const created: { cwd: string; name: string; cli?: string; prompt?: string }[] = [];
+  const prompts: { sessionId: string; prompt: string }[] = [];
   const tui: WorkflowTui = {
     create: async (req) => {
       if (o.createGate) await o.createGate;
@@ -60,6 +61,12 @@ function fakeTui(o: { createFailure?: { code: string; message: string }; createG
       };
       rows.set(id, row);
       return { session: row };
+    },
+    sendPrompt: (sessionId, prompt) => {
+      if (o.promptFailure) return o.promptFailure;
+      if (!rows.has(sessionId)) return { code: "session_not_found", message: "no such session" };
+      prompts.push({ sessionId, prompt });
+      return undefined;
     },
     list: () =>
       [...rows.values()].map((r) => {
@@ -82,7 +89,7 @@ function fakeTui(o: { createFailure?: { code: string; message: string }; createG
     rows.delete(id);
     workflows.delete(id);
   };
-  return { tui, created, rows, workflows, setState, remove };
+  return { tui, created, prompts, rows, workflows, setState, remove };
 }
 
 function fakeTimers() {
@@ -449,5 +456,187 @@ describe("Workflow target lock and snapshot merge", () => {
     // The next state change check uses the merged snapshot and does not flip the completed run back to waiting.
     const after = await s.service.check(s.cwd, { refresh: "cached" });
     expect(after[0]).toMatchObject({ status: "complete" });
+  });
+});
+
+describe("Grilling actions and publish notes (ADR-0046)", () => {
+  it("creates a targetless Claude Session named after the topic with the slug conventions, allowing parallel Grilling runs", async () => {
+    const s = setup();
+    const first = await s.service.action({ cwd: s.cwd, action: "grill-with-docs", topic: "Login Flow" });
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    expect(s.tui.created).toEqual([
+      {
+        cwd: s.cwd,
+        name: "Login Flow",
+        cli: "claude",
+        prompt: expect.stringContaining("/grill-with-docs Login Flow"),
+      },
+    ]);
+    const prompt = s.tui.created[0]!.prompt!;
+    expect(prompt).toContain("feature slug: login-flow");
+    expect(prompt).toContain(".scratch/login-flow/grilling.html");
+    expect(first.result.reused).toBe(false);
+    expect(first.result.run).toMatchObject({
+      sessionId: "session-1",
+      action: "grill-with-docs",
+      status: "waiting",
+      expected: "none",
+      actions: ["publish-notes"],
+      topic: "Login Flow",
+      slug: "login-flow",
+      title: "Login Flow",
+      sessionState: "idle",
+    });
+    expect(first.result.run.target).toBeUndefined();
+    expect(s.tui.workflows.get("session-1")).toMatchObject({ action: "grill-with-docs", stage: "grill-with-docs", expected: "none", topic: "Login Flow", slug: "login-flow", startedAt: s.now });
+    expect(s.tui.workflows.get("session-1")).not.toHaveProperty("target");
+
+    // Multiple Grilling runs are allowed in parallel: no target lock and no reuse.
+    const second = await s.service.action({ cwd: s.cwd, action: "grill-with-docs", topic: "Billing flow" });
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    expect(second.result.reused).toBe(false);
+    expect(second.result.session.id).toBe("session-2");
+    expect(s.tui.created).toHaveLength(2);
+    expect(s.tui.created[1]).toMatchObject({ name: "Billing flow", prompt: expect.stringContaining(".scratch/billing-flow/grilling.html") });
+    const runs = await s.service.runs(s.cwd);
+    expect(runs).toHaveLength(2);
+    expect(runs.map((r) => r.sessionId).sort()).toEqual(["session-1", "session-2"]);
+    expect(runs.every((r) => r.action === "grill-with-docs" && r.slug)).toBe(true);
+
+    // A non-ASCII topic falls back to grill-YYYYMMDD for both the slug and the artifact path.
+    const chinese = await s.service.action({ cwd: s.cwd, action: "grill-with-docs", topic: "登录流程" });
+    expect(chinese.ok).toBe(true);
+    if (!chinese.ok) return;
+    const slug = s.tui.workflows.get(chinese.result.session.id)!.slug!;
+    expect(slug).toMatch(/^grill-\d{8}$/);
+    expect(chinese.result.run).toMatchObject({ topic: "登录流程", slug });
+    expect(s.tui.created[2]!.prompt).toContain(`.scratch/${slug}/grilling.html`);
+  });
+
+  it("returns clear errors for bad Grill requests and CLI/create failures", async () => {
+    const s = setup();
+    expect(await s.service.action({ cwd: s.cwd, action: "grill-with-docs", topic: "   " })).toMatchObject({ ok: false, code: "bad_request" });
+    expect(await s.service.action({ cwd: s.cwd, action: "grill-with-docs" })).toMatchObject({ ok: false, code: "bad_request" });
+    expect(await s.service.action({ cwd: s.cwd, action: "grill-with-docs", topic: "X", target: { kind: "spec", key: "scratch:x" } })).toMatchObject({ ok: false, code: "bad_request" });
+    expect(await s.service.action({ cwd: "/etc/passwd", action: "grill-with-docs", topic: "X" })).toMatchObject({ ok: false, code: "path_not_allowed" });
+    expect(await s.service.action({ cwd: s.cwd, action: "review", topic: "X" })).toMatchObject({ ok: false, code: "bad_request" });
+    const missing = setup({ tui: fakeTui({ createFailure: { code: "claude_missing", message: "Claude CLI is not installed" } }) });
+    expect(await missing.service.action({ cwd: missing.cwd, action: "grill-with-docs", topic: "Login Flow" })).toMatchObject({ ok: false, code: "claude_missing" });
+  });
+
+  it("publishes notes only at an idle Session, baselines the artifact, marks the run published without closing the Session and stops monitoring", async () => {
+    const s = setup();
+    await s.service.action({ cwd: s.cwd, action: "grill-with-docs", topic: "Login Flow" });
+    const res = await s.service.action({ cwd: s.cwd, action: "publish-notes", target: { kind: "grilling", sessionId: "session-1" } });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(s.tui.prompts).toHaveLength(1);
+    expect(s.tui.prompts[0]!.sessionId).toBe("session-1");
+    expect(s.tui.prompts[0]!.prompt).toContain(".scratch/login-flow/grilling.html");
+    expect(s.tui.prompts[0]!.prompt).toContain("Updated");
+    expect(s.tui.prompts[0]!.prompt).toContain("ADR");
+    expect(s.tui.prompts[0]!.prompt).toContain("CONTEXT");
+    expect(s.tui.prompts[0]!.prompt.toLowerCase()).toContain("diff");
+    expect(s.tui.workflows.get("session-1")).toMatchObject({
+      action: "grill-with-docs",
+      expected: "grilling-artifact",
+      topic: "Login Flow",
+      slug: "login-flow",
+      baseline: { artifactPath: ".scratch/login-flow/grilling.html", artifactMtime: 0 },
+    });
+    expect(res.result.reused).toBe(false);
+    expect(res.result.run).toMatchObject({ status: "waiting", expected: "grilling-artifact", sessionState: "idle", actions: ["publish-notes"] });
+    // An active expected artifact starts the monitor timer.
+    expect([...s.ft.intervals.values()].map((i) => i.ms)).toEqual([15_000]);
+
+    // The agent writes the HTML artifact: the file appearing marks the run published and the Session stays idle/open.
+    mkdirSync(join(s.cwd, ".scratch", "login-flow"), { recursive: true });
+    const file = join(s.cwd, ".scratch", "login-flow", "grilling.html");
+    writeFileSync(file, "<title>Login Flow grilling</title>");
+    s.runsChanged.length = 0;
+    s.workChanged.length = 0;
+    s.service.onFileChanged(file);
+    await vi.waitFor(() => expect(s.runsChanged.at(-1)?.runs[0]?.status).toBe("complete"));
+    expect(s.runsChanged.at(-1)?.runs[0]).toMatchObject({ status: "complete", expected: "grilling-artifact", sessionState: "idle" });
+    expect(s.workChanged).toContain(s.cwd);
+    expect(s.tui.rows.get("session-1")!.state).toBe("idle");
+    expect(s.ft.intervals.size).toBe(0);
+  });
+
+  it("marks republished notes complete only after the file mtime changes past the publish baseline", async () => {
+    const s = setup();
+    await s.service.action({ cwd: s.cwd, action: "grill-with-docs", topic: "Login Flow" });
+    mkdirSync(join(s.cwd, ".scratch", "login-flow"), { recursive: true });
+    const file = join(s.cwd, ".scratch", "login-flow", "grilling.html");
+    writeFileSync(file, "old notes");
+    const firstMtime = statSync(file).mtimeMs;
+
+    // A pre-existing file is not published merely because it exists; the mtime is the baseline.
+    const first = await s.service.action({ cwd: s.cwd, action: "publish-notes", target: { kind: "grilling", sessionId: "session-1" } });
+    expect(first.ok && first.result.run.status).toBe("waiting");
+    expect(s.tui.workflows.get("session-1")!.baseline!.artifactMtime).toBe(firstMtime);
+
+    const updatedAt = firstMtime + 5_000;
+    utimesSync(file, new Date(updatedAt), new Date(updatedAt));
+    const secondMtime = statSync(file).mtimeMs;
+    const afterUpdate = await s.service.check(s.cwd, { refresh: "local" });
+    expect(afterUpdate[0]).toMatchObject({ status: "complete", sessionState: "idle" });
+
+    // Re-publishing rebaselines to the current file mtime and waits for a further update.
+    const republish = await s.service.action({ cwd: s.cwd, action: "publish-notes", target: { kind: "grilling", sessionId: "session-1" } });
+    expect(republish.ok && republish.result.run.status).toBe("waiting");
+    expect(s.tui.workflows.get("session-1")!.baseline!.artifactMtime).toBe(secondMtime);
+    expect(s.tui.prompts).toHaveLength(2);
+    const nextAt = secondMtime + 5_000;
+    utimesSync(file, new Date(nextAt), new Date(nextAt));
+    const afterRepublish = await s.service.check(s.cwd, { refresh: "local" });
+    expect(afterRepublish[0]).toMatchObject({ status: "complete" });
+  });
+
+  it("rejects publish-notes on running, needs_input, exited, missing or non-Grilling Sessions and passes sendPrompt failures through", async () => {
+    const s = setup();
+    await s.service.action({ cwd: s.cwd, action: "grill-with-docs", topic: "Login Flow" });
+    const target = { kind: "grilling" as const, sessionId: "session-1" };
+    s.tui.setState("session-1", "running");
+    expect(await s.service.action({ cwd: s.cwd, action: "publish-notes", target })).toMatchObject({ ok: false, code: "session_not_idle" });
+    s.tui.setState("session-1", "needs_input");
+    expect(await s.service.action({ cwd: s.cwd, action: "publish-notes", target })).toMatchObject({ ok: false, code: "session_not_idle" });
+    s.tui.setState("session-1", "exited");
+    expect(await s.service.action({ cwd: s.cwd, action: "publish-notes", target })).toMatchObject({ ok: false, code: "not_running" });
+    expect(s.tui.prompts).toEqual([]);
+    expect(s.tui.workflows.get("session-1")!.expected).toBe("none");
+    expect(await s.service.action({ cwd: s.cwd, action: "publish-notes", target: { kind: "grilling", sessionId: "missing" } })).toMatchObject({ ok: false, code: "not_found" });
+    expect(await s.service.action({ cwd: s.cwd, action: "publish-notes" })).toMatchObject({ ok: false, code: "bad_request" });
+
+    // The sessionId top-level alias works too, and a manager sendPrompt gap passes through without changing metadata.
+    const busy = setup({ tui: fakeTui({ promptFailure: { code: "input_backlog", message: "the CLI has not read the earlier input yet" } }) });
+    await busy.service.action({ cwd: busy.cwd, action: "grill-with-docs", topic: "Login Flow" });
+    expect(await busy.service.action({ cwd: busy.cwd, action: "publish-notes", sessionId: "session-1" })).toMatchObject({ ok: false, code: "input_backlog" });
+    expect(busy.tui.workflows.get("session-1")!.expected).toBe("none");
+
+    // A non-Grilling run does not accept publish-notes.
+    const spec = setup();
+    localDoc(spec.cwd);
+    scratchSpec(spec.cwd, "login-flow");
+    await spec.service.action({ cwd: spec.cwd, action: "to-tickets", target: { kind: "spec", key: "scratch:login-flow" } });
+    expect(await spec.service.action({ cwd: spec.cwd, action: "publish-notes", target: { kind: "grilling", sessionId: "session-1" } })).toMatchObject({ ok: false, code: "action_unavailable" });
+  });
+
+  it("rebuilds Grilling monitoring from Session records after restart and detects the artifact appearing", async () => {
+    const s = setup();
+    await s.service.action({ cwd: s.cwd, action: "grill-with-docs", topic: "Login Flow" });
+    await s.service.action({ cwd: s.cwd, action: "publish-notes", target: { kind: "grilling", sessionId: "session-1" } });
+    const restarted = setup({ cwd: s.cwd, tui: s.tui });
+    await restarted.service.start();
+    expect([...restarted.ft.intervals.values()].map((i) => i.ms)).toEqual([15_000]);
+    expect(restarted.runsChanged).toEqual([]);
+    mkdirSync(join(s.cwd, ".scratch", "login-flow"), { recursive: true });
+    const file = join(s.cwd, ".scratch", "login-flow", "grilling.html");
+    writeFileSync(file, "<title>Notes</title>");
+    restarted.service.onFileChanged(file);
+    await vi.waitFor(() => expect(restarted.runsChanged.at(-1)?.runs[0]).toMatchObject({ action: "grill-with-docs", status: "complete", topic: "Login Flow", slug: "login-flow" }));
+    expect(restarted.ft.intervals.size).toBe(0);
   });
 });

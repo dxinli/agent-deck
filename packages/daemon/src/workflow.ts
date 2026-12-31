@@ -1,7 +1,8 @@
 // Workflow action execution and Workflow run monitoring (ADR-0046). The daemon owns target locking, CLI choice,
 // prompt construction, Session creation and run metadata; run status is derived from Session state + Work data only
 // (never by parsing transcripts/plans/hooks, ADR-0016). No separate store: metadata rides on the Session record.
-import { sep } from "node:path";
+import { statSync } from "node:fs";
+import { resolve, sep } from "node:path";
 import type {
   CliName,
   SessionListItem,
@@ -10,6 +11,7 @@ import type {
   WorkTicketSummary,
   WorkflowActionResult,
   WorkflowExpectedArtifact,
+  WorkflowInvokeActionId,
   WorkflowRunMeta,
   WorkflowRunSummary,
   WorkflowTarget,
@@ -19,7 +21,11 @@ import {
   WORKFLOW_ACTIONS_SUPPORTED,
   availableWorkflowActions,
   deriveWorkflowRunStatus,
-  isWorkflowActionId,
+  grillSlug,
+  grillingArtifactPath,
+  grillingPrompt,
+  grillingPublishPrompt,
+  isWorkflowInvokeActionId,
   isWorkflowRunActive,
   newWorkflowItems,
   workflowActionPrompt,
@@ -32,6 +38,8 @@ import { createWorkReader } from "./work-list.ts";
 /** The manager subset the Workflow service uses (a fake in area tests). */
 export type WorkflowTui = {
   create(o: { cwd: string; name: string; cli?: CliName; prompt?: string }): Promise<{ session: SessionListItem } | { code: string; message: string }>;
+  /** Types a follow-up prompt into an existing running Session only at a ready idle prompt. */
+  sendPrompt(sessionId: string, prompt: string): { code: string; message: string } | undefined;
   list(): SessionListItem[];
   workflowRuns(): { sessionId: string; cwd: string; workflow: WorkflowRunMeta }[];
   setWorkflow(sessionId: string, workflow: WorkflowRunMeta | undefined): boolean;
@@ -58,7 +66,7 @@ export type WorkflowDeps = {
   onWorkChanged?: (cwd: string) => void;
 };
 
-export type WorkflowActionInput = { cwd: string; action: string; target?: WorkflowTarget; topic?: string };
+export type WorkflowActionInput = { cwd: string; action: string; target?: WorkflowTarget; topic?: string; sessionId?: string };
 export type WorkflowActionOutcome = { ok: true; result: WorkflowActionResult } | { ok: false; code: string; message: string };
 
 export type WorkflowService = {
@@ -93,8 +101,8 @@ function mergeWorkData(prev: WorkListResult, next: WorkListResult): WorkListResu
   return { ...next, specs: [...specs.values()], tickets: [...tickets.values()], artifacts: next.artifacts };
 }
 
-/** The expected artifact of a run was produced, judged only from the current Work list (never transcripts/hooks). */
-export function workflowArtifactFound(meta: WorkflowRunMeta, data: WorkListResult | undefined): boolean {
+/** The expected artifact of a run was produced, judged only from the current Work list and local Artifact file (never transcripts/hooks). */
+export function workflowArtifactFound(meta: WorkflowRunMeta, data: WorkListResult | undefined, cwd?: string): boolean {
   const expected = expectedOf(meta);
   if (expected === "none") return false;
   if (expected === "new-ticket") {
@@ -108,15 +116,43 @@ export function workflowArtifactFound(meta: WorkflowRunMeta, data: WorkListResul
     const current = data.specs.filter((s) => !isMap(s)).map(specKeyOf);
     return newWorkflowItems(meta.baseline?.specKeys, current).length > 0;
   }
-  // `grilling-artifact` is delivered with the Grilling slice.
+  // `grilling-artifact`: `.scratch/<slug>/grilling.html` appeared or its mtime updated after publish-notes started.
+  const rel = meta.baseline?.artifactPath ?? (meta.slug ? grillingArtifactPath(meta.slug) : undefined);
+  if (!rel || rel.includes("..") || rel.includes("\0")) return false;
+  const baseMtime = meta.baseline?.artifactMtime ?? 0;
+  const updated = (mtime: number | undefined) => typeof mtime === "number" && Number.isFinite(mtime) && mtime > baseMtime;
+  const norm = (p: string) => p.replace(/\\/g, "/");
+  const relNorm = norm(rel);
+  let full: string | undefined;
+  if (cwd) {
+    const root = resolve(cwd);
+    const candidate = resolve(root, rel);
+    if (candidate === root || candidate.startsWith(root + sep)) full = candidate;
+  }
+  const hit = data?.artifacts.find((a) => {
+    const p = norm(a.path).replace(/^\.\//, "");
+    return (full && p === norm(full)) || p === relNorm || p.endsWith(`/${relNorm}`);
+  });
+  if (hit && updated(hit.mtime)) return true;
+  if (full) {
+    try {
+      const st = statSync(full);
+      if (st.isFile() && updated(st.mtimeMs)) return true;
+    } catch {}
+  }
   return false;
+}
+
+function followupActionsOf(meta: WorkflowRunMeta, sessionState: SessionListItem["state"]): WorkflowInvokeActionId[] {
+  if (meta.action === "grill-with-docs" && sessionState === "idle") return ["publish-notes"];
+  return [];
 }
 
 /** Builds the run summary from metadata, the Session row and the current Work data. */
 function summaryOf(entry: { sessionId: string; cwd: string; workflow: WorkflowRunMeta }, row: SessionListItem, data: WorkListResult | undefined): WorkflowRunSummary {
   const meta = entry.workflow;
   const expected = expectedOf(meta);
-  const artifactFound = workflowArtifactFound(meta, data);
+  const artifactFound = workflowArtifactFound(meta, data, entry.cwd);
   const status = deriveWorkflowRunStatus({ expected, artifactFound, sessionState: row.state });
   return {
     sessionId: entry.sessionId,
@@ -127,7 +163,7 @@ function summaryOf(entry: { sessionId: string; cwd: string; workflow: WorkflowRu
     ...(meta.targetKey !== undefined && { targetKey: meta.targetKey }),
     status,
     expected,
-    actions: [],
+    actions: followupActionsOf(meta, row.state),
     title: row.title,
     sessionState: row.state,
     ...(meta.topic !== undefined && { topic: meta.topic }),
@@ -297,14 +333,82 @@ export function createWorkflowService(deps: WorkflowDeps): WorkflowService {
 
   const fail = (code: string, message: string): WorkflowActionOutcome => ({ ok: false, code, message });
 
+  const publishRuns = (cwd: string, rows: ReadonlyMap<string, SessionListItem>, data: WorkListResult | undefined): WorkflowRunSummary[] => {
+    const st = stateOf(cwd);
+    const list = buildRuns(cwd, rows, data);
+    syncTimer(cwd, list);
+    publishIfChanged(cwd, list, st, true);
+    return list;
+  };
+
+  /** Grilling is a targetless Workflow run; multiple can run in parallel and it never occupies a Spec target lock. */
+  const runGrill = async (cwd: string, input: WorkflowActionInput): Promise<WorkflowActionOutcome> => {
+    if (input.target !== undefined) return fail("bad_request", "Grill does not take a target");
+    const topic = typeof input.topic === "string" ? input.topic.trim() : "";
+    if (!topic || topic.length > 1000 || topic.includes("\0")) return fail("bad_request", "a topic is required (1 to 1000 characters)");
+    const startedAt = now();
+    const slug = grillSlug(topic, new Date(startedAt));
+    const prompt = grillingPrompt(topic, slug);
+    const created = await deps.tui.create({ cwd, name: topic, cli: "claude", prompt });
+    if (!("session" in created)) return fail(created.code, created.message);
+    const meta: WorkflowRunMeta = { action: "grill-with-docs", stage: "grill-with-docs", expected: "none", topic, slug, startedAt };
+    if (!deps.tui.setWorkflow(created.session.id, meta)) return fail("internal_error", "the new Session vanished before its run metadata was saved");
+    const st = stateOf(cwd);
+    const rows = rowsById();
+    if (!rows.has(created.session.id)) rows.set(created.session.id, created.session);
+    const list = publishRuns(cwd, rows, st.snapshot);
+    const run = list.find((r) => r.sessionId === created.session.id) ?? summaryOf({ sessionId: created.session.id, cwd, workflow: meta }, created.session, st.snapshot);
+    return { ok: true, result: { session: created.session, run, reused: false } };
+  };
+
+  /** Publish notes: sends the fixed HTML summary prompt to the same idle Grilling Session and baselines the Artifact mtime. */
+  const runPublishNotes = async (cwd: string, input: WorkflowActionInput): Promise<WorkflowActionOutcome> => {
+    const targetSession = input.target?.kind === "grilling" ? input.target.sessionId : input.sessionId;
+    if (input.target !== undefined && input.target?.kind !== "grilling") return fail("bad_request", "publish-notes targets a Grilling run");
+    if (typeof targetSession !== "string" || !targetSession) return fail("bad_request", "publish-notes requires a Grilling Session target");
+    const entry = metasOf(cwd).find((m) => m.sessionId === targetSession);
+    if (!entry) return fail("not_found", `no Grilling run for session: ${targetSession}`);
+    if (entry.workflow.action !== "grill-with-docs") return fail("action_unavailable", `publish-notes is not available for run ${entry.workflow.action}`);
+    const rows = rowsById();
+    const row = rows.get(targetSession);
+    if (!row) return fail("not_found", `no such Session: ${targetSession}`);
+    const slug = entry.workflow.slug;
+    if (!slug) return fail("action_unavailable", "the Grilling run has no slug");
+    if (row.state === "exited") return fail("not_running", `the Session has exited: ${targetSession}`);
+    if (row.state !== "idle") return fail("session_not_idle", `the Session is ${row.state}; wait until it is idle before publishing notes`);
+    const rel = grillingArtifactPath(slug);
+    let existingMtime = 0;
+    try {
+      const stat = statSync(resolve(cwd, rel));
+      if (stat.isFile()) existingMtime = stat.mtimeMs;
+    } catch {}
+    const sent = deps.tui.sendPrompt(targetSession, grillingPublishPrompt(slug));
+    if (sent) return fail(sent.code, sent.message);
+    const meta: WorkflowRunMeta = {
+      ...entry.workflow,
+      expected: "grilling-artifact",
+      baseline: { ...(entry.workflow.baseline ?? {}), artifactPath: rel, artifactMtime: existingMtime },
+      startedAt: now(),
+    };
+    if (!deps.tui.setWorkflow(targetSession, meta)) return fail("internal_error", "the Session vanished before its run metadata was saved");
+    const st = stateOf(cwd);
+    const afterRows = rowsById();
+    if (!afterRows.has(targetSession)) afterRows.set(targetSession, row);
+    const list = publishRuns(cwd, afterRows, st.snapshot);
+    const run = list.find((r) => r.sessionId === targetSession) ?? summaryOf({ sessionId: targetSession, cwd, workflow: meta }, row, st.snapshot);
+    return { ok: true, result: { session: row, run, reused: false } };
+  };
+
   const runAction = async (input: WorkflowActionInput): Promise<WorkflowActionOutcome> => {
     const rawCwd = input.cwd;
     const cwd = typeof rawCwd === "string" && rawCwd ? deps.allowed(rawCwd) : undefined;
     if (!cwd) return fail(deps.missingInRoots(rawCwd) ? "not_found" : "path_not_allowed", `not a directory inside the allowlisted roots: ${String(rawCwd)}`);
-    if (!isWorkflowActionId(input.action)) return fail("bad_request", `unknown workflow action: ${String(input.action)}`);
+    if (!isWorkflowInvokeActionId(input.action)) return fail("bad_request", `unknown workflow action: ${String(input.action)}`);
     const action = input.action;
+    if (action === "publish-notes") return runPublishNotes(cwd, input);
     if (!WORKFLOW_ACTIONS_SUPPORTED.includes(action)) return fail("action_unavailable", `workflow action ${action} is not available`);
     const def = WORKFLOW_ACTIONS[action];
+    if (action === "grill-with-docs") return runGrill(cwd, input);
     if (def.target !== "spec") return fail("action_unavailable", `workflow action ${action} has no Spec target`);
     const target = input.target;
     if (!target || target.kind !== "spec" || typeof target.key !== "string") return fail("bad_request", "a Spec target is required");

@@ -36,6 +36,7 @@
   import { t } from "@/lib/runes/i18n.svelte";
   import { watch } from "@/shell/runes.svelte.ts";
   import WorkArtifactDialog, { type ArtifactSelection } from "./work-artifact-dialog.svelte";
+  import WorkGrillDialog from "./work-grill-dialog.svelte";
   import WorkGraphModal from "./work-graph-modal.svelte";
   import WorkSpecDialog from "./work-spec-dialog.svelte";
   import WorkTicketDialog from "./work-ticket-dialog.svelte";
@@ -52,6 +53,10 @@
   let menuSpecKey = $state<string>();
   let actionBusy = $state(false);
   let actionError = $state("");
+  let grillOpen = $state(false);
+  let grillBusy = $state(false);
+  let grillError = $state("");
+  let grillButton = $state<HTMLButtonElement | null>(null);
   let lastWatchKey = "";
   let listError = $state("");
   let loading = $state(false);
@@ -98,14 +103,14 @@
   const activeTicket = $derived(result?.tickets.find((x) => x.id === activeTicketId) ?? mapTicketFor(activeTicketId));
   const activeTicketIsMap = $derived(!!activeTicketId && (result?.specs.some((s) => isGithubMap(s) && s.id === activeTicketId) ?? false));
 
-  function runStatusLabel(status: WorkflowRunSummary["status"]): string {
-    switch (status) {
+  function runStatusLabel(run: Pick<WorkflowRunSummary, "status" | "action" | "expected">): string {
+    switch (run.status) {
       case "running":
         return t("app.work.run.status.running");
       case "waiting":
         return t("app.work.run.status.waiting");
       case "complete":
-        return t("app.work.run.status.complete");
+        return run.action === "grill-with-docs" || run.expected === "grilling-artifact" ? t("app.work.run.status.published") : t("app.work.run.status.complete");
       case "exited":
         return t("app.work.run.status.exited");
     }
@@ -157,6 +162,7 @@
     return [...map.entries()].map(([feature, rows]) => ({ feature, rows }));
   });
   const sessionRows = $derived(sessionView ? sessionArtifacts(sessionView) : []);
+  const grillingRuns = $derived(runs.filter((run) => run.action === "grill-with-docs"));
   const trackerNotice = $derived(result ? trackerText(result.tracker) : undefined);
 
   const expandedOf = (key: string, openByDefault: boolean) => (key in expanded ? expanded[key]! : openByDefault);
@@ -274,20 +280,26 @@
         const cached = cachedKey ? cacheGet(c, cachedKey) : undefined;
         if (cachedKey && cached) cacheSet(c, cachedKey, { ...cached, runs: m.runs });
         const becameComplete = m.runs.some((run) => run.status === "complete" && prev.find((p) => p.sessionId === run.sessionId)?.status !== "complete");
-        if (becameComplete && cwd === cwdAt) {
+        const grillingChanged = m.runs.some((run) => run.action === "grill-with-docs" && prev.find((p) => p.sessionId === run.sessionId)?.status !== run.status);
+        if (becameComplete || grillingChanged) {
           cacheDropCwd(c, cwdAt);
           revalidatedKey = undefined;
+          if (activeSelection?.kind === "scratch") detailSeq += 1;
           if (visible) {
-            const key = workListKey(cwdAt, filter);
-            if (loadedKey === key) requestList(c, cwdAt, filter, key, false);
+            if (viewMode === "artifacts") {
+              void refreshArtifacts();
+            } else {
+              const key = workListKey(cwdAt, filter);
+              if (loadedKey === key) requestList(c, cwdAt, filter, key, false);
+            }
           }
         }
       });
     },
   );
 
-  /** Local `.scratch` paths/dirs to watch so agent edits and new Tickets arrive through the existing fs.changed path. */
-  function scratchWatchPaths(cwdAt: string, r: WorkListResult): string[] {
+  /** Local `.scratch` paths/dirs to watch so agent edits, new Tickets and Grilling artifacts arrive through the existing fs.changed path. */
+  function scratchWatchPaths(cwdAt: string, r: WorkListResult, runList: readonly WorkflowRunSummary[]): string[] {
     const paths = new Set<string>();
     const add = (p?: string) => {
       if (p && paths.size < 64) paths.add(p);
@@ -302,16 +314,22 @@
     for (const s of r.specs) if (s.source === "scratch") (add(s.path), add(dirOf(s.path)));
     for (const t of r.tickets) if (t.source === "scratch" && t.path) (add(t.path), add(dirOf(t.path)));
     for (const a of r.artifacts) (add(a.path), add(dirOf(a.path)));
+    for (const run of runList) {
+      if (run.action !== "grill-with-docs" || !run.slug) continue;
+      const dir = `${base}${sep}.scratch${sep}${run.slug}`;
+      add(dir);
+      add(`${dir}${sep}grilling.html`);
+    }
     return [...paths];
   }
 
   watch(
-    () => [client, cwd, visible, result],
+    () => [client, cwd, visible, result, runs],
     () => {
       const c = client;
       const cwdAt = cwd;
       if (!c || !cwdAt || !visible || !result) return;
-      const paths = scratchWatchPaths(cwdAt, result);
+      const paths = scratchWatchPaths(cwdAt, result, runs);
       const watchKey = JSON.stringify(paths);
       if (watchKey === lastWatchKey) return;
       lastWatchKey = watchKey;
@@ -326,6 +344,64 @@
   const toggleSpecMenu = (key: string) => {
     menuSpecKey = menuSpecKey === key ? undefined : key;
   };
+  function applyRuns(run: WorkflowRunSummary, c: Client | undefined = client) {
+    const nextRuns = runs.some((r) => r.sessionId === run.sessionId) ? runs.map((r) => (r.sessionId === run.sessionId ? run : r)) : [run, ...runs];
+    runs = nextRuns;
+    if (result) result = { ...result, runs: nextRuns };
+    if (!c) return;
+    const key = keyNow();
+    const cached = key ? cacheGet(c, key) : undefined;
+    if (key && cached) cacheSet(c, key, { ...cached, runs: nextRuns });
+  }
+
+  const openGrill = () => {
+    grillError = "";
+    grillOpen = true;
+  };
+
+  async function submitGrill(topic: string) {
+    const c = client;
+    const cwdAt = cwd;
+    if (!c || !cwdAt || grillBusy) return;
+    grillBusy = true;
+    grillError = "";
+    try {
+      const res = await c.request<WorkflowActionResult>({ type: "workflow.action", cwd: cwdAt, action: "grill-with-docs", topic });
+      if (cwd !== cwdAt) return;
+      grillOpen = false;
+      applyRuns(res.run, c);
+      onOpenSession?.(res.session.id, res.session);
+    } catch (e) {
+      if (cwd !== cwdAt) return;
+      grillError = workErrorText(e as RequestError, "app.work.grill.failed");
+    } finally {
+      grillBusy = false;
+    }
+  }
+
+  async function publishRunNotes(run: WorkflowRunSummary) {
+    const c = client;
+    const cwdAt = cwd;
+    if (!c || !cwdAt || actionBusy) return;
+    actionBusy = true;
+    actionError = "";
+    try {
+      const res = await c.request<WorkflowActionResult>({
+        type: "workflow.action",
+        cwd: cwdAt,
+        action: "publish-notes",
+        target: { kind: "grilling", sessionId: run.sessionId },
+      });
+      if (cwd !== cwdAt) return;
+      applyRuns(res.run, c);
+    } catch (e) {
+      if (cwd !== cwdAt) return;
+      actionError = workErrorText(e as RequestError, "app.work.error.publishFailed");
+    } finally {
+      actionBusy = false;
+    }
+  }
+
   async function runWorkflowAction(action: WorkflowActionDef, target: WorkflowTarget) {
     const c = client;
     const cwdAt = cwd;
@@ -336,12 +412,7 @@
     try {
       const res = await c.request<WorkflowActionResult>({ type: "workflow.action", cwd: cwdAt, action: action.id, target });
       if (cwd !== cwdAt) return;
-      const nextRuns = [res.run, ...runs.filter((r) => r.sessionId !== res.run.sessionId)];
-      runs = nextRuns;
-      if (result) result = { ...result, runs: nextRuns };
-      const key = keyNow();
-      const cached = key ? cacheGet(c, key) : undefined;
-      if (key && cached) cacheSet(c, key, { ...cached, runs: nextRuns });
+      applyRuns(res.run, c);
       if (activeSpecKey || activeTicketId) {
         closeSpec();
         closeTicket();
@@ -379,7 +450,8 @@
         if (activeSpec?.source === "scratch" && activeSpec.path === m.path) detailSeq += 1;
         if (activeTicket?.source === "scratch" && activeTicket.path === m.path) detailSeq += 1;
         const sel = activeSelection;
-        if (sel?.kind === "scratch" && sel.path === m.path) detailSeq += 1;
+        const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
+        if (sel?.kind === "scratch" && (norm(sel.path) === norm(m.path) || norm(sel.path).startsWith(`${norm(m.path)}/`))) detailSeq += 1;
         if (visible && cwd === cwdAt) {
           const key = workListKey(cwdAt, filter);
           if (loadedKey === key) requestList(c, cwdAt, filter, key, false);
@@ -491,6 +563,14 @@
         {/each}
       </div>
     {/if}
+    <Button
+      size="xs"
+      variant="outline"
+      class="max-md:h-11 pointer-coarse:h-11"
+      bind:ref={grillButton}
+      onclick={openGrill}
+      data-testid="work-grill-open"
+    >{t("app.work.grill.open")}</Button>
     <span class="flex-1"></span>
     <Button
       size="icon-sm"
@@ -521,6 +601,15 @@
       <RefreshCwIcon />
     </Button>
   </div>
+
+  {#if grillingRuns.length > 0}
+    <section class="shrink-0 border-b px-1 py-1" aria-label={t("app.work.grill.active")} data-testid="work-grilling-runs">
+      <span class="block px-2 py-0.5 font-medium text-muted-foreground text-xs">{t("app.work.grill.active")}</span>
+      {#each grillingRuns as run (run.sessionId)}
+        {@render grillingRow(run)}
+      {/each}
+    </section>
+  {/if}
 
   {#if result && (trackerNotice || result.fallback)}
     <div class="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-1.5 text-muted-foreground text-xs" data-testid="work-tracker">
@@ -744,6 +833,17 @@
     onAction={(action) => activeTicket && void runWorkflowAction(action, { kind: "ticket", id: activeTicket.id })}
   />
   <WorkArtifactDialog {client} {cwd} view={sessionView} selection={activeSelection} artifact={activeArtifact} opener={artifactOpener} refreshSeq={detailSeq} onClose={closeArtifact} onChanged={listChanged} />
+  <WorkGrillDialog
+    open={grillOpen}
+    busy={grillBusy}
+    error={grillError}
+    opener={grillButton}
+    onClose={() => {
+      grillOpen = false;
+      grillError = "";
+    }}
+    onSubmit={(topic) => void submitGrill(topic)}
+  />
 </div>
 
 {#snippet runRow(run: WorkflowRunSummary)}
@@ -751,7 +851,7 @@
     class="flex cursor-pointer items-center gap-1.5 rounded py-0.5 pr-2 pl-7 text-xs hover:bg-muted/50"
     role="button"
     tabindex="0"
-    aria-label={t("app.work.run.aria", { action: run.action, status: runStatusLabel(run.status) })}
+    aria-label={t("app.work.run.aria", { action: run.action, status: runStatusLabel(run) })}
     onclick={() => openRunSession(run.sessionId)}
     onkeydown={(e) => {
       if (e.key === "Enter" || e.key === " ") {
@@ -766,7 +866,7 @@
     data-run-status={run.status}
   >
     <span class="shrink-0 text-muted-foreground" data-testid="work-run-action">{run.action}</span>
-    <span class="shrink-0" data-testid="work-run-status">{runStatusLabel(run.status)}</span>
+    <span class="shrink-0" data-testid="work-run-status">{runStatusLabel(run)}</span>
     <span class="flex-1"></span>
     {#if run.status === "waiting" || run.status === "exited"}
       <Button
@@ -780,6 +880,62 @@
         data-testid="work-run-open"
       >{t("app.work.run.openSession")}</Button>
     {/if}
+  </div>
+{/snippet}
+
+{#snippet grillingRow(run: WorkflowRunSummary)}
+  <div
+    class="flex items-center gap-1.5 rounded py-0.5 pr-2 pl-2 text-xs hover:bg-muted/50"
+    data-testid="work-grilling-run"
+    data-run-session={run.sessionId}
+    data-run-action={run.action}
+    data-run-status={run.status}
+    data-run-slug={run.slug}
+  >
+    <div
+      class="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5"
+      role="button"
+      tabindex="0"
+      aria-label={t("app.work.run.aria", { action: run.action, status: runStatusLabel(run) })}
+      onclick={() => openRunSession(run.sessionId)}
+      onkeydown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          openRunSession(run.sessionId);
+        }
+      }}
+      data-testid="work-run-row"
+      data-run-session={run.sessionId}
+      data-run-action={run.action}
+      data-run-status={run.status}
+    >
+      <span class="shrink-0 text-muted-foreground" data-testid="work-run-action">{run.action}</span>
+      <span class="min-w-0 flex-1 truncate" data-testid="work-run-title">{run.topic ?? run.title}</span>
+      <span class="shrink-0" data-testid="work-run-status">{runStatusLabel(run)}</span>
+    </div>
+    {#if run.actions?.includes("publish-notes")}
+      <Button
+        size="xs"
+        variant="outline"
+        class="max-md:h-11 pointer-coarse:h-11"
+        disabled={actionBusy}
+        onclick={(e) => {
+          e.stopPropagation();
+          void publishRunNotes(run);
+        }}
+        data-testid="work-run-publish-notes"
+      >{t("app.work.run.publishNotes")}</Button>
+    {/if}
+    <Button
+      size="xs"
+      variant="outline"
+      class="max-md:h-11 pointer-coarse:h-11"
+      onclick={(e) => {
+        e.stopPropagation();
+        openRunSession(run.sessionId);
+      }}
+      data-testid="work-run-open"
+    >{t("app.work.run.openSession")}</Button>
   </div>
 {/snippet}
 

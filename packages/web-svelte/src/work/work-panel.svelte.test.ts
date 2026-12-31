@@ -207,13 +207,65 @@ function fake(
     if (m.type === "workflow.action") {
       if (o.workflowError) rejectWith(o.workflowError);
       if (o.workflowAction) return o.workflowAction(m);
-      const action = String(m.action) as WorkflowRunSummary["action"];
+      const action = String(m.action);
+      if (action === "grill-with-docs") {
+        const topic = String(m.topic ?? "");
+        const slug = topic.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "grill-20260101";
+        const sessionId = `action-session-${calls.filter((x) => x.type === "workflow.action").length}`;
+        const run: WorkflowRunSummary = {
+          sessionId,
+          cwd: "/p",
+          action: "grill-with-docs",
+          status: "waiting",
+          expected: "none",
+          actions: ["publish-notes"],
+          title: topic,
+          sessionState: "idle",
+          topic,
+          slug,
+        };
+        actionRuns.unshift(run);
+        return {
+          session: { id: sessionId, cwd: "/p", state: "idle", cli: "claude", capabilities: {}, title: topic },
+          run,
+          reused: false,
+        };
+      }
+      if (action === "publish-notes") {
+        const target = m.target as { kind: "grilling"; sessionId: string } | undefined;
+        const sessionId = target?.sessionId ?? String(m.sessionId ?? "");
+        const existing = actionRuns.find((r) => r.sessionId === sessionId);
+        const run: WorkflowRunSummary = {
+          ...(existing ?? {
+            sessionId,
+            cwd: "/p",
+            action: "grill-with-docs" as const,
+            status: "waiting" as const,
+            expected: "none" as const,
+            actions: [] as WorkflowRunSummary["actions"],
+            title: "Grill",
+            sessionState: "idle" as const,
+          }),
+          expected: "grilling-artifact",
+          status: "waiting",
+          actions: ["publish-notes"],
+          sessionState: "idle",
+        };
+        const i = actionRuns.findIndex((r) => r.sessionId === sessionId);
+        if (i >= 0) actionRuns[i] = run;
+        else actionRuns.unshift(run);
+        return {
+          session: { id: sessionId, cwd: "/p", state: "idle", cli: "claude", capabilities: {}, title: run.title },
+          run,
+          reused: false,
+        };
+      }
       const target = m.target as { kind: "spec"; key: string } | undefined;
       const sessionId = `action-session-${calls.filter((x) => x.type === "workflow.action").length}`;
       const run: WorkflowRunSummary = {
         sessionId,
         cwd: "/p",
-        action,
+        action: action as WorkflowRunSummary["action"],
         target,
         targetKey: target?.kind === "spec" ? target.key : undefined,
         status: "waiting",
@@ -1016,5 +1068,171 @@ describe("Workflow actions and Workflow runs (ADR-0046)", () => {
     q("work-menu-action-to-tickets")!.click();
     await vi.waitFor(() => expect(q("workflow-action-error")).not.toBeNull());
     expect.soft(q("workflow-action-error")!.textContent, "prompt delivery gap error").toContain("Codex has no startup readiness");
+  });
+
+  const grillRun = (id: string, status: WorkflowRunSummary["status"], extra: Partial<WorkflowRunSummary> = {}): WorkflowRunSummary => ({
+    sessionId: id,
+    cwd: "/p",
+    action: "grill-with-docs",
+    status,
+    expected: status === "complete" ? "grilling-artifact" : "none",
+    actions: [],
+    title: "Login Flow",
+    sessionState: status === "running" ? "running" : status === "exited" ? "exited" : "idle",
+    topic: "Login Flow",
+    slug: "login-flow",
+    ...extra,
+  });
+
+  it("opens the Grill dialog from the header, requires a topic, sends workflow.action and opens the new Session with a top Grilling run", async () => {
+    const c = fake({ result: () => blankResult() });
+    const opened: string[] = [];
+    await mount(c.client, { onOpenSession: (id) => opened.push(id) });
+    await vi.waitFor(() => expect(all("spec-row")).toHaveLength(1));
+    const grill = q<HTMLButtonElement>("work-grill-open")!;
+    expect.soft(grill.textContent, "header Grill action").toContain("Grill");
+    grill.click();
+    await vi.waitFor(() => expect(q("work-grill-dialog")).not.toBeNull());
+    q<HTMLButtonElement>("work-grill-submit")!.click();
+    await vi.waitFor(() => expect(q("work-grill-error")).not.toBeNull());
+    expect.soft(q("work-grill-error")!.textContent, "empty topic is rejected in the modal").toBe("Enter a topic.");
+    expect.soft(c.calls.some((m) => m.type === "workflow.action"), "no request for an empty topic").toBe(false);
+
+    const input = q<HTMLInputElement>("work-grill-topic")!;
+    input.value = "Login Flow";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await settle();
+    q<HTMLButtonElement>("work-grill-submit")!.click();
+    await vi.waitFor(() => expect(c.calls.some((m) => m.type === "workflow.action")).toBe(true));
+    const call = c.calls.find((m) => m.type === "workflow.action")!;
+    expect.soft(call, "Grill request carries cwd/action/topic without a target").toMatchObject({ type: "workflow.action", cwd: "/p", action: "grill-with-docs", topic: "Login Flow" });
+    expect.soft(call.target, "Grill is targetless").toBeUndefined();
+    await vi.waitFor(() => expect(opened).toEqual(["action-session-1"]));
+    await vi.waitFor(() => expect(q("work-grill-dialog")).toBeNull());
+    await vi.waitFor(() => expect(q("work-grilling-runs")).not.toBeNull());
+    const row = q("work-grilling-run")!;
+    expect.soft(row.dataset.runSession, "top Grilling run row").toBe("action-session-1");
+    expect.soft(q("work-run-action")!.textContent, "Grilling run action").toContain("grill-with-docs");
+    expect.soft(q("work-run-title")!.textContent, "Grilling run topic").toContain("Login Flow");
+    expect.soft(q("work-run-status")!.textContent, "idle Grilling run is waiting for you").toBe("Waiting for you");
+    expect.soft(q("work-run-publish-notes"), "idle Grilling run offers Publish notes").not.toBeNull();
+    expect.soft(q("work-run-open"), "Grilling run has an open-session entry").not.toBeNull();
+    q<HTMLButtonElement>("work-run-open")!.click();
+    expect.soft(opened, "open-session entry opens the same Session").toEqual(["action-session-1", "action-session-1"]);
+  });
+
+  it("renders multiple Grilling runs in the top active area with status labels, open-session and publish-notes only when idle", async () => {
+    const runs = [
+      grillRun("g-run", "running", { sessionState: "running", actions: [], topic: "Running idea", slug: "running-idea" }),
+      grillRun("g-wait", "waiting", { sessionState: "idle", actions: ["publish-notes"], topic: "Billing", slug: "billing" }),
+      grillRun("g-pub", "complete", { sessionState: "idle", expected: "grilling-artifact", actions: ["publish-notes"], topic: "Done", slug: "done" }),
+      grillRun("g-needs", "waiting", { sessionState: "needs_input", actions: [], topic: "Needs input", slug: "needs-input" }),
+      grillRun("g-exit", "exited", { sessionState: "exited", actions: [], topic: "Old", slug: "old" }),
+    ];
+    const c = fake({ result: () => blankResult({ runs }) });
+    const opened: string[] = [];
+    await mount(c.client, { onOpenSession: (id) => opened.push(id) });
+    await vi.waitFor(() => expect(all("work-grilling-run")).toHaveLength(5));
+    const rowFor = (id: string) => all("work-grilling-run").find((r) => r.dataset.runSession === id)!;
+    expect.soft(all("work-run-status").map((n) => n.textContent), "Grilling status labels").toEqual(["Running", "Waiting for you", "Published", "Waiting for you", "Exited"]);
+    expect.soft(all("work-run-open").length, "every Grilling run has an open-session entry").toBe(5);
+    expect.soft(
+      all("work-run-publish-notes").map((b) => b.closest('[data-testid="work-grilling-run"]')?.getAttribute("data-run-session")),
+      "Publish notes only on idle runs",
+    ).toEqual(["g-wait", "g-pub"]);
+
+    rowFor("g-run").querySelector<HTMLButtonElement>('[data-testid="work-run-open"]')!.click();
+    expect.soft(opened, "open-session works on a running Grilling run").toEqual(["g-run"]);
+
+    rowFor("g-wait").querySelector<HTMLButtonElement>('[data-testid="work-run-publish-notes"]')!.click();
+    await vi.waitFor(() => expect(c.calls.some((m) => m.type === "workflow.action")).toBe(true));
+    const publishCall = c.calls.find((m) => m.type === "workflow.action")!;
+    expect.soft(publishCall, "Publish notes targets the Grilling run Session").toMatchObject({
+      type: "workflow.action",
+      cwd: "/p",
+      action: "publish-notes",
+      target: { kind: "grilling", sessionId: "g-wait" },
+    });
+    expect.soft(opened, "Publish notes does not force-open the Session").toEqual(["g-run"]);
+
+    // A workflow.runs broadcast flips the row to Published while keeping the open-session entry and the idle follow-up.
+    const next = runs.map((r) => (r.sessionId === "g-wait" ? { ...r, status: "complete" as const, expected: "grilling-artifact" as const } : r));
+    act(() => c.emitRuns(next));
+    await vi.waitFor(() => expect(rowFor("g-wait").querySelector('[data-testid="work-run-status"]')!.textContent).toBe("Published"));
+    expect.soft(rowFor("g-wait").querySelector('[data-testid="work-run-open"]'), "published run keeps an open-session entry").not.toBeNull();
+    expect.soft(rowFor("g-wait").querySelector('[data-testid="work-run-publish-notes"]'), "idle published run can republish").not.toBeNull();
+  });
+
+  it("shows clear errors for Grill dialog failures and publish-notes rejection", async () => {
+    const missing = fake({ result: () => blankResult(), workflowError: { code: "claude_missing", message: "Claude Code CLI is not installed" } });
+    const m1 = await mount(missing.client);
+    await vi.waitFor(() => expect(q("work-grill-open")).not.toBeNull());
+    q("work-grill-open")!.click();
+    await vi.waitFor(() => expect(q("work-grill-dialog")).not.toBeNull());
+    const input = q<HTMLInputElement>("work-grill-topic")!;
+    input.value = "Login Flow";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await settle();
+    q("work-grill-submit")!.click();
+    await vi.waitFor(() => expect(q("work-grill-error")).not.toBeNull());
+    expect.soft(q("work-grill-error")!.textContent, "missing CLI error in the Grill modal").toContain("Claude Code CLI is not installed");
+    expect.soft(q("work-grill-dialog"), "failed Grill keeps the modal open").not.toBeNull();
+    act(() => m1.root.unmount());
+    document.body.innerHTML = "";
+
+    const busy = fake({
+      result: () => blankResult({ runs: [grillRun("g-wait", "waiting", { sessionState: "idle", actions: ["publish-notes"] })] }),
+      workflowAction: (m) => {
+        if (m.action === "publish-notes") rejectWith({ code: "session_not_idle", message: "busy" });
+        return {};
+      },
+    });
+    await mount(busy.client);
+    await vi.waitFor(() => expect(q("work-run-publish-notes")).not.toBeNull());
+    q("work-run-publish-notes")!.click();
+    await vi.waitFor(() => expect(q("workflow-action-error")).not.toBeNull());
+    expect.soft(q("workflow-action-error")!.textContent, "non-idle publish error is explicit").toBe("The session is busy. Open it and wait until it is idle.");
+  });
+
+  it("shows grilling.html in Work Artifacts, previews it through the sandboxed HTML preview and refreshes on file changes and publish broadcasts", async () => {
+    const path = "/p/.scratch/login/grilling.html";
+    const artifactsRef: ScratchArtifact[] = [];
+    const runsRef = [grillRun("g-wait", "waiting", { sessionState: "idle", actions: ["publish-notes"], topic: "Login Flow", slug: "login" })];
+    const c = fake({ result: () => ({ ...blankResult({ runs: runsRef }), artifacts: [...artifactsRef] }) });
+    await mount(c.client);
+    await vi.waitFor(() => expect(all("work-grilling-run")).toHaveLength(1));
+    const watch = c.calls.find((m) => m.type === "fs.watch");
+    expect.soft(watch?.paths, "the Work pane watches the Grilling artifact and feature directory").toEqual(
+      expect.arrayContaining(["/p/.scratch", "/p/.scratch/login", path]),
+    );
+
+    q("work-view-artifacts")!.click();
+    await settle();
+    c.setDisk(path, "<title>Login Flow grilling</title>", 10);
+    artifactsRef.push({ path, title: "Login Flow grilling", feature: "login", mtime: 10 });
+    c.setArtifacts([...artifactsRef]);
+    c.changed(path);
+    await vi.waitFor(() => expect(all("scratch-artifact-row")).toHaveLength(1));
+    expect.soft(q("work-artifact-feature")!.textContent, "grilling.html appears under its feature").toBe("login");
+    expect.soft(q("scratch-artifact-row")!.textContent, "grilling.html title is listed").toContain("Login Flow grilling");
+
+    q("scratch-artifact-row")!.click();
+    await vi.waitFor(() => expect(q("artifact-preview")).not.toBeNull());
+    expect.soft(q("artifact-preview")!.getAttribute("src"), "preview uses fs.htmlPreview with the current mtime").toContain("/preview/x?v=10");
+    expect.soft(c.calls.some((m) => m.type === "fs.htmlPreview" && m.path === path), "preview request targets grilling.html").toBe(true);
+
+    // Re-publish updates the HTML file: the open preview reloads with the new mtime.
+    c.setDisk(path, "<title>Login Flow grilling v2</title>", 20);
+    artifactsRef[0] = { ...artifactsRef[0]!, title: "Login Flow grilling v2", mtime: 20 };
+    c.setArtifacts([...artifactsRef]);
+    c.changed(path);
+    await vi.waitFor(() => expect(q("artifact-preview")!.getAttribute("src")).toContain("/preview/x?v=20"));
+
+    // A publish broadcast (run becomes complete) refreshes the artifact list and preview too.
+    c.setDisk(path, "<title>Login Flow grilling v3</title>", 30);
+    artifactsRef[0] = { ...artifactsRef[0]!, title: "Login Flow grilling v3", mtime: 30 };
+    c.setArtifacts([...artifactsRef]);
+    act(() => c.emitRuns([{ ...runsRef[0]!, status: "complete", expected: "grilling-artifact", actions: ["publish-notes"] }]));
+    await vi.waitFor(() => expect(q("artifact-preview")!.getAttribute("src")).toContain("/preview/x?v=30"));
   });
 });

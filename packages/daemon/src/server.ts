@@ -1260,6 +1260,7 @@ export function createDaemon(opts: {
     missingInRoots,
     tui: {
       create: (o) => tui.create(o),
+      sendPrompt: (sessionId, prompt) => tui.sendPrompt?.(sessionId, prompt) ?? { code: "not_running", message: `TUI session ${sessionId} is not running` },
       list: () => tui.list(),
       workflowRuns: () => tui.workflowRuns?.() ?? [],
       setWorkflow: (sessionId, workflow) => tui.setWorkflow?.(sessionId, workflow) ?? false,
