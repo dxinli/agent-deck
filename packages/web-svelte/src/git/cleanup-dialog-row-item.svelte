@@ -2,7 +2,6 @@
   import { ignoredText, rowLabel, rowSafety, type Row } from "@web/cleanup.ts";
   import { cn } from "@web/lib/utils";
   import { timeAgo } from "@web/sessions.ts";
-  import SideIcon from "@/components/app/sides-side-icon.svelte";
   import { Badge } from "@/components/ui/badge";
   import { t } from "@/lib/runes/i18n.svelte";
 
@@ -11,8 +10,6 @@
   type WorktreeRow = Extract<Row, { kind: "worktree" }>;
   type Props = {
     r: WorktreeRow;
-    /** The scope spans several Sides: a worktree row shows its Side icon. */
-    sideIcon: boolean;
     ids: string;
     now: number;
     on: boolean;
@@ -21,7 +18,7 @@
     deleteBranch: boolean;
     setDeleteBranch: (on: boolean) => void;
   };
-  let { r, sideIcon, ids, now, on, busy, set, deleteBranch, setDeleteBranch }: Props = $props();
+  let { r, ids, now, on, busy, set, deleteBranch, setDeleteBranch }: Props = $props();
 
   const sf = $derived(rowSafety(r));
   const safety = $derived(sf.safety);
@@ -58,7 +55,6 @@
     />
     <div class="flex min-w-0 flex-1 flex-col">
       <div class="flex min-w-0 flex-wrap items-center gap-x-2">
-        {#if sideIcon}<SideIcon cwd={r.project} />{/if}
         <span class="truncate text-sm">{rowLabel(r)}</span>
         {#if r.external}<Badge variant="outline">{t("sidebar.cl.external")}</Badge>{/if}
         <Badge variant={BADGE[safety]} id={`${ids}-safety`} data-testid="cleanup-badge">

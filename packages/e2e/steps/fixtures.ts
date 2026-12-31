@@ -23,7 +23,7 @@ export const test = base.extend<{ project: Project; evidence: Evidence; memo: Me
       await use({ get: async () => (host ??= await startSshHost(runDir())) });
       host?.stop();
     },
-    { scope: "worker", timeout: 300_000 },
+    { scope: "worker", timeout: 420_000 },
   ],
   // One daemon per worker: free port, own config dir, API key variables unset. Stopped by PID tree.
   daemon: [

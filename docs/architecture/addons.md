@@ -28,7 +28,7 @@
 
 ## Pane 视图
 
-`views[].kind === "pane"`（需要 `ui.pane`）固定作为 **Side panel** 的 pane 标签出现，不提供布局位置声明。只有启用的 addon 才显示，未启用时不占入口或空位；宽屏以下进入 **Pane sheet**（遵守视图的 `phone` 规则）；pane 多了走标签行的溢出菜单。ADR-0046 起 addon pane 的桥接上下文补充当前会话的 `side` 与 `cwd`，addon 发起的文件 / git / 会话请求按该会话所属 Side 路由；addon 仍只安装在 Hub，不在 Side 上单独安装或列出（待实现）。
+`views[].kind === "pane"`（需要 `ui.pane`）固定作为 **Side panel** 的 pane 标签出现，不提供布局位置声明。只有启用的 addon 才显示，未启用时不占入口或空位；宽屏以下进入 **Pane sheet**（遵守视图的 `phone` 规则）；pane 多了走标签行的溢出菜单。ADR-0046 起 addon pane 的桥接 `init` 事件带当前会话的 `side` 与 `cwd`（band / render 帧为空字符串；`Events.init` 类型已包含两者）；v1 桥的请求面只有 `session.read`、`prompt.insert`、`ui.*`、`log`、`net:`，没有 daemon 文件 / git / 会话请求类型；addon 仍只安装在 Hub，不在 Side 上单独安装或列出。
 
 ## 能力（capabilities）
 
@@ -45,6 +45,6 @@
 
 ## SDK 与示例
 
-- `packages/addon-sdk/`：`agent-deck-addon.js` + `agent-deck-addon.d.ts`，导出桥的 API 与类型（`AddonPart`、themes、views 等）。
+- `packages/addon-sdk/`：`agent-deck-addon.js` + `agent-deck-addon.d.ts`，导出桥的 API 与类型（`AddonPart`、themes、views、`Events.init` 的 `side` / `cwd` 等）。
 - `examples/addons/example/`：一个完整示例（主题、面板、band、command、渲染器、effect、net 能力）。
 - 写 addon 的 skill：`plugins/addons/skills/write-addon/SKILL.md`（脚手架、manifest、SDK、lint）。

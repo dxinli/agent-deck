@@ -10,10 +10,11 @@ describe("sshConfigText", () => {
     expect(text.match(/IdentityFile (\S+)/g)!.every((l) => l.includes(join("/run/ssh", "x").slice(0, -1)))).toBe(true);
     expect(text.match(/UserKnownHostsFile (\S+)/g)!.every((l) => l.includes(join("/run/ssh", "x").slice(0, -1)))).toBe(true);
   });
-  it("host key host trusts nothing, auth host has the wrong key, down host has the closed port", () => {
+  it("host key host trusts nothing, auth host has the wrong key, blocked alias logs in as plain, down host has the closed port", () => {
     const block = (a: string) => text.split("\n\n").find((b) => b.startsWith(`Host ${a}\n`))!;
     expect(block(SSH_ALIASES.hostKey)).toContain("known_hosts_empty");
     expect(block(SSH_ALIASES.auth)).toContain("id_bad");
+    expect(block(SSH_ALIASES.blocked)).toContain("User plain");
     expect(block(SSH_ALIASES.down)).toContain("Port 2223");
     expect(block(SSH_ALIASES.ok)).toContain("Port 2222");
   });

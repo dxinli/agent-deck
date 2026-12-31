@@ -113,6 +113,7 @@ export function createTabs(app: App): TabsSlice {
     return {
       title: displayTitle(raw),
       cwd,
+      side: app.ws.tabSide(id),
       ...(project && { project: projectName(project) }),
       worktree,
       state: tuiSessionState(tuiState) ?? s?.state,

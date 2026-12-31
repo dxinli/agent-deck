@@ -133,6 +133,8 @@ export type DatabasesEndpointManager = {
   forget(sourceKey: string, knownSource: boolean, scope?: EndpointScope): Promise<DatabaseForgetResult>;
   listResult(result: Pick<DatabasesListResult, "machine" | "projects">, sources: DatabaseSource[], scope?: EndpointScope): Promise<DatabasesListResult>;
   rebuildSaved(): Promise<void>;
+  /** Remove every Hub endpoint mapping of one Side (side.remove): stops its relays/watchers, retires the ports and saves; other nodes stay. */
+  removeSide(side: string): Promise<void>;
   stopAll(): Promise<void>;
 };
 
@@ -327,6 +329,26 @@ export function createDatabasesEndpointManager(
           if (!parsed.side && !visibleSource(storeKey)) continue;
           await startRuntime(storeKey, mapping.port);
         }
+      }),
+    removeSide: async (side) =>
+      serialize(async () => {
+        if (!side || side === LOCAL_SIDE) return;
+        let changed = false;
+        for (const [storeKey, mapping] of Object.entries(store.endpoints)) {
+          const parsed = parseEndpointStoreKey(storeKey);
+          if (parsed.side !== side) continue;
+          const entry = runtime.get(storeKey);
+          if (entry) {
+            await stopRuntime(entry);
+            runtime.delete(storeKey);
+          }
+          delete store.endpoints[storeKey];
+          if (!store.retired.includes(mapping.port)) store.retired.push(mapping.port);
+          changed = true;
+        }
+        if (!changed) return;
+        store.retired.sort((a, b) => a - b);
+        save();
       }),
     stopAll: async () =>
       serialize(async () => {

@@ -677,7 +677,7 @@ export default {
   // tui-session (M0)
   "tui.mode": "TUI",
   "tui.launchTitle": "New TUI session",
-  "tui.launchHint": "Runs on this machine only, in {place}.",
+  "tui.launchHint": "Runs in {place}.",
   "tui.cliLabel": "CLI",
   "tui.cli.claude": "Claude Code",
   "tui.cli.codex": "Codex",
@@ -722,7 +722,6 @@ export default {
   "tui.state.idle": "Idle",
   "tui.state.exited": "Closed",
   "tui.mobileKeys": "Terminal keys",
-  "tui.hubOnlyProject": "TUI sessions run on this machine only",
   "tui.keyKeyboard": "Keyboard",
   "tui.keyCtrl": "Ctrl (next key)",
   "tui.keyCtrlC": "Copy or interrupt",

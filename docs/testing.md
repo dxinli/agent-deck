@@ -100,13 +100,17 @@
 
 没有夜间全量。E2E（`npm run e2e`）不进 CI。
 
-## Side 与多机回归门禁（ADR-0046，待实现）
+## Side 与多机回归门禁（ADR-0046）
 
-- **Hub 本机零回归**：`session.list { side: "local" }` 与改动前的本机列表在结构、排序、version / delta 行为上一致；Hub 本机的 Session 生命周期、Side panel、Bottom panel、Tool view（含本机 Databases）、Open Project、设置、标签、项目 overrides 全部保持原行为，既有测试不删不弱化；升级不丢已有 TUI 记录、tmux 会话、项目与设置；Side 的失败 / 离线 / 协议不匹配不影响 Hub 本机。
-- **发现与握手**：候选只通过 Settings 触发；握手检查连通性 + agent-deck 探测 + 机器指纹；Self 过滤（ssh config 指向自己 / 自己所在容器 / 同机不同入口）、候选去重、不可达隐藏、缺 tmux / 没有受支持 CLI 的 blocked、schema 不匹配提示更新；已保存 Side 的迁移与 Remove Side 保留远端数据。
-- **隔离与按 Side 拉取**：`session.list { side }` 只返回该节点；侧栏 Side 选择器默认本机（Hub）、按浏览器记住选择；Hub 本机会话只在“本机（Hub）”视图；多 Side tab 共存；New session 草稿与项目列表按节点隔离；不再跨 Side 合并项目 / 会话；不显示离线的假会话 / 缓存列表，打开过的 tab 保留离线遮罩并能重连。
-- **Side 会话与工作台**：Side 上 TUI 生命周期（create / attach / transcript / restart / close / rename / delete / image / media）、外部会话 Resume、Missing-cwd Resume、hooks / push side 标记、terminal input / resize 归属 `(side, sessionId)`、显式 side 路由、Addon 上下文、Side Databases（Side 发现 + Hub endpoint 中继）、Tool view 的本机（Hub）/ Side 切换与 Databases 范围。
-- **测试层次**：daemon 单测 / 集成测试用假 Side（现有 `scriptedSide` 模式）和真实 socket / 临时目录覆盖握手、Self 过滤、路由、流式帧、媒体代理、数据库中继；web-svelte 组件测试覆盖 Side 选择器、隔离列表、Settings 添加 / 移除 / Retry、离线遮罩；Hub 本机回归以现有测试全量为基线。
+- **Hub 本机零回归**：
+  - `packages/daemon/test/sides.test.ts` 钉住 `session.list` 缺省与 `{ side: "local" }` 的结构、项目顺序、`version` / delta 行为，以及无跨 Side 合并、无缓存列表、隔离查询；
+  - `packages/daemon/test/side-tui.test.ts` 覆盖 Hub 本机 `tui.create` / `tui.attach` / `tui:<local>` terminal 在配置 Side 时仍留在 Hub；Hub 本机的 Side panel / Bottom panel / Tool view / Databases / Open Project / 设置由既有 `packages/web-svelte/src/shell/app-core|app-panels|app-docks|app-tool-view|app-tabs|machine-pages.svelte.test.ts`、`chrome/sidebar.svelte.test.ts`、`git/open-project*.svelte.test.ts`、`databases/databases-panel|project-databases-panel.svelte.test.ts`、`chrome/project-settings-dialog.svelte.test.ts` 与 `packages/daemon/test/settings.test.ts` / `project-overrides.test.ts` 覆盖，既有测试不删不弱化；
+  - 升级迁移：`packages/daemon/test/tui-session/registry.test.ts` 与 `manager-restart.test.ts`（旧 TUI 记录迁移与恢复）、`projects.test.ts`（旧 projects.json / seed）、`settings.test.ts`（已删段丢弃、labels / project overrides 保留）、`sides.test.ts`（旧 `sides.json` 数组 / `attached` 记录保留为 Configured Side、未保存候选隐藏）、`side-discovery.test.ts`（Remove Side 保留 Hub labels / overrides 与远端数据）；
+  - Side 失败 / 离线 / schema 不匹配不影响 Hub 本机的断言在 `sides.test.ts`、`side-tui.test.ts`、`side-discovery.test.ts` 中覆盖。
+- **发现与握手**：`side-handshake.test.ts`（`HANDSHAKE_SCRIPT` / `parseHandshake` / 指纹与 Self 判定）、`side-discovery.test.ts`（Hub WebSocket + `createSides` seam：`side.discover` 只在 Settings 触发、Self 清除 saved/attached、同指纹别名合并、不可达隐藏、`side.check` 缺 tmux / 无受支持 CLI blocked、单 CLI 缺失不阻塞、旧 schema 提示更新、Add / Retry / Update、Remove 与重新添加）、`side-check.test.ts`（`checkScript` 只读约束、`parseCheck` 的 `tmux` / `clis` 事实、`verdictOf` 的 `tmux_missing` / `cli_missing` 与消息、HTTP / WS `side.check`）。
+- **隔离与按 Side 拉取**：`side-routes.test.ts`（所有 `ClientMessage` 类型路由 contract：`session.list` / `databases.*` 为 `named`，`side.*` 为 `hub`，TUI / terminal / workbench 路由）、`sides.test.ts`（per-node 列表、claim / contested、`unknown_side` / `side_not_ready`、显式 side 不回落、`side_conflict`、事件过滤与 push side、`fs.media` / `fs.htmlPreview` 代理、旧 saved 迁移）、`side-frame-compat.test.ts` / `side-frames.test.ts`（schema `[2,2]`、帧与 push side 解析、`db` 帧校验）、`packages/web/src/side-info.test.ts`（`agent-deck.sidebarSide` 独立键、本机（Hub）标签、`usableSides`）、`tabs.test.ts`（`agent-deck.tab-meta` 快照与 `agent-deck.tabs` `string[]` 兼容）、`drafts.test.ts`（`new` / `new:<side>` 草稿隔离）、`side-info.test.ts` / `side-client.test.ts` / `editor-store.test.ts`；web-svelte：`app-core.svelte.test.ts`（Side selector、记住选择、离线回落、节点隔离列表）、`side-session.svelte.test.ts`（多节点 tab、离线遮罩 / Retry / 恢复、通知点击 side）、`side-panel.svelte.test.ts`、`app-tabs.svelte.test.ts`、`notify-app.svelte.test.ts`、`settings-dialog.svelte.test.ts`、`machine-pages.svelte.test.ts`、`app-tool-view.svelte.test.ts`。
+- **Side 会话与工作台**：`side-tui.test.ts`（Side 上 TUI 生命周期、attach / `tui.attach.result`、Transcript / prompts / context、外部与 Missing-cwd Resume、`tui:<sessionId>` terminal input / resize 归属 `(side, sessionId)`、媒体代理 HTTP 字节、Side 上传、hooks / push side、settings 同步）、`side-panel-routing.test.ts`（Files / History / Changes / Git / Worktree / Work 显式 side、同路径冲突、仓库父目录、离线 / 未知 side）、`side-panel.svelte.test.ts`、`side-session.svelte.test.ts`（Side panel / Bottom panel / Shell Terminal / Project Databases 跟随 active tab）、`terminal-panel.svelte.test.ts`（Side Shell Terminal 与 `TerminalInfo.side`、重连 / Retry）、`addon-log.svelte.test.ts` / `app-panels.svelte.test.ts`（Addon init `side` / `cwd`、addons 仍 Hub-only）、`databases.test.ts`（Side 来源发现、Hub endpoint 命名空间键、`db` 帧中继、连接 / Forget / 根目录过滤 / Remove Side 清理、Remote browser）、`databases-panel.svelte.test.ts` / `project-databases-panel.svelte.test.ts`（Tool view 与 Project Databases 跟随 Side）。
+- **测试层次**：daemon 单测 / 集成测试用进程内或 scripted Side（`createDaemon` + `createSides` + `runSide` / 真实 WebSocket / 临时目录）覆盖握手、Self、路由、流式帧、媒体代理与数据库中继，不启动真实 SSH / Docker Side；web-svelte 组件测试用 fake daemon 覆盖 Side selector、隔离列表、Settings Add / Remove / Retry、离线遮罩、pane / dock / Tool view / Databases；E2E 只保留关键旅程（见下）。
 
 ## 关键用户旅程（E2E 范围）
 
@@ -122,6 +126,6 @@ TUI-only（ADR-0011）：一个 Session 是 TUI Session，或只读的 External 
 8. Terminal：开 Shell Terminal 并跑一条命令。
 9. SSH host side：attach、reattach、断线后存活。
 10. 窄布局（390×844）：上述旅程仍可用（Main area 保持 Session，pane 走 Pane sheet）。
-11. Side 会话与隔离（ADR-0046）：Settings 添加 Side（握手、Self 过滤、缺 tmux / CLI blocked）；在 Side 上新建 / attach / Transcript / 离线遮罩与恢复；按 Side 隔离的侧栏与多 Side tab；Hub 本机会话回归。
+11. Side 会话与隔离（ADR-0046）：`side-key-journey.feature` 覆盖 Settings › Sides 只读握手过滤失败别名 / 无受支持 CLI blocked / 添加并运行 Side、Side 上新建 TUI Session 并输入输出（CLI stub，无需真实 Claude 登录）、按 Side 隔离的侧栏列表与 Hub 本机会话回归；`ssh-side.feature` 覆盖 SSH Side 项目 Files / Changes / Terminal 与登录 profile PATH；`ssh-side-survive.feature` / `ssh-side-reattach.feature` 覆盖 Side 断线重连与 Hub 重启重附着。Side tab 离线遮罩 / Retry 与代码级行为由 `side-session.svelte.test.ts` 等组件测试覆盖。
 
 映射不到这些旅程的场景移到单测或删掉。票据里不属于这些旅程的验收标准由 UI tester 的实跑与截图验证；它的 scenario 在提交前删掉。
