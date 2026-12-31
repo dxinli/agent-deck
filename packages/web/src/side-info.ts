@@ -75,6 +75,25 @@ export const localIsWindows = (sides: SideInfo[]) => sides.find((s) => s.id === 
 
 export { fromMnt, fromWslUnc } from "@agent-deck/protocol";
 
+/** The sidebar's Side selector (ADR-0046): its own browser key, separate from Open Project's `agent-deck.side`. */
+export const SIDEBAR_SIDE_KEY = "agent-deck.sidebarSide";
+/** The Side remembered by the sidebar selector; `local` (this Hub) by default. */
+export const loadSidebarSide = (): string => {
+  try {
+    return localStorage.getItem(SIDEBAR_SIDE_KEY) || LOCAL_SIDE;
+  } catch {
+    return LOCAL_SIDE;
+  }
+};
+/** Remembers the sidebar selector's Side for this browser. */
+export const saveSidebarSide = (id: string) => {
+  try {
+    localStorage.setItem(SIDEBAR_SIDE_KEY, id);
+  } catch {
+    // Storage blocked: the selector starts on this Hub next time.
+  }
+};
+
 const SIDE_KEY = "agent-deck.side";
 export const loadSide = () => {
   try {

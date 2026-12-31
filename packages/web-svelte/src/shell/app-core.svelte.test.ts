@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // The whole shell with a fake daemon: connect, session list, tabs, /clear, list versions (port of packages/web/src/app.test.tsx, tab-switch.test.tsx).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SessionListItem } from "@agent-deck/protocol";
+import type { SessionListItem, SideInfo } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
 import { reconnect, renderApp, replies, resetFakeDaemon, resize, sent, sessionsChanged, setStatus, settingsChanged, settle, tabIds, tuiState } from "./app-test-utils.svelte.ts";
@@ -267,5 +267,121 @@ describe("repository list refresh", () => {
     settingsChanged({ settings: { git: { ignoreSubmodules: true } } });
     await settle();
     expect.soft(reposReqs(), "a settings change asks once").toBe(base + 3);
+  });
+});
+
+describe("sidebar Side selector and node isolation (ADR-0046)", () => {
+  const localSide: SideInfo = { id: "local", label: "Linux", state: "ready", hostname: "hubbox" };
+  const wslSide: SideInfo = { id: "wsl:Ubuntu", label: "WSL: Ubuntu", state: "ready" };
+  const offSide: SideInfo = { id: "ssh:off", label: "SSH: off", state: "off" };
+  const blockedSide: SideInfo = { id: "docker:blocked", label: "Docker: blocked", state: "off", blocked: { reason: "tmux_missing", message: "no tmux" } };
+  const sideId = "55555555-2222-3333-4444-555555555555";
+  const sideItem: SessionListItem = { ...session, id: sideId, cwd: "/srv/ubuntu", title: "Ubuntu work" };
+  const listBySide = (m: { side?: string }) => (m.side === "wsl:Ubuntu" ? { sessions: [sideItem], projects: ["/srv/ubuntu"] } : { sessions: [session], projects: ["/p/demo"] });
+  const select = () => q<HTMLSelectElement>('[data-testid="sidebar-side-select"]')!;
+
+  it("offers This machine (Hub) and ready Configured Sides only; defaults to local and sends no side for the Hub list", async () => {
+    replies["side.list"] = { sides: [localSide, wslSide, offSide, blockedSide] };
+    replies["session.list"] = listBySide;
+    await mountPage();
+    expect(select().value).toBe("local");
+    expect([...select().options].map((o) => o.value)).toEqual(["local", "wsl:Ubuntu"]);
+    expect([...select().options].map((o) => o.textContent?.trim())).toEqual(["This machine (Hub)", "WSL: Ubuntu"]);
+    expect(select().getAttribute("title")).toContain("This machine (Hub)");
+    expect(select().getAttribute("title")).toContain("hubbox");
+    const last = sent.filter((m) => m.type === "session.list").at(-1)!;
+    expect("side" in last).toBe(false);
+    expect(q('[data-cwd="/p/demo"]')).not.toBeNull();
+    expect(q('[data-cwd="/srv/ubuntu"]')).toBeNull();
+  });
+
+  it("switches to a ready Configured Side, pulls only that node's list, isolates search and remembers the choice under its own key", async () => {
+    localStorage.setItem("agent-deck.side", "ssh:kept");
+    replies["side.list"] = { sides: [localSide, wslSide] };
+    replies["session.list"] = listBySide;
+    await mountPage();
+    select().value = "wsl:Ubuntu";
+    select().dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(sent).toContainEqual(expect.objectContaining({ type: "session.list", side: "wsl:Ubuntu" }));
+    expect(q('[data-cwd="/srv/ubuntu"]')).not.toBeNull();
+    expect(q('[data-cwd="/p/demo"]')).toBeNull();
+    expect(q(`[data-testid="sidebar"] [data-session-id="${ID}"]`)).toBeNull();
+    expect(q(`[data-testid="session-item"][data-session-id="${sideId}"]`)).not.toBeNull();
+    expect(localStorage.getItem("agent-deck.sidebarSide")).toBe("wsl:Ubuntu");
+    expect(localStorage.getItem("agent-deck.side")).toBe("ssh:kept");
+    // Search only matches rows of the current node.
+    q('[data-testid="sidebar-search-toggle"]')!.click();
+    await settle();
+    const input = q<HTMLInputElement>('[data-testid="session-search"]')!;
+    const type = async (text: string) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await settle(0);
+    };
+    await type("Demo");
+    expect(q(`[data-testid="session-item"][data-session-id="${ID}"]`)).toBeNull();
+    await type("Ubuntu work");
+    expect(q(`[data-testid="session-item"][data-session-id="${sideId}"]`)).not.toBeNull();
+
+    // Switching back to this Hub brings the local list back; the request names no side.
+    q('[data-testid="sidebar-search-close"]')!.click();
+    await settle();
+    select().value = "local";
+    select().dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(q('[data-cwd="/p/demo"]')).not.toBeNull();
+    expect(q('[data-cwd="/srv/ubuntu"]')).toBeNull();
+    const last = sent.filter((m) => m.type === "session.list").at(-1)!;
+    expect("side" in last).toBe(false);
+    expect(localStorage.getItem("agent-deck.sidebarSide")).toBe("local");
+  });
+
+  it("restores a remembered ready Side on reload; an offline Side is dropped and its cached list never shown", async () => {
+    let sides = [localSide, wslSide];
+    replies["side.list"] = () => ({ sides });
+    replies["session.list"] = listBySide;
+    localStorage.setItem("agent-deck.sidebarSide", "wsl:Ubuntu");
+    await mountPage();
+    await vi.waitFor(() => expect(q('[data-cwd="/srv/ubuntu"]')).not.toBeNull(), { timeout: 3000 });
+    expect(select().value).toBe("wsl:Ubuntu");
+    expect(q('[data-cwd="/p/demo"]')).toBeNull();
+    expect(sent.some((m) => m.type === "session.list" && m.side === "wsl:Ubuntu")).toBe(true);
+    expect(sent.some((m) => m.type === "session.list" && !("side" in m))).toBe(false);
+
+    // The Side goes offline: the selector drops it and the sidebar falls back to this Hub, not a cached Side list.
+    sides = [localSide, { ...wslSide, state: "off" }];
+    sessionsChanged({ type: "sessions.changed" });
+    await settle();
+    await vi.waitFor(() => expect(q('[data-cwd="/p/demo"]')).not.toBeNull(), { timeout: 3000 });
+    expect([...select().options].map((o) => o.value)).toEqual(["local"]);
+    expect(q('[data-cwd="/srv/ubuntu"]')).toBeNull();
+    expect(localStorage.getItem("agent-deck.sidebarSide")).toBe("local");
+    expect(sent.filter((m) => m.type === "session.list").at(-1)).not.toHaveProperty("side");
+  });
+
+  it("never requests an offline remembered Side's list", async () => {
+    replies["side.list"] = { sides: [localSide, { ...wslSide, state: "off" }] };
+    replies["session.list"] = listBySide;
+    localStorage.setItem("agent-deck.sidebarSide", "wsl:Ubuntu");
+    await mountPage();
+    await settle();
+    expect(sent.some((m) => m.type === "session.list" && "side" in m)).toBe(false);
+    expect(select().value).toBe("local");
+    expect(q('[data-cwd="/p/demo"]')).not.toBeNull();
+    expect(q('[data-cwd="/srv/ubuntu"]')).toBeNull();
+    expect(localStorage.getItem("agent-deck.sidebarSide")).toBe("local");
+  });
+
+  it("does not merge projects of one origin into a repository group", async () => {
+    replies["side.list"] = { sides: [localSide] };
+    replies["session.list"] = {
+      sessions: [],
+      projects: ["/r/acme", "/srv/acme-code"],
+      origins: { "/r/acme": "github.com/o/acme", "/srv/acme-code": "github.com/o/acme" },
+    };
+    await mountPage();
+    expect([...page.el.querySelectorAll<HTMLElement>('[data-testid="session-group"]')].map((g) => g.dataset.cwd)).toEqual(["/r/acme", "/srv/acme-code"]);
+    expect(q('[data-testid="sides-chip"]')).toBeNull();
   });
 });

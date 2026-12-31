@@ -1,5 +1,5 @@
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect as netConnect, createServer as netServer, type AddressInfo } from "node:net";
 import { homedir, hostname as osHostname, networkInterfaces, userInfo } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
@@ -173,7 +173,6 @@ if (!startedBy && process.platform !== "win32") await retire().catch((e: Error) 
 const token = loadToken();
 const daemonId = loadDaemonId();
 const sidesFile = join(configDir(), "sides.json");
-const listsFile = join(configDir(), "side-lists.json");
 const attachedFile = join(configDir(), "side-attached.json");
 const savedSides = parseSaved(readJson(sidesFile));
 const attachedIds = ((a) => (Array.isArray(a) ? a.filter((x): x is string => typeof x === "string") : []))(readJson(attachedFile));
@@ -275,7 +274,6 @@ const sides = createSides({
   onPush: forwardSidePush(push),
   saved: savedSides,
   save: (list: SavedSide[]) => writeFileSync(sidesFile, JSON.stringify({ sides: list })),
-  cache: { read: () => ((c) => (c && typeof c === "object" && !Array.isArray(c) ? (c as Record<string, unknown>) : {}))(readJson(listsFile)), write: (c) => (writeFileSync(listsFile, JSON.stringify(c), { mode: 0o600 }), chmodSync(listsFile, 0o600)) },
 });
 void sides.refresh();
 // A project opened by its \\wsl$ path: git runs in the distro (its ready side, else wsl.exe), never Windows git over the UNC path.

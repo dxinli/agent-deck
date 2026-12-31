@@ -158,7 +158,8 @@ describe("commands", () => {
     };
     const local: SideInfo = { id: "local", label: "Linux", state: "ready" };
     const configured: SideInfo = { id: "ssh:box", label: "SSH: box", state: "ready" };
-    replies["session.list"] = { sessions: [item(A, "Alpha")], projects: ["/p/demo"], sides: [local, configured], cwdSides: {}, ssh: true };
+    replies["session.list"] = { sessions: [item(A, "Alpha")], projects: ["/p/demo"] };
+    replies["side.list"] = { sides: [local, configured] };
     replies["side.discover"] = { candidates: [candidate] };
     replies["settings.get"] = { settings: {}, daemon: { host: "box" } };
     replies["fs.list"] = { entries: [] };
@@ -174,7 +175,7 @@ describe("commands", () => {
     await vi.waitFor(() => expect(document.querySelector('[data-testid="side-candidate-ssh:glean"]')).not.toBeNull(), { timeout: 5000 });
     expect(document.querySelector('[data-testid="side-candidate-ssh:glean"]')!.textContent).toContain("Agent Deck running (1.2.3)");
     expect(sent.filter((m) => m.type === "side.discover")).toHaveLength(1);
-    // Close Settings and open Open project: only the configured Side (from session.list) is part of the normal selector.
+    // Close Settings and open Open project: only the configured Side (from side.list) is part of the normal selector.
     const close = [...document.querySelectorAll<HTMLElement>('[data-testid="settings-dialog"] button')].find((b) => b.getAttribute("aria-label") === "Close dialog");
     close!.click();
     await settle();
@@ -235,7 +236,7 @@ describe("commands", () => {
     const off: SideInfo = { id: "ssh:off", label: "SSH: off", state: "off" };
     const blocked: SideInfo = { id: "docker:blocked", label: "Docker: blocked", state: "off", blocked: { reason: "tmux_missing", message: "Docker: blocked has no tmux." } };
     let current = [local, ready, off, blocked];
-    replies["session.list"] = { sessions: [item(A, "Alpha")], projects: ["/p/demo"], sides: current, cwdSides: {}, ssh: true };
+    replies["session.list"] = { sessions: [item(A, "Alpha")], projects: ["/p/demo"] };
     replies["side.list"] = () => ({ sides: current });
     replies["side.remove"] = (m: { side?: string }) => {
       current = current.filter((s) => s.id !== m.side);

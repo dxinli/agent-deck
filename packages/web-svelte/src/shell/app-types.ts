@@ -1,11 +1,10 @@
 // The shell state, split in slices (docs: development-docs/GH-1153/shell-design.md). Every slice is built by app-<slice>.svelte.ts.
 // TUI-only (ADR-0011): no SDK session view, follow, aside, discussion, worker or plan state exists.
-import type { CliCapabilities, CliName, GitRepo, ListResult, PermissionCard, RecentProject, SessionInfo, SessionListItem, SessionState, UpdateCheckResult, Worktree, WorktreeStatusResult } from "@agent-deck/protocol";
+import type { CliCapabilities, CliName, GitRepo, ListResult, PermissionCard, RecentProject, SessionInfo, SessionListItem, SessionState, SideInfo, UpdateCheckResult, Worktree, WorktreeStatusResult } from "@agent-deck/protocol";
 import type { connect, ConnectionStatus, Request } from "@web/client.ts";
 import type { createWorkspaceLayout, WorkspaceState } from "@web/workspace-layout.ts";
 import type { SessionView } from "@web/store.ts";
 import type { SettingsView } from "@web/settings-projection.ts";
-import type { MergeContext } from "@web/sessions.ts";
 import type { AutoClose, CleanupRule, TabFacts, cleanupMenu } from "@web/tab-cleanup.ts";
 import type { Seen } from "@web/unread.ts";
 import type { TabCommand } from "@web/tab-menu.ts";
@@ -61,7 +60,11 @@ export interface ConnSlice {
   infos: Record<string, SessionInfo>; titles: Record<string, string>;
   list: SessionListItem[]; readonly listLoaded: boolean; readonly listCached: boolean; readonly listShown: boolean;
   projects: string[]; readonly recentProjects: RecentProject[];
-  readonly sides: ListResult["sides"]; readonly docker: ListResult["docker"]; readonly ssh: ListResult["ssh"];
+  /** Configured Sides and this Hub from `side.list` (local first); undefined until fetched or on an older daemon. */
+  readonly sides: SideInfo[] | undefined;
+  /** The node the sidebar shows (ADR-0046): this Hub (`local`) or a ready Configured Side; remembered per browser. */
+  readonly sidebarSide: string;
+  setSidebarSide(id: string): void;
   readonly cwdSides: Record<string, string>; readonly origins: Record<string, string>; readonly worktrees: Record<string, Worktree[]>;
   /** Per-CLI capability tables from `session.list` (GH-54): gates controls for a CLI before any Session exists. */
   readonly cliCapabilities: Partial<Record<CliName, CliCapabilities>>;
@@ -77,7 +80,7 @@ export interface ConnSlice {
   /** transcript.changed counters per TUI Session: the read-only panel refetches on a bump. */
   readonly transcriptTicks: Record<string, number>;
   update: UpdateInfo | undefined; readonly updateShown: number; stale: string | undefined; dismissStale(): void;
-  readonly sideOf: ReturnType<typeof sideLookup>; readonly sideState: { of: (cwd: string) => NonNullable<ListResult["sides"]>[number] | undefined; act: (side: string, setup?: "needed" | "updateRemote") => void };
+  readonly sideOf: ReturnType<typeof sideLookup>; readonly sideState: { of: (cwd: string) => SideInfo | undefined; act: (side: string, setup?: "needed" | "updateRemote") => void };
   sideArg(cwd: string): { side?: string };
   request<T = unknown>(m: Request, o?: { timeoutMs?: number }): Promise<T>;
   refreshList(): Promise<void>;
@@ -125,7 +128,7 @@ export interface SendSlice {
 
 export interface TabsSlice {
   autoClose: AutoClose;
-  readonly mergeOn: boolean; readonly tabMerge: MergeContext | undefined; readonly keysFinal: boolean;
+  readonly keysFinal: boolean;
   readonly seen: Record<string, Seen>; readonly unread: ReadonlySet<string>; readonly used: Record<string, number>;
   revealSeq: number;
   tabInfo(id: string): TabInfo; tabLabel(id: string): string;

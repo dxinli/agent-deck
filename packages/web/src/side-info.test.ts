@@ -1,7 +1,8 @@
 // @module-tag user-visible
+// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import type { SideInfo } from "@agent-deck/protocol";
-import { defaultTarget, fromMnt, fromWslUnc, kindsOf, localHostname, localIsWindows, machineSideOf, sideKind, sideLookup, sideName, sideNameOf, sideStatus, sideTitle, usableSides } from "./side-info.ts";
+import { defaultTarget, fromMnt, fromWslUnc, kindsOf, loadSidebarSide, localHostname, localIsWindows, machineSideOf, SIDEBAR_SIDE_KEY, saveSidebarSide, sideKind, sideLookup, sideName, sideNameOf, sideStatus, sideTitle, usableSides } from "./side-info.ts";
 
 it("reads a WSL path written the Windows way as its distro's POSIX path", () => {
   expect(fromWslUnc("\\\\wsl.localhost\\Ubuntu\\home\\me")).toEqual({ side: "wsl:Ubuntu", path: "/home/me" });
@@ -187,5 +188,20 @@ describe("machine Side resolution (ADR 0015)", () => {
     expect(machineSideOf({ shownCwd: "/wsl/proj", draftCwd: "/other", sideOf })).toBe("wsl:Ubuntu");
     expect(machineSideOf({ draftCwd: "/wsl/proj", sideOf })).toBe("wsl:Ubuntu");
     expect(machineSideOf({ sideOf })).toBe("local");
+  });
+});
+
+describe("sidebar Side selector storage (ADR-0046)", () => {
+  it("defaults to this Hub, remembers the choice under its own key and never touches Open Project's side key", () => {
+    localStorage.clear();
+    localStorage.setItem("agent-deck.side", "ssh:kept");
+    expect(loadSidebarSide()).toBe("local");
+    saveSidebarSide("wsl:Ubuntu");
+    expect(loadSidebarSide()).toBe("wsl:Ubuntu");
+    expect(localStorage.getItem(SIDEBAR_SIDE_KEY)).toBe("wsl:Ubuntu");
+    expect(localStorage.getItem("agent-deck.side")).toBe("ssh:kept");
+    saveSidebarSide("local");
+    expect(loadSidebarSide()).toBe("local");
+    localStorage.clear();
   });
 });

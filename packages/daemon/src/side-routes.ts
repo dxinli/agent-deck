@@ -12,11 +12,11 @@ export type OnSide = "forward" | "unsupported" | "media" | "page" | "openApp";
  * - `sessionOrPath`: `sessionId` when it is a string, else the folder of `cwd`/`path`.
  * - `path`: the Side that owns `cwd ?? path`, else the Hub.
  * - `terminal`: the Side that owns `terminalId`, else the Hub.
- * - `named`: only `side`; absent = the Hub.
+ * - `named`: only `side`; absent or `"local"` = the Hub (`session.list` pulls one node, ADR 0046).
  * - `explicit`: a required `side` that names the Hub or an existing, ready Side (ADR 0015); absent or unknown is
  *   refused and never inferred from a path.
  * - `request`: the Side that raised `requestId`, else the Hub.
- * - `fanOut`: the router splits the message over the Hub and every ready Side and merges the answers.
+ * - `fanOut`: the router splits the message over the Hub and every ready Side (`push.focus`, `fs.watch`).
  * The forwardable classes (`session` … `explicit`) honour an explicit `side` first; `hub`, `request` and `fanOut` never do.
  */
 export type Route = { readonly by: "hub" | "request" | "fanOut" | "explicit" } | { readonly by: "session" | "sessionOrPath" | "path" | "terminal" | "named"; readonly onSide?: OnSide };
@@ -42,7 +42,8 @@ const NAMED: Route = { by: "named" };
 const EXPLICIT: Route = { by: "explicit" };
 
 export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
-  "session.list": FAN_OUT,
+  // Per-node list (ADR 0046): no `side` or "local" is this Hub's list; `side` is forwarded to that Side only.
+  "session.list": NAMED,
   "session.ids": HUB,
   "sessions.search": PATH,
   "project.open": PATH,

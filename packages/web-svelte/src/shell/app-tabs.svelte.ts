@@ -1,8 +1,7 @@
 // Tabs slice: flat tab strip, close variants, Undo, Clean up tabs, auto-close, unread marks, tab menu commands, Reopen closed tab (TUI-only, ADR-0011).
-import { LOCAL_SIDE } from "@agent-deck/protocol";
 import { draftKeys, NEW_TAB_DRAFT } from "@web/drafts.ts";
 import { count, offer } from "@web/recommendations.ts";
-import { displayTitle, loadSidebarView, mergedProject, projectCwd, projectOf, VIEW_EVENT, worktreeName, type MergeContext } from "@web/sessions.ts";
+import { displayTitle, projectCwd, projectOf, worktreeName } from "@web/sessions.ts";
 import { tuiSessionState } from "@web/tab-status.ts";
 import { autoCloseDue, autoCloseTargets, cleanupMenu as buildCleanupMenu, cleanupTargets, loadAutoClose, saveAutoClose, type AutoClose, type CleanupContext, type CleanupRule, type TabFacts } from "@web/tab-cleanup.ts";
 import type { TabCommand } from "@web/tab-menu.ts";
@@ -21,17 +20,8 @@ export function createTabs(app: App): TabsSlice {
   let used = $state.raw(loadUsed());
   let seen = $state.raw<Record<string, Seen>>(loadSeen());
   let shownActivity = $state.raw(loadShownActivity());
-  let mergeOn = $state.raw(loadSidebarView().merge);
   let revealSeq = $state.raw(0);
   let undoToast: { key: number; parts: UndoPart[] } | undefined;
-
-  $effect(() => {
-    const sync = () => (mergeOn = loadSidebarView().merge);
-    window.addEventListener(VIEW_EVENT, sync);
-    return () => window.removeEventListener(VIEW_EVENT, sync);
-  });
-
-  const tabMerge = $derived<MergeContext | undefined>(mergeOn ? { origins: app.conn.origins, sideOf: (cwd) => app.conn.sideState.of(cwd)?.id ?? LOCAL_SIDE, sideOrder: app.conn.sides?.map((x) => x.id) ?? [], worktrees: app.conn.worktrees } : undefined);
   const keysFinal = $derived(tabKeysFinal(app.ws.tabs, app.conn.listShown, (id) => !!app.ws.sessionOf(id)));
 
   const stateOf = (id: string) => app.conn.tuiStates[id]?.state ?? app.conn.list.find((s) => s.id === id)?.state;
@@ -117,15 +107,13 @@ export function createTabs(app: App): TabsSlice {
     const cwd = s?.cwd;
     const worktree = cwd ? worktreeName(cwd, app.conn.worktrees) : undefined;
     const project = cwd ? projectOf(projectCwd(cwd), app.conn.worktrees) : undefined;
-    const merged = project && tabMerge ? mergedProject(project, tabMerge) : undefined;
     const item = app.conn.list.find((l) => l.id === id);
     const raw = item?.title || app.conn.titles[id] || "Untitled";
     const tuiState = app.conn.tuiStates[id]?.state ?? item?.state;
     return {
       title: displayTitle(raw),
       cwd,
-      ...(project && { project: merged ? projectName(merged.primary) : projectName(project) }),
-      ...(merged?.multiSide && { multiSide: true }),
+      ...(project && { project: projectName(project) }),
       worktree,
       state: tuiSessionState(tuiState) ?? s?.state,
       unread: unread.current.has(id),
@@ -283,12 +271,6 @@ export function createTabs(app: App): TabsSlice {
     },
     set autoClose(v) {
       changeAutoClose(v);
-    },
-    get mergeOn() {
-      return mergeOn;
-    },
-    get tabMerge() {
-      return tabMerge;
     },
     get keysFinal() {
       return keysFinal;

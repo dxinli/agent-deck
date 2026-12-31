@@ -91,9 +91,15 @@ describe("side discovery in the Hub", () => {
     // Nothing is probed until Settings asks: the Hub never background-polls uninstalled candidates.
     expect(sourceCalls).toBe(0);
     expect(handshakeCalls).toEqual([]);
+    const sidesBefore = await c.request({ type: "side.list" });
+    expect(sidesBefore.type, JSON.stringify(sidesBefore)).toBe("reply");
+    expect((sidesBefore.result.sides as { id: string }[]).map((s) => s.id)).toContain("wsl:Ubuntu");
+    // session.list is per node now: no Hub-wide discovery fields and no candidate probing.
     const listBefore = await c.request({ type: "session.list" });
     expect(listBefore.type, JSON.stringify(listBefore)).toBe("reply");
-    expect((listBefore.result.sides as { id: string }[]).map((s) => s.id)).toContain("wsl:Ubuntu");
+    expect(listBefore.result).not.toHaveProperty("sides");
+    expect(listBefore.result).not.toHaveProperty("docker");
+    expect(listBefore.result).not.toHaveProperty("ssh");
     expect(sourceCalls).toBe(0);
 
     const first = await c.request({ type: "side.discover" });
@@ -127,7 +133,7 @@ describe("side discovery in the Hub", () => {
     expect(saves.at(-1)).toEqual([]);
     expect(attachedWrites.at(-1)).toEqual([]);
     expect(attached).toEqual([]);
-    const listAfter = await c.request({ type: "session.list" });
+    const listAfter = await c.request({ type: "side.list" });
     expect(listAfter.type).toBe("reply");
     const normalIds = (listAfter.result.sides as { id: string }[]).map((s) => s.id);
     expect(normalIds).toEqual(["local", "wsl:Kept"]);
@@ -252,7 +258,7 @@ describe("Configured Side lifecycle (ADR-0046)", () => {
     expect((listed.result as SideListResult).sides[1]).toMatchObject({ id: "wsl:Ubuntu", state: "ready", autoStart: true });
     expect(saves.at(-1)).toMatchObject([{ id: "wsl:Ubuntu" }]);
     // The other, unconfigured candidate stays out of the normal list; the configured one is no longer an Add candidate.
-    expect((await c.request({ type: "session.list" })).result.sides.map((s: { id: string }) => s.id)).toEqual(["local", "wsl:Ubuntu"]);
+    expect((await c.request({ type: "side.list" })).result.sides.map((s: { id: string }) => s.id)).toEqual(["local", "wsl:Ubuntu"]);
     expect(((await c.request({ type: "side.discover" })).result as SideDiscoveryResult).candidates.map((x) => x.id)).toEqual(["docker:dev"]);
   });
 
@@ -299,13 +305,12 @@ describe("Configured Side lifecycle (ADR-0046)", () => {
     old.close();
   });
 
-  it("Remove Side clears saved, attached, connection and cache but keeps Hub labels and project overrides; re-adding restores remote data", async () => {
+  it("Remove Side clears saved, attached and connection but keeps Hub labels and project overrides; re-adding restores remote data", async () => {
     const sessionId = "9d1e2f3a-4b5c-4d6e-8f70-81a2b3c4d5e9";
     const cwd = "/work/remote";
     const answer = (m: { type: string }) => (m.type === "session.list" ? { sessions: [{ id: sessionId, cwd, lastActivity: 1 }], projects: [cwd], recentProjects: [] } : {});
     const saves: unknown[] = [];
     let attached: string[] = [];
-    const cacheWrites: Record<string, unknown>[] = [];
     const spawned: SideProcess[] = [];
     const sides = createSides({
       targets: [wslSide("Ubuntu")],
@@ -318,7 +323,6 @@ describe("Configured Side lifecycle (ADR-0046)", () => {
       saved: [{ id: "wsl:Ubuntu" }],
       save: (l) => saves.push(l),
       attached: { read: () => [...attached], write: (ids) => (attached = ids) },
-      cache: { read: () => ({}), write: (c) => cacheWrites.push(c) },
       discoverMs: 0,
     });
     const hub = createDaemon({ webRoot, token, roots: [root], projects: createProjects(), sides });
@@ -333,16 +337,18 @@ describe("Configured Side lifecycle (ADR-0046)", () => {
     expect(
       await c.request({ type: "settings.set", patch: { labels: { projects: {}, sides: { "wsl:Ubuntu": { name: "Lab" } } }, projects: { overrides: { "wsl:Ubuntu": { "/work/remote": { cli: "codex" } } } } } }),
     ).toMatchObject({ type: "reply" });
-    expect((await c.request({ type: "session.list" })).result.sessions.map((s: { id: string }) => s.id)).toContain(sessionId);
-    sides.remember("wsl:Ubuntu", { sessions: [{ id: sessionId, cwd, lastActivity: 1 }], projects: [cwd], recentProjects: [] });
+    // A Side's sessions arrive only through its own per-node list; the Hub's own list stays local.
+    expect((await c.request({ type: "session.list", side: "wsl:Ubuntu" })).result.sessions.map((s: { id: string }) => s.id)).toContain(sessionId);
+    expect((await c.request({ type: "session.list" })).result.sessions.map((s: { id: string }) => s.id)).not.toContain(sessionId);
 
     expect(await c.request({ type: "side.remove", side: "wsl:Ubuntu" })).toMatchObject({ type: "reply", result: {} });
     expect(saves.at(-1)).toEqual([]);
     expect(attached).toEqual([]);
-    expect(cacheWrites.at(-1)).toEqual({});
     expect(sides.list().map((s) => s.id)).toEqual(["local"]);
     expect((await c.request({ type: "side.list" })).result.sides.map((s: { id: string }) => s.id)).toEqual(["local"]);
     expect((await c.request({ type: "session.list" })).result.sessions.map((s: { id: string }) => s.id)).not.toContain(sessionId);
+    // The removed Side is disconnected: its list is not served from a cache.
+    expect(await c.request({ type: "session.list", side: "wsl:Ubuntu" })).toMatchObject({ type: "error", code: "side_not_ready" });
     // Hub-side labels and overrides stay.
     const got = await c.request({ type: "settings.get" });
     expect(got.result.settings.labels.sides["wsl:Ubuntu"]).toEqual({ name: "Lab" });
@@ -354,6 +360,7 @@ describe("Configured Side lifecycle (ADR-0046)", () => {
     expect(await c.request({ type: "side.start", side: "wsl:Ubuntu" })).toMatchObject({ type: "reply" });
     await expect.poll(() => sides.list().find((s) => s.id === "wsl:Ubuntu")?.state).toBe("ready");
     expect(spawned.length).toBeGreaterThanOrEqual(2);
-    expect((await c.request({ type: "session.list" })).result.sessions.map((s: { id: string }) => s.id)).toContain(sessionId);
+    expect((await c.request({ type: "session.list", side: "wsl:Ubuntu" })).result.sessions.map((s: { id: string }) => s.id)).toContain(sessionId);
+    expect((await c.request({ type: "session.list" })).result.sessions.map((s: { id: string }) => s.id)).not.toContain(sessionId);
   });
 });

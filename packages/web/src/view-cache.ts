@@ -2,7 +2,8 @@
 // Failure rule (same as browser-logs.ts): no indexedDB, open error, quota error, blocked open > 3 s -> the cache turns unavailable,
 // every call resolves empty, nothing is thrown, and nothing is ever written to the console (it would feed the browser logs).
 export const DB_NAME = "agent-deck-cache";
-export const SCHEMA = 3;
+// Bumped for ADR-0046: the cache holds only the Hub's own session list now (per-node Side lists are never cached).
+export const SCHEMA = 4;
 export const MAX_AGE_MS = 14 * 24 * 3600 * 1000;
 export const MAX_SESSIONS = 60;
 export const HYDRATE_MS = 300;

@@ -422,7 +422,8 @@ describe("unified Tool view Databases right panel", () => {
     const wslSide = { id: "wsl:Ubuntu", label: "WSL: Ubuntu", state: "ready", machine: { platform: "linux", home: "/wsl-home", roots: ["/wsl-home"] } };
     await mountShell(
       {
-        "session.list": { sessions: [], projects: [], sides: [localSide, wslSide] },
+        "session.list": { sessions: [], projects: [] },
+        "side.list": { sides: [localSide, wslSide] },
         "databases.list": () => {
           calls += 1;
           return listWith([{ key: "host:postgres:5432", kind: "postgres", status: "reachable", host: "127.0.0.1", port: 5432, address: "127.0.0.1:5432" }]);
