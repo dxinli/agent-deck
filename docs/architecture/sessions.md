@@ -18,7 +18,7 @@ TUI Session 是唯一的会话形态（ADR-0011）；没有 Session kind、没�
 
 **tmux 名是推导出来的**：`adeck_<sessionId>`，不在记录里存第二遍。terminal-id 的命名空间见 `packages/protocol/src/tui.ts`。会话的真实身份是 `(side, sessionId)`（Hub 本机为 `local`），用户可见的 Session ID 不变（ADR-0046）。
 
-**按 Side 拉取（ADR-0046）**：`session.list { side? }` 是 `named` 路由——缺省或 `"local"` 只返回本机列表（结构、排序、version / delta 与原来一致）；`side: <id>` 经 Hub 路由转发给该 Side（`since` 一并转发），只返回该 Side 的会话、项目、worktree、recent、origins。不再 fanOut 合并所有 Side 列表，也不再使用 `side-lists.json` 缓存其他节点会话；Side 离线时正常界面不展示缓存会话，已打开的 Session tab 在浏览器 `agent-deck.tab-meta` 保存 `side` 与标题快照并显示离线 / 重试遮罩（`agent-deck.tabs` 仍是 `string[]`）。Hub 收到某 Side 的列表回复后把其 Session ID 登记到 `sessionSide`（本地优先；多 Side 声称同一未认领 ID 记为 contested，过滤掉不属于该 Side 的行），并学习该 Side 的 cwd 供旧请求兜底。未知 side 返回 `unknown_side`，已配置但离线返回 `side_not_ready`。
+**按 Side 拉取（ADR-0046）**：`session.list { side? }` 是 `named` 路由——缺省或 `"local"` 只返回本机列表（结构、排序、version / delta 与原来一致）；`side: <id>` 经 Hub 路由转发给该 Side（`since` 一并转发），只返回该 Side 的会话、项目、worktree、recent、origins。不再 fanOut 合并所有 Side 列表，也不再使用 `side-lists.json` 缓存其他 Side 的会话；Side 离线时正常界面不展示缓存会话，已打开的 Session tab 在浏览器 `agent-deck.tab-meta` 保存 `side` 与标题快照并显示离线 / 重试遮罩（`agent-deck.tabs` 仍是 `string[]`）。Hub 收到某 Side 的列表回复后把其 Session ID 登记到 `sessionSide`（本地优先；多 Side 声称同一未认领 ID 记为 contested，过滤掉不属于该 Side 的行），并学习该 Side 的 cwd 供旧请求兜底。未知 side 返回 `unknown_side`，离线的 Configured Side 返回 `side_not_ready`。
 
 ## tmux 契约
 
@@ -44,8 +44,8 @@ TUI Session 是唯一的会话形态（ADR-0011）；没有 Session kind、没�
 - **媒体代理**：`tui.image` / `tui.transcriptMedia` 在 Side 上生成的媒体 URL 由 Hub 重新签发为 Hub 的 `/media/<nonce>/...`，每个 GET 通过 Side `media.read { nonce }` 代理字节（`media.read` 的 `nonce` 变体是 Hub 转发专用，浏览器直读被拒绝）；浏览器只访问 Hub 地址。`fs.upload` 走 `sessionOrPath`，Side 会话的图片上传存到该 Side 的 `uploads/`。
 - **Side 依赖**：Side 必须安装 tmux 与至少一个受支持的 CLI（`claude` / `codex` / `pi`）才能被添加为 Configured Side；`side.check` 报告 tmux 与各 CLI 的存在 / 版本（`facts.tmux` / `facts.clis`），缺 tmux（`tmux_missing`）或没有受支持 CLI（`cli_missing`）时 blocked，不自动安装系统包；只缺某个 CLI 不阻止添加，该 CLI 的创建 / 恢复返回缺失错误，其它 CLI 可用。
 - **凭据与设置**：Side 会话使用 Side 自己的 CLI 登录 / 环境和 Side daemon 的 settings；Hub 的 Claude / Codex 账号不复制到 Side。非秘密段按现有 `SETTINGS_SCOPE` / `sideSettings` 同步（只对被附着启动的 Side）：`notifications`、`power`、`performance`、`history`、`sessions`（含 `defaultCli`）、`jira`、`git`、`projects`、`labels`、`app` 同步，`claude` / `codex` / `launcher` / `editor` 留在 Hub；`projects.overrides` 只发该 Side 自己的条目，作为 `local` 并去掉 `account`。Project 覆盖与默认 CLI 在 Side 项目上按 覆盖 → 默认 → `claude` 解析。
-- **Hooks 与推送**：Hook 回调到拥有该会话的 Daemon（Hub 或 Side）的 loopback 端点；Side 会话的 hook 状态、权限请求事件与推送经 Side 管道转发给 Hub 并带来源 Side（跨 Side / contested 过滤）。Side push 的 `PushPayload.side` 随通知传递；Service Worker 点击通知向已打开标签页发 `{ type: "open", sessionId, side }` 或打开 `/?side=<side>#<sessionId>`，应用切到对应 Side 并把 Side 选择器切到该节点。
-- **隔离**：侧栏按 Side 选择器（独立键 `agent-deck.sidebarSide`）只显示所选节点的会话与项目；Hub 本机会话只在“本机（Hub）”视图出现；多节点 tab 可共存（`agent-deck.tab-meta` 快照），Side panel / Bottom panel / Pane sheet / Tool view 跟随 active tab 的所属侧；离线 / blocked / removed Side 的 tab 保留离线遮罩与标题快照，恢复后重新拉取并重连；Remove Side 不删远端会话数据并清掉该 Side 的 Hub Data endpoint 映射 / relay。
+- **Hooks 与推送**：Hook 回调到拥有该会话的 Daemon（Hub 或 Side）的 loopback 端点；Side 会话的 hook 状态、权限请求事件与推送经 Side 管道转发给 Hub 并带来源 Side（跨 Side / contested 过滤）。Side push 的 `PushPayload.side` 随通知传递；Service Worker 点击通知向已打开标签页发 `{ type: "open", sessionId, side }` 或打开 `/?side=<side>#<sessionId>`，应用切到对应 Side 并把 Side selector 切到该 Side。
+- **隔离**：侧栏按 Side selector（独立键 `agent-deck.sidebarSide`）只显示所选本机（Hub）或 Side 的会话与项目；Hub 本机会话只在“本机（Hub）”视图出现；本机与多个 Side 的 tab 可共存（`agent-deck.tab-meta` 快照），Side panel / Bottom panel / Pane sheet / Tool view 跟随 active tab 的所属侧；离线 / blocked / removed Side 的 tab 保留离线遮罩与标题快照，恢复后重新拉取并重连；Remove Side 不删该 Side 上的会话数据并清掉该 Side 的 Hub Data endpoint 映射 / relay。
 
 ## 两种视图模式（TUI / Transcript，ADR-0033）
 
@@ -98,7 +98,7 @@ CLI 自己写的 JSONL，agent-deck **只读**：
 - Daemon 挂/重启：tmux 会话活着；重启后对账认领；浏览器重连后先看快照再补 Replay。Side daemon 同理，Side 重启后其 tmux 会话照常存活，Hub 重新附着并恢复。
 - 浏览器断线：会话照跑；重连时重新 attach。
 - Side 离线 / blocked / 不可达：Configured Side 从正常 Side 选择器移除，只在 Settings 显示状态、原因与 Retry / Update；已打开的 Side 会话 tab 保留并显示离线 / 重连遮罩（`tab-offline`，含状态与可用 Retry / Update），Side 回来后自动重连并重新拉取 / attach；不显示缓存列表（ADR-0046）。
-- 移除 Side：只清除 Hub 的 saved / attached / 配置 / 连接与缓存，并清除该 Side 在 Hub 上的 Data endpoint 映射 / relay（端口退休），不停止、不删除远端 daemon、会话或项目；Hub 标签与项目 overrides 保留，重新添加后可恢复看到远端数据（ADR-0046）。
+- 移除 Side：只清除 Hub 的 saved / attached / 配置 / 连接与缓存，并清除该 Side 在 Hub 上的 Data endpoint 映射 / relay（端口退休），不停止、不删除该 Side 上的 daemon、会话或项目；Hub 标签与项目 overrides 保留，重新添加后可恢复看到该 Side 上的数据（ADR-0046）。
 - Side 协议不匹配：帧 schema 不重叠（要求 `[2,2]`）时提示更新（`side.updateRemote`），不做旧 Side 兼容降级。
 - FIFO 丢失 / Attach PTY 死亡：重建 Attach PTY 或 FIFO，会话不丢。
 - transcript 文件读不了/被移走：该会话显示为 gone / 不列出，但不删任何东西。

@@ -49,7 +49,7 @@
   const now = Date.now();
 
   const repos = [...new Set(cands.worktrees.map((w) => w.project))];
-  // The cleanup scope belongs to the selected node (ADR-0046): all repositories are on that node.
+  // The cleanup scope belongs to the current sidebar target (Hub or Side, ADR-0046): all repositories are on that target.
   const repoName = (repo: string) => projectName(repo);
   let fetches = $state<Record<string, FetchState>>({});
   let clock = $state(Date.now());

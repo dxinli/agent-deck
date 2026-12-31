@@ -7,7 +7,7 @@ Feature: An SSH Side survives a dropped pipe
   Scenario: Killing the Hub's ssh process shows Reconnecting, then the Side is ready again
     Given a throwaway SSH host
     When I add the SSH Side "e2e-ok" in Settings
-    And I open the remote project folder
+    And I open the SSH Side project folder
     And I open the app and Settings › Sides
     Then the Settings row of the SSH host "e2e-ok" says "Running"
     When the SSH host "e2e-ok" becomes unreachable

@@ -92,7 +92,7 @@ export type DatabaseKind = (typeof DATABASE_KINDS)[number];
 export type DatabaseSourceKind = DatabaseKind | "other";
 /** One discovered Data source. Never carries credentials. */
 export type DatabaseSource = {
-  /** Stable identity key within its node, e.g. `host:postgres:5432`; the same key can exist on another node (Hub endpoints scope it per Side). */
+  /** Stable identity key within its target machine, e.g. `host:postgres:5432`; the same key can exist on the Hub and on a Side (Hub endpoints scope it per Side). */
   key: string;
   kind: DatabaseSourceKind;
   /** The engine name when `kind` is `other`, e.g. `kafka`. */
@@ -128,10 +128,10 @@ export type DatabaseEndpointState =
   | { status: "allocated"; port: number; host: string; address: string; active?: boolean; error?: string }
   | { status: "unavailable"; reason: "tailscale_disabled" | "unreachable" | "unsupported" | "port_exhausted" | "error"; message: string };
 
-/** One Data source's stable endpoint information in `databases.list` (never a password); `sourceKey` is the target node's source key. */
+/** One Data source's stable endpoint information in `databases.list` (never a password); `sourceKey` is the target's source key. */
 export type DatabaseSourceEndpoint = { sourceKey: string; state: DatabaseEndpointState };
 
-/** Machine/Projects scan state of the target node plus the Data endpoint assignments visible for it on this Hub (`endpoints` and `tailscale` are always the Hub's; a Side never exposes its own endpoints). */
+/** Machine/Projects scan state of the target (this Hub or a Side) plus the Data endpoint assignments visible for it on this Hub (`endpoints` and `tailscale` are always the Hub's; a Side never exposes its own endpoints). */
 export type DatabasesListResult = {
   machine: DatabaseScanState;
   projects: DatabaseScanState;
@@ -139,7 +139,7 @@ export type DatabasesListResult = {
   tailscale?: { enabled: boolean; hostname?: string };
 };
 
-/** Structured connection descriptor for `databases.connection`; passwords only when explicitly requested. `host`/`port` are the target on the owning node; `endpoint` is always the Hub's Data endpoint (for a Side source the Hub relays bytes through the Side pipe). */
+/** Structured connection descriptor for `databases.connection`; passwords only when explicitly requested. `host`/`port` are the target on the owning machine; `endpoint` is always the Hub's Data endpoint (for a Side source the Hub relays bytes through the Side pipe). */
 export type DataSourceDescriptor = {
   sourceKey: string;
   kind: DatabaseSourceKind;
@@ -179,8 +179,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   // cold (› "Cold cache"): absent = no check. "check" (the prompt box): by the setting `sessions.coldCacheCompact` an eligible prompt is held back and the reply carries `cold` (Ask), compacts in place first (Always) or goes as is (Never, not eligible). "compact": the user picked Compact and send. "send": the user picked Send. The reply of "check"/"compact" carries `compacted` when a compact ran or was refused; a refused or failed compact never loses the prompt.
   | { type: "fs.upload"; name: string; data: string; cwd?: string; sessionId?: string; draft?: string }
   /**
-   * The session list of one node (ADR-0046). Absent or `"local"`: this Hub's own list (structure, order, version/delta as
-   * before). `side: <sideId>`: the Hub forwards it to that Side and returns only that node's list. A list reply carries no
+   * The session list of one target (ADR-0046). Absent or `"local"`: this Hub's own list (structure, order, version/delta as
+   * before). `side: <sideId>`: the Hub forwards it to that Side and returns only that Side's list. A list reply carries no
    * Hub-wide discovery fields (`side.list` answers the configured Sides).
    */
   | { type: "session.list"; since?: string; side?: string }
@@ -254,7 +254,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "side.check"; side: string }
   /** Lightweight status of the configured sides (this Hub first as `local`): reply `SideListResult`. */
   | { type: "side.list" }
-  /** Remove a Configured Side from this Hub: clears saved, attached, runtime connections and cache; remote daemon, sessions, projects and data stay. Labels and project overrides stay. Reply `{}`; error `unknown_side`. */
+  /** Remove a Configured Side from this Hub: clears saved, attached, runtime connections and cache; the Side's daemon, sessions, projects and data stay. Labels and project overrides stay. Reply `{}`; error `unknown_side`. */
   | { type: "side.remove"; side: string }
   /** Settings only (ADR-0046): discover Side candidates (WSL distros on a Windows Hub, running Linux Docker containers, ssh config hosts with Include) and run the read-only Side handshake on each. Reply `SideDiscoveryResult`; handshake failures, Self and duplicate-fingerprint candidates are already filtered / merged. Nothing is installed, started or written on any machine. */
   | { type: "side.discover" }
@@ -331,20 +331,20 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "fs.duplicate"; path: string }
   /** Replaces this connection's watched files; each change on disk sends `fs.changed`. */
   | { type: "fs.watch"; paths: string[] }
-  /** Starts the user's shell in a PTY in `cwd` (inside the roots of the owning node). It runs until closed or its shell exits, across reconnects.
+  /** Starts the user's shell in a PTY in `cwd` (inside the roots of the owning machine). It runs until closed or its shell exits, across reconnects.
    *  `login`: `true` (the legacy Claude login, sent by older clients and kept for older daemons) or a CLI id whose
-   *  adapter runs its dedicated login terminal. `side`: the explicit owning node (ADR-0046); absent routes by `cwd`'s folder. */
+   *  adapter runs its dedicated login terminal. `side`: the explicit owning Side or `local` (ADR-0046); absent routes by `cwd`'s folder. */
   | { type: "terminal.create"; cwd: string; cols: number; rows: number; login?: true | CliName; side?: string }
   /** The terminals running in `cwd` on `side` (absent: routed by folder), oldest first. */
   | { type: "terminal.list"; cwd: string; side?: string }
   /** Replies the scrollback, then streams `terminal.output` to this connection. Attaching again is a no-op for the stream.
-   *  `side`: the explicit owning node (ADR-0046); absent routes by the terminal's learned owner. */
+   *  `side`: the explicit owning Side or `local` (ADR-0046); absent routes by the terminal's learned owner. */
   | { type: "terminal.attach"; terminalId: string; side?: string }
-  /** Stops streaming that terminal to this connection; it keeps running. `side`: the explicit owning node. */
+  /** Stops streaming that terminal to this connection; it keeps running. `side`: the explicit owning Side or `local`. */
   | { type: "terminal.detach"; terminalId: string; side?: string }
   | { type: "terminal.input"; terminalId: string; data: string; side?: string }
   | { type: "terminal.resize"; terminalId: string; cols: number; rows: number; side?: string }
-  /** Kills the shell. `side`: the explicit owning node. */
+  /** Kills the shell. `side`: the explicit owning Side or `local`. */
   | { type: "terminal.close"; terminalId: string; side?: string }
   /**
    * Filesystem tab and HOME Terminal (ADR 0015): whole-machine for a Host-local browser, else the Side's roots only.
@@ -369,11 +369,11 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "machine.openExternal"; path: string; with: "reveal" | "default" | EditorId | "custom" }
   /** Hub to Side only: resolves `machine.openExternal`'s target under the connection's machine policy. Reply MachineOpenExternalTargetResult; errors as `machine.read`. */
   | { type: "machine.openExternalTarget"; path: string }
-  /** Lists Data sources of the target node for the Databases page (Machine and Projects; ADR-0046). Absent or `side: "local"` is this Hub; `side: <sideId>` asks that Side (and fails `unknown_side` / `side_not_ready` when it cannot answer). Never returns passwords; `endpoints` and `tailscale` are always the Hub's. Reply DatabasesListResult. */
+  /** Lists Data sources of the target (this Hub or a Side) for the Databases page (Machine and Projects; ADR-0046). Absent or `side: "local"` is this Hub; `side: <sideId>` asks that Side (and fails `unknown_side` / `side_not_ready` when it cannot answer). Never returns passwords; `endpoints` and `tailscale` are always the Hub's. Reply DatabasesListResult. */
   | { type: "databases.list" }
-  /** Describes how to connect to one Data source of the target node and allocates a Hub Data endpoint on demand (for a Side source the Hub relays bytes through the Side pipe). Never returns a password unless explicitly requested. Reply DataSourceDescriptorResult; errors unknown_source, source_unreachable, tailscale_disabled, endpoint_allocation_failed, port_range_exhausted, unknown_side, side_not_ready. */
+  /** Describes how to connect to one Data source of the target and allocates a Hub Data endpoint on demand (for a Side source the Hub relays bytes through the Side pipe). Never returns a password unless explicitly requested. Reply DataSourceDescriptorResult; errors unknown_source, source_unreachable, tailscale_disabled, endpoint_allocation_failed, port_range_exhausted, unknown_side, side_not_ready. */
   | { type: "databases.connection"; sourceKey: string; includePassword?: boolean }
-  /** Removes a Hub Data endpoint mapping for the target node's source and permanently retires its port; never touches the underlying service, a Side source or Project files. Reply DatabaseForgetResult; errors unknown_source, endpoint_allocation_failed, unknown_side, side_not_ready. */
+  /** Removes a Hub Data endpoint mapping for the target's source and permanently retires its port; never touches the underlying service, a Side source or Project files. Reply DatabaseForgetResult; errors unknown_source, endpoint_allocation_failed, unknown_side, side_not_ready. */
   | { type: "databases.forget"; sourceKey: string }
   /** Bounded search inside an explicitly selected directory (never `/`, never across nested mount points or links). */
   | { type: "machine.search"; cwd: string; query: string }
@@ -728,7 +728,7 @@ export type ServerMessage =
   /** GH-518: the Hub's machine slept while a session ran; to every connection when found, the last one again to each new connection. */
   | { type: "daemon_slept"; at: number; gapMs: number }
   /** To every connection after a config write (e.g. `mcp.add`) in `cwd`: an open dialog of that project refreshes (`cwd` "" for addons: Hub-wide). `reloadFailed`: sessions whose plugin reload failed (unused by TUI-only; kept for wire compatibility). */
-  | { type: "config.changed"; kind: ConfigKind; cwd: string; reloadFailed?: string[]; side?: string }
+  | { type: "config.changed"; kind: ConfigKind; cwd: string; reloadFailed?: string[] }
   /** A newer agent-deck is in the update manifest: on connect and when a check finds it. */
   | { type: "update_available"; version: string; current: string }
   /** The update under way, to every connection; after an install failure `update_available` is sent again. */
@@ -853,7 +853,7 @@ export type WorkListResult = {
  * `.claude/worktrees/<name>` convention (unless that project or an ancestor was removed).
  * `sessions`: only sessions of those projects and of their worktrees inside the roots.
  * `recentProjects`: cwds with sessions that are not added, newest activity first: suggestions for the Open project dialog.
- * Per node (ADR-0046): `session.list { side }` returns only that node's sessions, projects, worktrees, recent projects and origins.
+ * Per target (ADR-0046): `session.list { side }` returns only that Side's sessions, projects, worktrees, recent projects and origins (or this Hub's for absent / `local`).
  * Hub-wide discovery (`sides`, `docker`, `ssh`) is not part of this reply; `side.list` answers the configured Sides.
  */
 export type ListResult = {
@@ -952,9 +952,9 @@ export type SideInfo = {
   mismatch?: { local: string; remote: string; localSchema: [number, number]; remoteSchema?: [number, number]; remoteOlder: boolean };
   /** `off` and the installed agent-deck is not this build: an update is needed (Update). */
   update?: true;
-  /** A saved side the hub does not list now (a Docker container that is not running); named for Settings. */
+  /** A Configured Side the hub does not list now (a Docker container that is not running); named for Settings. */
   missing?: true;
-  /** A saved / configured Side that cannot be used until a dependency is fixed (tmux or a supported CLI missing): stays in Settings only. */
+  /** A Configured Side that cannot be used until a dependency is fixed (tmux or a supported CLI missing): stays in Settings only. */
   blocked?: { reason: SideCheckReason; message: string };
 };
 /** Reply of `side.list`: the configured sides (this Hub's own `local` row first). */

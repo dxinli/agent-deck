@@ -7,7 +7,8 @@ import { readDaemonFile } from "./ctl/daemon-file.ts";
 import { pidAlive } from "./ctl/connect.ts";
 import type { SideSetup } from "@agent-deck/protocol";
 import { parseHub, type Hub } from "./hub-probe.ts";
-import { attachArgs, shq } from "./sides.ts";
+import { attachArgs } from "./sides.ts";
+import { shq } from "./side-util.ts";
 import type { Readable, Writable } from "node:stream";
 
 /** Where a Hub accepts attaching Hubs (ADR 0023): next to its `daemon.json`, else a shorter folder when the path does not fit `sun_path`. */

@@ -15,9 +15,10 @@
   const last = $derived(act.last);
   const many = $derived((last.removingAll?.length ?? 0) > 1);
   const rows = () => [...document.querySelectorAll<HTMLElement>('[data-testid="session-group"]')];
-  /** The Side of a worktree's Project: the active Session's / draft's Side first, then the current sidebar node. */
-  const sideOfProject = (cwd: string | undefined) => {
+  /** The Side of a worktree's Project: an explicit sidebar target first, then the active Session's / draft's Side, then the current sidebar target (Hub or Side). */
+  const sideOfProject = (cwd: string | undefined, explicit?: string) => {
     if (!cwd) return undefined;
+    if (explicit !== undefined) return explicit;
     const shown = app.ws.shown;
     if (shown && (shown.cwd === cwd || projectOf(shown.cwd, app.conn.worktrees) === cwd)) return app.ws.tabSide(shown.id);
     if (app.send.draftShown && app.send.draftProject === cwd) return app.conn.sidebarSide;
@@ -50,11 +51,11 @@
   load={() => import("@/git/create-worktree-dialog.svelte")}
   props={{
     project: act.creatingWt,
-    side: sideOfProject(act.creatingWt),
+    side: sideOfProject(act.creatingWt, act.creatingWtSide),
     sideLabel: act.creatingWt === undefined ? undefined : app.conn.sideOf.badge(act.creatingWt)?.label,
     request: app.conn.request,
     onClose: () => (act.creatingWt = undefined),
-    onCreated: (project: string, r: { path: string }) => void act.openInWorktree(project, r.path, sideOfProject(project)),
+    onCreated: (project: string, r: { path: string }) => void act.openInWorktree(project, r.path, sideOfProject(project, act.creatingWtSide)),
     onJiraSettings: (own: boolean) => {
       const p = act.creatingWt;
       act.creatingWt = undefined;

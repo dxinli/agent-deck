@@ -386,7 +386,7 @@ describe("Settings dialog", () => {
       { id: "ssh:box", kind: "ssh", name: "box", label: "SSH: box", aliases: [{ id: "ssh:box", kind: "ssh", name: "box", label: "SSH: box" }], fingerprint: "c".repeat(64), platform: "linux", hostname: "box3", agentDeck: { version: "1.1.0", schema: [1, 1], compatible: false } },
     ];
     const checks: Record<string, SideCheck> = {
-      "docker:blocked": { verdict: "blocked", reason: "tmux_missing", message: "Docker: blocked has no tmux.", key: "k", facts: { reachable: true, installed: "none" } },
+      "docker:blocked": { verdict: "blocked", reason: "tmux_missing", message: "Docker: blocked has no tmux.", key: "k", facts: { reachable: true, installed: "none", clis: { claude: "2.0.0" } } },
       "wsl:U": { verdict: "install", message: "Install agent-deck there.", key: "k", facts: { reachable: true, installed: "none", tmux: "tmux 3.4", clis: { claude: "2.0.0" } } },
       "ssh:box": { verdict: "installed", key: "k", facts: { reachable: true, installed: "current", tmux: "tmux 3.4", clis: { claude: "2.0.0" }, hub: { version: "1.2.3" } } },
     };
@@ -424,15 +424,26 @@ describe("Settings dialog", () => {
     const inRow = (id: string, tid: string) => q(`side-candidate-${id}`)!.querySelector<HTMLElement>(`[data-testid="${tid}"]`);
     expect(inRow("ssh:box", "side-candidate-update")?.textContent).toContain("Agent Deck 1.1.0");
 
-    // Blocked candidate: reason shown, no save/start, re-check offered instead of Add.
-    q("side-candidate-add-docker:blocked")!.click();
+    // Every discovered candidate is checked read-only before Add; blocked shows its reason and tmux / CLI facts.
+    await vi.waitFor(() => expect(calls.filter((c) => c.type === "side.check").map((c) => (c as { side?: string }).side).sort()).toEqual(["docker:blocked", "ssh:box", "wsl:U"]));
     await vi.waitFor(() => expect(inRow("docker:blocked", "side-candidate-blocked")).not.toBeNull());
     expect(inRow("docker:blocked", "side-candidate-blocked")!.textContent).toContain("tmux");
-    expect(inRow("docker:blocked", "side-candidate-add-docker:blocked")).toBeNull();
+    expect((inRow("docker:blocked", "side-candidate-add-docker:blocked") as HTMLButtonElement).disabled).toBe(true);
+    expect(inRow("docker:blocked", "side-candidate-fact-tmux")!.dataset.status).toBe("missing");
+    expect(inRow("docker:blocked", "side-candidate-fact-claude")!.dataset.status).toBe("ok");
+    expect(inRow("docker:blocked", "side-candidate-fact-codex")!.dataset.status).toBe("missing");
+    expect(inRow("docker:blocked", "side-candidate-fact-pi")!.dataset.status).toBe("missing");
     expect(inRow("docker:blocked", "side-candidate-recheck")).not.toBeNull();
     expect(calls.some((c) => (c.type === "side.prefs" || c.type === "side.start") && (c as { side?: string }).side === "docker:blocked")).toBe(false);
+    inRow("docker:blocked", "side-candidate-recheck")!.click();
+    await vi.waitFor(() => expect(calls.filter((c) => c.type === "side.check" && (c as { side?: string }).side === "docker:blocked")).toHaveLength(2));
+    await vi.waitFor(() => expect(inRow("docker:blocked", "side-candidate-blocked")).not.toBeNull());
 
-    // Install candidate: check, save (start: true), then start with setup needed; becomes Added.
+    // Install candidate: already checked, single-CLI absence is visible, Add is enabled; save (start: true), then start with setup needed.
+    await vi.waitFor(() => expect(inRow("wsl:U", "side-candidate-fact-claude")).not.toBeNull());
+    expect(inRow("wsl:U", "side-candidate-fact-claude")!.dataset.status).toBe("ok");
+    expect(inRow("wsl:U", "side-candidate-fact-codex")!.dataset.status).toBe("missing");
+    await vi.waitFor(() => expect((inRow("wsl:U", "side-candidate-add-wsl:U") as HTMLButtonElement).disabled).toBe(false));
     q("side-candidate-add-wsl:U")!.click();
     await vi.waitFor(() => expect(inRow("wsl:U", "side-candidate-added")).not.toBeNull());
     expect(calls.filter((c) => c.type === "side.check" && (c as { side?: string }).side === "wsl:U")).toHaveLength(1);
@@ -441,6 +452,7 @@ describe("Settings dialog", () => {
 
     // Installed candidate starts with setup never; a failed start shows the reason and Retry starts again.
     failStart = true;
+    await vi.waitFor(() => expect((inRow("ssh:box", "side-candidate-add-ssh:box") as HTMLButtonElement).disabled).toBe(false));
     q("side-candidate-add-ssh:box")!.click();
     await vi.waitFor(() => expect(inRow("ssh:box", "side-candidate-error")).not.toBeNull());
     expect(inRow("ssh:box", "side-candidate-error")!.textContent).toContain("start failed");
@@ -448,5 +460,46 @@ describe("Settings dialog", () => {
     inRow("ssh:box", "side-candidate-retry")!.click();
     await vi.waitFor(() => expect(inRow("ssh:box", "side-candidate-added")).not.toBeNull());
     expect(calls.filter((c) => c.type === "side.start" && (c as { side?: string }).side === "ssh:box")).toHaveLength(2);
+  });
+
+  it("Settings › Sides Add Side checks the selected alias of a merged candidate before Add", async () => {
+    const local: SideInfo = { id: "local", label: "Linux", state: "ready" };
+    const candidate: SideCandidate = {
+      id: "ssh:ok",
+      kind: "ssh",
+      name: "ok",
+      label: "SSH: ok",
+      aliases: [
+        { id: "ssh:ok", kind: "ssh", name: "ok", label: "SSH: ok" },
+        { id: "ssh:blocked", kind: "ssh", name: "blocked", label: "SSH: blocked" },
+      ],
+      fingerprint: "d".repeat(64),
+      platform: "linux",
+      hostname: "box",
+    };
+    const checks: Record<string, SideCheck> = {
+      "ssh:ok": { verdict: "installed", key: "k", facts: { reachable: true, installed: "current", tmux: "tmux 3.4", clis: { claude: "2.0.0", codex: "0.9.0", pi: "1.0.0" } } },
+      "ssh:blocked": { verdict: "blocked", reason: "cli_missing", message: "SSH: blocked has no supported CLI.", key: "k", facts: { reachable: true, installed: "current", tmux: "tmux 3.4", clis: {} } },
+    };
+    const { q, pick, calls } = await render({
+      sides: [local],
+      reply: (m) => {
+        if (m.type === "side.discover") return { candidates: [candidate] };
+        if (m.type === "side.check") return checks[(m as { side?: string }).side ?? ""]!;
+        return undefined;
+      },
+    });
+    pick("sides");
+    q("add-side-toggle")!.click();
+    await vi.waitFor(() => expect(q("side-candidate-ssh:ok")).not.toBeNull());
+    const inRow = (id: string, tid: string) => q(`side-candidate-${id}`)!.querySelector<HTMLElement>(`[data-testid="${tid}"]`);
+    await vi.waitFor(() => expect((inRow("ssh:ok", "side-candidate-add-ssh:ok") as HTMLButtonElement).disabled).toBe(false));
+    q("side-candidate-alias-ssh:blocked")!.click();
+    flushSync();
+    await vi.waitFor(() => expect(q("side-candidate-ssh:blocked")).not.toBeNull());
+    await vi.waitFor(() => expect(inRow("ssh:blocked", "side-candidate-blocked")).not.toBeNull());
+    expect(inRow("ssh:blocked", "side-candidate-fact-claude")!.dataset.status).toBe("missing");
+    expect((inRow("ssh:blocked", "side-candidate-add-ssh:blocked") as HTMLButtonElement).disabled).toBe(true);
+    expect(calls.filter((c) => c.type === "side.check" && (c as { side?: string }).side === "ssh:blocked")).toHaveLength(1);
   });
 });

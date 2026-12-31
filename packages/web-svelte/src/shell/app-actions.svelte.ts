@@ -22,6 +22,7 @@ export function createActions(app: App): ActionsSlice {
   let openingProject = $state.raw<false | ProjectMode>(false);
   let worktreeJob = $state.raw<ActionsSlice["worktreeJob"]>();
   let creatingWt = $state.raw<string>();
+  let creatingWtSide = $state.raw<string>();
   let removingWt = $state.raw<RemovingWt>();
   let removingPaths = $state.raw<ReadonlySet<string>>(new Set());
   let cleanup = $state.raw<CleanupScope>();
@@ -43,12 +44,12 @@ export function createActions(app: App): ActionsSlice {
   const client = () => app.conn.client!;
   const setError = (m: string | undefined) => (app.conn.error = m);
   const setToast = app.ui.setToast;
-  /** A row of the current node or of a cached inactive node (multi-node tabs). */
+  /** A row of the current target (Hub or Side) or of a cached inactive Side (multi-Side tabs). */
   const rowOf = (id: string): SessionListItem | undefined => app.conn.list.find((s) => s.id === id) ?? (app.conn.infos[id] as SessionListItem | undefined);
-  /** The owning node of a session (learned from lists / Side-stamped frames, else the current node). */
+  /** The owning Side of a session (learned from lists / Side-stamped frames, else the current sidebar target). */
   const sideOfSession = (id: string, row?: { cwd?: string }) => app.conn.sessionSides[id] ?? (row?.cwd ? app.conn.sideOf.sideOf(row.cwd) : app.conn.sidebarSide);
   const sideField = (side: string | undefined) => (side && side !== LOCAL_SIDE ? { side } : {});
-  /** The Side owning a Project on the current node (ADR 0046): worktree requests carry it explicitly. */
+  /** The Side owning a Project on the current sidebar target (ADR 0046): worktree requests carry it explicitly. */
   const sideOfProject = (cwd: string) => app.conn.cwdSides[cwd] ?? app.conn.sidebarSide;
   const sideArg = (side: string) => (side !== LOCAL_SIDE ? { side } : {});
   const wtKey = (side: string, path: string) => `${side}\0${path}`;
@@ -236,7 +237,7 @@ export function createActions(app: App): ActionsSlice {
   const stateOf = (s: SessionListItem) => app.conn.tuiStates[s.id]?.state ?? s.state;
 
   let resumeAsk = 0;
-  /** A Missing-cwd Session resumes in the directory the user picks (the owning node's opened Projects and their worktrees). */
+  /** A Missing-cwd Session resumes in the directory the user picks (the owning Side's opened Projects and their worktrees). */
   async function askResumeDir(sessionId: string): Promise<void> {
     const row = rowOf(sessionId);
     if (!row) return;
@@ -337,7 +338,7 @@ export function createActions(app: App): ActionsSlice {
       .catch((e: Error) => setError(e.message));
   }
 
-  /** Selects the node a just-opened/created Project lives on before refreshing its list and starting its draft (ADR-0046). */
+  /** Selects the Side (or `local`) a just-opened/created Project lives on before refreshing its list and starting its draft (ADR-0046). */
   async function projectAdded(cwd: string, side?: string) {
     openingProject = false;
     const target = side ?? LOCAL_SIDE;
@@ -363,8 +364,10 @@ export function createActions(app: App): ActionsSlice {
     const roots = all?.length ? all : [cwd];
     const worktrees = app.conn.worktrees;
     const gone = app.conn.projects.filter((p) => roots.some((r) => repoOf(p, worktrees) === repoOf(r, worktrees)));
+    // Only the current sidebar target (ADR-0046): a Side sends its explicit `side`; Hub-local keeps the plain message.
+    const extra = sideArg(app.conn.sidebarSide);
     try {
-      for (const p of gone.length ? gone : roots) await client().request({ type: "project.remove", cwd: p });
+      for (const p of gone.length ? gone : roots) await client().request({ type: "project.remove", cwd: p, ...extra });
       app.conn.projects = app.conn.projects.filter((x) => !gone.includes(x) && !roots.includes(x));
       app.ws.closeTabs(new Set(app.conn.list.filter((s) => roots.some((r) => inProject(r)(s))).map((s) => s.id)));
       if (app.send.draftCwd && roots.includes(app.send.draftCwd)) app.send.draftCwd = undefined;
@@ -419,6 +422,13 @@ export function createActions(app: App): ActionsSlice {
     },
     set creatingWt(v) {
       creatingWt = v;
+      if (v === undefined) creatingWtSide = undefined;
+    },
+    get creatingWtSide() {
+      return creatingWtSide;
+    },
+    set creatingWtSide(v) {
+      creatingWtSide = v;
     },
     get removingWt() {
       return removingWt;

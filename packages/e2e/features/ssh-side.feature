@@ -13,7 +13,7 @@ Feature: Open a project on an SSH host
   Scenario: A project on the SSH host has its file tree, git changes, Terminal with the login profile PATH and cwd routing
     Given a throwaway SSH host
     When I add the SSH Side "e2e-ok" in Settings
-    And I open the remote project folder
+    And I open the SSH Side project folder
     Then the sidebar shows the project under the side "SSH: e2e-ok"
     And the Files pane lists "hello.txt"
     And the Changes pane lists "hello.txt"

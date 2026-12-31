@@ -1,4 +1,4 @@
-// Databases discovery (ADR-0036/ADR-0046): Machine host services, Docker containers and Project configs of the daemon's node
+// Databases discovery (ADR-0036/ADR-0046): Machine host services, Docker containers and Project configs of this daemon's machine
 // (the Hub or a Side). The external environment (host probe, protocol probe, Docker, Tailscale watcher, relay, endpoint file)
 // is injected once on createDaemon; real implementations are the defaults.
 import { spawn } from "node:child_process";

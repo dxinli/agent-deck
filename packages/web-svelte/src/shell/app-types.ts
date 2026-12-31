@@ -34,7 +34,7 @@ import type { DirectoryPickerOption } from "@web/resume-directory.ts";
 
 export type Client = ReturnType<typeof connect>;
 export type WorkspaceStore = ReturnType<typeof createWorkspaceLayout>;
-/** The pane target of the active tab or new-session draft; `side` is the owning node the panes act on (ADR-0046). */
+/** The pane target of the active tab or new-session draft; `side` is the owning Side (or `local` for this Hub) the panes act on (ADR-0046). */
 export type PanelTarget = { key: string; cwd: string; sessionId?: string; side: string };
 /** A pane selection of the fixed Side / Bottom panel, or the Pane sheet's "back to session" entry. */
 export type PanelPane = PaneId | "session";
@@ -67,9 +67,9 @@ export interface ConnSlice {
   readonly sides: SideInfo[] | undefined;
   /** True once `side.list` answered (or an older daemon had no such message). */
   readonly sidesLoaded: boolean;
-  /** Bumped after every `side.list` refresh, so open tabs on other nodes hydrate again when a Side returns. */
+  /** Bumped after every `side.list` refresh, so open tabs on other Sides hydrate again when a Side returns. */
   readonly sidesRefresh: number;
-  /** The node the sidebar shows (ADR-0046): this Hub (`local`) or a ready Configured Side; remembered per browser. */
+  /** The target the sidebar shows (ADR-0046): this Hub (`local`) or a ready Configured Side; remembered per browser. */
   readonly sidebarSide: string;
   setSidebarSide(id: string): void;
   /** Session ownership learned from list replies and Side-stamped events/attach results (session id -> side id). */
@@ -77,9 +77,9 @@ export interface ConnSlice {
   rememberSessionSide(id: string, side: string): void;
   /** Resolves the owning side of a session, asking ready Configured Sides' `session.list` when it is not known yet; caches rows. */
   resolveSessionSide(id: string): Promise<string | undefined>;
-  /** Pulls one node's list once when an open tab on another node needs its session rows (re-fetched when a Side returns or the list changed). */
+  /** Pulls one Side's list once when an open tab on another Side needs its session rows (re-fetched when a Side returns or the list changed). */
   hydrateSide(side: string): Promise<void>;
-  /** The last list data of one node (projects / worktrees / rows) cached for inactive-node tabs and the resume directory picker. */
+  /** The last list data of one Side (projects / worktrees / rows) cached for inactive-Side tabs and the resume directory picker. */
   sideData(side: string): { projects: string[]; recentProjects: RecentProject[]; worktrees: Record<string, Worktree[]>; sessions: SessionListItem[] } | undefined;
   /** Switches the sidebar selector to `side` when it is this Hub or a ready Configured Side; false leaves it unchanged. */
   selectSideIfAvailable(side: string): boolean;
@@ -134,13 +134,13 @@ export interface WsSlice {
   tabSnapshotSide(id: string): string | undefined;
   /** The owning side of a tab, defaulting to this Hub. */
   tabSide(id: string): string;
-  /** The last title snapshot of a tab (offline / inactive node display). */
+  /** The last title snapshot of a tab (offline / inactive Side display). */
   tabTitleSnapshot(id: string): string | undefined;
   /** Records side/title snapshot fields for a tab (persisted in browser storage). */
   noteTabMeta(id: string, patch: TabSnapshot): void;
-  /** Drops a tab's snapshot (e.g. the session was deleted); other-node / offline tabs never go through this. */
+  /** Drops a tab's snapshot (e.g. the session was deleted); other-Side / offline tabs never go through this. */
   dropTabMeta(id: string): void;
-  /** Whether a tab is intentionally retained without a current-node list row (other node / offline Side). */
+  /** Whether a tab is intentionally retained without a current list row (another Side / offline Side). */
   tabRetained(id: string): boolean;
   scrollKeys: Record<string, number>; bumpScroll(id: string): void;
   refocus: string | undefined;
@@ -160,7 +160,7 @@ export interface SendSlice {
   createSession(cwd: string, opts: { name?: string; cli?: CliName }): Promise<void>;
   newPrompt: HTMLElement | null;
   draftCwd: string | undefined; draftTitle: string | undefined;
-  /** The prompt draft key of the new-session tab of the selected node (ADR-0046). */
+  /** The prompt draft key of the new-session tab of the selected target (ADR-0046). */
   readonly draftKey: string;
   readonly draftShown: boolean; readonly startable: string[]; readonly draftProject: string | undefined;
   readonly project: string | undefined;
@@ -192,7 +192,8 @@ export interface ActionsSlice {
   createProject(a: { parent: string; name: string; gitInit: boolean; side?: string }): Promise<void>;
   cloneRepo(a: { parent: string; url: string; name: string; id: string; side?: string }, onProgress: (p: CloneProgress) => void): Promise<void>;
   worktreeJob: { project: string; error?: string } | undefined; newWorktree(project: string, branch?: string): Promise<string | undefined>;
-  creatingWt: string | undefined; openInWorktree(project: string, path: string, side?: string): Promise<void>;
+  creatingWt: string | undefined; /** The sidebar target (Hub or Side) that opened the Create worktree dialog; undefined follows the active tab/draft. */
+  creatingWtSide: string | undefined; openInWorktree(project: string, path: string, side?: string): Promise<void>;
   removingWt: import("@web/app-shell.ts").RemovingWt | undefined; askRemoveWorktree(project: string, path: string): Promise<void>;
   removeWorktree(w: { project: string; path: string; branch?: string; status?: WorktreeStatusResult; side?: string }): Promise<void>; warmWorktree(project: string, path: string): void;
   removingPath(path: string): boolean; markRemoving(path: string, on: boolean): void;
@@ -214,7 +215,7 @@ export interface PanelsSlice {
   readonly sheetShown: boolean; readonly sheetPanes: PaneId[]; readonly sheetPane: PaneId | undefined; openSheet(): void; closeSheet(): void;
   panel: boolean; bottomOpen: boolean; bottomMax: boolean; panelWidth: number; terminalHeight: number;
   readonly panelTarget: PanelTarget | undefined; readonly panelHost: boolean; readonly paneOwner: string | undefined;
-  /** The owning node the Side panel / Bottom panel / Pane sheet panes act on (the active tab's side). */
+  /** The owning Side the Side panel / Bottom panel / Pane sheet panes act on (the active tab's side). */
   readonly panelSide: string;
   readonly panelCwd: string | undefined; readonly projectCwd: string | undefined;
   readonly changedPaths: string[]; readonly changeCount: number; listedChanges: { id: string; n: number } | undefined;

@@ -94,7 +94,7 @@ describe("side discovery in the Hub", () => {
     const sidesBefore = await c.request({ type: "side.list" });
     expect(sidesBefore.type, JSON.stringify(sidesBefore)).toBe("reply");
     expect((sidesBefore.result.sides as { id: string }[]).map((s) => s.id)).toContain("wsl:Ubuntu");
-    // session.list is per node now: no Hub-wide discovery fields and no candidate probing.
+    // session.list is per target now: no Hub-wide discovery fields and no candidate probing.
     const listBefore = await c.request({ type: "session.list" });
     expect(listBefore.type, JSON.stringify(listBefore)).toBe("reply");
     expect(listBefore.result).not.toHaveProperty("sides");
@@ -305,7 +305,7 @@ describe("Configured Side lifecycle (ADR-0046)", () => {
     old.close();
   });
 
-  it("Remove Side clears saved, attached and connection but keeps Hub labels and project overrides; re-adding restores remote data", async () => {
+  it("Remove Side clears saved, attached and connection but keeps Hub labels and project overrides; re-adding restores the Side's data", async () => {
     const sessionId = "9d1e2f3a-4b5c-4d6e-8f70-81a2b3c4d5e9";
     const cwd = "/work/remote";
     const answer = (m: { type: string }) => (m.type === "session.list" ? { sessions: [{ id: sessionId, cwd, lastActivity: 1 }], projects: [cwd], recentProjects: [] } : {});
@@ -337,7 +337,7 @@ describe("Configured Side lifecycle (ADR-0046)", () => {
     expect(
       await c.request({ type: "settings.set", patch: { labels: { projects: {}, sides: { "wsl:Ubuntu": { name: "Lab" } } }, projects: { overrides: { "wsl:Ubuntu": { "/work/remote": { cli: "codex" } } } } } }),
     ).toMatchObject({ type: "reply" });
-    // A Side's sessions arrive only through its own per-node list; the Hub's own list stays local.
+    // A Side's sessions arrive only through its own per-Side list; the Hub's own list stays local.
     expect((await c.request({ type: "session.list", side: "wsl:Ubuntu" })).result.sessions.map((s: { id: string }) => s.id)).toContain(sessionId);
     expect((await c.request({ type: "session.list" })).result.sessions.map((s: { id: string }) => s.id)).not.toContain(sessionId);
 
@@ -355,7 +355,7 @@ describe("Configured Side lifecycle (ADR-0046)", () => {
     expect(got.result.settings.projects.overrides["wsl:Ubuntu"]).toEqual({ "/work/remote": { cli: "codex" } });
     expect(await c.request({ type: "side.remove", side: "wsl:Nope" })).toMatchObject({ type: "error", code: "unknown_side" });
 
-    // Re-adding the same machine saves, starts and sees its remote sessions again.
+    // Re-adding the same machine saves, starts and sees its sessions again.
     expect(await c.request({ type: "side.prefs", side: "wsl:Ubuntu", start: true })).toMatchObject({ type: "reply" });
     expect(await c.request({ type: "side.start", side: "wsl:Ubuntu" })).toMatchObject({ type: "reply" });
     await expect.poll(() => sides.list().find((s) => s.id === "wsl:Ubuntu")?.state).toBe("ready");

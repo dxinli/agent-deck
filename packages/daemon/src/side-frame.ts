@@ -3,6 +3,7 @@
 // `parseSideFrame`. Validated by hand: the side pipe carries every message and every terminal output frame of a Side,
 // so the parser runs on the hot path (a schema library's union/record walk cost far more than the shape check itself).
 import type { PushPayload, ServerMessage } from "@agent-deck/protocol";
+import { isPlatform, isRecord } from "./side-util.ts";
 
 /**
  * Longest side -> hub line (characters). The hub accepts WebSocket frames up to 64 MiB (server.ts MAX_FRAME_BYTES: a prompt with
@@ -47,11 +48,9 @@ export type SideFrame =
   | { kind: "git"; g: number; out: string; err: string; error?: SideGitError }
   | SideDbFrame;
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 /** Non-negative integer (JSON only produces finite numbers, so Number.isInteger is enough). */
 const isCount = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0;
 const isText = (v: unknown, max: number): v is string => typeof v === "string" && v.length <= max;
-const PLATFORMS = new Set(["linux", "darwin", "win32", "other"]);
 const MACHINE_MAX = 4096;
 
 function parseSchema(v: unknown): Schema | undefined {
@@ -60,11 +59,11 @@ function parseSchema(v: unknown): Schema | undefined {
 
 function parseMachine(v: unknown): SideMachine | undefined {
   if (!isRecord(v)) return undefined;
-  if (typeof v.platform !== "string" || !PLATFORMS.has(v.platform)) return undefined;
+  if (!isPlatform(v.platform)) return undefined;
   if (v.home !== undefined && !isText(v.home, MACHINE_MAX)) return undefined;
   if (!Array.isArray(v.roots) || v.roots.length > MACHINE_MAX) return undefined;
   for (const root of v.roots) if (!isText(root, MACHINE_MAX)) return undefined;
-  return { platform: v.platform as SideMachine["platform"], ...(v.home !== undefined && { home: v.home }), roots: v.roots as string[] };
+  return { platform: v.platform, ...(v.home !== undefined && { home: v.home }), roots: v.roots as string[] };
 }
 
 function parsePush(v: unknown): PushPayload | undefined {

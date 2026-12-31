@@ -27,18 +27,26 @@ Then("the Add Side panel offers {string} and {string} and hides {string}, {strin
   }
 });
 
-When("I choose the Add Side alias {string} and add it", async ({ page }, alias: string) => {
+When("I choose the Add Side alias {string}", async ({ page }, alias: string) => {
   const aliasButton = page.getByTestId(`side-candidate-alias-ssh:${alias}`);
   await expect(aliasButton).toBeVisible({ timeout: 30_000 });
   await aliasButton.click();
   await expect(page.getByTestId(`side-candidate-ssh:${alias}`)).toBeVisible();
-  await page.getByTestId(`side-candidate-add-ssh:${alias}`).click({ timeout: 30_000 });
+});
+
+When("I choose the Add Side alias {string} and add it", async ({ page }, alias: string) => {
+  await page.getByTestId(`side-candidate-alias-ssh:${alias}`).click({ timeout: 30_000 });
+  await expect(page.getByTestId(`side-candidate-ssh:${alias}`)).toBeVisible();
+  await page.getByTestId(`side-candidate-add-ssh:${alias}`).click({ timeout: 60_000 });
 });
 
 Then("the Add Side panel shows the blocked reason for {string}", async ({ page }, alias: string) => {
-  const blocked = page.getByTestId("side-candidate-blocked");
+  const row = page.getByTestId(`side-candidate-ssh:${alias}`);
+  const blocked = row.getByTestId("side-candidate-blocked");
   await expect(blocked).toBeVisible({ timeout: 60_000 });
   await expect(blocked).toContainText(/tmux|supported CLI/);
+  await expect(row.getByTestId("side-candidate-facts")).toBeVisible();
+  await expect(page.getByTestId(`side-candidate-add-ssh:${alias}`)).toBeDisabled();
   await expect(page.getByTestId(`settings-side-ssh:${alias}`)).toHaveCount(0);
 });
 
@@ -77,7 +85,7 @@ Then("the sidebar lists a session under {string}", async ({ page }, cwd: string)
   await expect(group(page, cwd).getByTestId("session-item").first()).toBeVisible({ timeout: 60_000 });
 });
 
-When("I start a new TUI session in the remote project", async ({ page }) => {
+When("I start a new TUI session in the Side project", async ({ page }) => {
   await prepareTuiSession(page, "e2e-proj");
 });
 

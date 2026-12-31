@@ -44,7 +44,7 @@ export function createAlerts(app: App): AlertsSlice {
   $effect(() => () => clearInterval(timer));
   const timer = setInterval(() => (cardsNow = Date.now()), 60_000);
 
-  /** A session row of the current node or of a cached inactive node (multi-node tabs); title/cwd fallbacks use it too. */
+  /** A session row of the current target (Hub or Side) or of a cached inactive Side (multi-Side tabs); title/cwd fallbacks use it too. */
   const rowOf = (id: string) => app.conn.list.find((s) => s.id === id) ?? app.conn.infos[id];
   const stateOf = (id: string) => app.conn.tuiStates[id]?.state ?? rowOf(id)?.state;
   const sideOf = (id: string, row?: { cwd?: string }) => app.conn.sessionSides[id] ?? (row?.cwd ? app.conn.sideOf.sideOf(row.cwd) : app.conn.sidebarSide);
@@ -86,7 +86,7 @@ export function createAlerts(app: App): AlertsSlice {
     },
   );
 
-  // In-app cards from TUI state transitions (current node or a cached Side node): needs input and finished while this page is focused.
+  // In-app cards from TUI state transitions (current target or a cached Side): needs input and finished while this page is focused.
   const prevStates = new Map<string, string>();
   const tuiStateKey = $derived(Object.entries(app.conn.tuiStates).map(([id, s]) => `${id}:${s.state}`).join());
   watch(

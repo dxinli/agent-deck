@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The new-session tab (TUI launch block, ADR-0011). The picker lists only the selected node's projects and worktrees.
+  // The new-session tab (TUI launch block, ADR-0011). The picker lists only the selected target's projects and worktrees.
   import { defaultCliOf } from "@web/project-settings.ts";
   import { projectOf, usableProjects } from "@web/sessions.ts";
   import { NEW_TAB } from "@web/tabs.ts";

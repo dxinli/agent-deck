@@ -404,7 +404,7 @@ describe("side.check in the hub", () => {
     expect(bad.sent[0]).toMatchObject({ result: { verdict: "blocked", reason: "check_failed", message: expect.stringContaining("boom") } });
   });
 
-  it("side.start passes the setup mode; a bad one is bad_request; a saved side without a key auto starts with needed (bundle only)", async () => {
+  it("side.start passes the setup mode; a bad one is bad_request; a Configured Side without a key auto starts with needed (bundle only)", async () => {
     const modes: string[] = [];
     const h = hub({ spawn: async (_id, o) => (modes.push(o.setup), fakeReady()) });
     await ask(h, { type: "side.start", side: "wsl:Ubuntu", setup: "force" });

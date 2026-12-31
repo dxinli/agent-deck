@@ -45,7 +45,7 @@ describe("drafts", () => {
     expect(loadDraft("k6", s)).toBe("");
   });
 
-  it("new-session prompt drafts are isolated per node: this Hub keeps the legacy `new` key, each Side has its own", () => {
+  it("new-session prompt drafts are isolated per target: this Hub keeps the legacy `new` key, each Side has its own", () => {
     expect(newTabDraftKey("local")).toBe(NEW_TAB_DRAFT);
     expect(newTabDraftKey("wsl:Ubuntu")).not.toBe(NEW_TAB_DRAFT);
     expect(newTabDraftKey("wsl:Ubuntu")).not.toBe(newTabDraftKey("ssh:box"));

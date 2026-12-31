@@ -12,7 +12,7 @@ import { pushSubscription, sendSubscription } from "@web/push.ts";
 import { loadSidebarSide, saveSidebarSide, sideLookup, usableSides } from "@web/side-info.ts";
 import { projectCwd } from "@web/sessions.ts";
 import { NEW_TAB } from "@web/tabs.ts";
-import { applySettingsChanged, fromSettingsGet, publishSettings, type SettingsView } from "@web/settings-projection.ts";
+import { applyHubSettingsChanged, fromSettingsGet, publishSettings, type SettingsView } from "@web/settings-projection.ts";
 import type { UpdateInfo } from "@web/update.ts";
 import { nextUpdate, undismissUpdate } from "@/chrome/update.ts";
 import { labels } from "@/lib/runes/labels.svelte";
@@ -47,13 +47,13 @@ export function createConn(app: App): ConnSlice {
   let sidesLoaded = $state.raw(false);
   let sidesRefresh = $state.raw(0);
   let sidesKnown = false;
-  /** Session ownership (session id -> side id) learned from per-node lists and Side-stamped frames; kept across node switches. */
+  /** Session ownership (session id -> side id) learned from per-Side lists and Side-stamped frames; kept across Side switches. */
   let sessionSides = $state.raw<Record<string, string>>({});
-  /** The last listed session ids per node: prunes rows a node's later list no longer contains. */
+  /** The last listed session ids per target: prunes rows a target's later list no longer contains. */
   let nodeRows: Record<string, Set<string>> = {};
-  /** The last list data per node (projects, worktrees, rows): inactive-node tabs and the resume directory picker read it. */
+  /** The last list data per target (projects, worktrees, rows): inactive-Side tabs and the resume directory picker read it. */
   let nodeMeta: Record<string, { projects: string[]; recentProjects: RecentProject[]; worktrees: Record<string, Worktree[]>; sessions: SessionListItem[] }> = {};
-  /** Nodes whose cached list must be pulled again (a Side returned / went offline, or sessions.changed on another node). */
+  /** Targets whose cached list must be pulled again (a Side returned / went offline, or sessions.changed on another Side). */
   const staleNodes = new Set<string>();
   const resolving = new Map<string, Promise<string | undefined>>();
   const hydrating = new Map<string, Promise<void>>();
@@ -100,7 +100,7 @@ export function createConn(app: App): ConnSlice {
     return list.find((s) => s.cliSessionId === id)?.id ?? id;
   };
 
-  /** Keeps the rows of one node's list (open tabs of other nodes stay renderable) and records its session ownership. */
+  /** Keeps the rows of one target's list (open tabs of other Sides stay renderable) and records its session ownership. */
   function rememberRows(rows: SessionListItem[], node: string, cwdSidesOfList?: Record<string, string>) {
     const nextSides = { ...sessionSides };
     const nextInfos = { ...infos };
@@ -113,7 +113,7 @@ export function createConn(app: App): ConnSlice {
       delete nextTitles[id];
     }
     for (const s of rows) {
-      // Legacy Hub lists may still carry cwdSides for a cwd owned elsewhere; a per-node Side list is always that Side.
+      // Legacy Hub lists may still carry cwdSides for a cwd owned elsewhere; a per-Side list is always that Side.
       nextSides[s.id] = node === LOCAL_SIDE ? (cwdSidesOfList?.[s.cwd] ?? node) : node;
       nextInfos[s.id] = s;
       if (s.title) nextTitles[s.id] = cleanTitle(s.title);
@@ -142,7 +142,7 @@ export function createConn(app: App): ConnSlice {
     sessionSides = { ...sessionSides, [id]: side };
   }
 
-  /** Pulls one node's list once (and caches its rows in `infos` / `titles` / `sessionSides`) so inactive-node tabs can render. */
+  /** Pulls one target's list once (and caches its rows in `infos` / `titles` / `sessionSides`) so inactive-Side tabs can render. */
   function hydrateSide(node: string): Promise<void> {
     if (!client) return Promise.resolve();
     // An offline / blocked / removed Side is never asked for its list (its open tabs show the offline overlay).
@@ -264,7 +264,7 @@ export function createConn(app: App): ConnSlice {
     }
     sidesKnown = true;
     sidesLoaded = true;
-    // A Side that went offline / returned invalidates its cached node list so open tabs re-fetch when it is ready again.
+    // A Side that went offline / returned invalidates its cached Side list so open tabs re-fetch when it is ready again.
     const nextUsable = new Set(usableSides(sides).map((s) => s.id));
     for (const id of new Set([...prevUsable, ...nextUsable])) if (id !== LOCAL_SIDE && prevUsable.has(id) !== nextUsable.has(id)) staleNodes.add(id);
     sidesRefresh += 1;
@@ -304,7 +304,7 @@ export function createConn(app: App): ConnSlice {
     projects = listedProjects;
     if (g !== undefined) app.guide.decide(listedProjects.length);
     recentProjects = listedRecent;
-    // One node's list: on a Side every cwd belongs to that Side; the Hub's own list keeps any legacy cwdSides it was given.
+    // One target's list: on a Side every cwd belongs to that Side; the Hub's own list keeps any legacy cwdSides it was given.
     if (node === LOCAL_SIDE) cwdSides = listedCwdSides ?? {};
     else {
       const map: Record<string, string> = { ...(listedCwdSides ?? {}) };
@@ -354,7 +354,7 @@ export function createConn(app: App): ConnSlice {
             if (mapped !== id) app.ws.follow(id, mapped);
             continue;
           }
-          // A tab recorded on another node (ready, offline or removed Side) keeps its identity; never drop it here.
+          // A tab recorded on another Side (ready, offline or removed) keeps its identity; never drop it here.
           const recorded = app.ws.tabSnapshotSide(id) ?? sessionSides[id];
           if (recorded !== undefined) {
             if (recorded !== node) continue;
@@ -414,11 +414,18 @@ export function createConn(app: App): ConnSlice {
         for (const s of usableSides(sides) ?? []) if (s.id !== LOCAL_SIDE && s.id !== selectedSide) staleNodes.add(s.id);
         const before = selectedSide;
         void refreshSides().then(() => {
-          // A Side switch / offline fallback already started the new node's list.
+          // A Side switch / offline fallback already started the new Side's list.
           if (selectedSide === before) void refreshList();
         });
       },
-      onSettingsChanged: (m) => (publishSettings(m.settings, "changed"), (settingsView = applySettingsChanged(settingsView, m)), (settingsChanged += 1), (reposSeq += 1)),
+      onSettingsChanged: (m) => {
+        // A Side's own settings_changed (stamped with its source side, ADR-0046) never edits this Hub's settings view.
+        if (m.side) return;
+        publishSettings(m.settings, "changed");
+        settingsView = applyHubSettingsChanged(settingsView, m);
+        settingsChanged += 1;
+        reposSeq += 1;
+      },
       onUpdate: (m) => (update = nextUpdate(update, m)),
       onStale: (note) => {
         if (staleDismissed !== note) stale = note;

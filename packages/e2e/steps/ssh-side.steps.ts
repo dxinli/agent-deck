@@ -15,7 +15,7 @@ When("I add the SSH Side {string} in Settings", async ({ page, daemon }, alias: 
   await ensureSshSide(page, daemon, alias, true);
 });
 
-When("I open the remote project folder", async ({ page }) => {
+When("I open the SSH Side project folder", async ({ page }) => {
   // Settings › Sides is the only place to add / check / install a Side (ADR-0046); Open project only picks ready Configured Sides.
   await closeSettings(page);
   await openProjectOnKind(page, "SSH", REMOTE_PROJECT);

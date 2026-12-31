@@ -28,16 +28,16 @@ describe("Hub routing table", () => {
   it("databases.list, databases.connection and databases.forget follow the target side; absent/local is the Hub", { tags: ["contract"] }, () => {
     for (const t of ["databases.list", "databases.connection", "databases.forget"]) expect(routeOf(t)).toEqual({ by: "named" });
   });
-  it("session.list pulls one node: routed by its optional side, never fanned out", { tags: ["contract"] }, () => {
+  it("session.list pulls one target: routed by its optional side, never fanned out", { tags: ["contract"] }, () => {
     expect(routeOf("session.list")).toEqual({ by: "named" });
   });
-  it("TUI routes follow their node: create by path, session actions by owner, transcript reads by session or path", { tags: ["contract"] }, () => {
+  it("TUI routes follow their owning Side: create by path, session actions by owner, transcript reads by session or path", { tags: ["contract"] }, () => {
     expect(routeOf("tui.create")).toEqual({ by: "path" });
     for (const t of ["tui.attach", "tui.detach", "tui.restart", "tui.close", "tui.rename", "tui.delete", "tui.imagePaste"]) expect(routeOf(t)).toEqual({ by: "session" });
     for (const t of ["tui.transcript", "tui.transcriptPrompts", "tui.context"]) expect(routeOf(t)).toEqual({ by: "sessionOrPath" });
     // Media URLs are re-signed and proxied by the Hub (ADR-0046): the side resolves the image, the hub streams the bytes.
     for (const t of ["tui.image", "tui.transcriptMedia"]) expect(routeOf(t)).toEqual({ by: "sessionOrPath", onSide: "media" });
-    // An uploaded session image lives on the node that owns the session (Side image paste only accepts its own uploads).
+    // An uploaded session image lives on the machine that owns the session (Side image paste only accepts its own uploads).
     expect(routeOf("fs.upload")).toEqual({ by: "sessionOrPath" });
   });
   it("workbench Files / Git / Work requests route by path (explicit side first), media and preview by their Side hooks", { tags: ["contract"] }, () => {
@@ -58,7 +58,7 @@ describe("Hub routing table", () => {
     expect(routeOf("fs.htmlPreview")).toEqual({ by: "path", onSide: "page" });
     expect(routeOf("fs.openExternal")).toEqual({ by: "path", onSide: "openApp" });
   });
-  it("terminal routes follow their node: create/list by folder, terminal actions by ownership (explicit side first)", { tags: ["contract"] }, () => {
+  it("terminal routes follow their owning Side: create/list by folder, terminal actions by ownership (explicit side first)", { tags: ["contract"] }, () => {
     expect(routeOf("terminal.create")).toEqual({ by: "path" });
     expect(routeOf("terminal.list")).toEqual({ by: "path" });
     for (const t of ["terminal.attach", "terminal.detach", "terminal.input", "terminal.resize", "terminal.close"]) expect(routeOf(t)).toEqual({ by: "terminal" });
