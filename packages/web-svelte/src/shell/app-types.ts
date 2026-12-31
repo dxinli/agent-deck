@@ -166,7 +166,7 @@ export interface PanelsSlice {
   paneHist: Record<string, PanelPane[]>; readonly pane: PanelPane; setPane(p: PanelPane): void; reveal(p: PanelPane): void; selectPane(p: PanelPane): void;
   /** Below lg: the full-screen Pane sheet opened from the Session header. */
   readonly sheetShown: boolean; readonly sheetPanes: PaneId[]; readonly sheetPane: PaneId | undefined; openSheet(): void; closeSheet(): void;
-  panel: boolean; fileTree: boolean; bottomOpen: boolean; bottomMax: boolean; panelWidth: number; terminalHeight: number;
+  panel: boolean; bottomOpen: boolean; bottomMax: boolean; panelWidth: number; terminalHeight: number;
   readonly panelTarget: PanelTarget | undefined; readonly panelHost: boolean; readonly paneOwner: string | undefined;
   readonly panelCwd: string | undefined; readonly projectCwd: string | undefined;
   readonly changedPaths: string[]; readonly changeCount: number; listedChanges: { id: string; n: number } | undefined;
@@ -186,7 +186,6 @@ export interface PanelsSlice {
   popFile(path?: string, line?: number, opener?: HTMLElement | null, opts?: { preview?: boolean; focusEditor?: boolean }): void;
   openFileLink(path: string, line?: number): void; readonly openViewer: OpenViewer; openInPanel(p: string, line?: number): void; openInFiles(path: string, line?: number): void;
   openCommit(repo: GitRepo, hash: string): void;
-  toggleFileTree(): void;
   readonly openExternal: OpenExternal | undefined;
 }
 

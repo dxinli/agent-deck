@@ -28,7 +28,7 @@ function fakeClient() {
 }
 async function show(p: Partial<ComponentProps<typeof FilesPanel>> = {}) {
   const onOpenFile = vi.fn();
-  const props = { client: fakeClient(), cwd: "/p", onSend: () => {}, onOpenFile, showTree: true, onToggleTree: vi.fn(), ...p };
+  const props = { client: fakeClient(), cwd: "/p", onSend: () => {}, onOpenFile, ...p };
   root.render(FilesPanel, { ...props }); await settle();
   await flush();
   return { ...props, onOpenFile };
@@ -44,10 +44,14 @@ it("the Files tab is a list: the tree fills the panel and no editor, tabs, drawe
   expect(q("[data-testid=editor-tab]")).toBeNull();
   expect(q("[data-testid=code-editor]")).toBeNull();
   expect(q("[data-testid=files-empty]")).toBeNull();
-  // The header still has Collapse all / Reveal / Refresh; Reveal needs an open file.
-  expect(q("[aria-label='Collapse all folders']")).not.toBeNull();
+  expect(q("[data-testid=toggle-tree]")).toBeNull();
+  // The top row holds the filter and Collapse all / Reveal / Refresh; Reveal needs an open file.
+  const top = q<HTMLInputElement>("[data-testid=tree-filter]")!.parentElement!;
+  expect(top.parentElement).toBe(q("nav#file-tree"));
+  expect(top.firstElementChild).toBe(q("[data-testid=tree-filter]"));
+  expect(top.querySelector("[data-testid=tree-collapse-all]")).not.toBeNull();
   expect(q<HTMLButtonElement>("[aria-label='Reveal active file in tree']")!.disabled).toBe(true);
-  expect(q("[data-testid=files-refresh]")).not.toBeNull();
+  expect(top.querySelector("[data-testid=files-refresh]")).not.toBeNull();
   expect(props.onOpenFile).not.toHaveBeenCalled();
 });
 
@@ -61,29 +65,10 @@ it("clicking a file row opens it through onOpenFile (single click unpinned; doub
   expect(props.onOpenFile).toHaveBeenLastCalledWith("/p/b.ts", { pinned: true });
 });
 
-it("the tree follows showTree; the Files button asks to toggle it; the hidden tree leaves the hint", async () => {
-  const props = await show({ showTree: false });
-  const btn = () => q<HTMLElement>("[data-testid=toggle-tree]")!;
-  expect(q("[data-testid=file-tree]")).toBeNull();
-  expect(btn().getAttribute("aria-expanded")).toBe("false");
-  expect(btn().getAttribute("aria-controls")).toBe("file-tree");
-  expect(q("[data-testid=files-empty]")).not.toBeNull();
-  btn().click(); await settle();
-  expect(props.onToggleTree).toHaveBeenCalledOnce();
-  await show({ showTree: true });
-  expect(q("nav#file-tree")).not.toBeNull();
-  expect(q("[data-testid=files-empty]")).toBeNull();
-  expect(q("[data-testid=toggle-tree]")!.getAttribute("aria-expanded")).toBe("true");
-});
-
-it("revealPath expands the folder, reveals the row and tells the app; a hidden tree is turned on first", async () => {
+it("revealPath expands the folder, reveals the row and tells the app", async () => {
   const onRevealed = vi.fn();
-  const onToggleTree = vi.fn();
-  const { client } = { client: fakeClient() };
-  await show({ client, showTree: false, onToggleTree, revealPath: { path: "/p/sub/c.ts", seq: 1 }, onRevealed });
+  await show({ revealPath: { path: "/p/sub/c.ts", seq: 1 }, onRevealed });
   expect(onRevealed).toHaveBeenCalledTimes(1);
-  expect(onToggleTree).toHaveBeenCalledOnce();
-  await show({ client, showTree: true, revealPath: { path: "/p/sub/c.ts", seq: 1 }, onRevealed });
   await vi.waitFor(
     async () => {
       await ((await new Promise((r) => requestAnimationFrame(r)))); await settle();

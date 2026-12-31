@@ -221,7 +221,6 @@ export function createCmds(app: App): CmdsSlice {
       findInFiles: () => showFind(),
       replaceInFiles: () => showFind(true),
       toggleSidebar: () => (ui.wide(768) ? (ui.sidebar = !ui.sidebar) : (ui.drawer = !ui.drawer)),
-      toggleFileTree: () => pn.toggleFileTree(),
       toggleSidePanel: () => {
         if (pn.sideEmpty) return;
         pn.bottomMax = false;

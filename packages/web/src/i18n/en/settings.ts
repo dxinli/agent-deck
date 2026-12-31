@@ -465,7 +465,6 @@ export default {
   "shortcut.focus.next": "Next waiting request",
   "shortcut.sidebar.toggle": "Toggle sidebar",
   "shortcut.panel.toggle": "Toggle side panel",
-  "shortcut.filetree.toggle": "Toggle file tree",
   "shortcut.pane.files": "Show files",
   "shortcut.git.commit": "Commit",
   "shortcut.git.push": "Push",

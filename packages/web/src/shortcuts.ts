@@ -61,7 +61,6 @@ export const SHORTCUTS: Shortcut[] = [
   { id: "focus.next", title: "Next waiting request", group: "Session", key: "mod+alt+arrowdown" },
   { id: "sidebar.toggle", title: "Toggle sidebar", group: "Panels", key: "mod+b" },
   { id: "panel.toggle", title: "Toggle side panel", group: "Panels", key: "mod+shift+r" },
-  { id: "filetree.toggle", title: "Toggle file tree", group: "Panels", key: "mod+\\" },
   { id: "pane.files", title: "Show files", group: "Panels", key: "mod+shift+e" },
   { id: "pane.git", title: "Show git", group: "Panels", key: "mod+shift+g" },
   { id: "pane.work", title: "Show work", group: "Panels" },

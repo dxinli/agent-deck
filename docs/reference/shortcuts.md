@@ -30,7 +30,6 @@
 |---|---|
 | `mod+b` | 切换侧栏 |
 | `mod+shift+r` | 切换 Side panel |
-| `mod+\\` | 切换文件树 |
 | `mod+shift+e` | Files |
 | `mod+shift+g` | Git（默认落到 Current changes） |
 | `mod+alt+arrowup` | 下一个分屏 |

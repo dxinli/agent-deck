@@ -8,8 +8,6 @@ const entry = (page: Page, rel: string): Locator => page.locator(`[data-testid="
 When("I open the Files tab of the side panel", async ({ page }) => {
   await openPaneOnPage(page, "files");
   await expect(page.getByTestId("files-panel")).toBeVisible();
-  // Narrow layouts keep the tree in a drawer.
-  if (!(await page.getByTestId("file-tree").isVisible())) await page.getByTestId("toggle-tree").click();
   await expect(page.getByTestId("file-tree")).toBeVisible();
   await expect(page.getByTestId("tree-entry").first()).toBeVisible({ timeout: 30_000 });
 });

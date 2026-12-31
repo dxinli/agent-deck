@@ -12,7 +12,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const base = { cwd: "/p", onSend: () => {}, onOpenFile: () => {}, showTree: true, onToggleTree: () => {} };
+const base = { cwd: "/p", onSend: () => {}, onOpenFile: () => {} };
 
 it("the header Refresh re-lists the file tree", async () => {
   const request = vi.fn(async (m: { type: string }) => (m.type === "fs.list" ? { entries: [] } : {}));

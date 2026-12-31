@@ -37,8 +37,6 @@
     onOpenCommit?: (repo: GitRepo, hash: string) => void;
     /** Ignored: kept so old test fixtures can pass it. */
     status?: string;
-    showTree?: boolean;
-    onToggleTree?: () => void;
     watch?: string[];
     /** Run the editor sync (fs.watch / fs.changed) for the store; like the Files panel did. */
     sync?: boolean;

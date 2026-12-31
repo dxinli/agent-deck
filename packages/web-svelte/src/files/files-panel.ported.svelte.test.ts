@@ -124,41 +124,33 @@ function listPanel() {
   document.body.append(el);
   const root = createRoot(el);
   const show = (props: Partial<ComponentProps<typeof FilesPanel>> = {}) =>
-    act(async () => root.render(FilesPanel, { client, cwd: "/p", onSend: () => {}, onOpenFile: () => {}, showTree: true, onToggleTree: () => {}, ...props }));
+    act(async () => root.render(FilesPanel, { client, cwd: "/p", onSend: () => {}, onOpenFile: () => {}, ...props }));
   return { el, root, show };
 }
 
-it("the tree follows showTree; the Files button asks to toggle it", async () => {
-  const { el, root, show: render } = listPanel();
-  const onToggleTree = vi.fn();
-  const show = (showTree: boolean) => render({ showTree, onToggleTree });
-  await show(false);
-  const btn = () => el.querySelector('[data-testid="toggle-tree"]')!;
-  expect(el.querySelector('[data-testid="file-tree"]')).toBeNull();
-  expect(btn().getAttribute("aria-expanded")).toBe("false");
-  expect(btn().getAttribute("aria-controls")).toBe("file-tree");
-  (btn() as HTMLElement).click(); await settle();
-  expect(onToggleTree).toHaveBeenCalledOnce();
-  // The hidden tree leaves the hint; a shown tree fills the panel instead.
-  expect(el.querySelector('[data-testid="files-empty"]')).not.toBeNull();
-  await show(true);
-  expect(el.querySelector("nav#file-tree")).not.toBeNull();
-  expect(el.querySelector("nav#file-tree")!.className).toContain("flex-1");
+it("has no Files header row: the filter row is the top row and the tree always shows", async () => {
+  const { el, root, show } = listPanel();
+  await show();
+  const nav = el.querySelector("nav#file-tree")!;
+  expect(nav.className).toContain("flex-1");
+  expect(el.querySelector('[data-testid="toggle-tree"]')).toBeNull();
   expect(el.querySelector('[data-testid="files-empty"]')).toBeNull();
-  expect(btn().getAttribute("aria-expanded")).toBe("true");
+  const filter = el.querySelector<HTMLInputElement>('[data-testid="tree-filter"]')!;
+  const row = filter.parentElement!;
+  expect(row.parentElement).toBe(nav);
+  expect(row.firstElementChild).toBe(filter);
+  expect(row.querySelector('[data-testid="tree-collapse-all"]')).not.toBeNull();
+  expect(row.querySelector('[data-testid="tree-reveal"]')).not.toBeNull();
+  expect(row.querySelector('[data-testid="files-refresh"]')).not.toBeNull();
   root.render(null); await settle();
 });
 
-it("the header shows Collapse all and Reveal buttons only while the tree shows; Reveal needs an open file", async () => {
+it("Reveal needs an open file; Collapse all and Refresh are always available", async () => {
   const { el, root, show: render } = listPanel();
-  const show = (showTree: boolean) => render({ showTree });
-  await show(false);
-  expect(el.querySelector("[aria-label='Collapse all folders']")).toBeNull();
-  expect(el.querySelector("[aria-label='Reveal active file in tree']")).toBeNull();
-  await show(true);
+  await render();
   expect(el.querySelector("[aria-label='Collapse all folders']")).not.toBeNull();
   expect(el.querySelector<HTMLButtonElement>("[aria-label='Reveal active file in tree']")!.disabled).toBe(true);
-  expect(el.querySelector("[aria-label='Reload the file tree']")).toBeNull();
+  expect(el.querySelector('[data-testid="files-refresh"]')).not.toBeNull();
   root.render(null); await settle();
 });
 
@@ -543,7 +535,7 @@ it("GH-360 renaming an open file moves its tab; deleting an open clean file clos
   const el = document.createElement("div");
   document.body.append(el);
   const root = createRoot(el);
-  root.render(FilesPanel, { client, cwd: "/p", onSend: () => {}, onOpenFile: () => {}, showTree: true, onToggleTree: () => {}, editors: store }); await settle();
+  root.render(FilesPanel, { client, cwd: "/p", onSend: () => {}, onOpenFile: () => {}, editors: store }); await settle();
   const paths = () => Object.values(store.get().tabs).map((t) => t.path);
   expect(paths()).toContain("/p/b.ts");
   const row = (p: string) => el.querySelector<HTMLElement>(`[data-testid=tree-entry][data-path="${p}"]`)!;
@@ -582,7 +574,7 @@ it("GH-392 FilesPanel passes repos to the tree: one git.diff per repository with
     { path: "/p", rel: "", kind: "main" as const },
     { path: "/p/in", rel: "in", kind: "nested" as const, parent: "/p" },
   ];
-  root.render(FilesPanel, { client: client, cwd: "/p", onSend: () => {}, onOpenFile: () => {}, showTree: true, onToggleTree: () => {}, gitStamp: "s", repos: { list, projectKey: "proj" } }); await settle();
+  root.render(FilesPanel, { client: client, cwd: "/p", onSend: () => {}, onOpenFile: () => {}, gitStamp: "s", repos: { list, projectKey: "proj" } }); await settle();
   await ((await new Promise((r) => setTimeout(r, 350)))); await settle();
   const diffs = request.mock.calls.map(([m]) => m).filter((m) => m.type === "git.diff");
   expect(diffs).toEqual([
