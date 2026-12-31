@@ -615,7 +615,7 @@ describe("side chooser", () => {
 
     it("an older Hub there (version mismatch) says both versions and offers Update there, never Reinstall; Update there sends side.updateRemote", async () => {
       const text = "WSL: Ubuntu runs Agent Deck 1.1.0, this is 1.4.0: they cannot work together. Update it there; it attaches by itself afterwards.";
-      const old = sides("error", text).map((x) => (x.id === "wsl:Ubuntu" ? { ...x, mismatch: { local: "1.4.0", remote: "1.1.0", localSchema: [1, 1] as [number, number], remoteOlder: true } } : x));
+      const old = sides("error", text).map((x) => (x.id === "wsl:Ubuntu" ? { ...x, mismatch: { local: "1.4.0", remote: "1.1.0", localSchema: [2, 2] as [number, number], remoteOlder: true } } : x));
       const update = vi.fn(async (_id: string) => ({}));
       const { kind, click, byId, status, onStartSide } = await renderSides(old, undefined, false, vi.fn(async () => chk("installed")), undefined, update);
       await click(kind("WSL"));
@@ -630,7 +630,7 @@ describe("side chooser", () => {
 
     it("a newer Hub there (version mismatch) has no Update there: this Agent Deck is the one to update", async () => {
       const text = "WSL: Ubuntu runs Agent Deck 2.0.0, newer than this 1.4.0: they cannot work together. Update this Agent Deck.";
-      const newer = sides("error", text).map((x) => (x.id === "wsl:Ubuntu" ? { ...x, mismatch: { local: "1.4.0", remote: "2.0.0", localSchema: [1, 1] as [number, number], remoteOlder: false } } : x));
+      const newer = sides("error", text).map((x) => (x.id === "wsl:Ubuntu" ? { ...x, mismatch: { local: "1.4.0", remote: "2.0.0", localSchema: [2, 2] as [number, number], remoteOlder: false } } : x));
       const { kind, click, byId, status } = await renderSides(newer, undefined, false, vi.fn(async () => chk("installed")), undefined, vi.fn(async () => ({})));
       await click(kind("WSL"));
       expect(status()).toContain("Update this Agent Deck");

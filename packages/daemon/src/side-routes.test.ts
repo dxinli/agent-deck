@@ -28,6 +28,9 @@ describe("Hub routing table", () => {
   it("databases.list, databases.connection and databases.forget stay on the Hub when a Side has the same source", () => {
     for (const t of ["databases.list", "databases.connection", "databases.forget"]) expect(routeOf(t)).toEqual({ by: "hub" });
   });
+  it("Settings Side discovery and management stay on the Hub, never forwarded to a Side", () => {
+    for (const t of ["side.discover", "side.check", "side.start", "side.updateRemote", "side.prefs", "ssh.add"]) expect(routeOf(t)).toEqual({ by: "hub" });
+  });
   it("an unknown or malformed type is routed by `side` only", () => {
     for (const t of ["nope", undefined, 7, "__proto__", "constructor", "toString"]) expect(routeOf(t)).toEqual({ by: "named" });
   });

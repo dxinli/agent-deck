@@ -5,10 +5,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { HUB_PROBE, parseHub } from "../src/hub-probe.ts";
+import { HUB_PROBE, parseHub, parseHubProbe } from "../src/hub-probe.ts";
 import { findHub, hubBridgeScript, hubExec } from "../src/side-attach.ts";
 
-const info = (o: Record<string, unknown> = {}) => ({ port: 1, pid: 2, version: "1.2.1", startedAt: "x", attach: "/x/attach.sock", schema: [1, 1], exec: ["/usr/bin/node", "/a b/cli.js"], ...o });
+const info = (o: Record<string, unknown> = {}) => ({ port: 1, pid: 2, version: "1.2.1", startedAt: "x", attach: "/x/attach.sock", schema: [2, 2], exec: ["/usr/bin/node", "/a b/cli.js"], ...o });
 const line = (v: unknown) => `motd\nAGENT_DECK_CHECK hub=${Buffer.from(typeof v === "string" ? v : JSON.stringify(v)).toString("base64")}\nbye\r\n`;
 
 describe("parseHub", () => {
@@ -17,10 +17,21 @@ describe("parseHub", () => {
       expect(parseHub(line(info()))).toEqual({ exec: ["/usr/bin/node", "/a b/cli.js"], version: "1.2.1" });
     }
     {
-      for (const v of [info({ schema: [0, 0] }), info({ schema: [1] }), info({ attach: undefined }), info({ exec: undefined }), info({ exec: [] }), info({ exec: ["node", "/c.js"] }), info({ exec: ["/n", 1] }), info({ exec: ["/n", ""] }), info({ version: undefined }), "not json"]) expect(parseHub(line(v))).toBeUndefined();
+      for (const v of [info({ schema: [0, 0] }), info({ schema: [1, 1] }), info({ schema: [3, 3] }), info({ schema: [1] }), info({ attach: undefined }), info({ exec: undefined }), info({ exec: [] }), info({ exec: ["node", "/c.js"] }), info({ exec: ["/n", 1] }), info({ exec: ["/n", ""] }), info({ version: undefined }), "not json"]) expect(parseHub(line(v))).toBeUndefined();
       expect(parseHub("AGENT_DECK_CHECK hub=%%%")).toBeUndefined();
       expect(parseHub("no hub line")).toBeUndefined();
     }
+  });
+});
+
+describe("parseHubProbe", () => {
+  it("reports a running agent-deck and whether its schema works with this Hub, including one this build cannot bridge through", () => {
+    expect(parseHubProbe(line(info()))).toEqual({ version: "1.2.1", schema: [2, 2], compatible: true });
+    expect(parseHubProbe(line(info({ schema: [1, 1] })))).toEqual({ version: "1.2.1", schema: [1, 1], compatible: false });
+    expect(parseHubProbe(line(info({ schema: undefined })))).toEqual({ version: "1.2.1", compatible: false });
+    expect(parseHubProbe(line(info({ schema: [2] })))).toBeUndefined();
+    expect(parseHubProbe(line(info({ attach: "" })))).toBeUndefined();
+    expect(parseHubProbe("no hub line")).toBeUndefined();
   });
 });
 

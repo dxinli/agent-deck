@@ -10,6 +10,7 @@
   import { labels } from "@/lib/runes/labels.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import LabelDialog from "./label-dialog.svelte";
+  import SidesAdd from "./settings-dialog-sides-add.svelte";
 
   /** The Sides group: per WSL distro and container, "Start with Agent Deck" and "Update automatically" (daemon side.prefs); every machine incl. this one has a custom name and icon. */
   let { sides, request, onError }: { sides: SideInfo[]; request: <T>(msg: Request) => Promise<T>; onError: (m: string) => void } = $props();
@@ -72,6 +73,7 @@
     </div>
   {/each}
   {#if !rows.length}<p class="border-t py-2 text-muted-foreground text-sm">{t("settings.sides.empty")}</p>{/if}
+  <SidesAdd {request} />
   <p class="pt-1 text-muted-foreground text-xs">{t("settings.sides.hint")}</p>
   <LabelDialog
     open={!!editing}

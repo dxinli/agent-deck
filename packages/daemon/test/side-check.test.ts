@@ -89,8 +89,9 @@ describe("a live Hub there (GH-619)", () => {
   const hubLine = (schema: [number, number]) => `AGENT_DECK_CHECK hub=${Buffer.from(JSON.stringify({ port: 1, pid: 2, version: "1.2.1", startedAt: "x", attach: "/s", schema, exec: ["/n", "/c.js"] })).toString("base64")}`;
   const base0 = ["installed=none"].map((l) => `AGENT_DECK_CHECK ${l}`).join("\n");
   it("parseCheck picks a compatible Hub, not an incompatible one", () => {
-    expect(parseCheck(`${base0}\n${hubLine([1, 1])}`)!.hub).toEqual({ version: "1.2.1" });
+    expect(parseCheck(`${base0}\n${hubLine([2, 2])}`)!.hub).toEqual({ version: "1.2.1" });
     expect(parseCheck(`${base0}\n${hubLine([0, 0])}`)!.hub).toBeUndefined();
+    expect(parseCheck(`${base0}\n${hubLine([1, 1])}`)!.hub).toBeUndefined();
   });
   it("verdictOf: installed, even without this build, node or tools; no message", () => {
     const hub = { version: "1.2.1" };
@@ -453,6 +454,6 @@ describe("side.check in the hub", () => {
 function fakeReady(frames: string[] = []): SideProcess {
   const stdout = new PassThrough();
   const side = fakeSide(frames);
-  setTimeout(() => stdout.write('{"ready":true,"schema":[1,1],"version":"1.0.0"}\n'), 1);
+  setTimeout(() => stdout.write('{"ready":true,"schema":[2,2],"version":"1.0.0"}\n'), 1);
   return { ...side, stdout };
 }

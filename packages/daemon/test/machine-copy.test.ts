@@ -29,7 +29,7 @@ describe("cross-Side Filesystem copy (ADR 0015)", () => {
         stdout.write(JSON.stringify({ c: f.c, m }) + "\n");
       }
     });
-    stdout.write(JSON.stringify({ ready: true, schema: [1, 1], version: "1.0.0" }) + "\n");
+    stdout.write(JSON.stringify({ ready: true, schema: [2, 2], version: "1.0.0" }) + "\n");
     return { stdin, stdout, stderr: new PassThrough(), kill: () => {}, on: (e, l) => exit.on(e, l) };
   }
 

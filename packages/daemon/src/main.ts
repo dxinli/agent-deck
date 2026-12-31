@@ -16,6 +16,7 @@ import { createDaemon } from "./server.ts";
 import { createAttachServer } from "./side-daemon.ts";
 import { attachHubEnv, attachSocketPath, claimSocket, findHub, hubBridgeScript, hubExec, liveInstall, prepareSockDir, runAttach } from "./side-attach.ts";
 import { HUB_PROBE } from "./hub-probe.ts";
+import { handshakeCandidate, rawSideCandidates } from "./side-handshake.ts";
 import { SIDE_SCHEMA } from "./side-frame.ts";
 import { createKeepAwake, inhibitorFor } from "./keep-awake.ts";
 import { detectEditors, logOpen, spawnOpen } from "./open-external.ts";
@@ -220,43 +221,57 @@ const kinds: Record<"wsl" | "docker" | "ssh", SideKindImpl> = {
   ssh: { spawn: (n, o) => spawnSsh(n, o.setup, o.phase, o.install, o.pinned, o.bundleOnly, runArgsOf(o)), check: (n) => checkSshSide({ alias: n, config: sshConfig, pkgDir: sidePackage, key: sideKey(), bundle: bundle() }) },
 };
 let dockerState: DockerState | undefined;
-const sides =
-  distros.length || docker || ssh
-    ? createSides({
-        targets: distros.map(wslSide),
-        localLabel: process.platform === "win32" ? "Windows" : process.platform === "darwin" ? "macOS" : "Linux",
-        localMachine,
-        posixLocal: process.platform !== "win32",
-        localDirs: [homedir(), ...roots].flatMap((p) => [p, realOr(p)]),
-        // Dynamic kinds list on refresh: Docker containers (and the engine state), ssh config hosts.
-        ...((docker || ssh) && { discover: async () => {
-            const found: ReturnType<typeof sideTarget>[] = [];
-            if (docker) {
-              const s = await dockerStatus();
-              dockerState = s.state;
-              found.push(...s.containers.map(dockerSide));
-            }
-            if (ssh) found.push(...listSshHosts(sshConfig).map((h) => sideTarget("ssh", h)));
-            return found;
-          },
-          ...(docker && { dockerState: () => dockerState }),
-        }),
-        // This agent-deck's own package runs in the side: the installed package, or packages/agent-deck of a source checkout (npm start builds it).
-        spawn: (id, o) => kinds[kindOf(id)!].spawn(nameOf(id), o),
-        attached: { read: () => ((a) => (Array.isArray(a) ? a.filter((x): x is string => typeof x === "string") : undefined))(readJson(attachedFile)), write: (ids) => writeFileSync(attachedFile, JSON.stringify(ids)) },
-        key: sideKey,
-        version,
-        ...(ssh && { addSshHost: (command: string, alias?: string) => addSshHost({ command, alias, config: sshConfig }) }),
-        check: (id) => kinds[kindOf(id)!].check(nameOf(id)),
-        // A start that ssh itself ended (login, host key, network): the message says what to do.
-        exitMessage: (id, code, stderr) => (kindOf(id) === "ssh" ? sshError(nameOf(id), { code, stderr }) : undefined),
-        onPush: forwardSidePush(push),
-        saved: parseSaved(readJson(sidesFile)),
-        save: (list: SavedSide[]) => writeFileSync(sidesFile, JSON.stringify({ sides: list })),
-        cache: { read: () => ((c) => (c && typeof c === "object" && !Array.isArray(c) ? (c as Record<string, unknown>) : {}))(readJson(listsFile)), write: (c) => (writeFileSync(listsFile, JSON.stringify(c), { mode: 0o600 }), chmodSync(listsFile, 0o600)) },
-      })
-    : undefined;
-void sides?.refresh();
+/** Raw Side candidates for Settings › Sides discovery (ADR-0046): WSL distros on a Windows Hub only, running Linux Docker containers, ssh config hosts (Include parsed). */
+const candidateSources = (): Promise<ReturnType<typeof sideTarget>[]> =>
+  rawSideCandidates({
+    platform: process.platform,
+    ...(process.platform === "win32" && { wsl: wslDistros }),
+    ...(docker && {
+      docker: async () => {
+        const s = await dockerStatus();
+        dockerState = s.state;
+        return s;
+      },
+    }),
+    ...(ssh && { ssh: () => listSshHosts(sshConfig) }),
+  });
+const sides = createSides({
+  targets: distros.map(wslSide),
+  localLabel: process.platform === "win32" ? "Windows" : process.platform === "darwin" ? "macOS" : "Linux",
+  localMachine,
+  posixLocal: process.platform !== "win32",
+  localDirs: [homedir(), ...roots].flatMap((p) => [p, realOr(p)]),
+  // Settings discovery is on demand only; candidates are handshaken read-only and never enter this side list.
+  candidates: candidateSources,
+  handshake: (id) => handshakeCandidate(id, { exec: execRun, config: sshConfig }),
+  // Dynamic kinds list on refresh: Docker containers (and the engine state), ssh config hosts.
+  ...((docker || ssh) && { discover: async () => {
+      const found: ReturnType<typeof sideTarget>[] = [];
+      if (docker) {
+        const s = await dockerStatus();
+        dockerState = s.state;
+        found.push(...s.containers.map(dockerSide));
+      }
+      if (ssh) found.push(...listSshHosts(sshConfig).map((h) => sideTarget("ssh", h)));
+      return found;
+    },
+    ...(docker && { dockerState: () => dockerState }),
+  }),
+  // This agent-deck's own package runs in the side: the installed package, or packages/agent-deck of a source checkout (npm start builds it).
+  spawn: (id, o) => kinds[kindOf(id)!].spawn(nameOf(id), o),
+  attached: { read: () => ((a) => (Array.isArray(a) ? a.filter((x): x is string => typeof x === "string") : undefined))(readJson(attachedFile)), write: (ids) => writeFileSync(attachedFile, JSON.stringify(ids)) },
+  key: sideKey,
+  version,
+  ...(ssh && { addSshHost: (command: string, alias?: string) => addSshHost({ command, alias, config: sshConfig }) }),
+  check: (id) => kinds[kindOf(id)!].check(nameOf(id)),
+  // A start that ssh itself ended (login, host key, network): the message says what to do.
+  exitMessage: (id, code, stderr) => (kindOf(id) === "ssh" ? sshError(nameOf(id), { code, stderr }) : undefined),
+  onPush: forwardSidePush(push),
+  saved: parseSaved(readJson(sidesFile)),
+  save: (list: SavedSide[]) => writeFileSync(sidesFile, JSON.stringify({ sides: list })),
+  cache: { read: () => ((c) => (c && typeof c === "object" && !Array.isArray(c) ? (c as Record<string, unknown>) : {}))(readJson(listsFile)), write: (c) => (writeFileSync(listsFile, JSON.stringify(c), { mode: 0o600 }), chmodSync(listsFile, 0o600)) },
+});
+void sides.refresh();
 // A project opened by its \\wsl$ path: git runs in the distro (its ready side, else wsl.exe), never Windows git over the UNC path.
 if (process.platform === "win32") setGitRunner(wslGitRunner({ local: threadRunner, ...(sides && { side: sides.wslReady, sideRun: sides.git }) }));
 const tsEnv = { ...process.env, TAILSCALE_BE_CLI: "1" };

@@ -247,6 +247,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "side.updateRemote"; side: string }
   /** Read-only look at a side (nothing is installed or started; the hub answers it, a side never sees it): reply `SideCheck`, error `unknown_side`. */
   | { type: "side.check"; side: string }
+  /** Settings only (ADR-0046): discover Side candidates (WSL distros on a Windows Hub, running Linux Docker containers, ssh config hosts with Include) and run the read-only Side handshake on each. Reply `SideDiscoveryResult`; handshake failures, Self and duplicate-fingerprint candidates are already filtered / merged. Nothing is installed, started or written on any machine. */
+  | { type: "side.discover" }
   /** Add SSH host: writes a `Host` block for `ssh user@host -p N [-i key] [-J jump]` to the ssh config (alias defaults to the host name). Reply `SshAddResult`; error `bad_request` with the reason (bad command, alias exists, no ssh). Broadcasts nothing: the list is read again. */
   | { type: "ssh.add"; command: string; alias?: string }
   /** "Start with Agent Deck" (`start`: the hub starts the side with itself) and "Update automatically" (`update`) of a side; reply `{}`; error `unknown_side`, `bad_request`. */
@@ -948,6 +950,31 @@ export type SideInfo = {
 };
 /** What a starting side is doing (`SideInfo.phase`, only while `state` is `starting`). `downloading`: the hub fetches bundle parts. */
 export type SidePhase = "downloading" | "packing" | "copying" | "installing" | "starting";
+/** One way to reach a Side candidate: a WSL distro, Linux Docker container or SSH host alias. */
+export type SideCandidateKind = "wsl" | "docker" | "ssh";
+/** How one alias of a merged Side candidate is reached. */
+export type SideCandidateAlias = { id: string; kind: SideCandidateKind; name: string; label: string };
+/**
+ * A reachable machine found by Settings › Sides (ADR-0046): the read-only Side handshake passed and its machine fingerprint differs
+ * from this Hub's (not Self). Candidates sharing a machine fingerprint are merged into one entry with switchable aliases.
+ */
+export type SideCandidate = {
+  /** Side id of the primary alias (`wsl:<distro>`, `docker:<name>`, `ssh:<alias>`). */
+  id: string;
+  kind: SideCandidateKind;
+  name: string;
+  label: string;
+  /** Every alias to this machine (the primary one first); more than one when aliases / containers share the fingerprint. */
+  aliases: SideCandidateAlias[];
+  /** Irreversible digest of the machine identity (platform, hostname and stable machine id); the raw id is never sent. */
+  fingerprint: string;
+  platform: MachinePlatform;
+  hostname: string;
+  /** A running agent-deck found by the handshake; absent when none runs there. */
+  agentDeck?: { version: string; schema?: [number, number]; compatible: boolean };
+};
+/** Reply of `side.discover`: reachable, non-Self candidates, grouped by machine fingerprint. */
+export type SideDiscoveryResult = { candidates: SideCandidate[] };
 /** The Docker engine as the hub sees it (`ListResult.docker`). */
 export type DockerState = "ok" | "down" | "empty";
 /** `side.start` setup mode: run only what is installed, install when needed (default), install again. */
