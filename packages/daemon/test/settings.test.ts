@@ -2,6 +2,7 @@
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DEFAULT_PULL_REQUEST_TEMPLATE, PULL_REQUEST_TEMPLATE_MAX } from "@agent-deck/protocol";
 import { describe, expect, it } from "vitest";
 import { DEFAULTS, checkPatch, createSettings, parseSettings, sideSettings } from "../src/settings.ts";
 
@@ -14,6 +15,7 @@ describe("settings store", () => {
     expect(d.git.commitMessageModel).toBe("haiku");
     expect(d.git.commitMessageInstruction).toBe("");
     expect(d.git.commitMessageFormat).toBe("off");
+    expect(d.git.pullRequestTemplate).toBe(DEFAULT_PULL_REQUEST_TEMPLATE);
     expect(d.notifications.desktop).toBe(true);
     expect(d.performance.monitor).toBe(true);
     expect("orchestration" in d).toBe(false);
@@ -104,6 +106,9 @@ describe("settings store", () => {
     expect(checkPatch({ git: { commitMessageModel: "" } })).toMatch(/Commit message generator model/);
     expect(checkPatch({ git: { commitMessageFormat: "conventional" } })).toBeUndefined();
     expect(checkPatch({ git: { commitMessageFormat: "bad" } })).toMatch(/Commit message format/);
+    expect(checkPatch({ git: { pullRequestTemplate: "## Custom" } })).toBeUndefined();
+    expect(checkPatch({ git: { pullRequestTemplate: "x".repeat(PULL_REQUEST_TEMPLATE_MAX + 1) } })).toMatch(/Pull request template/);
+    expect(checkPatch({ git: { pullRequestTemplate: "a\0b" } })).toMatch(/Pull request template/);
     expect(checkPatch({ launcher: { port: 0 } })).toMatch(/Port/);
     expect(checkPatch({ nope: { x: 1 } })).toBeTruthy();
     expect(checkPatch(JSON.parse('{"__proto__":{"x":1}}'))).toBe("unknown setting __proto__");

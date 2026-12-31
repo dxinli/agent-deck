@@ -15,7 +15,7 @@ Databases 不新增设置段：Data endpoint 映射是 Hub 本地运行态，存
 | `codex` | Codex 账户 |
 | `history` | Local history 开关与上限 |
 | `jira` | Jira 站点与凭据引用（凭据本体在 `secrets.json`） |
-| `git` | 仓库扫描（含自动检测、子目录深度）、commit message 格式/指令与模型、submodules |
+| `git` | 仓库扫描（含自动检测、子目录深度）、commit message 格式/指令与模型、默认 PR 模板、submodules |
 | `sessions.defaultCli` | 默认 CLI：`claude` / `codex` / `pi` |
 | `launcher` | `port`、`roots`、`tailscale`、`lan`、`updateCheck`、`osNotify`、`open` |
 | `labels` | Project 与 Side 的名字、图标（Label） |
@@ -38,6 +38,11 @@ Databases 不新增设置段：Data endpoint 映射是 Hub 本地运行态，存
 - `git.commitMessageFormat`（全局）与单项目 `commitMessage.format`：`off`（默认，任意非空消息）或 `conventional`（Conventional Commits：`<type>(<scope>): <summary>` 或 `<type>: <summary>`，scope 可选，summary 允许中英文，不强制 72 字符；跳过 `Merge ...` 合并提交；允许类型：`feat`、`fix`、`docs`、`refactor`、`chore`、`test`、`style`、`perf`、`build`、`ci`、`revert`）。
 - 开启 `conventional` 时，生成器提示词追加格式要求；Git Pane 的 Current changes 提交框在消息为空时点 Commit 先用模型生成（`git.commitMessage`），再校验并提交；手动输入和 Amend 同样校验；daemon 的 `git.commitFiles` 会再次校验，不能绕过。
 - `git.commitMessageInstruction` 与项目级 `commitMessageInstructions` 只是模型生成提示，不校验手动提交的格式。
+
+## Pull request
+
+- Create pull request…（GitLab 为 Create merge request…）优先读取项目里的 `.github/pull_request_template.md`（也兼容 GitHub 的单模板位置：`.github/PULL_REQUEST_TEMPLATE.md`、根目录 `pull_request_template.md` / `PULL_REQUEST_TEMPLATE.md`、`docs/` 下同名文件），把内容编码为托管平台创建页的 PR / MR 描述；符号链接和仓库外文件不读。
+- 项目没有模板时使用 `git.pullRequestTemplate`；设置中默认是常见的 `Summary / Changes / Testing` 模板，留空也回退到这个内置默认。模板最长 4000 字符（`PULL_REQUEST_TEMPLATE_MAX`）。
 
 ## Open in app
 

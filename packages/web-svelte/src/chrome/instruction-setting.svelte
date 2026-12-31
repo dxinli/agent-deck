@@ -2,9 +2,9 @@
   import { COMMIT_INSTRUCTION_MAX } from "@agent-deck/protocol";
   import { isImeKey } from "@web/ime.ts";
 
-  /** A multi-line text setting (Settings › Git, commit message instruction): saved when the box loses focus (Ctrl/Cmd+Enter leaves it); a changed `value` resets the draft to the saved value. */
-  type Props = { id: string; label: string; hint: string; value: string; placeholder?: string; onSave: (next: string) => void };
-  let { id, label, hint, value, placeholder, onSave }: Props = $props();
+  /** A multi-line text setting (commit message instruction, default PR template): saved when the box loses focus (Ctrl/Cmd+Enter leaves it); a changed `value` resets the draft to the saved value. */
+  type Props = { id: string; label: string; hint: string; value: string; placeholder?: string; max?: number; onSave: (next: string) => void };
+  let { id, label, hint, value, placeholder, max = COMMIT_INSTRUCTION_MAX, onSave }: Props = $props();
 </script>
 
 <div class="flex flex-col gap-1 border-t py-2" data-testid={id}>
@@ -15,7 +15,7 @@
       id={`${id}-input`}
       {value}
       rows={4}
-      maxlength={COMMIT_INSTRUCTION_MAX}
+      maxlength={max}
       {placeholder}
       aria-describedby={`${id}-hint`}
       onblur={(e) => e.currentTarget.value.trim() !== value && onSave(e.currentTarget.value.trim())}

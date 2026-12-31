@@ -1,11 +1,11 @@
 // Pure data of the Settings dialog: the daemon-side sections (SECTIONS) and the overridden-row set. Copied from settings-dialog.tsx (never import a .tsx).
-import { CLI_NAMES, type ProjectOverrides, type Settings, type SettingsPatch, type SettingsResult } from "@agent-deck/protocol";
+import { CLI_NAMES, DEFAULT_PULL_REQUEST_TEMPLATE, PULL_REQUEST_TEMPLATE_MAX, type ProjectOverrides, type Settings, type SettingsPatch, type SettingsResult } from "@agent-deck/protocol";
 import type { Key } from "@web/i18n.ts";
 
 export type Category = "App" | "Sessions" | "Integrations" | "System";
 export type Group = { id: string; title: string; category: Category };
 
-export type Row = { sec: keyof Settings; key: string } & ({ kind: "switch" } | { kind: "number"; min: number; max: number } | { kind: "list" } | { kind: "text" } | { kind: "line"; placeholder?: string } | { kind: "select"; options: { value: string; label?: Key }[]; parse?: (v: string) => unknown });
+export type Row = { sec: keyof Settings; key: string } & ({ kind: "switch" } | { kind: "number"; min: number; max: number } | { kind: "list" } | { kind: "text"; placeholder?: string; max?: number } | { kind: "line"; placeholder?: string } | { kind: "select"; options: { value: string; label?: Key }[]; parse?: (v: string) => unknown });
 /** One titled block of daemon rows; `advanced` rows go in the collapsed Advanced block at its end. */
 export type DaemonSection = { id: string; title: Key; intro?: Key; rows: Row[]; advanced?: Row[] };
 
@@ -52,6 +52,11 @@ export const SECTIONS = {
       { sec: "git", key: "commitMessageModel", kind: "line", placeholder: "haiku" },
       { sec: "git", key: "commitMessageInstruction", kind: "text" },
     ],
+  },
+  pullRequest: {
+    id: "pullRequest",
+    title: "settings.section.pullRequest",
+    rows: [{ sec: "git", key: "pullRequestTemplate", kind: "text", placeholder: DEFAULT_PULL_REQUEST_TEMPLATE, max: PULL_REQUEST_TEMPLATE_MAX }],
   },
   history: {
     id: "history",

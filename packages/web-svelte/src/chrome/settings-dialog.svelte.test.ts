@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Settings } from "@agent-deck/protocol";
+import { PULL_REQUEST_TEMPLATE_MAX, type Settings } from "@agent-deck/protocol";
 import type { Request } from "@web/client.ts";
 import { TEST_CAPABILITIES, TEST_CLI_CAPABILITIES } from "@web/test-fixtures.ts";
 import SettingsDialog from "./settings-dialog.svelte";
@@ -23,7 +23,7 @@ const SETTINGS = {
   codex: { account: "" },
   history: { enabled: true, exclude: [] },
   jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" },
-  git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: [], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageModel: "haiku", commitMessageFormat: "off" },
+  git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: [], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageModel: "haiku", commitMessageFormat: "off", pullRequestTemplate: "" },
   launcher: { port: 4280, roots: [], tailscale: false, lan: false, updateCheck: true, osNotify: true, open: true },
   labels: { projects: {}, sides: {} },
   projects: { overrides: {} },
@@ -156,6 +156,17 @@ describe("Settings dialog", () => {
     await pickItem(q("settings-git-commitMessageFormat-conventional")!);
     await vi.waitFor(() => expect(sets(calls).at(-1)).toEqual({ git: { commitMessageFormat: "conventional" } }));
     expect(q("settings-git-commitMessageFormat")!.textContent).toContain("Conventional Commits");
+  });
+
+  it("the default pull request template textarea saves git.pullRequestTemplate with its own max length", async () => {
+    const { q, pick, calls } = await render();
+    pick("files");
+    const area = q("settings-git-pullRequestTemplate-input") as HTMLTextAreaElement;
+    expect(area).not.toBeNull();
+    expect(area.getAttribute("maxlength")).toBe(String(PULL_REQUEST_TEMPLATE_MAX));
+    type(area, "## My PR\n\n- [ ] Tested");
+    blur(area);
+    await vi.waitFor(() => expect(sets(calls).at(-1)).toEqual({ git: { pullRequestTemplate: "## My PR\n\n- [ ] Tested" } }));
   });
 
   it("Enter in a field commits it and is default-prevented, so it cannot activate the Back button the focus falls to on a phone", async () => {

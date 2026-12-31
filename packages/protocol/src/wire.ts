@@ -1336,6 +1336,8 @@ export type Settings = {
     commitMessageModel: string;
     /** Commit message hook of the Changes tab: `off` accepts any non-empty message; `conventional` enforces Conventional Commits (merge commits skipped) and adds the rule to the generator prompt. */
     commitMessageFormat: CommitMessageFormat;
+    /** Default PR/MR description when the repository has no `.github/pull_request_template.md`; empty falls back to the built-in template. At most PULL_REQUEST_TEMPLATE_MAX chars. */
+    pullRequestTemplate: string;
   };
   /** Custom names and icons (GH-515), shared by every browser. Key: project cwd, or side id (`local`, `wsl:<distro>`, `docker:<name>`). A patch replaces the whole map. */
   labels: { projects: Record<string, Label>; sides: Record<string, Label> };
