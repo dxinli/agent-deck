@@ -189,6 +189,12 @@ describe("machine Side resolution (ADR 0015)", () => {
     expect(machineSideOf({ draftCwd: "/wsl/proj", sideOf })).toBe("wsl:Ubuntu");
     expect(machineSideOf({ sideOf })).toBe("local");
   });
+
+  it("prefers the active tab's owning side over the cwd lookup (ADR-0046)", () => {
+    const sideOf = () => "local";
+    expect(machineSideOf({ shownCwd: "/p/local", shownSide: "wsl:Ubuntu", draftCwd: "/p/local", sideOf })).toBe("wsl:Ubuntu");
+    expect(machineSideOf({ shownCwd: "/srv/ubuntu", shownSide: "local", sideOf })).toBe("local");
+  });
 });
 
 describe("sidebar Side selector storage (ADR-0046)", () => {

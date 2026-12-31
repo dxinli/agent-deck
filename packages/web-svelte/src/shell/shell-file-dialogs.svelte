@@ -46,7 +46,7 @@
       opener: dlg?.opener,
       client,
       cwd: dcwd,
-      side: app.conn.sideOf.sideOf(dcwd),
+      side: pn.panelTarget?.side ?? app.conn.sideOf.sideOf(dcwd),
       store: pn.editors,
       repos: pn.repoList,
       onOpenCommit: (repo: GitRepo, hash: string) => ((pn.fileDialog = undefined), pn.openCommit(repo, hash)),

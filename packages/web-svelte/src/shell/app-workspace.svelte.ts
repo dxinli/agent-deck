@@ -5,8 +5,9 @@ import { LOCAL_SIDE, type SessionInfo } from "@agent-deck/protocol";
 import { hashId, hashTab } from "@web/app-shell.ts";
 import { phaseOf } from "@web/lifecycle.ts";
 import { displayTitle } from "@web/sessions.ts";
+import { usableSides } from "@web/side-info.ts";
 import { isSession } from "@web/split.ts";
-import { NEW_TAB, runFromHash, tabHash } from "@web/tabs.ts";
+import { NEW_TAB, type TabSnapshot, type TabSnapshotMap, loadTabSnapshots, openFromHash, patchTabSnapshots, pruneTabSnapshots, runFromHash, saveTabSnapshots, tabHash } from "@web/tabs.ts";
 import { type WorkspaceEffect, createWorkspaceLayout, loadWorkspace } from "@web/workspace-layout.ts";
 import { minWidth } from "@/lib/runes/layout.svelte";
 import { t } from "@/lib/runes/i18n.svelte";
@@ -15,6 +16,21 @@ import { watch } from "./runes.svelte.ts";
 
 export function createWs(app: App): WsSlice {
   const lgRune = minWidth(() => 1024);
+  // Per-tab side / title snapshots persisted in this browser (ADR-0046): offline or inactive-node tabs keep their identity.
+  let snapshots = $state.raw<TabSnapshotMap>(loadTabSnapshots());
+  function setSnapshots(next: TabSnapshotMap) {
+    if (next === snapshots) return;
+    snapshots = next;
+    saveTabSnapshots(next);
+  }
+  function noteTabMeta(id: string, patch: TabSnapshot) {
+    setSnapshots(patchTabSnapshots(snapshots, id, patch));
+  }
+  function dropTabMeta(id: string) {
+    if (!(id in snapshots)) return;
+    const { [id]: _drop, ...rest } = snapshots;
+    setSnapshots(rest);
+  }
   const store = createWorkspaceLayout(
     {
       splitFits: (s) => app.split.fits(s),
@@ -48,6 +64,19 @@ export function createWs(app: App): WsSlice {
   const justFinished = false;
 
   const sessionOf = (id: string): SessionInfo | undefined => app.conn.infos[id] ?? app.conn.list.find((s) => s.id === id);
+  /** The owning side recorded/learned for a tab (snapshot, per-node lists, Side events), undefined when unknown. */
+  const knownTabSide = (id: string): string | undefined => {
+    const learned = app.conn.sessionSides[id];
+    if (learned) return learned;
+    const saved = snapshots[id]?.side;
+    if (saved) return saved;
+    if (app.conn.list.some((s) => s.id === id)) return app.conn.sidebarSide;
+    const row = sessionOf(id);
+    if (row?.cwd) return app.conn.sideOf.sideOf(row.cwd);
+    return undefined;
+  };
+  const tabSide = (id: string) => knownTabSide(id) ?? LOCAL_SIDE;
+  const rawTitleOf = (id: string) => app.conn.list.find((s) => s.id === id)?.title || app.conn.titles[id] || snapshots[id]?.title || (sessionOf(id) as (SessionInfo & { title?: string }) | undefined)?.title;
   const active = $derived(currentId && currentId !== NEW_TAB ? sessionOf(currentId) : undefined);
   const viewOf = (_id: string) => undefined;
   const view = $derived(undefined);
@@ -55,11 +84,30 @@ export function createWs(app: App): WsSlice {
   const loadingTab = (_id: string) => false;
   const loadingMain = false;
   const hosted = $derived(shown);
-  const mainShown = $derived(!!shown);
+  /** The active Session tab's owning side (its tab snapshot/list ownership), independent of the sidebar selector. */
+  const activeSessionSide = $derived(currentId && currentId !== NEW_TAB ? tabSide(currentId) : undefined);
+  /** An active Session tab whose owning Side is offline / blocked / removed and whose row is not loaded: keep the tab with a placeholder. */
+  const offlineTab = $derived.by(() => {
+    const id = currentId;
+    if (!id || id === NEW_TAB) return undefined;
+    if (sessionOf(id)) return undefined;
+    const side = knownTabSide(id) ?? LOCAL_SIDE;
+    if (side === LOCAL_SIDE) return undefined;
+    if (usableSides(app.conn.sides).some((s) => s.id === side)) return undefined;
+    const snap = snapshots[id];
+    return { id, side, ...(snap?.title ? { title: snap.title } : {}) };
+  });
+  const mainShown = $derived(!!shown || !!offlineTab);
 
   const cwdOfOwner = (o: string) => sessionOf(o)?.cwd;
-  const ownerTitle = (o: string) => displayTitle(app.conn.list.find((s) => s.id === o)?.title || app.conn.titles[o] || "Untitled");
-  const existsTab = (id: string) => id === NEW_TAB || app.conn.list.some((s) => s.id === id);
+  const ownerTitle = (o: string) => displayTitle(rawTitleOf(o) || "Untitled");
+  const existsTab = (id: string) => {
+    if (id === NEW_TAB) return true;
+    if (sessionOf(id)) return true;
+    const saved = snapshots[id]?.side;
+    return !!saved && saved !== LOCAL_SIDE;
+  };
+  const tabRetained = (id: string) => id !== NEW_TAB && knownTabSide(id) !== undefined;
 
   function performLayout(e: WorkspaceEffect) {
     if (e.type === "url") {
@@ -86,8 +134,52 @@ export function createWs(app: App): WsSlice {
     store.dispatch({ type: "open", id, fromUrl: keepHash });
   }
 
+  let syncSeq = 0;
+  let deferredSide: { id: string; side: string } | undefined;
+  /** Resolves the session's owning side and switches the sidebar Side selector when it is this Hub or a ready Configured Side (ADR-0046). */
+  async function syncSideForSession(id: string, hint?: string) {
+    if (!id || id === NEW_TAB) return;
+    const token = ++syncSeq;
+    let side = hint || undefined;
+    if (!side) {
+      side = knownTabSide(id);
+      if (!side) {
+        if (app.conn.status !== "connected" || !app.conn.client) return;
+        side = await app.conn.resolveSessionSide(id);
+        if (!side) return;
+        noteTabMeta(id, { side });
+        if (token !== syncSeq || store.get().active !== id) return;
+        applySide(id, side);
+        return;
+      }
+    }
+    noteTabMeta(id, { side });
+    if (token !== syncSeq || store.get().active !== id) return;
+    applySide(id, side);
+  }
+  function applySide(id: string, side: string) {
+    if (!app.conn.selectSideIfAvailable(side) && !app.conn.sidesLoaded && side !== LOCAL_SIDE) deferredSide = { id, side };
+  }
+  watch(
+    () => app.conn.sidesLoaded,
+    () => {
+      const d = deferredSide;
+      deferredSide = undefined;
+      if (d && app.conn.sidesLoaded && store.get().active === d.id) app.conn.selectSideIfAvailable(d.side);
+    },
+  );
+
+  /** Opening from a session entry (sidebar, deep link, notification, palette): opens the tab and syncs the sidebar Side selector. */
+  function openFrom(id: string | undefined, opts: { side?: string; keepHash?: boolean } = {}) {
+    const target = app.conn.resolveId(id);
+    open(target, opts.keepHash ?? false);
+    if (target && target !== NEW_TAB) void syncSideForSession(target, opts.side);
+  }
+
   /** An old SDK tab or /clear heir re-keyed to the row that owns the conversation. */
   function follow(from: string, to: string) {
+    const prevSnap = snapshots[from];
+    if (prevSnap?.side) noteTabMeta(to, { side: prevSnap.side });
     if (store.get().tabs.includes(from)) {
       const row = app.conn.list.find((x) => x.id === to) ?? app.conn.infos[to];
       if (!app.conn.infos[to] && row) {
@@ -131,10 +223,67 @@ export function createWs(app: App): WsSlice {
         bumpScroll(tab);
       }
       store.dispatch({ type: "url", tab, run: runFromHash(location.hash) });
+      if (tab && tab !== NEW_TAB && !app.route?.tool) void syncSideForSession(tab);
+    };
+    const onHash = () => {
+      if (app.route?.tool || openFromHash(location.hash)) return;
+      const tab = app.conn.resolveId(hashTab());
+      if (!tab) return;
+      openUi(tab);
+      bumpScroll(tab);
+      store.dispatch({ type: "url", tab, run: runFromHash(location.hash) });
+      if (tab !== NEW_TAB) void syncSideForSession(tab);
     };
     window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
+    window.addEventListener("hashchange", onHash);
+    return () => (window.removeEventListener("popstate", onPop), window.removeEventListener("hashchange", onHash));
   });
+  // Tab snapshots: keep the owning side and last title for every open / closed tab (offline and inactive-node tabs stay identified).
+  function syncSnapshots() {
+    let next = snapshots;
+    const keep = new Set([...lay.tabs, ...lay.closed.map((c) => c.id)]);
+    for (const id of keep) {
+      if (id === NEW_TAB) continue;
+      const row = sessionOf(id) as (SessionInfo & { title?: string }) | undefined;
+      const item = app.conn.list.find((s) => s.id === id);
+      const title = item?.title || app.conn.titles[id] || row?.title || snapshots[id]?.title;
+      const side = app.conn.sessionSides[id] ?? (item ? app.conn.sidebarSide : undefined) ?? snapshots[id]?.side ?? (row?.cwd ? app.conn.sideOf.sideOf(row.cwd) : undefined);
+      const patch: TabSnapshot = {};
+      if (side) patch.side = side;
+      if (title) patch.title = title;
+      if (patch.side || patch.title) next = patchTabSnapshots(next, id, patch);
+    }
+    next = pruneTabSnapshots(next, keep);
+    setSnapshots(next);
+  }
+  watch(
+    () => [lay.tabs, lay.closed, app.conn.list, app.conn.titles, app.conn.sessionSides, app.conn.sidebarSide, app.conn.infos],
+    () => syncSnapshots(),
+  );
+  // Inactive-node / restored tabs on ready nodes pull their node's list once so they render without switching the sidebar.
+  watch(
+    () => [lay.tabs, snapshots, app.conn.connected, app.conn.sidesLoaded, app.conn.listShown, app.conn.list, app.conn.sides, app.conn.infos, app.conn.sessionSides],
+    () => {
+      if (!app.conn.connected || !app.conn.sidesLoaded || !app.conn.listShown) return;
+      for (const id of lay.tabs) {
+        if (id === NEW_TAB || sessionOf(id)) continue;
+        const side = knownTabSide(id);
+        if (!side) continue;
+        if (side === LOCAL_SIDE || usableSides(app.conn.sides).some((s) => s.id === side)) void app.conn.hydrateSide(side);
+      }
+    },
+  );
+  // An initial deep link (#session) resolves its Side once the hub knows its Sides and its own list.
+  let initialSynced = false;
+  watch(
+    () => [app.conn.connected, app.conn.sidesLoaded, app.conn.listShown],
+    () => {
+      if (initialSynced || !app.conn.connected || !app.conn.sidesLoaded || !app.conn.listShown) return;
+      initialSynced = true;
+      const id = store.get().active;
+      if (id && id !== NEW_TAB) void syncSideForSession(id);
+    },
+  );
   // A hash written before this page's list knew the link: replace that tab with the row that owns the conversation, once the list has it.
   watch(
     () => app.conn.listLoaded,
@@ -214,6 +363,21 @@ export function createWs(app: App): WsSlice {
     get mainShown() {
       return mainShown;
     },
+    get activeSessionSide() {
+      return activeSessionSide;
+    },
+    get offlineTab() {
+      return offlineTab;
+    },
+    get tabSnapshots() {
+      return snapshots;
+    },
+    tabSnapshotSide: (id) => snapshots[id]?.side,
+    tabSide,
+    tabTitleSnapshot: (id) => snapshots[id]?.title,
+    noteTabMeta,
+    dropTabMeta,
+    tabRetained,
     get scrollKeys() {
       return scrollKeys;
     },
@@ -228,6 +392,8 @@ export function createWs(app: App): WsSlice {
       refocus = v;
     },
     open,
+    openFrom,
+    syncSideForSession,
     openUi,
     afterOpen,
     close,

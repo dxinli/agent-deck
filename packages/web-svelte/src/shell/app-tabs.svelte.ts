@@ -22,7 +22,7 @@ export function createTabs(app: App): TabsSlice {
   let shownActivity = $state.raw(loadShownActivity());
   let revealSeq = $state.raw(0);
   let undoToast: { key: number; parts: UndoPart[] } | undefined;
-  const keysFinal = $derived(tabKeysFinal(app.ws.tabs, app.conn.listShown, (id) => !!app.ws.sessionOf(id)));
+  const keysFinal = $derived(tabKeysFinal(app.ws.tabs, app.conn.listShown, (id) => !!app.ws.sessionOf(id) || app.ws.tabRetained(id)));
 
   const stateOf = (id: string) => app.conn.tuiStates[id]?.state ?? app.conn.list.find((s) => s.id === id)?.state;
   const visibleOnScreen = $derived(new Set(app.split.visibleIds.filter((id) => id && app.ws.tabs.includes(id))));
@@ -108,8 +108,8 @@ export function createTabs(app: App): TabsSlice {
     const worktree = cwd ? worktreeName(cwd, app.conn.worktrees) : undefined;
     const project = cwd ? projectOf(projectCwd(cwd), app.conn.worktrees) : undefined;
     const item = app.conn.list.find((l) => l.id === id);
-    const raw = item?.title || app.conn.titles[id] || "Untitled";
-    const tuiState = app.conn.tuiStates[id]?.state ?? item?.state;
+    const raw = item?.title || app.conn.titles[id] || app.ws.tabTitleSnapshot(id) || "Untitled";
+    const tuiState = app.conn.tuiStates[id]?.state ?? item?.state ?? s?.state;
     return {
       title: displayTitle(raw),
       cwd,
@@ -236,7 +236,7 @@ export function createTabs(app: App): TabsSlice {
   );
 
   function revealTab(id: string) {
-    if (id !== app.ws.store.get().active) app.ws.open(id);
+    if (id !== app.ws.store.get().active) app.ws.openFrom(id);
     if (app.ui.wide(768)) app.ui.sidebar = true;
     else app.ui.drawer = true;
     revealSeq++;

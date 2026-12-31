@@ -115,10 +115,12 @@ export function createActions(app: App): ActionsSlice {
     setError(undefined);
     setResuming(sessionId, true);
     const cwd = targetCwd ?? row.cwd;
+    const side = app.conn.sessionSides[sessionId] ?? app.conn.sidebarSide;
     try {
       const r = await client().request<{ session: SessionListItem }>({ type: "tui.create", name: row.title || lastSegment(cwd), cwd, cli: row.cli, resumeSessionId: row.cliSessionId ?? sessionId });
+      app.conn.rememberSessionSide(r.session.id, side);
       if (app.ws.tabs.includes(sessionId)) app.ws.close(sessionId);
-      app.ws.open(r.session.id);
+      app.ws.openFrom(r.session.id, { side });
     } catch (e) {
       const err = e as RequestError;
       if (err.message === "disconnected") return;
@@ -189,7 +191,7 @@ export function createActions(app: App): ActionsSlice {
     return client()
       .request({ type: "tui.restart", sessionId, ...(targetCwd !== undefined && { cwd: targetCwd }) })
       .then(
-        () => app.ws.open(sessionId),
+        () => app.ws.openFrom(sessionId),
         (e: RequestError) => {
           if (e.message === "disconnected") return;
           setError(resumeErrorText(e));
@@ -231,8 +233,9 @@ export function createActions(app: App): ActionsSlice {
   function openSessionRow(sessionId: string) {
     if (resuming.has(sessionId)) return;
     const row = app.conn.list.find((s) => s.id === sessionId);
-    if (!row) return app.ws.open(sessionId);
-    if (stateOf(row) !== "exited" || (row.external && row.capabilities?.continueInTui?.supported === false)) return app.ws.open(sessionId);
+    const side = app.conn.sessionSides[sessionId] ?? app.conn.sidebarSide;
+    if (!row) return app.ws.openFrom(sessionId);
+    if (stateOf(row) !== "exited" || (row.external && row.capabilities?.continueInTui?.supported === false)) return app.ws.openFrom(sessionId, { side });
     if (isMissingCwd(row.cwd, app.conn.worktrees, row.missing)) return void askResumeDir(sessionId);
     return void resumeOrAdopt(row, sessionId);
   }
@@ -273,9 +276,11 @@ export function createActions(app: App): ActionsSlice {
       return;
     }
     if (!title) return;
-    const row = app.conn.list.find((s) => s.id === sessionId);
+    const row = app.conn.list.find((s) => s.id === sessionId) ?? app.conn.infos[sessionId];
     if (row?.external) return;
     app.conn.list = patchSession(app.conn.list, sessionId, { title });
+    app.conn.titles = { ...app.conn.titles, [sessionId]: title };
+    app.ws.noteTabMeta(sessionId, { title });
     client()
       .request({ type: "tui.rename", sessionId, name: title })
       .catch((e: Error) => (setError(e.message), void app.conn.refreshList()));

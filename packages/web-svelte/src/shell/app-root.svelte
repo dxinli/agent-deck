@@ -112,6 +112,7 @@
     onSidebarWidth={(w) => (app.ui.sidebarWidth = w)}
     panelHost={app.panels.panelHost}
     panelTarget={!!app.panels.panelTarget}
+    panelSide={app.panels.panelSide}
     panelWidth={app.panels.panelWidth}
     onPanelWidth={(w) => (app.panels.panelWidth = w)}
     sideShown={app.panels.sideShown}

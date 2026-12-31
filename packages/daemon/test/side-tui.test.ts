@@ -303,6 +303,31 @@ describe("Side TUI create / attach / terminal routing (daemon WebSocket + in-pro
     expect(localTui.calls).toEqual([]);
   });
 
+  it("opens a Side session from a per-node list lookup (deep link) without listing or touching the Hub's own list", async () => {
+    const sideRoot = dir("side-root-");
+    const sideTui = fakeTui("deep");
+    sideTui.seed("deep-1", sideRoot, "Deep link");
+    const side = inProcessTuiSide(sideRoot, sideTui);
+    const sides = createSides({ targets: [wslSide("Ubuntu")], spawn: () => side.proc, posixLocal: true, discoverMs: 0, discover: async () => [] });
+    closeAll.push(() => sides.close());
+    const { port, localTui } = await startHub(sides);
+    const c = await client(port);
+    await c.request({ type: "side.start", side: "wsl:Ubuntu" });
+    // The Hub's local list does not contain the Side session; the browser looks it up on the ready Side's list.
+    const local = (await c.request({ type: "session.list" })) as { result: { sessions: SessionListItem[] } };
+    expect(local.result.sessions.map((s) => s.id)).not.toContain("deep-1");
+    const lookup = (await c.request({ type: "session.list", side: "wsl:Ubuntu" })) as { result: { sessions: SessionListItem[] } };
+    expect(lookup.result.sessions.map((s) => s.id)).toContain("deep-1");
+    expect(sides.sessionSide.get("deep-1")).toBe("wsl:Ubuntu");
+    // Attach and terminal input route to the owning Side after the lookup.
+    const attached = await c.attach("deep-1");
+    expect(attached).toMatchObject({ type: "tui.attach.result", sessionId: "deep-1", side: "wsl:Ubuntu" });
+    expect(await c.request({ type: "terminal.input", terminalId: "tui:deep-1", data: "d" })).toMatchObject({ type: "reply" });
+    expect(sideTui.calls).toContain("attach:deep-1");
+    expect(sideTui.calls).toContain("input:d");
+    expect(localTui.calls).toEqual([]);
+  });
+
   it("reports side_conflict for a contested session ID on tui.attach (two Sides list the same ID)", async () => {
     const rootA = dir("side-a-");
     const rootB = dir("side-b-");

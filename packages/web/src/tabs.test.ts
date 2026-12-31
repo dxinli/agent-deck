@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { beforeEach, describe, expect, it } from "vitest";
-import { NEW_TAB, keysFinal, avatarColor, avatarColors, clearLegacyTabKeys, closeMany, closeTab, closeTargets, stepNoWrap, loadTabs, moveTab, openTab, staleTabs, openFromHash, replaceTab, saveTabs, tabFromHash, tabHash } from "./tabs.ts";
+import { NEW_TAB, keysFinal, avatarColor, avatarColors, clearLegacyTabKeys, closeMany, closeTab, closeTargets, stepNoWrap, loadTabs, loadTabSnapshots, moveTab, openTab, patchTabSnapshots, pruneTabSnapshots, staleTabs, openFromHash, replaceTab, saveTabs, saveTabSnapshots, tabFromHash, tabHash } from "./tabs.ts";
 
 describe("tabs", () => {
   it("restored tabs the daemon does not list are stale; the new-session tab always stays", () => {
@@ -134,6 +134,29 @@ describe("tabs storage", () => {
     expect(loadTabs()).toEqual([]);
     store.set("agent-deck.tabs", JSON.stringify(["a", 3, "a"]));
     expect(loadTabs()).toEqual(["a"]);
+  });
+
+  it("tab side/title snapshots persist separately, keep the old string[] tabs format, and drop garbage / removed tab refs", () => {
+    saveTabs(["a", NEW_TAB]);
+    expect(JSON.parse(store.get("agent-deck.tabs")!)).toEqual(["a", NEW_TAB]);
+    saveTabSnapshots({ a: { side: "wsl:Ubuntu", title: "Ubuntu work" }, b: { side: "local" }, c: { title: "Titled" } });
+    expect(loadTabs()).toEqual(["a", NEW_TAB]);
+    expect(loadTabSnapshots()).toEqual({ a: { side: "wsl:Ubuntu", title: "Ubuntu work" }, b: { side: "local" }, c: { title: "Titled" } });
+    store.set("agent-deck.tab-meta", JSON.stringify({ [NEW_TAB]: { side: "x" }, a: { side: "", title: 3 }, "files:0f8e7d6c-1234-4abc-8def-0123456789ab": { side: "y" }, b: { side: "local" } }));
+    expect(loadTabSnapshots()).toEqual({ b: { side: "local" } });
+    store.set("agent-deck.tab-meta", "{");
+    expect(loadTabSnapshots()).toEqual({});
+  });
+
+  it("patchTabSnapshots updates changed fields only and pruneTabSnapshots drops tabs no longer open or closed", () => {
+    const base = { a: { side: "wsl:Ubuntu", title: "A" }, b: { side: "local" } };
+    expect(patchTabSnapshots(base, "a", { side: "wsl:Ubuntu", title: "A" })).toBe(base);
+    const next = patchTabSnapshots(base, "a", { title: "Renamed" });
+    expect(next.a).toEqual({ side: "wsl:Ubuntu", title: "Renamed" });
+    expect(next.b).toBe(base.b);
+    expect(patchTabSnapshots(base, NEW_TAB, { side: "local" })).toBe(base);
+    expect(pruneTabSnapshots(next, ["a"])).toEqual({ a: { side: "wsl:Ubuntu", title: "Renamed" } });
+    expect(pruneTabSnapshots(next, ["a", "b"])).toBe(next);
   });
 
   it("drops old main-area Pane tabs, removed session file / artifact tabs and removed standalone file / machine page / Databases tabs", () => {

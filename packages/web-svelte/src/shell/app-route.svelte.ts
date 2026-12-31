@@ -25,7 +25,7 @@ import {
   type ToolTrigger,
   type ToolView,
 } from "@web/tool-routes.ts";
-import { runFromHash } from "@web/tabs.ts";
+import { NEW_TAB, runFromHash } from "@web/tabs.ts";
 import type { App, RouteSlice } from "./app-types.ts";
 import { pre } from "./app-pre.svelte.ts";
 
@@ -86,6 +86,7 @@ export function createRoute(app: App): RouteSlice {
       app.ws.bumpScroll(tab);
     }
     app.ws.store.dispatch({ type: "url", tab, run: runFromHash(location.hash) });
+    if (tab && tab !== NEW_TAB) void app.ws.syncSideForSession(tab);
   }
 
   if (!startsInTool) rememberWorkspace();

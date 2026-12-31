@@ -29,10 +29,12 @@ import type { TabInfo } from "@/chrome/tabs-bar.ts";
 import type { CloneProgress, ProjectMode } from "@/git/open-project.types.ts";
 import type { ToolOpen, ToolQuery, ToolTrigger, ToolView } from "@web/tool-routes.ts";
 import type { Readable } from "@web/open-path.ts";
+import type { TabSnapshot } from "@web/tabs.ts";
 
 export type Client = ReturnType<typeof connect>;
 export type WorkspaceStore = ReturnType<typeof createWorkspaceLayout>;
-export type PanelTarget = { key: string; cwd: string; sessionId?: string };
+/** The pane target of the active tab or new-session draft; `side` is the owning node the panes act on (ADR-0046). */
+export type PanelTarget = { key: string; cwd: string; sessionId?: string; side: string };
 /** A pane selection of the fixed Side / Bottom panel, or the Pane sheet's "back to session" entry. */
 export type PanelPane = PaneId | "session";
 export type ToastAction = { label: string; onClick: () => void };
@@ -62,9 +64,20 @@ export interface ConnSlice {
   projects: string[]; readonly recentProjects: RecentProject[];
   /** Configured Sides and this Hub from `side.list` (local first); undefined until fetched or on an older daemon. */
   readonly sides: SideInfo[] | undefined;
+  /** True once `side.list` answered (or an older daemon had no such message). */
+  readonly sidesLoaded: boolean;
   /** The node the sidebar shows (ADR-0046): this Hub (`local`) or a ready Configured Side; remembered per browser. */
   readonly sidebarSide: string;
   setSidebarSide(id: string): void;
+  /** Session ownership learned from list replies and Side-stamped events/attach results (session id -> side id). */
+  readonly sessionSides: Record<string, string>;
+  rememberSessionSide(id: string, side: string): void;
+  /** Resolves the owning side of a session, asking ready Configured Sides' `session.list` when it is not known yet; caches rows. */
+  resolveSessionSide(id: string): Promise<string | undefined>;
+  /** Pulls one node's list once when an open tab on another node needs its session rows. */
+  hydrateSide(side: string): Promise<void>;
+  /** Switches the sidebar selector to `side` when it is this Hub or a ready Configured Side; false leaves it unchanged. */
+  selectSideIfAvailable(side: string): boolean;
   readonly cwdSides: Record<string, string>; readonly origins: Record<string, string>; readonly worktrees: Record<string, Worktree[]>;
   /** Per-CLI capability tables from `session.list` (GH-54): gates controls for a CLI before any Session exists. */
   readonly cliCapabilities: Partial<Record<CliName, CliCapabilities>>;
@@ -105,9 +118,30 @@ export interface WsSlice {
   readonly currentId: string | undefined; readonly phase: Phase; readonly justFinished: boolean;
   readonly active: SessionInfo | undefined; readonly view: SessionView | undefined; readonly shown: SessionInfo | undefined;
   readonly hosted: SessionInfo | undefined; readonly loadingMain: boolean; readonly mainShown: boolean;
+  /** The active Session tab's owning side; undefined for the new-session tab / empty workspace. */
+  readonly activeSessionSide: string | undefined;
+  /** An active Session tab whose owning Side is offline/removed and whose row is not loaded: the tab stays with a placeholder (ADR-0046). */
+  readonly offlineTab: { id: string; side: string; title?: string } | undefined;
+  readonly tabSnapshots: Readonly<Record<string, TabSnapshot>>;
+  /** The owning side recorded for a tab (snapshot or learned session side), undefined when unknown. */
+  tabSnapshotSide(id: string): string | undefined;
+  /** The owning side of a tab, defaulting to this Hub. */
+  tabSide(id: string): string;
+  /** The last title snapshot of a tab (offline / inactive node display). */
+  tabTitleSnapshot(id: string): string | undefined;
+  /** Records side/title snapshot fields for a tab (persisted in browser storage). */
+  noteTabMeta(id: string, patch: TabSnapshot): void;
+  /** Drops a tab's snapshot (e.g. the session was deleted); other-node / offline tabs never go through this. */
+  dropTabMeta(id: string): void;
+  /** Whether a tab is intentionally retained without a current-node list row (other node / offline Side). */
+  tabRetained(id: string): boolean;
   scrollKeys: Record<string, number>; bumpScroll(id: string): void;
   refocus: string | undefined;
   open(id: string | undefined, keepHash?: boolean): void; openUi(id: string | undefined): void; afterOpen(before: string | undefined): void;
+  /** Opens from a session entry (sidebar, deep link, notification, palette): also switches the sidebar Side selector to the session's side. */
+  openFrom(id: string | undefined, opts?: { side?: string; keepHash?: boolean }): void;
+  /** Resolves a session's side and switches the sidebar selector when it is this Hub or a ready Configured Side. */
+  syncSideForSession(id: string, hint?: string): Promise<void>;
   close(id: string): boolean | void; closeTabs(gone: Set<string>): void; follow(from: string, to: string): void;
   sessionOf(id: string): SessionInfo | undefined; cwdOfOwner(o: string): string | undefined; ownerTitle(o: string): string;
   viewOf(id: string): SessionView | undefined; loadingTab(id: string): boolean; existsTab(id: string): boolean;
@@ -173,6 +207,8 @@ export interface PanelsSlice {
   readonly sheetShown: boolean; readonly sheetPanes: PaneId[]; readonly sheetPane: PaneId | undefined; openSheet(): void; closeSheet(): void;
   panel: boolean; bottomOpen: boolean; bottomMax: boolean; panelWidth: number; terminalHeight: number;
   readonly panelTarget: PanelTarget | undefined; readonly panelHost: boolean; readonly paneOwner: string | undefined;
+  /** The owning node the Side panel / Bottom panel / Pane sheet panes act on (the active tab's side). */
+  readonly panelSide: string;
   readonly panelCwd: string | undefined; readonly projectCwd: string | undefined;
   readonly changedPaths: string[]; readonly changeCount: number; listedChanges: { id: string; n: number } | undefined;
   readonly repos: GitRepo[] | null | undefined; readonly repoList: RepoList | undefined; readonly isGit: boolean; readonly treeStamp: string | undefined; readonly gitChecked: string | undefined;

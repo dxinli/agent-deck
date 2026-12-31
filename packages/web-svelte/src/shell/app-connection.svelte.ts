@@ -44,7 +44,14 @@ export function createConn(app: App): ConnSlice {
   let sides = $state.raw<SideInfo[]>();
   /** The Side the sidebar shows (ADR-0046): this Hub by default, remembered per browser; only ready Configured Sides are selectable. */
   let selectedSide = $state.raw<string>(loadSidebarSide());
+  let sidesLoaded = $state.raw(false);
   let sidesKnown = false;
+  /** Session ownership (session id -> side id) learned from per-node lists and Side-stamped frames; kept across node switches. */
+  let sessionSides = $state.raw<Record<string, string>>({});
+  /** The last listed session ids per node: prunes rows a node's later list no longer contains. */
+  let nodeRows: Record<string, Set<string>> = {};
+  const resolving = new Map<string, Promise<string | undefined>>();
+  const hydrating = new Map<string, Promise<void>>();
   let listStarted = false;
   let nodeSeq = 0;
   /** TUI Session state per session id (fed by the tui.state broadcasts). Deep proxy: the handler writes in place. */
@@ -87,6 +94,98 @@ export function createConn(app: App): ConnSlice {
     if (list.some((s) => s.id === id)) return id;
     return list.find((s) => s.cliSessionId === id)?.id ?? id;
   };
+
+  /** Keeps the rows of one node's list (open tabs of other nodes stay renderable) and records its session ownership. */
+  function rememberRows(rows: SessionListItem[], node: string, cwdSidesOfList?: Record<string, string>) {
+    const nextSides = { ...sessionSides };
+    const nextInfos = { ...infos };
+    const nextTitles = { ...titles };
+    const ids = new Set(rows.map((s) => s.id));
+    for (const id of nodeRows[node] ?? []) {
+      if (ids.has(id)) continue;
+      delete nextSides[id];
+      delete nextInfos[id];
+      delete nextTitles[id];
+    }
+    for (const s of rows) {
+      // Legacy Hub lists may still carry cwdSides for a cwd owned elsewhere; a per-node Side list is always that Side.
+      nextSides[s.id] = node === LOCAL_SIDE ? (cwdSidesOfList?.[s.cwd] ?? node) : node;
+      nextInfos[s.id] = s;
+      if (s.title) nextTitles[s.id] = cleanTitle(s.title);
+    }
+    nodeRows = { ...nodeRows, [node]: ids };
+    sessionSides = nextSides;
+    infos = nextInfos;
+    titles = nextTitles;
+  }
+
+  function rememberSessionSide(id: string, side: string) {
+    if (!id || !side || sessionSides[id] === side) return;
+    sessionSides = { ...sessionSides, [id]: side };
+  }
+
+  /** Pulls one node's list once (and caches its rows in `infos` / `titles` / `sessionSides`) so inactive-node tabs can render. */
+  function hydrateSide(node: string): Promise<void> {
+    if (nodeRows[node] !== undefined) return Promise.resolve();
+    const inflight = hydrating.get(node);
+    if (inflight) return inflight;
+    if (!client) return Promise.resolve();
+    const p = (async () => {
+      try {
+        const reply = await client!.request<ListResult>({ type: "session.list", ...(node !== LOCAL_SIDE && { side: node }), since: "" });
+        rememberRows(Array.isArray(reply?.sessions) ? reply.sessions : [], node);
+      } catch {
+        // Offline / not ready / older daemon: keep the tab without a row; reconnect handling is separate.
+      }
+    })().finally(() => hydrating.delete(node));
+    hydrating.set(node, p);
+    return p;
+  }
+
+  /** Resolves an opened session's owning side; asks the other ready Configured Sides' lists when it is not known (deep links, notifications). */
+  function resolveSessionSide(sessionId: string): Promise<string | undefined> {
+    const known = sessionSides[sessionId];
+    if (known) return Promise.resolve(known);
+    if (list.some((s) => s.id === sessionId)) return Promise.resolve(selectedSide);
+    if (!client) return Promise.resolve(undefined);
+    const inflight = resolving.get(sessionId);
+    if (inflight) return inflight;
+    const p = (async () => {
+      const nodes = [LOCAL_SIDE, ...usableSides(sides).map((s) => s.id)];
+      const seen = new Set<string>([selectedSide]);
+      for (const node of nodes) {
+        if (seen.has(node)) continue;
+        seen.add(node);
+        await hydrateSide(node);
+        if (sessionSides[sessionId] === node) return node;
+      }
+      return undefined;
+    })().finally(() => resolving.delete(sessionId));
+    resolving.set(sessionId, p);
+    return p;
+  }
+
+  /** Switches the sidebar selector to a ready Configured Side or this Hub; an offline / removed side leaves it unchanged. */
+  function selectSideIfAvailable(side: string): boolean {
+    if (side === LOCAL_SIDE) {
+      setSelectedSide(LOCAL_SIDE);
+      return true;
+    }
+    if (!usableSides(sides).some((s) => s.id === side)) return false;
+    setSelectedSide(side);
+    return true;
+  }
+
+  function setSelectedSide(id: string) {
+    const next = id === LOCAL_SIDE ? LOCAL_SIDE : usableSides(sides).some((s) => s.id === id) ? id : LOCAL_SIDE;
+    if (next === selectedSide) return;
+    selectedSide = next;
+    saveSidebarSide(next);
+    resetNodeList();
+    nodeSeq += 1;
+    listStarted = true;
+    void refreshList();
+  }
 
   // Unpaired: the drafts of this browser go with its token.
   watch(
@@ -140,6 +239,7 @@ export function createConn(app: App): ConnSlice {
       // An older daemon without side.list: no Sides in the normal UI (this Hub only).
     }
     sidesKnown = true;
+    sidesLoaded = true;
     reconcileSide();
   }
 
@@ -167,6 +267,7 @@ export function createConn(app: App): ConnSlice {
       const first = restored !== undefined;
       app.ws.closeTabs(new Set(list.filter((s) => !listed.has(s.id) && !listedProjects.includes(projectCwd(s.cwd)) && !(first && s.id === hashId())).map((s) => s.id)));
     }
+    rememberRows(sessions, node, listedCwdSides);
     list = sessions.map((s) => ({ ...s, title: cleanTitle(s.title) }));
     // The list row carries the base state: a page load or a daemon restart seeds the header from it; a later broadcast still wins.
     for (const s of sessions) tuiStates[s.id] = { ...tuiStates[s.id], state: s.state };
@@ -221,7 +322,22 @@ export function createConn(app: App): ConnSlice {
           const mapped = resolveId(id);
           if (mapped && known.has(mapped)) {
             if (mapped !== id) app.ws.follow(id, mapped);
-          } else forget(id);
+            continue;
+          }
+          // A tab recorded on another node (ready, offline or removed Side) keeps its identity; never drop it here.
+          const recorded = app.ws.tabSnapshotSide(id) ?? sessionSides[id];
+          if (recorded !== undefined) {
+            if (recorded !== node) continue;
+            forget(id);
+            continue;
+          }
+          // No side recorded yet (an old local tab or a deep link to a Side session): look it up before dropping it.
+          const resolved = await resolveSessionSide(id);
+          if (resolved !== undefined) {
+            app.ws.noteTabMeta(id, { side: resolved });
+            continue;
+          }
+          forget(id);
         }
       }
     } catch (e) {
@@ -247,7 +363,12 @@ export function createConn(app: App): ConnSlice {
     tuiStates = drop(tuiStates);
     tuiCards = drop(tuiCards);
     transcriptTicks = drop(transcriptTicks);
+    sessionSides = drop(sessionSides);
+    infos = drop(infos);
+    titles = drop(titles);
+    for (const ids of Object.values(nodeRows)) ids.delete(sessionId);
     list = list.filter((s) => s.id !== sessionId);
+    app.ws.dropTabMeta(sessionId);
     const before = app.ws.store.get().active;
     app.ws.store.dispatch({ type: "forget", id: sessionId, deleted });
     if (deleted && app.ws.store.get().active && app.ws.store.get().active !== before) app.ws.afterOpen(before);
@@ -285,7 +406,10 @@ export function createConn(app: App): ConnSlice {
         resume();
         function resume() {
           sidesKnown = false;
+          sidesLoaded = false;
           listStarted = false;
+          nodeRows = {};
+          hydrating.clear();
           void refreshSides();
           if (selectedSide === LOCAL_SIDE) {
             listStarted = true;
@@ -305,6 +429,8 @@ export function createConn(app: App): ConnSlice {
         status = s;
       },
       onTui: (m) => {
+        const sourceSide = (m as { side?: unknown }).side;
+        if (typeof sourceSide === "string" && sourceSide && "sessionId" in m && typeof (m as { sessionId?: unknown }).sessionId === "string") rememberSessionSide((m as { sessionId: string }).sessionId, sourceSide);
         if (m.type === "tui.state") {
           const prev = tuiStates[m.sessionId];
           tuiStates[m.sessionId] = { state: m.state, attached: m.attached ?? prev?.attached, activity: m.activity, hooks: m.hooks, hookTrust: m.hookTrust, ...(m.error !== undefined && { error: m.error }) };
@@ -330,7 +456,9 @@ export function createConn(app: App): ConnSlice {
     const onWorkerMessage = (e: MessageEvent) => {
       if (e.data?.type !== "open" || typeof e.data.sessionId !== "string") return;
       const id = resolveId(e.data.sessionId) ?? e.data.sessionId;
-      app.ws.open(id);
+      const side = typeof e.data.side === "string" && e.data.side ? e.data.side : undefined;
+      if (side) rememberSessionSide(id, side);
+      app.ws.openFrom(id, side ? { side } : {});
       app.ws.bumpScroll(id);
     };
     navigator.serviceWorker?.addEventListener("message", onWorkerMessage);
@@ -409,19 +537,22 @@ export function createConn(app: App): ConnSlice {
     get sides() {
       return sides;
     },
+    get sidesLoaded() {
+      return sidesLoaded;
+    },
     get sidebarSide() {
       return selectedSide;
     },
     setSidebarSide(id: string) {
-      const next = id === LOCAL_SIDE ? LOCAL_SIDE : usableSides(sides).some((s) => s.id === id) ? id : LOCAL_SIDE;
-      if (next === selectedSide) return;
-      selectedSide = next;
-      saveSidebarSide(next);
-      resetNodeList();
-      nodeSeq += 1;
-      listStarted = true;
-      void refreshList();
+      setSelectedSide(id);
     },
+    get sessionSides() {
+      return sessionSides;
+    },
+    rememberSessionSide,
+    resolveSessionSide,
+    hydrateSide,
+    selectSideIfAvailable,
     get cwdSides() {
       return cwdSides;
     },

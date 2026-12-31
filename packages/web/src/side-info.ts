@@ -162,8 +162,9 @@ export const saveSideFor = (kind: SideKind, id: string) => {
   }
 };
 
-/** The Side whose machine Tool views (Filesystem, HOME Terminal) an "open" shows: the shown Session's Side, else the new-session project's Side, else the Hub's local Side. */
-export function machineSideOf(o: { shownCwd?: string; draftCwd?: string; sideOf: (cwd: string) => string }): string {
+/** The Side whose machine Tool views (Filesystem, HOME Terminal) an "open" shows: the active Session's Side (ADR-0046, from the tab's owning node), else the shown Session's cwd Side, else the new-session project's Side, else the Hub's local Side. */
+export function machineSideOf(o: { shownCwd?: string; shownSide?: string; draftCwd?: string; sideOf: (cwd: string) => string }): string {
+  if (o.shownSide !== undefined && o.shownSide !== "") return o.shownSide;
   const shown = o.shownCwd === undefined ? undefined : o.sideOf(o.shownCwd);
   const draft = o.draftCwd === undefined ? undefined : o.sideOf(o.draftCwd);
   return shown ?? draft ?? LOCAL_SIDE;

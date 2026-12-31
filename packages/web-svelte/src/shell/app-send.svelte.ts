@@ -71,6 +71,9 @@ export function createSend(app: App): SendSlice {
         .catch((e: Error) => (setError(e.message), void app.conn.refreshList()));
     }
     app.conn.infos = { ...app.conn.infos, [r.session.id]: r.session };
+    app.conn.rememberSessionSide(r.session.id, nodeId);
+    const snapTitle = title || r.session.title;
+    app.ws.noteTabMeta(r.session.id, { side: nodeId, ...(snapTitle ? { title: snapTitle } : {}) });
     void app.conn.refreshList();
     app.ws.openUi(r.session.id);
     app.ws.store.dispatch({ type: "created", id: r.session.id });

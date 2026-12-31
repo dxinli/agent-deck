@@ -50,6 +50,7 @@
     bind:this={el}
     class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border bg-card shadow-raised"
     data-testid="pane-sheet"
+    data-side={pn.panelSide}
     aria-label={t("app.main.panes")}
     tabindex="-1"
   >
