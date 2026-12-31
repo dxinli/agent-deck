@@ -125,13 +125,17 @@ describe("TUI CLI wire contract (GH-50)", () => {
     expect(result.runs?.[0]).toMatchObject({ action: "to-tickets", status: "waiting" });
   });
 
-  it("tui.create carries an optional cli; Settings.sessions.defaultCli and ProjectOverrides.cli are typed", () => {
+  it("tui.create carries an optional cli; Settings.sessions.defaultCli, Settings.workflow and ProjectOverrides are typed", () => {
     const create: ClientMessage = { reqId: "8", type: "tui.create", name: "n", cwd: "/p", cli: "codex" };
     expect(create).toMatchObject({ type: "tui.create", cli: "codex" });
     const sessions: Settings["sessions"] = { defaultCli: "codex" };
     const override: ProjectOverrides = { cli: "claude" };
+    const workflow: Settings["workflow"] = { toTickets: "claude", implementSpec: "pi", implement: "pi" };
+    const workflowOverride: ProjectOverrides = { workflow: { implementSpec: "claude" } };
     expect(sessions.defaultCli).toBe("codex");
     expect(override.cli).toBe("claude");
+    expect(workflow.implementSpec).toBe("pi");
+    expect(workflowOverride.workflow?.implementSpec).toBe("claude");
   });
 
   it("SessionInfo / SessionListItem carry cli, cliSessionId and generic capability flags with unsupported reasons", () => {

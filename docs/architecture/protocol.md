@@ -8,8 +8,8 @@
 - 多浏览器：多个浏览器可连同一个 Hub；一个 TUI Session 可以有多个 attach；每次 attach 替换该连接自己的 listener。
 ### Workflow 消息（ADR-0046）
 
-- `workflow.action`：`hub` 路由；`{ cwd, action, target?, topic? }`，由 Daemon 校验目标与动作（closed/不适用/不存在等返回明确错误码）、按目标锁复用活跃 run 或选择 CLI 创建 TUI Session、生成 skill 提示词（Claude `/name args`、Pi `/skill:name args`、Codex `$name args`；引用按 tracker 为 `#<issue>` 或 `.scratch` 相对路径）、更新该 Session 记录的 `workflow` 元数据；回复 `WorkflowActionResult { session, run, reused }`。`work.list` 的 `runs` 返回该 Project 的 run 摘要（动作、目标、状态、Session 状态/标题），run 状态变化另广播 `workflow.runs { cwd, runs }`。
-- `tui.create` 新增可选 `prompt`（至多 `MAX_TUI_PROMPT_CHARS` 字符），CLI 就绪后投递；不支持启动就绪信号的 CLI 返回 `prompt_delivery_unsupported`。
+- `workflow.action`：`hub` 路由；`{ cwd, action, target?, topic? }`，由 Daemon 校验目标与动作（closed/不适用/不存在等返回明确错误码）、按目标锁（Spec 或 Ticket 键，跨动作互斥）复用活跃 run 或按设置解析动作 CLI（全局 `workflow` 默认 + Project `workflow` 覆盖）创建 TUI Session、生成 skill 提示词（Claude `/name args`、Pi `/skill:name args`、Codex `$name args`；引用按 tracker 为 `#<issue>` 或 `.scratch` 相对路径）、更新该 Session 记录的 `workflow` 元数据；回复 `WorkflowActionResult { session, run, reused }`。`implement-spec` / `implement` 目标分别为 Spec 与 Ticket，`expected: "none"`，只跟随 Session 状态。`work.list` 的 `runs` 返回该 Project 的 run 摘要（动作、目标、状态、Session 状态/标题），run 状态变化另广播 `workflow.runs { cwd, runs }`。
+- `tui.create` 新增可选 `prompt`（至多 `MAX_TUI_PROMPT_CHARS` 字符），CLI 就绪后投递（Claude `SessionStart`、Pi `session_start`）；不支持启动就绪信号的 CLI（Codex）在创建前返回 `prompt_delivery_unsupported`。
 
 ### TUI Transcript 与 Turn navigator 消息
 

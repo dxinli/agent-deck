@@ -1265,6 +1265,7 @@ export function createDaemon(opts: {
       setWorkflow: (sessionId, workflow) => tui.setWorkflow?.(sessionId, workflow) ?? false,
     },
     ghRunner: opts.ghRunner ?? runGh,
+    settings: () => appSettings.get(),
     ...(opts.workflowNow && { now: opts.workflowNow }),
     ...(opts.workflowPollMs !== undefined && { pollMs: opts.workflowPollMs }),
     onRunsChanged: (cwd, runs) => broadcast({ type: "workflow.runs", cwd, runs }),

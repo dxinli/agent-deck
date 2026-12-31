@@ -370,6 +370,28 @@ describe("Pi adapter capabilities and launch", () => {
     }
   });
 
+  it("delivers a tui.create prompt after Pi's startup session_start readiness, waiting out a project trust prompt first", async () => {
+    const f = setup();
+    try {
+      const created = await f.manager.create({ cwd: f.cwd, name: "implement #1", prompt: "/skill:implement #1" });
+      const session = (created as { session: { id: string; cliSessionId: string } }).session;
+      const token = hookTokenOf(f, session.id);
+      expect(f.writes).toEqual([]);
+      // A trust prompt blocks startup: no prompt bytes are written while the user answers it.
+      expect(f.manager.hook(session.id, token, { type: "project_trust", cwd: f.cwd })).toBe("ok");
+      expect(f.manager.list().find((r) => r.id === session.id)?.state).toBe("needs_input");
+      expect(f.writes).toEqual([]);
+      // session_start is Pi's readiness signal: once the CLI sits idle at its prompt, the prompt is typed once with Enter.
+      expect(f.manager.hook(session.id, token, { type: "session_start", reason: "startup", sessionId: session.cliSessionId, cwd: f.cwd })).toBe("ok");
+      expect(f.manager.list().find((r) => r.id === session.id)?.state).toBe("idle");
+      expect(f.writes).toEqual(["/skill:implement #1\r"]);
+      expect(f.manager.hook(session.id, token, { type: "agent_settled", aborted: false, sessionId: session.cliSessionId, cwd: f.cwd })).toBe("ok");
+      expect(f.writes).toEqual(["/skill:implement #1\r"]);
+    } finally {
+      f.close();
+    }
+  });
+
   it("builds the new-session and resume commands without non-TUI drivers and marks the managed conversation", () => {
     const ID = "11111111-1111-4111-8111-111111111111";
     const fresh = piStartCommand({ cwd: "/work/app", bin: "/usr/bin/pi", cliSessionId: ID, extensionFile: "/state/hooks/pi-x.ts" });
