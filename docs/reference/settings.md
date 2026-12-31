@@ -31,6 +31,7 @@ Databases 不新增设置段：Data endpoint 映射是 Hub 本地运行态，存
 - 效果：该 CLI 不注入账号 token（`CLAUDE_CODE_OAUTH_TOKEN` / `CODEX_API_KEY`），Settings 与 Project settings 里的账号选择器禁用并说明原因；project 级 `account` 覆盖同样被忽略。
 - 只看 user 级文件，每次现读磁盘（创建 / 重启 Session、`settings.get`）；`settings.get` 的 `daemon.externalProvider` 回报 `{ claude, codex }`。
 - 切换不自动重启 Session：新开 / Restart 才生效。
+- commit message 生成的一次性 Claude 调用也读取 user 级设置（`--setting-sources user`），因此外部 provider 的 base URL、token 与模型映射直接生效；`--safe-mode` 继续跳过 hooks、插件与自定义命令。
 
 ## Commit message
 

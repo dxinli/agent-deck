@@ -82,7 +82,7 @@ describe("prompt of the checked files", () => {
 
 describe("generateCommitMessage", () => {
   afterEach(() => vi.unstubAllEnvs());
-  it("runs one-shot claude -p without tools, session, API key or hooks", async () => {
+  it("runs one-shot claude -p without tools, session, API key or hooks, while loading user settings for an external provider", async () => {
     vi.stubEnv("ANTHROPIC_API_KEY", "sk-secret");
     vi.stubEnv("ANTHROPIC_AUTH_TOKEN", "tok");
     const script = `const fs=require("fs"); fs.writeFileSync(process.env.CAPTURE, JSON.stringify({ argv: process.argv.slice(2), env: process.env })); ${okScript("feat: x")}`;
@@ -94,6 +94,8 @@ describe("generateCommitMessage", () => {
     expect(seen.argv).toContain("p");
     expect(seen.argv).toContain("--no-session-persistence");
     expect(seen.argv).toContain("--strict-mcp-config");
+    expect(seen.argv[seen.argv.indexOf("--setting-sources") + 1]).toBe("user");
+    expect(seen.argv).toContain("--safe-mode");
     expect(seen.argv[seen.argv.indexOf("--tools") + 1]).toBe("");
     expect(seen.argv[seen.argv.indexOf("--model") + 1]).toBe("haiku");
     expect(seen.argv[seen.argv.indexOf("--system-prompt") + 1]).toContain("length limit");
