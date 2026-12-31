@@ -92,7 +92,7 @@ export type DatabaseKind = (typeof DATABASE_KINDS)[number];
 export type DatabaseSourceKind = DatabaseKind | "other";
 /** One discovered Data source. Never carries credentials. */
 export type DatabaseSource = {
-  /** Stable identity key, e.g. `host:postgres:5432`. */
+  /** Stable identity key within its node, e.g. `host:postgres:5432`; the same key can exist on another node (Hub endpoints scope it per Side). */
   key: string;
   kind: DatabaseSourceKind;
   /** The engine name when `kind` is `other`, e.g. `kafka`. */
@@ -128,10 +128,10 @@ export type DatabaseEndpointState =
   | { status: "allocated"; port: number; host: string; address: string; active?: boolean; error?: string }
   | { status: "unavailable"; reason: "tailscale_disabled" | "unreachable" | "unsupported" | "port_exhausted" | "error"; message: string };
 
-/** One Data source's stable endpoint information in `databases.list` (never a password). */
+/** One Data source's stable endpoint information in `databases.list` (never a password); `sourceKey` is the target node's source key. */
 export type DatabaseSourceEndpoint = { sourceKey: string; state: DatabaseEndpointState };
 
-/** Machine/Projects scan state plus the endpoint assignments visible on this Hub. */
+/** Machine/Projects scan state of the target node plus the Data endpoint assignments visible for it on this Hub (`endpoints` and `tailscale` are always the Hub's; a Side never exposes its own endpoints). */
 export type DatabasesListResult = {
   machine: DatabaseScanState;
   projects: DatabaseScanState;
@@ -139,7 +139,7 @@ export type DatabasesListResult = {
   tailscale?: { enabled: boolean; hostname?: string };
 };
 
-/** Structured connection descriptor for `databases.connection`; passwords only when explicitly requested. */
+/** Structured connection descriptor for `databases.connection`; passwords only when explicitly requested. `host`/`port` are the target on the owning node; `endpoint` is always the Hub's Data endpoint (for a Side source the Hub relays bytes through the Side pipe). */
 export type DataSourceDescriptor = {
   sourceKey: string;
   kind: DatabaseSourceKind;
@@ -168,6 +168,7 @@ export type DataEndpointErrorCode =
 /**
  * Every client message carries a `reqId`; the daemon answers with a `reply` or an `error` with the same `reqId`.
  * `side`: the side (SideInfo.id) that handles it, on a daemon with sides; without it the daemon routes by session, terminal or path.
+ * For `databases.*` absent or `"local"` is this Hub and `side: <sideId>` targets that Side's sources while the Hub still owns and listens the Data endpoint.
  * TUI-only (ADR-0011): no SDK session, prompt, permission, question, model, usage, aside, discussion, back, worker or
  * handoff messages exist.
  */
@@ -367,11 +368,11 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "machine.openExternal"; path: string; with: "reveal" | "default" | EditorId | "custom" }
   /** Hub to Side only: resolves `machine.openExternal`'s target under the connection's machine policy. Reply MachineOpenExternalTargetResult; errors as `machine.read`. */
   | { type: "machine.openExternalTarget"; path: string }
-  /** Lists Hub-local Data sources for the Databases page (Machine and Projects). Never returns passwords. */
+  /** Lists Data sources of the target node for the Databases page (Machine and Projects; ADR-0046). Absent or `side: "local"` is this Hub; `side: <sideId>` asks that Side (and fails `unknown_side` / `side_not_ready` when it cannot answer). Never returns passwords; `endpoints` and `tailscale` are always the Hub's. Reply DatabasesListResult. */
   | { type: "databases.list" }
-  /** Describes how to connect to one Data source; allocates a Data endpoint on demand. Never returns a password unless explicitly requested. */
+  /** Describes how to connect to one Data source of the target node and allocates a Hub Data endpoint on demand (for a Side source the Hub relays bytes through the Side pipe). Never returns a password unless explicitly requested. Reply DataSourceDescriptorResult; errors unknown_source, source_unreachable, tailscale_disabled, endpoint_allocation_failed, port_range_exhausted, unknown_side, side_not_ready. */
   | { type: "databases.connection"; sourceKey: string; includePassword?: boolean }
-  /** Removes a Data endpoint mapping and permanently retires its port; never touches the underlying service or Project files. */
+  /** Removes a Hub Data endpoint mapping for the target node's source and permanently retires its port; never touches the underlying service, a Side source or Project files. Reply DatabaseForgetResult; errors unknown_source, endpoint_allocation_failed, unknown_side, side_not_ready. */
   | { type: "databases.forget"; sourceKey: string }
   /** Bounded search inside an explicitly selected directory (never `/`, never across nested mount points or links). */
   | { type: "machine.search"; cwd: string; query: string }

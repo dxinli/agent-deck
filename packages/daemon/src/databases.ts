@@ -1,6 +1,6 @@
-// Databases discovery (ADR-0036): Hub-local Machine host services, Docker containers and Project configs.
-// The external environment (host probe, protocol probe, Docker, Tailscale watcher, relay, endpoint file) is injected once on
-// createDaemon; real implementations are the defaults.
+// Databases discovery (ADR-0036/ADR-0046): Machine host services, Docker containers and Project configs of the daemon's node
+// (the Hub or a Side). The external environment (host probe, protocol probe, Docker, Tailscale watcher, relay, endpoint file)
+// is injected once on createDaemon; real implementations are the defaults.
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { connect, createServer, type Socket } from "node:net";
@@ -26,6 +26,10 @@ export type DatabaseProbe = (host: string, port: number, opts: DatabaseProbeOpti
 
 export type TailscaleTcpWatcher = { stop(): Promise<void> };
 export type LoopbackRelay = { close(): Promise<void> };
+/** Where one Data endpoint connection goes: a target on this Hub, or a source on a Side through its pipe (ADR-0046). */
+export type RelayTarget = { host: string; port: number } | { side: string; sourceKey: string };
+/** Streams one Hub endpoint client connection through the Side pipe to a source on that Side (ADR-0046). */
+export type RelaySideConnect = (side: string, sourceKey: string, client: Socket) => Promise<void>;
 
 /** The single external-environment seam of the Databases feature (ADR-0036). Every member is optional; real defaults apply. */
 export type DatabasesEnvironment = {
@@ -33,7 +37,7 @@ export type DatabasesEnvironment = {
   probe: DatabaseProbe;
   dockerExec: (args: string[]) => Promise<{ stdout: string }>;
   tailscaleTcp: (port: number, targetPort: number) => TailscaleTcpWatcher;
-  relay: (port: number, target: () => Promise<{ host: string; port: number } | undefined>) => Promise<LoopbackRelay>;
+  relay: (port: number, target: () => Promise<RelayTarget | undefined>, connectSide?: RelaySideConnect) => Promise<LoopbackRelay>;
   endpointFile: string;
   /** Whether Tailscale TCP endpoints are enabled (`--tailscale` or Launcher saved Tailscale). */
   tailscaleEnabled: boolean;
@@ -642,8 +646,8 @@ export const defaultDockerExec: DatabasesEnvironment["dockerExec"] = (args) =>
 export const defaultTailscaleTcp: DatabasesEnvironment["tailscaleTcp"] = (port, targetPort) =>
   startTcpServe({ cli: cliCandidates(process.platform, process.env)[0]!, port, targetPort, spawn, log: (line) => console.error(line), platform: process.platform });
 
-/** Loopback TCP relay for a Data endpoint: every new connection resolves the source's current target and pipes both ways. */
-export const defaultRelay: DatabasesEnvironment["relay"] = (port, target) =>
+/** Loopback TCP relay for a Data endpoint: every new connection resolves the source's current target and pipes both ways (Hub-local TCP or through the Side pipe). */
+export const defaultRelay: DatabasesEnvironment["relay"] = (port, target, connectSide) =>
   new Promise((resolve, reject) => {
     const sockets = new Set<Socket>();
     let closed = false;
@@ -654,10 +658,19 @@ export const defaultRelay: DatabasesEnvironment["relay"] = (port, target) =>
     };
     const server = createServer((client) => {
       track(client);
-      void target().then(
-        (t) => {
+      void target()
+        .then(async (t) => {
           if (closed || client.destroyed) return void client.destroy();
           if (!t) return void client.destroy();
+          if ("side" in t) {
+            if (!connectSide) return void client.destroy();
+            try {
+              await connectSide(t.side, t.sourceKey, client);
+            } catch {
+              client.destroy();
+            }
+            return;
+          }
           const upstream = connect(t.port, t.host);
           track(upstream);
           if (closed || client.destroyed) return void upstream.destroy();
@@ -665,9 +678,8 @@ export const defaultRelay: DatabasesEnvironment["relay"] = (port, target) =>
           client.once("close", () => upstream.destroy());
           client.pipe(upstream);
           upstream.pipe(client);
-        },
-        () => client.destroy(),
-      );
+        })
+        .catch(() => client.destroy());
     });
     server.once("error", reject);
     server.listen(port, "127.0.0.1", () =>

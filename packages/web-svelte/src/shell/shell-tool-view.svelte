@@ -350,7 +350,7 @@
                 <PaneFallback />
               {:then m}
                 {@const DatabasesPanel = m.default}
-                <DatabasesPanel {client} active={true} projectTarget={dbProject} />
+                <DatabasesPanel {client} active={true} projectTarget={dbProject} {side} />
               {/await}
             {/key}
           </section>

@@ -219,7 +219,16 @@ describe("Side TUI session in the shell", () => {
     replies["fs.list"] = { entries: [] };
     replies["git.repos"] = { repos: [] };
     replies["terminal.list"] = { terminals: [] };
-    replies["databases.list"] = { machine: { status: "ok", platform: "linux", sources: [] }, projects: { status: "ok", sources: [] } };
+    replies["databases.list"] = (m: { side?: string }) => ({
+      machine: { status: "ok", platform: "linux", sources: [] },
+      projects: {
+        status: "ok",
+        sources:
+          m.side === "wsl:Ubuntu"
+            ? [{ key: "project:/srv/ubuntu:docker-compose.yml:db", kind: "postgres", status: "not_running", host: "127.0.0.1", port: 5432, address: "127.0.0.1:5432", projectCwd: "/srv/ubuntu", composeRel: "docker-compose.yml", service: "db" }]
+            : [],
+      },
+    });
     await import("@/files/files-panel.svelte");
     location.hash = `#${LOCAL}`;
     page = renderApp();
@@ -241,10 +250,12 @@ describe("Side TUI session in the shell", () => {
     await settle();
     expect(document.querySelector<HTMLElement>('[data-testid="side-panel"]')?.dataset.side).toBe("wsl:Ubuntu");
     await vi.waitFor(() => expect(asks().some((m) => m.type === "fs.list" && m.path === "/srv/ubuntu" && m.side === "wsl:Ubuntu")).toBe(true), { timeout: 3000 });
-    // The Bottom panel (Project Databases) is also scoped to the active tab's Side.
+    // The Bottom panel (Project Databases) is also scoped to the active tab's Side and scans that Side's Project sources.
     document.querySelector<HTMLElement>('[data-testid="side-databases-toggle"]')!.click();
     await settle();
     expect(document.querySelector<HTMLElement>('[data-testid="bottom-panel"]')?.dataset.side).toBe("wsl:Ubuntu");
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="project-databases-source"]')?.getAttribute('data-source-key')).toBe("project:/srv/ubuntu:docker-compose.yml:db"), { timeout: 3000 });
+    expect.soft(asks().some((m) => m.type === "databases.list" && m.side === "wsl:Ubuntu"), "Project Databases scans the active Side").toBe(true);
 
     // Tool view also follows the active tab's Side while the sidebar selector stays on this Hub.
     document.querySelector<HTMLElement>('[data-testid="tools-toggle"]')!.click();
@@ -261,8 +272,9 @@ describe("Side TUI session in the shell", () => {
     await settle();
     expect(sideSelect().value).toBe("wsl:Ubuntu");
     await vi.waitFor(() => expect(document.querySelector<HTMLElement>('[data-testid="side-panel"]')?.dataset.side).toBe("local"), { timeout: 3000 });
-    expect(document.querySelector<HTMLElement>('[data-testid="bottom-panel"]')?.dataset.side).toBe("local");
+    expect.soft(document.querySelector<HTMLElement>('[data-testid="bottom-panel"]')?.dataset.side, "bottom panel follows the local tab").toBe("local");
     await vi.waitFor(() => expect(asks().some((m) => m.type === "fs.list" && m.path === "/p/local" && !("side" in m))).toBe(true), { timeout: 3000 });
+    await vi.waitFor(() => expect(asks().some((m) => m.type === "databases.list" && !("side" in m))).toBe(true), { timeout: 3000 });
 
     // Tool view follows the active tab's side (local here despite the Side selector).
     document.querySelector<HTMLElement>('[data-testid="tools-toggle"]')!.click();

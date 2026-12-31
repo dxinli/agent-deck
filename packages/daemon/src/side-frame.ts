@@ -15,7 +15,7 @@ export const MAX_SIDE_LINE_CHARS = 128 * 1024 * 1024;
 export type Schema = readonly [number, number];
 // shortcut: AGENT_DECK_TEST_SCHEMA="min,max" is a test hook (e2e: a Hub of an incompatible schema); no other use.
 const testSchema = /^(\d+),(\d+)$/.exec(process.env.AGENT_DECK_TEST_SCHEMA ?? "");
-// ADR-0046: the Side frame schema is [2, 2] as the baseline for Side full support (Side sessions, explicit side routing, media proxy).
+// ADR-0046: the Side frame schema is [2, 2] as the baseline for Side full support (Side sessions, explicit side routing, media proxy, database relay).
 // Old [1, x] Sides are not supported (Settings shows they need an update; no downgrade branch).
 export const SIDE_SCHEMA: Schema = testSchema ? [Number(testSchema[1]), Number(testSchema[2])] : [2, 2];
 export const schemaOverlap = (a: Schema, b: Schema) => a[0] <= b[1] && b[0] <= a[1];
@@ -24,13 +24,28 @@ export type SideMachine = { platform: "linux" | "darwin" | "win32" | "other"; ho
 export type SideGitError = { message: string; code?: string | number; killed?: boolean; signal?: string | null };
 
 /** One validated stdout line. Unknown keys are not carried (only the fields the hub reads). */
+/** One database relay byte chunk: raw 64 KiB frames as base64 (~87 KiB), bounded well below the line limit. */
+export const DB_RELAY_CHUNK_BYTES = 64 * 1024;
+export const DB_RELAY_DATA_CHARS = 256 * 1024;
+
+/** The Hub endpoint relay on the Side pipe (ADR-0046): bytes of one browser TCP connection to the Hub endpoint travel through the attached Hub's pipe to a target source on the Side. */
+export type SideDbFrame =
+  | { kind: "db"; r: number; ok: true }
+  | { kind: "db"; r: number; error: string }
+  | { kind: "db"; r: number; data: string }
+  | { kind: "db"; r: number; close: true };
+
+/** A validated Hub -> Side database relay line (open, data, close). */
+export type HubDbFrame = { kind: "open"; r: number; sourceKey: string } | { kind: "data"; r: number; data: string } | { kind: "close"; r: number };
+
 export type SideFrame =
   | { kind: "ready"; killTree: boolean; hb: boolean; build: string | undefined; schema: Schema | undefined; version: string | undefined; startedBy: "attach" | undefined; machine: SideMachine | undefined }
   | { kind: "hb" }
   | { kind: "running"; running: boolean }
   | { kind: "push"; push: PushPayload }
   | { kind: "message"; c: number; m: ServerMessage }
-  | { kind: "git"; g: number; out: string; err: string; error?: SideGitError };
+  | { kind: "git"; g: number; out: string; err: string; error?: SideGitError }
+  | SideDbFrame;
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 /** Non-negative integer (JSON only produces finite numbers, so Number.isInteger is enough). */
@@ -110,6 +125,26 @@ function parseReady(j: Record<string, unknown>): SideFrame | undefined {
   };
 }
 
+const isBase64 = (s: string): boolean => s.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(s);
+
+function parseSideDb(v: unknown): SideDbFrame | undefined {
+  if (!isRecord(v) || !isCount(v.r)) return undefined;
+  if (v.ok === true) return { kind: "db", r: v.r, ok: true };
+  if (v.close === true) return { kind: "db", r: v.r, close: true };
+  if (typeof v.error === "string" && v.error.length <= 4096) return { kind: "db", r: v.r, error: v.error };
+  if (typeof v.data === "string" && v.data.length <= DB_RELAY_DATA_CHARS && isBase64(v.data)) return { kind: "db", r: v.r, data: v.data };
+  return undefined;
+}
+
+/** Validates a Hub -> Side database relay line; unknown/malformed lines are ignored by the Side (untrusted input). */
+export function parseHubDbFrame(v: unknown): HubDbFrame | undefined {
+  if (!isRecord(v) || !isCount(v.r)) return undefined;
+  if (v.op === "open" && typeof v.sourceKey === "string" && v.sourceKey.length > 0 && v.sourceKey.length <= 4096 && !v.sourceKey.includes("\0")) return { kind: "open", r: v.r, sourceKey: v.sourceKey };
+  if (v.close === true) return { kind: "close", r: v.r };
+  if (typeof v.data === "string" && v.data.length <= DB_RELAY_DATA_CHARS && isBase64(v.data)) return { kind: "data", r: v.r, data: v.data };
+  return undefined;
+}
+
 function parseGit(j: Record<string, unknown>): SideFrame | undefined {
   if (!isCount(j.g) || typeof j.out !== "string" || typeof j.err !== "string") return undefined;
   let error: SideGitError | undefined;
@@ -142,5 +177,9 @@ export function parseSideFrame(line: string): { frame: SideFrame } | { error: "n
   if (isCount(json.c) && isRecord(json.m)) return { frame: { kind: "message", c: json.c, m: json.m as unknown as ServerMessage } };
   const git = parseGit(json);
   if (git) return { frame: git };
+  if (json.db !== undefined) {
+    const db = parseSideDb(json.db);
+    return db ? { frame: db } : { error: "unknown frame" };
+  }
   return { error: "unknown frame" };
 }

@@ -110,7 +110,7 @@
       <PaneFallback />
     {:then m}
       {@const ProjectDatabasesPanel = m.default}
-      <ProjectDatabasesPanel {client} projectCwd={pn.projectCwd} visible={pn.inSight("databases")} />
+      <ProjectDatabasesPanel {client} projectCwd={pn.projectCwd} side={tgt.side} visible={pn.inSight("databases")} />
     {/await}
   </div>
 
@@ -133,7 +133,7 @@
       <PaneFallback />
     {:then m}
       {@const ProjectDatabasesPanel = m.default}
-      <ProjectDatabasesPanel {client} projectCwd={pn.projectCwd} visible={pn.inSight("databases")} />
+      <ProjectDatabasesPanel {client} projectCwd={pn.projectCwd} side={app.conn.sidebarSide} visible={pn.inSight("databases")} />
     {/await}
   </div>
 {/if}

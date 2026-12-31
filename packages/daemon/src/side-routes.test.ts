@@ -25,8 +25,8 @@ describe("Hub routing table", () => {
     expect(routeOf("daemon.stop")).toEqual({ by: "hub" });
     expect(routeOf("daemon.restart")).toEqual({ by: "hub" });
   });
-  it("databases.list, databases.connection and databases.forget stay on the Hub when a Side has the same source", () => {
-    for (const t of ["databases.list", "databases.connection", "databases.forget"]) expect(routeOf(t)).toEqual({ by: "hub" });
+  it("databases.list, databases.connection and databases.forget follow the target side; absent/local is the Hub", { tags: ["contract"] }, () => {
+    for (const t of ["databases.list", "databases.connection", "databases.forget"]) expect(routeOf(t)).toEqual({ by: "named" });
   });
   it("session.list pulls one node: routed by its optional side, never fanned out", { tags: ["contract"] }, () => {
     expect(routeOf("session.list")).toEqual({ by: "named" });
