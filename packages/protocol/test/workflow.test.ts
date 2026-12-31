@@ -7,6 +7,10 @@ import {
   availableWorkflowActions,
   deriveWorkflowRunStatus,
   formatWorkflowRef,
+  grillSlug,
+  grillingArtifactPath,
+  grillingPrompt,
+  grillingPublishPrompt,
   isWorkflowRunActive,
   newWorkflowItems,
   normaliseWorkflowMeta,
@@ -59,6 +63,35 @@ describe("workflow action catalog and prompts", () => {
     expect(workflowSessionName("implement-spec", { source: "github", id: "125" })).toBe("implement-spec #125");
     expect(workflowSessionName("implement", { source: "github", id: "126" })).toBe("implement #126");
     expect(workflowSessionName("implement", { source: "local", path: ".scratch/login-flow/issues/02-add-form.md" })).toBe("implement login-flow/02");
+  });
+
+  it("generates kebab-case Grilling slugs and falls back to grill-YYYYMMDD for empty or non-ASCII topics", () => {
+    expect(grillSlug("Login Flow")).toBe("login-flow");
+    expect(grillSlug("  Multi   word!! topic ")).toBe("multi-word-topic");
+    expect(grillSlug("API/v2 & UI")).toBe("api-v2-ui");
+    expect(grillSlug("Login__Flow")).toBe("login-flow");
+    expect(grillSlug("登录流程", new Date(2026, 11, 31))).toBe("grill-20261231");
+    expect(grillSlug("Café", new Date(2026, 0, 2))).toBe("grill-20260102");
+    expect(grillSlug("", new Date(2026, 0, 2))).toBe("grill-20260102");
+    expect(grillSlug("!!!", new Date(2026, 0, 2))).toBe("grill-20260102");
+  });
+
+  it("builds the Grilling initial prompt and the fixed publish-notes prompt", () => {
+    expect(grillingArtifactPath("login-flow")).toBe(".scratch/login-flow/grilling.html");
+    const initial = grillingPrompt("Login Flow", "login-flow");
+    expect(initial.startsWith("/grill-with-docs Login Flow")).toBe(true);
+    expect(initial).toContain("feature slug: login-flow");
+    expect(initial).toContain(".scratch/login-flow/grilling.html");
+    expect(initial).not.toContain("\n");
+    const publish = grillingPublishPrompt("login-flow");
+    expect(publish).toContain(".scratch/login-flow/grilling.html");
+    expect(publish).toContain("Updated");
+    expect(publish).toContain("ADR");
+    expect(publish).toContain("CONTEXT");
+    expect(publish.toLowerCase()).toContain("diff");
+    expect(publish.toLowerCase()).toContain("overwrite");
+    expect(publish.toLowerCase()).toContain("self-contained");
+    expect(publish).not.toContain("\n");
   });
 });
 
@@ -148,5 +181,18 @@ describe("persisted workflow metadata", () => {
     expect(normaliseWorkflowMeta(undefined)).toBeUndefined();
     expect(normaliseWorkflowMeta({ ...valid, action: "review" })).toBeUndefined();
     expect(normaliseWorkflowMeta({ ...valid, action: 7 })).toBeUndefined();
+  });
+
+  it("round-trips targetless Grilling metadata with topic, slug and the publish-notes artifact baseline", () => {
+    const grill: WorkflowRunMeta = {
+      action: "grill-with-docs",
+      stage: "grill-with-docs",
+      expected: "grilling-artifact",
+      topic: "Login Flow",
+      slug: "login-flow",
+      baseline: { artifactPath: ".scratch/login-flow/grilling.html", artifactMtime: 1234 },
+      startedAt: 2_000,
+    };
+    expect(normaliseWorkflowMeta(grill)).toEqual(grill);
   });
 });

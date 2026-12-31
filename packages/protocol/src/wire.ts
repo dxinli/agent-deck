@@ -5,7 +5,7 @@ import type { ContextUsage, Part, SessionState } from "./parts.ts";
 import type { HistSummary } from "./histogram.ts";
 import type { CliCapabilities, CliName } from "./cli.ts";
 import type { CommitMessageFormat } from "./commit-message.ts";
-import type { WorkflowActionClis, WorkflowActionId, WorkflowRunSummary, WorkflowSessionInfo, WorkflowTarget } from "./workflow.ts";
+import type { WorkflowActionClis, WorkflowInvokeActionId, WorkflowRunSummary, WorkflowSessionInfo, WorkflowTarget } from "./workflow.ts";
 
 /**
  * A Session row: a TUI Session owned by the daemon, or an external terminal conversation (`external`: a transcript with
@@ -208,8 +208,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "artifact.list"; cwd: string }
   /** Aggregated Work pane list: Specs, Tickets, explicit parent relations, Artifacts summary, tracker state and this Project's Workflow runs, with no bodies. `filter` defaults to `open`; GitHub closed issues are only fetched for `closed` and `all`. `fresh` bypasses the short-lived daemon cache. Reply WorkListResult. Errors: bad_request, path_not_allowed, not_found. */
   | { type: "work.list"; cwd: string; filter?: WorkFilter; fresh?: boolean }
-  /** Starts (or reuses) a Workflow run from a Work pane action: validates the target and action, chooses the CLI, creates a TUI Session in `cwd` with the skill prompt delivered after CLI readiness, or opens the existing active run for the same target. Reply WorkflowActionResult. Errors: bad_request, path_not_allowed, not_found, target_closed, action_unavailable, prompt_delivery_unsupported, tracker_unavailable, gh_failed, plus the CLI/tmux failures of `tui.create`. Hub only. */
-  | { type: "workflow.action"; cwd: string; action: WorkflowActionId; target?: WorkflowTarget; topic?: string }
+  /** Starts (or reuses) a Workflow run from a Work pane action: validates the target and action, chooses the CLI, creates a TUI Session in `cwd` with the skill prompt delivered after CLI readiness, or opens the existing active run for the same target. Grilling (`grill-with-docs`) is targetless and takes a required `topic`; same-session follow-ups (`publish-notes`, and `to-spec` in later slices) address a Grilling run by `target: { kind: "grilling", sessionId }` or `sessionId`. Reply WorkflowActionResult. Errors: bad_request, path_not_allowed, not_found, target_closed, action_unavailable, prompt_delivery_unsupported, tracker_unavailable, gh_failed, session_not_idle, not_running, input_backlog, pty_write_failed, plus the CLI/tmux failures of `tui.create`. Hub only. */
+  | { type: "workflow.action"; cwd: string; action: WorkflowInvokeActionId; target?: WorkflowTarget; topic?: string; sessionId?: string }
   /** Reply `{settings}`. */
   | { type: "settings.get" }
   /** Sets only the fields in `patch`; reply `{settings}`, error `bad_settings` for an invalid value. Broadcasts `settings_changed`. */

@@ -242,7 +242,13 @@ export function createWorkArea(ctx: WorkAreaContext): Area<WorkTypes> {
 
   const workflowAction = async (msg: Msg<"workflow.action">, r: Respond) => {
     if (!ctx.workflow) return r.fail("unknown_type", "workflow actions are not available");
-    const res = await ctx.workflow.action({ cwd: msg.cwd, action: msg.action, ...(msg.target !== undefined && { target: msg.target }), ...(msg.topic !== undefined && { topic: msg.topic }) });
+    const res = await ctx.workflow.action({
+      cwd: msg.cwd,
+      action: msg.action,
+      ...(msg.target !== undefined && { target: msg.target }),
+      ...(msg.topic !== undefined && { topic: msg.topic }),
+      ...(msg.sessionId !== undefined && { sessionId: msg.sessionId }),
+    });
     return res.ok ? r.reply(res.result) : r.fail(res.code, res.message);
   };
 

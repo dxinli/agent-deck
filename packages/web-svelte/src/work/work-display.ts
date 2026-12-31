@@ -59,6 +59,14 @@ export function workErrorText(e: RequestError, fallback: Key): string {
       return t("app.work.error.sessionNotIdle");
     case "prompt_delivery_unsupported":
       return t("app.work.error.promptDeliveryUnsupported", { message: e.message });
+    case "not_running":
+      return t("app.work.error.notRunning");
+    case "input_backlog":
+      return t("app.work.error.inputBacklog");
+    case "pty_write_failed":
+      return t("app.work.error.ptyWriteFailed");
+    case "session_not_found":
+      return t("app.work.error.notFound");
     case "claude_missing":
     case "codex_missing":
     case "pi_missing":

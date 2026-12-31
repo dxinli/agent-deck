@@ -930,6 +930,53 @@ describe("tui.create prompt delivery and workflow metadata (ADR-0046)", () => {
     expect(writes).toEqual(["/to-tickets #125\r"]);
   });
 
+  it("sends a same-session prompt only when the Session is running and ready-idle, and refuses busy, not-ready or exited Sessions", async () => {
+    const { writes, writeMaster } = flushWrites();
+    const s = setup({ writeMaster, hookBase: () => BASE });
+    const created = await s.mgr.create({ cwd: REAL, name: "Login Flow" });
+    const id = (created as { session: { id: string } }).session.id;
+    const token = String(s.row()["hookToken"]);
+    // Fresh idle is not readiness yet: nothing may be typed into a startup/trust dialog.
+    expect(s.mgr.sendPrompt(id, "publish notes")).toMatchObject({ code: "session_not_idle" });
+    expect(writes).toEqual([]);
+    // SessionStart marks the CLI ready; at its idle prompt a same-session prompt is written once with Enter.
+    expect(s.mgr.hook(id, token, payload("SessionStart", { session_id: OLD, source: "startup" }))).toBe("ok");
+    expect(s.mgr.sendPrompt(id, "publish notes")).toBeUndefined();
+    expect(writes).toEqual(["publish notes\r"]);
+    // A permission card / needs_input refuses the prompt.
+    expect(s.mgr.hook(id, token, payload("PermissionRequest", { tool_name: "Bash" }))).toBe("ok");
+    expect(s.mgr.list()[0]!.state).toBe("needs_input");
+    expect(s.mgr.sendPrompt(id, "again")).toMatchObject({ code: "session_not_idle" });
+    expect(writes).toEqual(["publish notes\r"]);
+    expect(s.mgr.hook(id, token, payload("Stop"))).toBe("ok");
+    expect(s.mgr.list()[0]!.state).toBe("idle");
+    // A running turn refuses the prompt too.
+    expect(s.mgr.hook(id, token, payload("UserPromptSubmit"))).toBe("ok");
+    expect(s.mgr.list()[0]!.state).toBe("running");
+    expect(s.mgr.sendPrompt(id, "again")).toMatchObject({ code: "session_not_idle" });
+    expect(writes).toEqual(["publish notes\r"]);
+    // An exited Session and an unknown id have explicit errors; bad prompts are rejected before touching the terminal.
+    expect(await s.mgr.closeSession(id)).toMatchObject({ session: { state: "exited" } });
+    expect(s.mgr.sendPrompt(id, "again")).toMatchObject({ code: "not_running" });
+    expect(s.mgr.sendPrompt("00000000-0000-0000-0000-000000000000", "again")).toMatchObject({ code: "session_not_found" });
+    expect(s.mgr.sendPrompt(id, "")).toMatchObject({ code: "bad_request" });
+  });
+
+  it("reports input_backlog when a same-session prompt cannot be written yet", async () => {
+    const writes: string[] = [];
+    const writeMaster = (_fd: number, _chunk: Buffer) => 0;
+    const s = setup({ writeMaster, hookBase: () => BASE });
+    const created = await s.mgr.create({ cwd: REAL, name: "Login Flow" });
+    const id = (created as { session: { id: string } }).session.id;
+    const token = String(s.row()["hookToken"]);
+    expect(s.mgr.hook(id, token, payload("SessionStart", { session_id: OLD, source: "startup" }))).toBe("ok");
+    // Fill the Attach PTY queue to its 1 MiB cap: the same-session prompt surfaces input_backlog instead of dropping it.
+    const big = "x".repeat(1_048_570);
+    expect(s.mgr.terminal(`tui:${id}`)!.write(big)).toBeUndefined();
+    expect(s.mgr.sendPrompt(id, "publish notes")).toMatchObject({ code: "input_backlog" });
+    expect(writes).toEqual([]);
+  });
+
   it("retries a prompt write after input_backlog until the terminal queue drains", async () => {
     const writes: string[] = [];
     let drain = false;

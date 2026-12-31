@@ -219,6 +219,10 @@ export type TuiManager = {
   closeSession(sessionId: string): Promise<{ session: SessionListItem } | TuiManagerFailure>;
   /** M3: a user title (1..200 characters, trimmed) that wins over the Transcript's; persisted as `userTitle`. */
   rename(sessionId: string, name: string): TuiManagerFailure | undefined;
+  /** ADR-0046: types a follow-up Workflow action prompt into an existing running Session's terminal (plus Enter) only
+   *  when the CLI is ready and sits idle at its prompt; never during running/needs_input/startup/trust or an exited Session.
+   *  Errors: `bad_request`, `session_not_found`, `not_running`, `session_not_idle`, `input_backlog`, `pty_write_failed`. */
+  sendPrompt(sessionId: string, prompt: string): TuiManagerFailure | undefined;
   /** ADR-0046: sets/replaces or clears a Session's persisted Workflow run metadata (false: unknown Session). */
   setWorkflow(sessionId: string, workflow: WorkflowRunMeta | undefined): boolean;
   /** ADR-0046: every Session record carrying Workflow run metadata (running and exited), for the monitor/restart rebuild. */
@@ -2595,6 +2599,22 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       : { code: "pty_write_failed", message: "writing to the terminal failed" };
   };
 
+  /** Sends a follow-up Workflow action prompt to an existing Session at a ready idle prompt (ADR-0046). */
+  const sendPrompt = (sessionId: string, prompt: string): TuiManagerFailure | undefined => {
+    if (typeof prompt !== "string" || prompt.length === 0 || prompt.length > MAX_TUI_PROMPT_CHARS || prompt.includes("\0"))
+      return { code: "bad_request", message: `prompt must be a non-empty string of at most ${MAX_TUI_PROMPT_CHARS} characters` };
+    const rec = record(sessionId);
+    if (!rec) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+    if (rec.state !== "running" || !rec.runtime || !rec.runtimeStarted) return { code: "not_running", message: `TUI session ${sessionId} is not running` };
+    if (!rec.ready || rec.live.live !== "idle" || rec.live.card || rec.hookTrust !== undefined || rec.pendingPrompt !== undefined)
+      return { code: "session_not_idle", message: `TUI session ${sessionId} is not idle` };
+    const err = rec.runtime.write(`${prompt}\r`);
+    if (!err) return undefined;
+    return err === "input_backlog"
+      ? { code: err, message: "the CLI has not read the earlier input yet; try again later" }
+      : { code: "pty_write_failed", message: "writing to the terminal failed" };
+  };
+
   return {
     adapter,
     create,
@@ -2626,6 +2646,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     restart,
     closeSession,
     rename,
+    sendPrompt,
     setWorkflow,
     workflowRuns,
     delete: remove,
