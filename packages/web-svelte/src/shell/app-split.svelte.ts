@@ -76,7 +76,7 @@ export function createSplit(app: App): SplitSlice {
   const splitProps = (id: string) => {
     const sp = split()!;
     const first = sp.ids[0] === id;
-    const title = app.conn.list.find((l) => l.id === id)?.title || app.conn.titles[id] || t("app.palette.untitled");
+    const title = app.conn.list.find((l) => l.id === id)?.title || app.conn.titles[id] || app.ws.tabTitleSnapshot(id) || t("app.palette.untitled");
     return {
       class: `${CARD} ${id === app.ws.activeId ? "outline outline-1 -outline-offset-1 outline-ring" : ""}`,
       style: `order: ${first ? 0 : 2}; flex: ${first ? drawnRatio : 1 - drawnRatio} 1 0%`,

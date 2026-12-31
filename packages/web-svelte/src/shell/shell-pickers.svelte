@@ -36,7 +36,8 @@
       onReplace={cmds.replaceFiles(shown.cwd)}
       onUndo={cmds.undoReplace(shown.cwd)}
       isUnsaved={(rel) => {
-        const tab = app.panels.editors.get().tabs[editorKey(app.conn.sideOf.sideOf(shown.cwd), joinPath(shown.cwd, rel))];
+        const side = app.ws.tabSide(shown.id);
+        const tab = app.panels.editors.get().tabs[editorKey(side, joinPath(shown.cwd, rel))];
         return !!tab && isDirty(tab);
       }}
       onOpen={(p, line) => (cmds.hideFind(false), app.panels.openInPanel(p, line))}
@@ -53,7 +54,7 @@
       cwd: app.send.project,
       search: (query, cwd, onResult) => (app.conn.status === "connected" ? app.conn.client!.search({ type: "sessions.search", query, ...(cwd && { cwd }) }, onResult) : Promise.reject(new Error(`the daemon is ${app.conn.status}`))),
       open: (sessionId) => {
-        app.ws.open(sessionId);
+        app.ws.openFrom(sessionId);
         app.panels.showSession();
       },
     }}

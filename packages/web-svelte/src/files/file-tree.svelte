@@ -163,7 +163,7 @@
   async function list(dir: string) {
     model = { ...model, dirs: { ...model.dirs, [dir]: Array.isArray(model.dirs[dir]) ? model.dirs[dir]! : "loading" } };
     // The sort is inside the settled promise: a reply that cannot be read becomes the folder's error row.
-    const got = await settle(client.request<FsListResult>({ type: "fs.list", path: dir }).then((r) => sortEntries(r.entries)));
+    const got = await settle(client.request<FsListResult>({ type: "fs.list", path: dir, ...(side !== LOCAL_SIDE && { side }) }).then((r) => sortEntries(r.entries)));
     const next: DirState = got.ok ? got.result : { error: got.err.message };
     model = { ...model, dirs: { ...model.dirs, [dir]: next } };
   }
@@ -202,7 +202,7 @@
     const timer = setTimeout(
       () =>
         client
-          .request<FsSearchResult>({ type: "fs.search", cwd: dir, query })
+          .request<FsSearchResult>({ type: "fs.search", cwd: dir, query, ...(side !== LOCAL_SIDE && { side }) })
           .then((r) => live && (found = { query, paths: r.paths }))
           .catch(() => live && (found = { query, paths: [] })),
       150,

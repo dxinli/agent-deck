@@ -27,7 +27,7 @@ import { t } from "@/lib/runes/i18n.svelte";
 import type { App, PanelPane, PanelsSlice, PanelTarget } from "./app-types.ts";
 import { sticky, stable, watch } from "./runes.svelte.ts";
 
-const sameTarget = (a: PanelTarget | undefined, b: PanelTarget | undefined) => a === b || (!!a && !!b && a.key === b.key && a.cwd === b.cwd && a.sessionId === b.sessionId);
+const sameTarget = (a: PanelTarget | undefined, b: PanelTarget | undefined) => a === b || (!!a && !!b && a.key === b.key && a.cwd === b.cwd && a.sessionId === b.sessionId && a.side === b.side);
 
 export function createPanels(app: App): PanelsSlice {
   const lgOf = () => app.ws.lg;
@@ -148,13 +148,24 @@ export function createPanels(app: App): PanelsSlice {
   // Wide screens only: the desktop panels hang off the new-session draft project (GH-430). Narrow uses the Pane sheet.
   const draftHost = $derived(lgOf() && app.send.draftShown && !!app.send.draftProject);
   const sheetDraft = $derived(app.send.draftShown && !!app.send.draftProject);
+  // The active tab's owning side drives the Side panel / Bottom panel / Pane sheet target, not the sidebar selector (ADR-0046).
+  const activeTabSide = $derived(app.ws.activeId && app.ws.activeId !== NEW_TAB ? app.ws.tabSide(app.ws.activeId) : undefined);
+  const offlineActive = $derived(!!app.ws.offlineTab && app.ws.offlineTab.id === app.ws.activeId);
   const target = stable<PanelTarget | undefined>(() => {
+    if (offlineActive) return undefined;
     const h = app.ws.hosted;
-    return h ? { key: h.id, cwd: h.cwd, sessionId: h.id } : draftHost ? { key: NEW_TAB, cwd: app.send.draftProject! } : undefined;
+    return h ? { key: h.id, cwd: h.cwd, sessionId: h.id, side: app.ws.tabSide(h.id) } : draftHost ? { key: NEW_TAB, cwd: app.send.draftProject!, side: app.conn.sidebarSide } : undefined;
   }, sameTarget);
   const lastTarget = sticky(() => target.current);
-  const panelTarget = $derived.by(() => target.current ?? lastTarget.current);
-  const panelHost = $derived.by(() => !!target.current || (lgOf() && !!lastTarget.current));
+  const lastForPanel = $derived.by(() => {
+    const lt = lastTarget.current;
+    if (!lt || offlineActive) return undefined;
+    if (activeTabSide && lt.side !== activeTabSide) return undefined;
+    return lt;
+  });
+  const panelTarget = $derived(target.current ?? lastForPanel);
+  const panelHost = $derived(!!target.current || (lgOf() && !!lastForPanel));
+  const panelSide = $derived(panelTarget?.side ?? LOCAL_SIDE);
   const lastSession = sticky(() => target.current?.sessionId);
   const paneOwner = $derived.by(() => {
     const last = lastSession.current;
@@ -162,6 +173,13 @@ export function createPanels(app: App): PanelsSlice {
     return isSession(id) ? id : last && app.ws.sessionOf(last) ? last : undefined;
   });
   const panelCwd = $derived(panelTarget?.cwd);
+  /** The owning side for a cwd inside the active workbench target (falls back to the path's side for legacy callers). */
+  const sideForCwd = (cwd: string) => {
+    if (panelTarget?.cwd === cwd) return panelTarget.side;
+    const s = app.ws.shown;
+    if (s && s.cwd === cwd) return app.ws.tabSide(s.id);
+    return app.conn.sideOf.sideOf(cwd);
+  };
   /** The Project of the shown Session or new-session draft (a worktree path maps to its main Project): Project Databases shows only its sources. */
   const currentProject = $derived(app.send.project ? projectOf(app.send.project, app.conn.worktrees) : undefined);
   const changedPaths: string[] = [];
@@ -300,7 +318,7 @@ export function createPanels(app: App): PanelsSlice {
   function popFile(path?: string, line?: number, opener?: HTMLElement | null, opts: { preview?: boolean; focusEditor?: boolean } = {}) {
     const cwd = panelTarget?.cwd;
     if (path && cwd)
-      void editors.open(path, { cwd, line, outside: !inDir(path, cwd), side: app.conn.sideOf.sideOf(cwd), transport: "fs", preview: opts.preview ?? true, focusEditor: opts.focusEditor });
+      void editors.open(path, { cwd, line, outside: !inDir(path, cwd), side: sideForCwd(cwd), transport: "fs", preview: opts.preview ?? true, focusEditor: opts.focusEditor });
     fileDialog = { opener: opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null) };
   }
   const openViewer = openViewerRune(
@@ -355,10 +373,10 @@ export function createPanels(app: App): PanelsSlice {
       return {
         editors: REMOTE_EDITORS,
         remoteBrowser: true,
-        canOpen: (cwd) => canOpenSide(app.conn.sideOf.sideOf(cwd)) && (app.conn.sideState.of(cwd)?.state ?? "ready") === "ready",
+        canOpen: (cwd) => canOpenSide(sideForCwd(cwd)) && (app.conn.sides?.find((s) => s.id === sideForCwd(cwd))?.state ?? "ready") === "ready",
         isLocal: () => false,
         isRemote: () => true,
-        run: (path, how, cwd, opts) => open(path, how, app.conn.sideOf.sideOf(cwd), opts?.isDir, cwd),
+        run: (path, how, cwd, opts) => open(path, how, sideForCwd(cwd), opts?.isDir, cwd),
         runOnSide: (side, path, how, opts) => open(path, how, side, opts?.isDir, undefined),
       };
     }
@@ -371,9 +389,9 @@ export function createPanels(app: App): PanelsSlice {
     };
     return {
       editors: appEditors,
-      canOpen: (cwd) => canOpenSide(app.conn.sideOf.sideOf(cwd)) && (app.conn.sideState.of(cwd)?.state ?? "ready") === "ready",
-      isLocal: (cwd) => app.conn.sideOf.sideOf(cwd) === LOCAL_SIDE,
-      isRemote: (cwd) => isSshSide(app.conn.sideOf.sideOf(cwd)),
+      canOpen: (cwd) => canOpenSide(sideForCwd(cwd)) && (app.conn.sides?.find((s) => s.id === sideForCwd(cwd))?.state ?? "ready") === "ready",
+      isLocal: (cwd) => sideForCwd(cwd) === LOCAL_SIDE,
+      isRemote: (cwd) => isSshSide(sideForCwd(cwd)),
       run: (path, how, cwd) => void app.conn.client?.request({ type: "fs.openExternal", path, cwd, with: how }).catch((e: { code?: string; message: string }) => onError(how, e)),
       runOnSide: (side, path, how) => void app.conn.client?.request({ type: "machine.openExternal", side, path, with: how }).catch((e: { code?: string; message: string }) => onError(how, e)),
     };
@@ -447,6 +465,9 @@ export function createPanels(app: App): PanelsSlice {
     },
     get panelHost() {
       return panelHost;
+    },
+    get panelSide() {
+      return panelSide;
     },
     get paneOwner() {
       return paneOwner;

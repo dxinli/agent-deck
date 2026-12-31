@@ -26,7 +26,7 @@
       status={app.conn.status}
       connectionEpoch={app.conn.connectionEpoch}
       tuiState={app.conn.tuiStates[s.id]}
-      title={app.conn.list.find((x) => x.id === s.id)?.title}
+      title={app.conn.list.find((x) => x.id === s.id)?.title || app.conn.titles[s.id] || app.ws.tabTitleSnapshot(s.id)}
       card={app.conn.tuiCards[s.id]}
       transcriptTick={app.conn.transcriptTicks[s.id] ?? 0}
       active={id === app.ws.activeId}

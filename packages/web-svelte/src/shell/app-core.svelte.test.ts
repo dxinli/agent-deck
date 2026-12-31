@@ -343,7 +343,7 @@ describe("sidebar Side selector and node isolation (ADR-0046)", () => {
     replies["side.list"] = () => ({ sides });
     replies["session.list"] = listBySide;
     localStorage.setItem("agent-deck.sidebarSide", "wsl:Ubuntu");
-    await mountPage();
+    await mountPage("#");
     await vi.waitFor(() => expect(q('[data-cwd="/srv/ubuntu"]')).not.toBeNull(), { timeout: 3000 });
     expect(select().value).toBe("wsl:Ubuntu");
     expect(q('[data-cwd="/p/demo"]')).toBeNull();

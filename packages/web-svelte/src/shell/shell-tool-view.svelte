@@ -133,6 +133,7 @@
   const fallbackSide = $derived(
     machineSideOf({
       shownCwd: app.ws.shown?.cwd,
+      shownSide: app.ws.activeSessionSide,
       draftCwd: app.send.draftShown ? app.send.draftProject : undefined,
       sideOf: app.conn.sideOf.sideOf,
     }),

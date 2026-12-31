@@ -146,6 +146,65 @@ export function saveTabs(tabs: string[]) {
   }
 }
 
+/** Per-tab identity kept in the browser workspace (ADR-0046): the owning Side and the last title snapshot, so an offline or removed Side's tab keeps its identity. */
+export type TabSnapshot = { side?: string; title?: string };
+export type TabSnapshotMap = Record<string, TabSnapshot>;
+const SNAPSHOT_KEY = "agent-deck.tab-meta";
+
+/** The stored tab snapshots: old / malformed records and removed tab refs drop silently. */
+export function loadTabSnapshots(): TabSnapshotMap {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(SNAPSHOT_KEY) ?? "{}");
+    if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+    const out: TabSnapshotMap = {};
+    for (const [id, raw] of Object.entries(v as Record<string, unknown>)) {
+      if (!id || id === NEW_TAB || isLegacyDatabasesRef(id) || isLegacyMachineRef(id) || legacyTabOwner(id)) continue;
+      if (!raw || typeof raw !== "object") continue;
+      const r = raw as { side?: unknown; title?: unknown };
+      const snap: TabSnapshot = {};
+      if (typeof r.side === "string" && r.side) snap.side = r.side;
+      if (typeof r.title === "string" && r.title) snap.title = r.title;
+      if (snap.side || snap.title) out[id] = snap;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function saveTabSnapshots(snapshots: TabSnapshotMap) {
+  try {
+    const clean = Object.fromEntries(Object.entries(snapshots).filter(([, v]) => v && (v.side || v.title)));
+    if (Object.keys(clean).length) localStorage.setItem(SNAPSHOT_KEY, JSON.stringify(clean));
+    else localStorage.removeItem(SNAPSHOT_KEY);
+  } catch {
+    // Storage blocked: the snapshots last while the page is open.
+  }
+}
+
+/** Updates only the fields that changed; returns the same map when nothing changed. */
+export function patchTabSnapshots(snapshots: TabSnapshotMap, id: string, patch: TabSnapshot): TabSnapshotMap {
+  if (!id || id === NEW_TAB || (!patch.side && !patch.title)) return snapshots;
+  const prev = snapshots[id] ?? {};
+  const next: TabSnapshot = { ...prev };
+  if (patch.side && patch.side !== prev.side) next.side = patch.side;
+  if (patch.title && patch.title !== prev.title) next.title = patch.title;
+  if (next.side === prev.side && next.title === prev.title) return snapshots;
+  return { ...snapshots, [id]: next };
+}
+
+/** Keeps snapshots only for the open and closed tabs (`keep`), dropping removed ones. */
+export function pruneTabSnapshots(snapshots: TabSnapshotMap, keep: Iterable<string>): TabSnapshotMap {
+  const ids = new Set(keep);
+  let changed = false;
+  const out: TabSnapshotMap = {};
+  for (const [id, snap] of Object.entries(snapshots)) {
+    if (ids.has(id) && (snap.side || snap.title)) out[id] = snap;
+    else changed = true;
+  }
+  return changed ? out : snapshots;
+}
+
 const LEGACY_KEYS = ["agent-deck.pinned-tabs", "agent-deck.tabGrouping", "agent-deck.tabCompact", "agent-deck.tab-groups-collapsed", "agent-deck.tab-groups-collapsed.worktree", "agent-deck.standalone-active"];
 const LEGACY_PREFIXES = ["agent-deck.tab-groups-collapsed"];
 
