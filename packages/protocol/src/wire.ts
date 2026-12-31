@@ -488,7 +488,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "git.diff"; cwd: string; base: "head" | "branch" | "commit"; ref?: string; exact?: true; fresh?: true }
   /** Graph tab Fetch: `git fetch --all` in `cwd`'s repository (Graph tab). Reply GitRemoteResult; `remote` null outside a git work tree. */
   | { type: "git.fetch"; cwd: string; exact?: true; /** Fetch only the default branch's remote with `--prune` (Clean up). */ defaultRemote?: boolean }
-  /** Branch menu data (Graph tab): where push/pull go and the exact git argv of each; `ref` a full refs/heads/ or refs/remotes/ name (remote-tracking refs: merge/rebase data only). Reply GitBranchResult. */
+  /** Branch menu data (Graph tab): where push/pull go, the exact git argv of each and the local branch's pullRequest entry; `ref` a full refs/heads/ or refs/remotes/ name (remote-tracking refs: merge/rebase data only). Reply GitBranchResult. */
   | { type: "git.branch"; cwd: string; ref: string; exact?: true }
   /** Push `ref` as `git.branch` showed it; `local`: the sha shown; `argv`: the git command shown in the dialog (the daemon runs it only when it computes the same, else `stale`); `lease`: force push with --force-with-lease=<remoteRef>:<lease>. Reply GitRemoteResult. */
   | { type: "git.push"; cwd: string; ref: string; local: string; argv: string[]; lease?: string; /** The remote-tracking hash the dialog showed (`trackingHash`), absent when none; a different one now is `stale`. */ tracking?: string; exact?: true }
@@ -1230,6 +1230,8 @@ export type GitBranchInfo = {
   headHash?: string;
   merge?: string[];
   rebase?: string[];
+  /** The PR entry: opens the host's create page (`url`) for this branch; `why` when unavailable; `kind` picks the label (merge request on GitLab). */
+  pullRequest?: { kind: "pull" | "merge"; url?: string; why?: string };
   why?: { push?: string; forcePush?: string; pull?: string; merge?: string; rebase?: string };
 };
 /** `branch` null outside a git work tree. */

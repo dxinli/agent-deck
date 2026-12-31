@@ -19,8 +19,8 @@ const INFO = {
   why: {},
 };
 
-function mount(head: string | undefined) {
-  const request = vi.fn(async () => ({ branch: INFO }));
+function mount(head: string | undefined, info: Record<string, unknown> = INFO) {
+  const request = vi.fn(async () => ({ branch: info }));
   const client = { request, onFsChanged: () => () => {} } as never;
   view = render(FetchMenu as never, {
     client,
@@ -59,4 +59,39 @@ it("detached HEAD keeps showing that there is no branch to act on", async () => 
   await settle();
   await click(q("graph-fetch-menu"));
   expect(q("graph-fetch-no-branch")).not.toBeNull();
+});
+
+it("Create pull request opens the host's create page in a new tab and closes the dropdown", async () => {
+  const open = vi.spyOn(window, "open").mockImplementation(() => null);
+  try {
+    mount("refs/heads/main", { ...INFO, pullRequest: { kind: "pull", url: "https://github.com/acme/web/compare/main...main?expand=1" } });
+    await settle();
+    await click(q("graph-fetch-menu"));
+    await vi.waitFor(() => expect(q("branch-pull-request")).not.toBeNull());
+    const item = q("branch-pull-request")!;
+    expect(item.textContent!.replace(/\s+/g, " ").trim()).toBe("Create pull request…");
+    await click(item);
+    expect(open).toHaveBeenCalledWith("https://github.com/acme/web/compare/main...main?expand=1", "_blank", "noopener,noreferrer");
+    await vi.waitFor(() => expect(q("graph-fetch-popover")).toBeNull());
+  } finally {
+    open.mockRestore();
+  }
+});
+
+it("Create merge request uses GitLab's label; a blocked entry is disabled with its reason", async () => {
+  const open = vi.spyOn(window, "open").mockImplementation(() => null);
+  try {
+    mount("refs/heads/main", { ...INFO, pullRequest: { kind: "merge", why: "2 commits not pushed" } });
+    await settle();
+    await click(q("graph-fetch-menu"));
+    await vi.waitFor(() => expect(q("branch-pull-request")).not.toBeNull());
+    const item = q("branch-pull-request")!;
+    expect(item.getAttribute("aria-disabled")).toBe("true");
+    expect(item.textContent!.replace(/\s+/g, " ").trim()).toBe("Create merge request… 2 commits not pushed");
+    expect(item.getAttribute("title")).toBe("2 commits not pushed");
+    await click(item);
+    expect(open).not.toHaveBeenCalled();
+  } finally {
+    open.mockRestore();
+  }
 });
