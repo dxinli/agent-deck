@@ -1262,6 +1262,107 @@ describe("Workflow actions and Workflow runs (ADR-0046)", () => {
     expect.soft(q("workflow-action-error")!.textContent, "non-idle publish error is explicit").toBe("The session is not idle; open it and wait until it is ready.");
   });
 
+  it("exposes same-session to-spec and to-tickets on Grilling runs from run summary actions and sends the Grilling target", async () => {
+    let runs = [
+      grillRun("g-spec", "waiting", { sessionState: "idle", actions: ["to-spec", "publish-notes"], topic: "Login Flow", slug: "login-flow" }),
+      grillRun("g-tickets", "waiting", { sessionState: "idle", actions: ["to-tickets", "publish-notes"], topic: "Billing", slug: "billing", linkedSpecKey: "scratch:billing", stage: "to-tickets" }),
+      grillRun("g-run", "running", { sessionState: "running", actions: [], topic: "Running", slug: "running" }),
+    ];
+    const c = fake({
+      result: () => blankResult({ runs }),
+      workflowAction: (m) => {
+        const target = m.target as { kind: "grilling"; sessionId: string };
+        const existing = runs.find((r) => r.sessionId === target.sessionId)!;
+        const run: WorkflowRunSummary = m.action === "to-spec"
+          ? { ...existing, stage: "to-spec", expected: "new-spec", status: "waiting", actions: ["publish-notes"], sessionState: "idle" }
+          : { ...existing, stage: "to-tickets", expected: "new-ticket", status: "waiting", actions: ["publish-notes"], sessionState: "idle" };
+        runs = runs.map((r) => (r.sessionId === run.sessionId ? run : r));
+        return { session: { id: run.sessionId, cwd: "/p", state: "idle", cli: "claude", capabilities: {}, title: run.title }, run, reused: false };
+      },
+    });
+    const opened: string[] = [];
+    await mount(c.client, { onOpenSession: (id) => opened.push(id) });
+    await vi.waitFor(() => expect(all("work-grilling-run")).toHaveLength(3));
+    const rowFor = (id: string) => all("work-grilling-run").find((r) => r.dataset.runSession === id)!;
+    expect.soft(all("work-run-to-spec"), "to-spec only on idle unlinked Grilling runs").toHaveLength(1);
+    expect.soft(rowFor("g-spec").querySelector('[data-testid="work-run-to-spec"]'), "idle unlinked run offers to-spec").not.toBeNull();
+    expect.soft(rowFor("g-tickets").querySelector('[data-testid="work-run-to-spec"]'), "linked run hides to-spec").toBeNull();
+    expect.soft(all("work-run-to-tickets"), "to-tickets only on idle linked Grilling runs").toHaveLength(1);
+    expect.soft(rowFor("g-tickets").querySelector('[data-testid="work-run-to-tickets"]'), "linked idle run offers to-tickets").not.toBeNull();
+    expect.soft(rowFor("g-run").querySelector('[data-testid="work-run-to-spec"]'), "running run hides idle actions").toBeNull();
+
+    rowFor("g-spec").querySelector<HTMLButtonElement>('[data-testid="work-run-to-spec"]')!.click();
+    await vi.waitFor(() => expect(c.calls.some((m) => m.type === "workflow.action")).toBe(true));
+    expect.soft(c.calls.find((m) => m.type === "workflow.action"), "to-spec targets the Grilling Session").toMatchObject({
+      type: "workflow.action",
+      cwd: "/p",
+      action: "to-spec",
+      target: { kind: "grilling", sessionId: "g-spec" },
+    });
+    await vi.waitFor(() => expect(rowFor("g-spec").querySelector('[data-testid="work-run-to-spec"]')).toBeNull());
+    expect.soft(opened, "same-session chain actions do not force-open the Session").toEqual([]);
+
+    rowFor("g-tickets").querySelector<HTMLButtonElement>('[data-testid="work-run-to-tickets"]')!.click();
+    await vi.waitFor(() => expect(c.calls.filter((m) => m.type === "workflow.action")).toHaveLength(2));
+    expect.soft(c.calls.filter((m) => m.type === "workflow.action")[1], "to-tickets targets the Grilling Session").toMatchObject({
+      type: "workflow.action",
+      cwd: "/p",
+      action: "to-tickets",
+      target: { kind: "grilling", sessionId: "g-tickets" },
+    });
+    await vi.waitFor(() => expect(rowFor("g-tickets").querySelector('[data-testid="work-run-to-tickets"]'), "started to-tickets hides its action").toBeNull());
+
+    // A broadcast that links the Spec flips the row to offer same-session to-tickets.
+    runs = runs.map((r) => (r.sessionId === "g-spec" ? { ...r, linkedSpecKey: "scratch:login-flow", stage: "to-tickets", expected: "none", actions: ["to-tickets", "publish-notes"] } : r));
+    act(() => c.emitRuns(runs));
+    await vi.waitFor(() => expect(rowFor("g-spec").querySelector('[data-testid="work-run-to-tickets"]')).not.toBeNull());
+  });
+
+  it("labels a chain run completed by new Tickets as Complete rather than Published and shows localized chain errors", async () => {
+    const chainDone: WorkflowRunSummary = { ...grillRun("g-chain", "complete", { sessionState: "idle", linkedSpecKey: "scratch:login", stage: "to-tickets" }), expected: "new-ticket", actions: ["publish-notes"] };
+    const published: WorkflowRunSummary = grillRun("g-pub", "complete", { sessionState: "idle", expected: "grilling-artifact", actions: ["publish-notes"] });
+    const c = fake({ result: () => blankResult({ runs: [chainDone, published] }) });
+    await mount(c.client);
+    await vi.waitFor(() => expect(all("work-grilling-run")).toHaveLength(2));
+    expect.soft(all("work-run-status").map((n) => n.textContent), "chain completion shows Complete; published notes show Published").toEqual(["Complete", "Published"]);
+
+    const busy = fake({
+      result: () => blankResult({ runs: [grillRun("g-wait", "waiting", { sessionState: "idle", actions: ["to-spec", "publish-notes"] })] }),
+      workflowAction: (m) => {
+        if (m.action === "to-spec") rejectWith({ code: "session_not_idle", message: "busy" });
+        return {};
+      },
+    });
+    await mount(busy.client);
+    await vi.waitFor(() => expect(q("work-run-to-spec")).not.toBeNull());
+    q<HTMLButtonElement>("work-run-to-spec")!.click();
+    await vi.waitFor(() => expect(q("workflow-action-error")).not.toBeNull());
+    expect.soft(q("workflow-action-error")!.textContent, "chain action error is localized").toBe("The session is not idle; open it and wait until it is ready.");
+  });
+
+  it("opens the existing chain Session when the Spec row to-tickets reuses an active run without sending a new prompt", async () => {
+    const chain: WorkflowRunSummary = {
+      ...grillRun("g-chain", "waiting", { sessionState: "idle", actions: ["to-tickets", "publish-notes"], linkedSpecKey: "scratch:login", stage: "to-tickets" }),
+      expected: "none",
+    };
+    const c = fake({
+      result: () => blankResult({ runs: [chain] }),
+      workflowAction: (m) => {
+        expect(m).toMatchObject({ type: "workflow.action", cwd: "/p", action: "to-tickets", target: { kind: "spec", key: "scratch:login" } });
+        return { session: { id: "g-chain", cwd: "/p", state: "idle", cli: "claude", capabilities: {}, title: "Login Flow" }, run: chain, reused: true };
+      },
+    });
+    const opened: string[] = [];
+    await mount(c.client, { onOpenSession: (id) => opened.push(id) });
+    await vi.waitFor(() => expect(all("spec-row")).toHaveLength(1));
+    q("work-spec-menu")!.click();
+    await settle();
+    q<HTMLButtonElement>("work-menu-action-to-tickets")!.click();
+    await vi.waitFor(() => expect(opened).toEqual(["g-chain"]));
+    expect.soft(c.calls.filter((m) => m.type === "workflow.action"), "one reuse request, no duplicate prompt call").toHaveLength(1);
+    expect.soft(all("work-run-status").map((n) => n.textContent), "chain run row stays visible").toContain("Waiting for you");
+  });
+
   it("shows grilling.html in Work Artifacts, previews it through the sandboxed HTML preview and refreshes on file changes and publish broadcasts", async () => {
     const path = "/p/.scratch/login/grilling.html";
     const artifactsRef: ScratchArtifact[] = [];

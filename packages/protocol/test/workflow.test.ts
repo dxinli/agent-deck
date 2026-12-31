@@ -13,7 +13,10 @@ import {
   grillingPublishPrompt,
   isWorkflowRunActive,
   newWorkflowItems,
+  newWorkflowSpecs,
+  newWorkflowTickets,
   normaliseWorkflowMeta,
+  pickNewestWorkflowSpec,
   skillInvocation,
   workflowActionPrompt,
   workflowCliFieldOf,
@@ -153,6 +156,48 @@ describe("workflow run status and baselines", () => {
     expect(newWorkflowItems(undefined, ["a"])).toEqual(["a"]);
     expect(newWorkflowItems(["a"], ["a"])).toEqual([]);
   });
+
+  it("finds new Specs beyond the baseline, excluding wayfinder maps and GitHub items when the baseline was partial", () => {
+    const specs = [
+      { key: "scratch:login", source: "scratch" as const, slug: "login", mtime: 10 },
+      { key: "scratch:newer", source: "scratch" as const, slug: "newer", mtime: 20 },
+      { key: "github:20", source: "github" as const, id: "20", map: true },
+      { key: "github:125", source: "github" as const, id: "125" },
+    ];
+    expect(newWorkflowSpecs({ specKeys: ["scratch:login"] }, specs).map((s) => s.key)).toEqual(["scratch:newer", "github:125"]);
+    // A baseline captured while GitHub was unavailable must not count newly visible GitHub specs as new.
+    expect(newWorkflowSpecs({ specKeys: ["scratch:login"], partial: true }, specs).map((s) => s.key)).toEqual(["scratch:newer"]);
+    // Local specs stay visible through fallback and can be picked up.
+    expect(newWorkflowSpecs({ specKeys: [], partial: true }, [specs[1]!, specs[3]!]).map((s) => s.key)).toEqual(["scratch:newer"]);
+  });
+
+  it("picks the newest new Spec deterministically: local latest mtime, GitHub highest issue id", () => {
+    const local = [
+      { key: "scratch:alpha", source: "scratch" as const, slug: "alpha", mtime: 100 },
+      { key: "scratch:zeta", source: "scratch" as const, slug: "zeta", mtime: 200 },
+      { key: "scratch:beta", source: "scratch" as const, slug: "beta", mtime: 200 },
+    ];
+    expect(pickNewestWorkflowSpec(local)?.key).toBe("scratch:zeta");
+    const github = [
+      { key: "github:5", source: "github" as const, id: "5" },
+      { key: "github:12", source: "github" as const, id: "12" },
+      { key: "github:12", source: "github" as const, id: "12" },
+    ];
+    expect(pickNewestWorkflowSpec(github)?.key).toBe("github:12");
+    expect(pickNewestWorkflowSpec([])).toBeUndefined();
+  });
+
+  it("finds new Tickets under the linked Spec beyond the baseline, skipping GitHub items for a partial baseline", () => {
+    const tickets = [
+      { id: "login/01", source: "scratch" as const, parentKey: "scratch:login" },
+      { id: "login/02", source: "scratch" as const, parentKey: "scratch:login" },
+      { id: "login/03", source: "scratch" as const, parentKey: "scratch:other" },
+      { id: "126", source: "github" as const, parentKey: "scratch:login" },
+    ];
+    expect(newWorkflowTickets({ ticketIds: ["login/01"] }, tickets, "scratch:login")).toEqual(["login/02", "126"]);
+    expect(newWorkflowTickets({ ticketIds: ["login/01"], partial: true }, tickets, "scratch:login")).toEqual(["login/02"]);
+    expect(newWorkflowTickets({ ticketIds: ["login/01", "login/02"] }, tickets, "scratch:login")).toEqual(["126"]);
+  });
 });
 
 describe("persisted workflow metadata", () => {
@@ -194,5 +239,20 @@ describe("persisted workflow metadata", () => {
       startedAt: 2_000,
     };
     expect(normaliseWorkflowMeta(grill)).toEqual(grill);
+  });
+
+  it("round-trips chain metadata with linked Spec, stage and a partial baseline", () => {
+    const chain: WorkflowRunMeta = {
+      action: "grill-with-docs",
+      stage: "to-spec",
+      expected: "new-spec",
+      topic: "Login Flow",
+      slug: "login-flow",
+      baseline: { specKeys: ["scratch:login-flow"], partial: true },
+      linkedSpecKey: "scratch:login-flow",
+      startedAt: 3_000,
+    };
+    expect(normaliseWorkflowMeta(chain)).toEqual(chain);
+    expect(normaliseWorkflowMeta({ ...chain, baseline: { ...chain.baseline, partial: "yes" } })).toEqual({ ...chain, baseline: { specKeys: ["scratch:login-flow"] } });
   });
 });
