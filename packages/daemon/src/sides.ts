@@ -667,15 +667,13 @@ export function createSides(opts: {
   discover?: () => Promise<SideTarget[]>;
   /** A kind's own wording for a Side process that ended before or after ready (SSH: why the login or host failed); undefined: the generic message. */
   exitMessage?: (id: string, code: number | null, stderr: string) => string | undefined;
-  /** The Docker engine state found by the last discover() (`session.list` reply `docker`); undefined: unknown yet or no docker command. */
+  /** The Docker engine state found by the last discover() (Settings discovery and saved Docker Side polling); undefined: unknown yet or no docker command. */
   dockerState?: () => DockerState | undefined;
   /** Minimum ms between two discover() runs (default 5000; tests 0). */
   discoverMs?: number;
   onPush?: (p: PushPayload) => void;
   saved?: SavedSide[];
   save?: (sides: SavedSide[]) => void;
-  /** The last list of each saved side, kept across hub runs (`side-lists.json`), so its projects stay in the sidebar while it starts. */
-  cache?: { read(): Record<string, unknown>; write(c: Record<string, unknown>): void };
   /** Wait before restart 1, 2, 3 after an exit of a ready side (default 2 s, 10 s, 60 s; a 4th exit within 10 min is an error). */
   restartMs?: number[];
   /** Wait before attach try 1, 2, 3 ... of a dropped pipe; the last repeats (default 2 s, 5 s, 15 s, 30 s). */
@@ -799,13 +797,6 @@ export function createSides(opts: {
     }
     startSaved(id);
   };
-  /** Last list of each saved side (projects, recent projects, sessions, worktrees). */
-  const lists = new Map<string, string>();
-  /** A list without its `lastActivity` times: only a change of this is written to the cache file. */
-  const sig = (j: string) => j.replace(/"lastActivity":\d+,?/g, "");
-  const sigs = new Map<string, string>();
-  for (const [id, l] of Object.entries(opts.cache?.read() ?? {})) if (saved.has(id)) (lists.set(id, JSON.stringify(l)), sigs.set(id, sig(JSON.stringify(l))));
-  const writeCache = () => opts.cache?.write(Object.fromEntries([...lists].map(([id, j]) => [id, JSON.parse(j)])));
   /** After an exit of a ready side: restart (`starting`) after the next wait, or false when it exited too often. */
   function scheduleRestart(s: Side) {
     const now = Date.now();
@@ -1430,7 +1421,6 @@ export function createSides(opts: {
           blockedChecks.delete(id);
           if (saved.delete(id)) dirty = true;
           attached.delete(id);
-          if (lists.delete(id)) (sigs.delete(id), (dirty = true));
           clearTimeout(timers.get(id));
           timers.delete(id);
           const s = sides.get(id);
@@ -1450,7 +1440,7 @@ export function createSides(opts: {
           routers.forEach((r) => r.detach(id));
         }
         opts.attached?.write([...attached]);
-        if (dirty) (persist(), writeCache());
+        if (dirty) persist();
         changed();
       }
       return { candidates: visible };
@@ -1467,7 +1457,6 @@ export function createSides(opts: {
           const s = sides.get(id);
           clearTimeout(timers.get(id));
           if (timers.delete(id) && s && s.state === "starting" && !s.starting) Object.assign(s, { state: "off", message: undefined });
-          if (lists.delete(id)) (sigs.delete(id), writeCache());
         }
       } else if (p.start === true) {
         const e = saved.get(id);
@@ -1484,20 +1473,9 @@ export function createSides(opts: {
       changed();
       return true;
     },
-    /** Remembers a saved side's list when it changed. */
-    remember(id: string, list: unknown) {
-      const j = JSON.stringify(list);
-      if (!saved.has(id)) return;
-      lists.set(id, j);
-      if (sigs.get(id) === sig(j)) return;
-      sigs.set(id, sig(j));
-      writeCache();
-    },
-    /** Last lists of the saved sides that are not ready. */
-    cached: (): [string, unknown][] => [...lists].filter(([id]) => saved.has(id) && sides.get(id)?.state !== "ready").map(([id, j]) => [id, JSON.parse(j)]),
     docker: () => opts.dockerState?.(),
-    /** A known Side by ID (configured or discovered; never Self). UI selectors use `list()` and ready state. */
-    has: (id: string) => sides.has(id) && !selfSides.has(id),
+    /** A known Side by ID (configured, including an offline saved one, or discovered; never Self). UI selectors use `list()` and ready state. */
+    has: (id: string) => (sides.has(id) || configured.has(id)) && !selfSides.has(id),
     /** Whether Settings may check / start / save / remove this Side ID (a configured Side or a discovered candidate). */
     manageable: (id: string) => id !== LOCAL_SIDE && !selfSides.has(id) && (configured.has(id) || sides.has(id) || saved.has(id) || attached.has(id) || candidateIds.has(id)),
     /** Removes a Configured Side from this Hub only: saved, attached, runtime connection and cache; remote data stays. */
@@ -1542,7 +1520,6 @@ export function createSides(opts: {
       for (const [key, owner] of [...sessionSide]) if (owner === id) sessionSide.delete(key);
       for (const [key, owner] of [...terminalSide]) if (owner === id) terminalSide.delete(key);
       for (const [key, owner] of [...cwdSide]) if (owner === id) cwdSide.delete(key);
-      if (lists.delete(id)) (sigs.delete(id), writeCache());
       dynamic.delete(id);
       discovered.delete(id);
       if (!staticIds.has(id)) sides.delete(id);
@@ -1633,12 +1610,21 @@ type Router = { attach(id: string): void; detach(id: string): void };
 /** The local daemon's answer to one message: its reply or error. */
 type LocalCall = (msg: ClientMessage) => Promise<ServerMessage>;
 
-type ListLike = { engines?: unknown[]; sessions: { id: string; cwd: string; lastActivity: number }[]; projects: string[]; recentProjects: { cwd: string; lastActivity: number }[]; worktrees?: Record<string, { path: string }[]>; origins?: Record<string, string> };
+type ListLike = {
+  sessions: { id: string; cwd: string; lastActivity: number }[];
+  projects?: string[];
+  recentProjects?: { cwd: string; lastActivity: number }[];
+  worktrees?: Record<string, { path: string }[]>;
+  origins?: Record<string, string>;
+  ids?: string[];
+  delta?: true;
+  [k: string]: unknown;
+};
 
 /**
- * Per browser connection: forwards each request to its side and merges the answers that span sides. `local` handles a
- * message in this daemon and sends to the browser; `localCall` returns the local answer instead. `isLocalSession`: this
- * daemon has the session (live or as a transcript inside its roots).
+ * Per browser connection: forwards each request to its side. `session.list` pulls one node (the Hub's list by default or
+ * `"local"`, a Side's list by its id, ADR 0046). `local` handles a message in this daemon and sends to the browser; `localCall`
+ * returns the local answer instead. `isLocalSession`: this daemon has the session (live or as a transcript inside its roots).
  */
 export function createRouter(opts: {
   sides: Sides;
@@ -1648,7 +1634,7 @@ export function createRouter(opts: {
   local: (msg: ClientMessage) => Promise<void>;
   localCall: LocalCall;
   isLocalSession: (id: string) => Promise<boolean>;
-  /** The local IDs of the cached transcript scan: session.list claims answer from it instead of one `isLocalSession` lookup per side ID. Absent: `isLocalSession`. */
+  /** The local IDs of the cached transcript scan: a Side `session.list`'s claims answer from it instead of one `isLocalSession` lookup per side ID. Absent: `isLocalSession`. */
   localSessionIds?: () => Promise<Set<string>>;
   /** fs.media of a side's path: the hub serves it (server.ts sideMedia); `call` asks that side. Absent: refused with side_unsupported. */
   /** Longest wait for one media piece from a side (default MEDIA_PIECE_TIMEOUT_MS). */
@@ -1660,12 +1646,10 @@ export function createRouter(opts: {
   page?: (id: string, msg: ClientMessage, call: (m: ClientMessage) => Promise<ServerMessage>) => Promise<ServerMessage>;
   /** fs.openExternal / machine.openExternal of an SSH Side for a Host-local browser (ADR 0032): validates the path on the Side and opens it in the Hub machine's editor (Remote-SSH); `call` asks that Side. Absent: refused with side_unsupported. */
   remoteApp?: (id: string, msg: Extract<ClientMessage, { type: "fs.openExternal" | "machine.openExternal" }>, call: (m: ClientMessage) => Promise<ServerMessage>) => Promise<ServerMessage>;
-  /** The browser's list reply: a delta against the `since` version when the daemon holds it (server.ts listVersions, GH-767). Absent: the whole list. Only for a request with `since` (a string, empty for the first one). The lists the router asks of the sides and of the local daemon carry no `since`. */
-  encodeList?: (result: ListLike & object, since: unknown) => object;
 }) {
   const { sides, send } = opts;
   const conns = new Map<string, Conn>();
-  /** Answers of side requests the router asked itself (merged lists, fan-outs), by internal reqId. */
+  /** Answers of side requests the router asked itself (fan-outs, media pieces), by internal reqId. */
   const own = new Map<string, (m: ServerMessage) => void>();
   /** Calls waiting for a side's answer, by their hub reqId: detach settles them. */
   const pending = new Map<string, { id: string; settle: (m: ServerMessage) => void; type: string }>();
@@ -1914,31 +1898,51 @@ export function createRouter(opts: {
   }
 
   /**
-   * Session rows of each side's list that the side may own (GH-279, GH-321): an unowned ID two or more sides list in one round is
-   * contested; local and foreign IDs are left out. A side that fails its list leaves it out; its state shows in `sides`.
+   * A Side's `session.list` reply: claims each listed Session ID into the ownership table (local IDs first, contested rules
+   * kept), leaves out rows the Side does not own, and learns the Side's cwds for legacy path routing.
    */
-  async function claimListed(answers: (readonly [string, ServerMessage])[], localIds: Set<string>): Promise<Map<string, ListLike>> {
-    // The scan starts on the first ID that needs a check, once: a list whose side IDs are all claimed already does not scan.
+  async function claimSideList(id: string, m: Extract<ServerMessage, { type: "reply" }>): Promise<Extract<ServerMessage, { type: "reply" }>> {
+    const r = m.result as ListLike | null;
+    if (!r || typeof r !== "object" || !Array.isArray(r.sessions)) return m;
+    // The scan starts on the first ID that needs a check, once (GH-328, GH-767): cached local transcript IDs.
     let scan: Promise<Set<string> | undefined> | undefined;
     const isLocal = async (sid: string) => {
       if (!opts.localSessionIds) return opts.isLocalSession(sid);
       const ids = await (scan ??= opts.localSessionIds().catch(() => undefined));
       return ids ? ids.has(sid) : opts.isLocalSession(sid);
     };
-    const valid = answers.filter((x): x is readonly [string, Extract<ServerMessage, { type: "reply" }>] => x[1].type === "reply" && Array.isArray((x[1].result as ListLike | null)?.sessions));
-    const listedBy = new Map<string, string[]>();
-    for (const [id, a] of valid) for (const sid of new Set((a.result as ListLike).sessions.map((s) => s.id))) if (!localIds.has(sid) && !sides.sessionSide.has(sid)) listedBy.set(sid, [...(listedBy.get(sid) ?? []), id]);
-    // A local ID is never contested (a shared ~/.claude): each side's row is left out as a clash below (GH-328).
-    for (const [sid, ids] of listedBy) if (ids.length > 1 && !(await isLocal(sid))) sides.contest(sid, ids);
-    const out = new Map<string, ListLike>();
-    for (const [id, a] of valid) {
-      const r = a.result as ListLike;
-      // A side lists its own sessions only: not an ID the local daemon lists or has, nor one of another side.
-      const owned = await Promise.all(r.sessions.map(async (s) => (localIds.has(s.id) ? (sides.clash(id, s.id), false) : await claimSession(id, s.id, isLocal))));
-      r.sessions = r.sessions.filter((_, i) => owned[i]);
-      out.set(id, r);
+    const dropped = new Set<string>();
+    const sessions: ListLike["sessions"] = [];
+    for (const s of r.sessions) {
+      if (!s || typeof s !== "object" || typeof s.id !== "string") {
+        sessions.push(s);
+        continue;
+      }
+      if (await isLocal(s.id)) {
+        sides.clash(id, s.id);
+        dropped.add(s.id);
+        continue;
+      }
+      if (!(await claimSession(id, s.id, async () => false))) {
+        dropped.add(s.id);
+        continue;
+      }
+      sessions.push(s);
     }
-    return out;
+    for (const s of sessions) if (typeof s.cwd === "string") sides.claimCwd(id, s.cwd);
+    for (const p of r.projects ?? []) sides.claimCwd(id, p);
+    for (const p of (r.recentProjects ?? []).map((x) => x?.cwd)) sides.claimCwd(id, p);
+    for (const list of Object.values(r.worktrees ?? {})) for (const w of list ?? []) sides.claimCwd(id, w?.path);
+    const out: ListLike = { ...r, ...(dropped.size ? { sessions } : {}) };
+    // A delta names every listed Session ID: keep only the ones this Side owns (a dropped / clashing / contested ID never enters the page's base).
+    if (Array.isArray(r.ids)) out.ids = r.ids.filter((x) => typeof x !== "string" || (!dropped.has(x) && sides.sessionSide.get(x) === id));
+    return { ...m, result: out };
+  }
+  /** Marks the Hub's own listed cwds local (GH-320): a Side never claims them or a parent / sub-folder. */
+  function markLocalList(result: unknown): void {
+    const l = result as ListLike | null;
+    if (!l || typeof l !== "object") return;
+    for (const p of [...(l.sessions ?? []).map((s) => s?.cwd), ...(l.projects ?? []), ...(l.recentProjects ?? []).map((x) => x?.cwd), ...Object.values(l.worktrees ?? {}).flatMap((w) => (w ?? []).map((x) => x?.path))]) sides.markLocal(p);
   }
   /** Session IDs side `id` has: `session.ids`; an older side without it: the IDs of its list (added projects only). None on error or timeout. */
   async function idsOf(id: string): Promise<Set<string>> {
@@ -1999,59 +2003,6 @@ export function createRouter(opts: {
       if (sides.contested.has(sessionId)) return null;
     }
     return LOCAL_SIDE;
-  }
-
-  async function mergedList(msg: ClientMessage): Promise<ServerMessage> {
-    void sides.refresh();
-    // The versions are the hub's: each side and the local daemon answer the whole list.
-    const { since, ...whole } = msg as ClientMessage & { since?: unknown };
-    const answers = await Promise.all(all().map(async (id) => [id, await call(id, whole as ClientMessage)] as const));
-    const local = answers[0]![1];
-    if (local.type !== "reply") return local;
-    const merged = { ...(local.result as ListLike & object) } as ListLike & Record<string, unknown>;
-    const cwdSides: Record<string, string> = {};
-    const docker = sides.docker();
-    // A POSIX hub: local cwds are marked first, so a side never claims one of them or a parent or sub-folder (GH-320).
-    if (sides.posixLocal) {
-      const l = local.result as ListLike;
-      for (const p of [...l.sessions.map((s) => s.cwd), ...l.projects, ...l.recentProjects.map((x) => x.cwd), ...Object.values(l.worktrees ?? {}).flatMap((w) => w.map((x) => x.path))]) sides.markLocal(p);
-    }
-    // A saved side that is not ready keeps its last projects and sessions (not live) in the list, owned by that side.
-    const cached = sides.cached().filter(([id]) => !conns.has(id)) as [string, ListLike][];
-    const cachedIds = new Set(cached.map(([id]) => id));
-    const stale = cached.map(([id, l]) => [id, { type: "reply", reqId: msg.reqId, result: { ...l, sessions: l.sessions.map((s) => ({ ...s, live: false, state: "exited" })) } }] as const);
-    const lists = await claimListed([...answers.slice(1), ...stale], new Set((local.result as ListLike).sessions.map((s) => s.id)));
-    const perSide = [(local.result as ListLike).projects];
-    for (const [id, r] of lists) if (!cachedIds.has(id)) sides.remember(id, r);
-    const sideEngines: Record<string, unknown[]> = {};
-    for (const [id, r] of lists) {
-      if (r.engines) sideEngines[id] = r.engines;
-      for (const p of [...r.sessions.map((s) => s.cwd), ...r.projects, ...r.recentProjects.map((x) => x.cwd), ...Object.values(r.worktrees ?? {}).flatMap((w) => w.map((x) => x.path))]) if (sides.claimCwd(id, p)) cwdSides[p] = id;
-      merged.worktrees = { ...merged.worktrees, ...r.worktrees };
-      merged.origins = { ...merged.origins, ...r.origins };
-      merged.sessions = [...merged.sessions, ...r.sessions];
-      merged.projects = [...merged.projects, ...r.projects];
-      perSide.push(r.projects);
-      merged.recentProjects = [...merged.recentProjects, ...r.recentProjects];
-    }
-    // Newest activity first across sides, as each side orders its own.
-    const newest = new Map<string, number>();
-    for (const s of merged.sessions) newest.set(s.cwd, Math.max(newest.get(s.cwd) ?? 0, s.lastActivity));
-    // Each side's own order stays (it counts when a project was added, a session-less project too): a key never rises down a side's list.
-    // shortcut: session-less projects above a side's first session go first only on the local side (the router cannot see other sides' added times), #672.
-    const order = perSide.flatMap((ps, side) => {
-      let key: number | undefined;
-      return ps.map((p) => {
-        const t = newest.get(p);
-        if (t !== undefined) key = Math.min(key ?? t, t);
-        return [p, key ?? (side ? -1 : Infinity)] as const;
-      });
-    });
-    merged.projects = order.map((x, i) => [...x, i] as const).sort((a, b) => b[1] - a[1] || a[2] - b[2]).map(([p]) => p);
-    merged.sessions.sort((a, b) => b.lastActivity - a.lastActivity);
-    merged.recentProjects.sort((a, b) => b.lastActivity - a.lastActivity);
-    const result = { ...merged, sides: sides.list(), ...(docker && { docker }), ...(sides.sshAvailable && { ssh: true as const }), cwdSides, ...(Object.keys(sideEngines).length && { sideEngines }) };
-    return { type: "reply", reqId: msg.reqId, result: opts.encodeList && typeof since === "string" ? opts.encodeList(result, since) : result };
   }
 
   type Msg = ClientMessage & Record<string, unknown>;
@@ -2131,11 +2082,9 @@ export function createRouter(opts: {
     "settings.project": settingsChange,
   };
 
-  /** `fanOut` class: the router splits the message over the Hub and every ready side. */
+  /** `fanOut` class: the router splits `push.focus` and `fs.watch` over the Hub and every ready side. */
   async function fanOut(msg: Msg) {
     switch (msg.type) {
-      case "session.list":
-        return send(await mergedList(msg));
       case "push.focus":
         // Each side suppresses pushes for the sessions shown here that it owns, and learns no other ID.
         for (const id of conns.keys()) {
@@ -2172,6 +2121,8 @@ export function createRouter(opts: {
         return send(answer);
       }
       default: {
+        if (route.by === "named" && typeof msg.side === "string" && msg.side !== "" && msg.side !== LOCAL_SIDE && !sides.has(msg.side))
+          return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `no such side: ${msg.side}` });
         let id: string | null;
         if (route.by === "explicit") {
           if (typeof msg.side !== "string" || msg.side === "") return send({ type: "error", reqId: msg.reqId, code: "bad_request", message: "this request must name a Side explicitly" });
@@ -2189,6 +2140,12 @@ export function createRouter(opts: {
         if (msg.type === "machine.copy" && msg.toSide !== undefined && msg.toSide !== id)
           return send(await copyAcrossSides(msg as Extract<ClientMessage, { type: "machine.copy" }>, id, msg.toSide));
         if (id === LOCAL_SIDE) {
+          // The Hub's own list marks its cwds local at once, before a Side can claim them (GH-320); its version/delta stays the daemon's.
+          if (msg.type === "session.list") {
+            const r = await opts.localCall(msg);
+            if (r.type === "reply") markLocalList(r.result);
+            return send(r);
+          }
           // The folder the local daemon opened is local at once, before the next list (GH-320).
           if ((msg.type === "project.open" || msg.type === "project.create" || msg.type === "project.clone") && sides.posixLocal) {
             const r = await opts.localCall(msg);
@@ -2200,6 +2157,11 @@ export function createRouter(opts: {
         const { side: _side, ...rest } = msg;
         // `machine.*` handlers need the target Side: an explicit route injects the validated Side instead of stripping it.
         const body = route.by === "explicit" ? ({ ...rest, side: id } as ClientMessage) : (rest as ClientMessage);
+        // Per-node list (ADR 0046): ask only that Side, claim its Session IDs and return only its data.
+        if (msg.type === "session.list") {
+          const r = await sideCall(id, body);
+          return send(r.type === "reply" ? await claimSideList(id, r as Extract<ServerMessage, { type: "reply" }>) : r);
+        }
         if (msg.type === "machine.openExternal") {
           if (kindOf(id) === "ssh") {
             if (!opts.remoteApp) return send({ type: "error", reqId: msg.reqId, code: "side_unsupported", message: `Opening in an app is not available for files in ${kindName(id)}` });

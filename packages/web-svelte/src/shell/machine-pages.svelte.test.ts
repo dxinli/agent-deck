@@ -111,7 +111,8 @@ async function mount(seed: { sessions?: SessionListItem[]; projects?: string[]; 
   const sessions = seed.sessions ?? [];
   const projects = seed.projects ?? sessions.map((s) => s.cwd);
   Object.assign(replies, {
-    "session.list": { sessions, projects, ...(seed.sides ? { sides: seed.sides } : {}), ...(seed.cwdSides ? { cwdSides: seed.cwdSides } : {}) },
+    "session.list": { sessions, projects, ...(seed.cwdSides ? { cwdSides: seed.cwdSides } : {}) },
+    "side.list": { sides: seed.sides ?? [] },
     "models.list": { models: [] },
     "git.repos": { repos: [] },
     "terminal.list": { terminals: [] },
@@ -611,7 +612,8 @@ describe("one Side at a time, switching preserves each Side's state", () => {
     expect.soft([...sideSelect()!.querySelectorAll("optgroup")].map((g) => g.label), "local and Sides are grouped apart").toEqual(["This machine", "Sides"]);
 
     // Offline: only this machine stays in the normal selector and the view falls back to it (Settings keeps Retry).
-    replies["session.list"] = { sessions: [], projects: [], sides: [localSide(), side(WSL, "WSL: Ubuntu", "off")] };
+    replies["session.list"] = { sessions: [], projects: [] };
+    replies["side.list"] = { sides: [localSide(), side(WSL, "WSL: Ubuntu", "off")] };
     sessionsChanged({ type: "sessions.changed" });
     await settle();
     await vi.waitFor(() => expect(location.search).toBe("?side=local"), { timeout: 3000 });
@@ -620,14 +622,14 @@ describe("one Side at a time, switching preserves each Side's state", () => {
     expect.soft(q('[data-testid="tool-view-side-label"]')?.textContent, "local label").toBe("This machine (Hub)");
 
     // Blocked: also stays out of the normal selector and view.
-    replies["session.list"] = { sessions: [], projects: [], sides: [localSide(), { ...side(WSL, "WSL: Ubuntu"), blocked: { reason: "tmux_missing", message: "no tmux" } }] };
+    replies["side.list"] = { sides: [localSide(), { ...side(WSL, "WSL: Ubuntu"), blocked: { reason: "tmux_missing", message: "no tmux" } }] };
     sessionsChanged({ type: "sessions.changed" });
     await settle();
     expect.soft(location.search, "blocked Side does not enter the selector").toBe("?side=local");
     expect.soft(visibleMachineFs()?.dataset.side, "blocked Side view not shown").toBe("local");
 
     // Removed from the configuration: stays on this machine, removed Side view unmounted.
-    replies["session.list"] = { sessions: [], projects: [], sides: [localSide()] };
+    replies["side.list"] = { sides: [localSide()] };
     sessionsChanged({ type: "sessions.changed" });
     await settle();
     await vi.waitFor(() => expect(location.search).toBe("?side=local"), { timeout: 3000 });

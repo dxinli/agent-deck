@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { release } from "node:os";
 import { isAbsolute, resolve } from "node:path";
-import { LOCAL_SIDE, type AddonInfo, type FsOutsideResult, type ListResult, type SessionListItem, type UpdateRestartResult } from "@agent-deck/protocol";
+import { LOCAL_SIDE, type AddonInfo, type FsOutsideResult, type ListResult, type SessionListItem, type SideListResult, type UpdateRestartResult } from "@agent-deck/protocol";
 import type { Cli } from "../cli.ts";
 import { CtlError, pidAlive, probe, readToken, request, resolvePort, tokenPath } from "./connect.ts";
 import { readDaemonFile, type DaemonInfo } from "./daemon-file.ts";
@@ -21,6 +21,8 @@ export type ClientIo = {
   cwd?: string;
   /** Replaces the daemon's `session.list` reply (tests). */
   request?: () => Promise<ListResult>;
+  /** Replaces the daemon's `side.list` reply (tests). */
+  sideList?: () => Promise<SideListResult>;
 };
 
 /** An `open` argument that names a path rather than a session id (a missing one is an error, not a session lookup). */
@@ -38,6 +40,12 @@ export async function runClient(cli: Client, io: ClientIo): Promise<number> {
     const token = readToken(tp.file, tp.explicit);
     await probe(port, token);
     const list = () => (io.request ? io.request() : request<ListResult>(port, token, { type: "session.list" }));
+    const sideList = () =>
+      io.sideList
+        ? io.sideList()
+        : io.request
+          ? Promise.resolve({ sides: [] } satisfies SideListResult)
+          : request<SideListResult>(port, token, { type: "side.list" }).catch(() => ({ sides: [] }) satisfies SideListResult);
     const url = `http://127.0.0.1:${port}/`;
     switch (cli.cmd) {
       case "status": {
@@ -47,7 +55,8 @@ export async function runClient(cli: Client, io: ClientIo): Promise<number> {
         for (const s of live) byState[s.state] = (byState[s.state] ?? 0) + 1;
         const file = readDaemonFile(io.dir);
         const info = file?.port === port ? file : undefined;
-        const sides = l.sides?.map(({ id, label, state }) => ({ id, label, state }));
+        const sideRows = (await sideList()).sides.filter((s) => s.id !== LOCAL_SIDE);
+        const sides = sideRows.length ? sideRows.map(({ id, label, state }) => ({ id, label, state })) : undefined;
         if (cli.json) json({ running: true, port, ...(info && { version: info.version, pid: info.pid, startedAt: info.startedAt }), sessions: { total: live.length, byState }, needsInput: byState.needs_input ?? 0, projects: l.projects.length, ...(sides && { sides }) });
         else
           out(

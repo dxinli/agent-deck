@@ -24,10 +24,9 @@
   import { ringLocate } from "@web/locate.ts";
   import { count, offer, scrolledFar } from "@web/recommendations.ts";
   import { addTag, parseSessionQuery, type FilterTag, type ParsedQuery } from "@web/session-filters.ts";
-  import { attentionOnly, byDay, classicGroup, collapseKeys, groupByCwd, groupKey, limitSessions, loadCollapsed, loadSidebarView, MORE, needsAttention, removableWorktree, revealKeys, rowKey, saveCollapsed, saveSidebarView, SHOWN, sortGroups, timeAgo, usableWorktree, VIEW_EVENT, type FilterContext, type MergeContext, type SessionGroup, type SidebarView, type WorktreeRow } from "@web/sessions.ts";
+  import { attentionOnly, byDay, classicGroup, collapseKeys, groupByCwd, groupKey, limitSessions, loadCollapsed, loadSidebarView, MORE, needsAttention, removableWorktree, revealKeys, rowKey, saveCollapsed, saveSidebarView, SHOWN, sortGroups, timeAgo, usableWorktree, VIEW_EVENT, type FilterContext, type SessionGroup, type SidebarView, type WorktreeRow } from "@web/sessions.ts";
   import { groupEntries, groupSessions } from "@web/sidebar-menus.ts";
   import { projectName } from "@web/tabs.ts";
-  import SideIcon from "@/components/app/sides-side-icon.svelte";
   import SideStatusLine from "@/components/app/sides-side-status-line.svelte";
   import SideBadge from "@/components/app/sides.svelte";
   import SessionMenuItems from "@/components/app/session-actions.svelte";
@@ -48,7 +47,6 @@
   import SessionRow from "./sidebar-session-row.svelte";
   import RowContextMenu from "./sidebar-menus-row-context-menu.svelte";
   import RowMenu from "./sidebar-menus-row-menu.svelte";
-  import type { SideIconRef } from "./sidebar-menus.ts";
   import Tip from "./sidebar-tip.svelte";
 
   interface Props {
@@ -57,9 +55,6 @@
     projects: string[];
     /** Git worktrees of each project (session.list); a repository with linked ones shows a row per worktree. */
     worktrees?: Record<string, Worktree[]>;
-    /** Repository key of each project with an origin (session.list `origins`) and the Side ids in the daemon's order: the projects of one repository merge into one group. */
-    origins?: Record<string, string>;
-    sideOrder?: string[];
     /** Live state of a session, falling back to its list state. */
     state: (s: SessionListItem) => SessionState;
     /** Title still a placeholder after a prompt (GH-133): the row shows a skeleton. */
@@ -71,7 +66,7 @@
     onOpen: (id: string) => void;
     /** New session in this project or worktree, without a directory picker; none: the first known project. */
     onNew: (cwd?: string) => void;
-    /** Removes the project from the list; files stay. `all`: every project of a merged group (the group header's Remove). */
+    /** Removes the project from the list; files stay. */
     onRemove: (cwd: string, all?: string[]) => void;
     /** New worktree in the project's repository: the Create worktree modal; `quick`: Shift+click or menu "New worktree", at once with a generated name. */
     onNewWorktree?: (cwd: string, quick: boolean) => void;
@@ -85,8 +80,7 @@
     onCleanUp?: (scope: CleanupScope) => void;
     /** "Change name and icon…" of a project (GH-515). */
     onEditProject?: (cwd: string) => void;
-    /** Opens the Project settings dialog of a project. */
-    /** `side`: the Side title of the project, in a merged group, for the dialog title. */
+    /** Opens the Project settings dialog of a project. `side`: its Side title for the dialog title (absent for this Hub). */
     onProjectSettings?: (cwd: string, side?: string) => void;
     /** Opens the Databases page focused on this Project. */
     onDatabases?: (cwd: string) => void;
@@ -106,7 +100,7 @@
     onCopy?: (text: string, what: string) => void;
   }
 
-  let { list, projects, worktrees, origins, sideOrder, state: stateOf, titleLoading, resuming, unread, activeId, onOpen, onNew, onRemove, onNewWorktree, onRemoveWorktree, onWarmWorktree, removing, onCleanUp, onEditProject, onProjectSettings, onDatabases, onOpenProject, renaming, renamingFromMenu, onAction, onRenamed, search, reveal: revealSeq, onCopy }: Props = $props();
+  let { list, projects, worktrees, state: stateOf, titleLoading, resuming, unread, activeId, onOpen, onNew, onRemove, onNewWorktree, onRemoveWorktree, onWarmWorktree, removing, onCleanUp, onEditProject, onProjectSettings, onDatabases, onOpenProject, renaming, renamingFromMenu, onAction, onRenamed, search, reveal: revealSeq, onCopy }: Props = $props();
 
   const emptyId = $props.id();
   const loc = locale();
@@ -218,16 +212,17 @@
     focusId = undefined;
   });
   const keepAttention = (s: SessionListItem) => needsAttention(s, { activeId, state: stateOf, unread });
-  const merge = $derived<MergeContext | undefined>(view.merge && origins ? { origins, sideOf: (cwd) => sideInfo(cwd)?.id ?? LOCAL_SIDE, sideOrder: sideOrder ?? [], worktrees: worktrees ?? {}, sideLabel: (cwd) => sideOf(cwd)?.label } : undefined);
-  // The menu item shows when merging can matter: several Sides, or two projects of one repository.
-  const canMerge = $derived((sideOrder?.length ?? 0) > 1 || (origins ? new Set(Object.values(origins)).size < Object.keys(origins).length : false));
-  const sideName = (cwd: string) => sideOf(cwd)?.label ?? sideInfo(cwd)?.label ?? t("sidebar.filter.thisMachine");
+  const sideName = (cwd: string) => {
+    const sid = sideInfo(cwd)?.id ?? LOCAL_SIDE;
+    if (sid === LOCAL_SIDE) return t("side.localHub");
+    return sideOf(cwd)?.label ?? sideInfo(cwd)?.label ?? t("sidebar.filter.thisMachine");
+  };
   const filters: FilterContext = { sideName, stateOf: (s) => stateOf(s), attention: (s) => keepAttention(s), get showMissing() { return view.showMissing; } };
-  const values = () => ({ projects, worktrees: worktrees ?? {}, sideName, sideId: (cwd: string) => sideInfo(cwd)?.id ?? LOCAL_SIDE, sideOrder: sideOrder ?? [] });
+  const values = () => ({ projects, worktrees: worktrees ?? {}, sideName, sideId: (cwd: string) => sideInfo(cwd)?.id ?? LOCAL_SIDE, sideOrder: [] });
   const shown = $derived.by(() => {
     void loc.locale;
     void lbl.current;
-    const grouped = groupByCwd(list, query, projects, worktrees, merge, filters);
+    const grouped = groupByCwd(list, query, projects, worktrees, filters);
     return sortGroups(grouped, view.sort);
   });
   const searching = $derived(!!query.text || query.tags.length > 0);
@@ -238,16 +233,14 @@
   const classic = $derived(view.layout === "classic");
   const arranged = $derived.by(() => {
     const branches = new Map<string, string>();
-    const rowSides = new Map<string, string>();
     const groups = classic
       ? kept.map((g) => {
           const c = classicGroup(g);
           c.branch.forEach((b, id) => branches.set(id, b));
-          c.side.forEach((cwd, id) => rowSides.set(id, cwd));
           return c.group;
         })
       : kept;
-    return { branches, rowSides, groups };
+    return { branches, groups };
   });
   const groups = $derived(arranged.groups);
   // Search can match hundreds of sessions: building every row in one task held the next keypress for hundreds of
@@ -316,65 +309,29 @@
     rowObserver?.observe(el);
     return () => rowObserver?.unobserve(el);
   };
-  // One side status line per side: under its first listed project; in a merged group under the first row of that Side (in the flat
-  // layout under the header: it has no rows).
+  // One side status line per side: under its first listed project.
   const status = $derived.by(() => {
     const statusAt = new Map<string, string[]>();
-    const statusRows = new Set<string>();
     const seenSides = new Set<string>();
     for (const g of kept) {
-      for (const [path, cwd] of g.repo ? g.worktrees.map((r) => [r.path, r.project ?? r.path] as const) : [[g.cwd, g.cwd] as const]) {
-        const sid = sideInfo(cwd)?.id;
-        if (!sid || seenSides.has(sid)) continue;
-        seenSides.add(sid);
-        if (g.repo && !classic) statusRows.add(path);
-        else statusAt.set(groupKey(g), [...(statusAt.get(groupKey(g)) ?? []), cwd]);
-      }
+      const sid = sideInfo(g.cwd)?.id;
+      if (!sid || seenSides.has(sid)) continue;
+      seenSides.add(sid);
+      statusAt.set(groupKey(g), [...(statusAt.get(groupKey(g)) ?? []), g.cwd]);
     }
-    return { statusAt, statusRows };
+    return { statusAt };
   });
   // Menu targets come from the unfiltered, unsearched groups: search and Needs attention never shrink what an action covers.
-  const unfiltered = $derived(groupByCwd(list, "", projects, worktrees, merge, filters));
+  const unfiltered = $derived(groupByCwd(list, "", projects, worktrees, filters));
   const baseGroup = (cwd: string) => unfiltered.find((g) => g.cwd === cwd);
   const menuBase = (prefix: string) => ({
     prefix,
     needsAttention: view.needsAttention,
     setNeedsAttention: (needsAttention: boolean) => setView({ needsAttention }),
   });
-  const sideIcon = (cwd: string): SideIconRef => ({ sideCwd: cwd });
-  /** The Side of each project of a merged group with several Sides, in the order of its rows; empty for any other group. */
-  const sidesOf = (g: SessionGroup) =>
-    g.repo && g.sides!.length > 1
-      ? g.sides!.map((id) => {
-          const cwd = g.members.find((m) => (sideInfo(m)?.id ?? LOCAL_SIDE) === id) ?? g.cwd;
-          return { cwd, title: sideOf(cwd)?.label ?? lastSegment(cwd) };
-        })
-      : [];
   /** v1 Databases discovers Hub-local Projects only: a Side's project has no Databases block to jump to. */
   const localProject = (cwd: string) => (sideInfo(cwd)?.id ?? LOCAL_SIDE) === LOCAL_SIDE;
-  const localMerged = (g: SessionGroup) => mergedProjects(g).filter((m) => localProject(m.cwd));
-  const databasesMenu = (g: SessionGroup) => {
-    if (!onDatabases) return undefined;
-    if (!g.repo) return localProject(g.cwd) ? () => onDatabases(g.cwd) : undefined;
-    const local = localMerged(g);
-    if (local.length > 1) return local.map((m) => ({ label: `${t("sidebar.menu.databases")} · ${m.title}`, icon: sideIcon(m.cwd), onSelect: () => onDatabases(m.cwd) }));
-    return local.length === 1 ? () => onDatabases(local[0]!.cwd) : undefined;
-  };
-  /** A Side's state in words for the Sides tooltip. */
-  const sideStateText = (cwd: string) => {
-    const st = sideInfo(cwd)?.state ?? "ready";
-    return t(st === "ready" ? "sidebar.sideState.ready" : st === "error" ? "sidebar.sideState.error" : st === "off" ? "sidebar.sideState.off" : "sidebar.sideState.starting");
-  };
-  /** The added projects of a merged group in the order of its main rows (one Project settings item each), titled by Side and clone folder. */
-  const mergedProjects = (g: SessionGroup) => {
-    if (!g.repo) return [];
-    const full = baseGroup(g.cwd) ?? g;
-    const rows = full.worktrees.filter((r) => r.main);
-    return rows.map((r) => {
-      const cwd = r.project ?? r.path;
-      return { cwd, title: [sideOf(cwd)?.label, r.clone].filter(Boolean).join(" · ") || lastSegment(cwd) };
-    });
-  };
+  const databasesMenu = (g: SessionGroup) => (onDatabases && localProject(g.cwd) ? () => onDatabases(g.cwd) : undefined);
   /** Whether a project's main checkout is inside the roots, so a worktree can be created there. */
   const canWorktree = (cwd: string) => !!worktrees?.[cwd]?.some((w) => w.main && !w.outsideRoots);
   /** Menu of a project row: context menu (prefix group-menu-) and kebab below md (project-menu-). */
@@ -383,52 +340,32 @@
       ...menuBase(prefix),
       newSession: () => onNew(g.cwd),
       copyPath: onCopy && (() => (count("copyPath"), onCopy(g.cwd, "path"))),
-      newWorktree:
-        onNewWorktree &&
-        (mergedProjects(g).length > 1
-          ? (() => {
-              const own = mergedProjects(g)
-                .filter((m) => canWorktree(m.cwd))
-                .map((m) => ({ label: t("sidebar.menu.createWorktreeSide", { side: m.title }), icon: sideIcon(m.cwd), onSelect: () => onNewWorktree(m.cwd, false) }));
-              return own.length ? own : undefined;
-            })()
-          : canWorktree(g.cwd)
-            ? (quick: boolean) => onNewWorktree(g.cwd, quick)
-            : undefined),
+      newWorktree: onNewWorktree && (canWorktree(g.cwd) ? (quick: boolean) => onNewWorktree(g.cwd, quick) : undefined),
       rename: onEditProject && (() => onEditProject(g.cwd)),
       projectSettings:
         onProjectSettings &&
-        (mergedProjects(g).length > 1
-          ? mergedProjects(g).map((m) => ({ label: t("sidebar.projectSettingsSide", { side: m.title }), icon: sideIcon(m.cwd), onSelect: () => onProjectSettings(m.cwd, m.title) }))
-          : () => onProjectSettings(g.cwd, g.repo ? sideOf(g.cwd)?.label : undefined)),
+        (() => {
+          const local = (sideInfo(g.cwd)?.id ?? LOCAL_SIDE) === LOCAL_SIDE;
+          return onProjectSettings(g.cwd, local ? undefined : sideOf(g.cwd)?.label);
+        }),
       databases: databasesMenu(g),
-      cleanUp: onCleanUp && (() => onCleanUp(g.repo ? { kind: "repository", cwds: g.members, name: pname(g.cwd) } : { kind: "project", cwd: g.cwd })),
+      cleanUp: onCleanUp && (() => onCleanUp({ kind: "project", cwd: g.cwd })),
       apps: appsOf(g.cwd),
-      info: sidesOf(g).map((x) => ({ icon: sideIcon(x.cwd), label: x.title })),
-      tail: { id: `${prefix}remove`, label: t("sidebar.menu.removeFromList"), onSelect: () => (g.repo ? onRemove(g.cwd, g.members) : onRemove(g.cwd)) },
+      tail: { id: `${prefix}remove`, label: t("sidebar.menu.removeFromList"), onSelect: () => onRemove(g.cwd) },
     });
   const isBusy = (r: WorktreeRow) => !!(r.removing || removing?.(r.path));
-  /** Menu of a worktree row; the main row of a project in a merged group also acts for that project (its Project settings, Remove from list). */
-  const rowMenu = (g: SessionGroup, r: WorktreeRow, label: string, prefix: string) => () => {
-    const project = r.project ?? g.cwd;
-    const member = !!g.repo && r.main;
-    return groupEntries({
+  /** Menu of a worktree row. */
+  const rowMenu = (g: SessionGroup, r: WorktreeRow, label: string, prefix: string) => () =>
+    groupEntries({
       ...menuBase(prefix),
       newSession: !usableWorktree(r) || isBusy(r) ? undefined : () => onNew(r.path),
       copyPath: onCopy && (() => (count("copyPath"), onCopy(r.path, "path"))),
-      newWorktree: member && onNewWorktree && canWorktree(project) ? (quick) => onNewWorktree(project, quick) : undefined,
-      cleanUp: member && onCleanUp ? () => onCleanUp({ kind: "project", cwd: project }) : undefined,
       apps: appsOf(r.path),
-      info: g.repo && g.sides!.length > 1 ? [{ icon: sideIcon(project), label: [sideOf(project)?.label, r.path].filter(Boolean).join(" · ") }] : undefined,
-      projectSettings: member && onProjectSettings ? () => onProjectSettings(project, sideOf(project)?.label) : undefined,
-      databases: member && onDatabases && localProject(project) ? () => onDatabases(project) : undefined,
-      tail: member
-        ? { id: `${prefix}remove`, label: t("sidebar.menu.removeFromList"), onSelect: () => onRemove(project) }
-        : onRemoveWorktree && !isBusy(r) && removableWorktree(worktrees?.[project] ?? [], r)
-          ? { id: `${prefix}remove`, label: t("sidebar.menu.deleteWorktree"), onSelect: () => onRemoveWorktree(project, r.path) }
+      tail:
+        onRemoveWorktree && !isBusy(r) && removableWorktree(worktrees?.[g.cwd] ?? [], r)
+          ? { id: `${prefix}remove`, label: t("sidebar.menu.deleteWorktree"), onSelect: () => onRemoveWorktree(g.cwd, r.path) }
           : undefined,
     });
-  };
   const activeSession = $derived(list.find((s) => s.id === activeId));
   // One shared menu for every session row: mounting a bits-ui menu tree per row made a search over hundreds of
   // sessions rebuild hundreds of menu roots before the next frame could paint.
@@ -562,7 +499,7 @@
               {#if allExpanded}<ChevronsDownUpIcon />{:else}<ChevronsUpDownIcon />{/if}
             </IconButton>
           {/if}
-          <SidebarOptions {view} onView={setView} {canMerge} onExpand={expandAll} onCollapse={collapseAll} {treeHint} narrow={isNarrow.current} />
+          <SidebarOptions {view} onView={setView} onExpand={expandAll} onCollapse={collapseAll} {treeHint} narrow={isNarrow.current} />
         {/if}
       </div>
     {/if}
@@ -583,7 +520,6 @@
     depth={d}
     {classic}
     branch={arranged.branches.get(x.id)}
-    sideCwd={arranged.rowSides.get(x.id)}
     lang={loc.locale}
     menuOpen={sessionMenuOpen && sessionMenu?.rowId === x.id}
     onMenu={openSessionMenu}
@@ -661,41 +597,23 @@
       {/if}
       {#each groups as g (groupKey(g))}
         {@const open = isOpen(groupKey(g))}
-        {@const sidesLabel = g.repo && g.sides!.length > 1 ? t("sidebar.sidesCount", { count: g.sides!.length }) : undefined}
-        {@const groupSides = sidesOf(g)}
         {#snippet groupTip()}
           <span class="font-medium">{pname(g.cwd)}</span>
-          {#if sidesLabel}
-            {#each groupSides as x (x.cwd)}
-              <span class="flex items-center gap-1.5">
-                <SideIcon cwd={x.cwd} class="text-background" />
-                <span>{x.title}</span>
-                <span class="opacity-70">· {sideStateText(x.cwd)}</span>
-              </span>
-            {/each}
-          {:else}
-            <span class="opacity-70">{g.cwd}</span>
-          {/if}
+          <span class="opacity-70">{g.cwd}</span>
         {/snippet}
         {#snippet groupToggle({ props }: { props: Attrs })}
           <button
             {...props}
             class="flex h-7 w-full items-center gap-2 rounded-md pr-1.5 pl-1.5 text-left max-md:pr-14 text-muted-foreground text-sm outline-none transition-colors hover:bg-secondary/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset motion-reduce:transition-none max-md:h-11"
             aria-expanded={open}
-            aria-label={sidesLabel ? t("sidebar.sidesNames", { name: pname(g.cwd), count: g.sides!.length, sides: groupSides.map((x) => x.title).join(", ") }) : sideOf(g.cwd) ? `${pname(g.cwd)} (${sideOf(g.cwd)!.label})` : undefined}
+            aria-label={sideOf(g.cwd) ? `${pname(g.cwd)} (${sideOf(g.cwd)!.label})` : undefined}
             onclick={() => toggle(groupKey(g))}
             data-testid="group-toggle"
             data-part="group-toggle"
           >
             <ProjectAvatar cwd={g.cwd} />
             <span class="min-w-0 truncate font-medium">{pname(g.cwd)}</span>
-            {#if sidesLabel}
-              <span class="inline-flex h-4 shrink-0 select-none items-center gap-1 whitespace-nowrap rounded-xs border-[0.5px] bg-muted px-1 font-[530] text-[11px] text-muted-foreground leading-none tabular-nums" data-testid="sides-chip">
-                {sidesLabel}
-              </span>
-            {:else}
-              <SideBadge cwd={g.cwd} short />
-            {/if}
+            <SideBadge cwd={g.cwd} short />
             {#if filtering && !!g.hidden}<span class="shrink-0 font-normal text-faint text-xs" data-testid="hidden-count">{t("sidebar.hiddenCount", { count: g.hidden })}</span>{/if}
             <ChevronRightIcon class={cn("ml-auto size-4 shrink-0 text-faint transition-transform motion-reduce:transition-none", open && "rotate-90")} aria-hidden="true" />
           </button>
@@ -716,8 +634,7 @@
               </h3>
             {/snippet}
           </RowContextMenu>
-          <!-- A collapsed merged group renders no rows: the lines meant for its rows show under the header then. -->
-          {#each [...(status.statusAt.get(groupKey(g)) ?? []), ...(open ? [] : g.worktrees.filter((r) => status.statusRows.has(r.path)).map((r) => r.project ?? r.path))] as cwd (cwd)}
+          {#each status.statusAt.get(groupKey(g)) ?? [] as cwd (cwd)}
             <SideStatusLine {cwd} />
           {/each}
           {#if !searching && open && !g.sessions.length && !g.worktrees.length}<p class="py-1 pl-7 text-muted-foreground text-sm">{emptyText}</p>{/if}
@@ -727,22 +644,19 @@
               {@const rowOpen = isOpen(rowKey(r.path))}
               {@const kind = t(r.main ? "sidebar.kindMain" : r.missing ? "sidebar.kindMissingWorktree" : "sidebar.kindWorktreeCap")}
               {@const branch = r.branch ?? lastSegment(r.path)}
-              <!-- The project the row belongs to; in a merged group with several Sides the row has its Side icon; the Side title and the kind are in the accessible name and the tooltip. -->
-              {@const project = r.project ?? g.cwd}
-              {@const rowSide = g.repo && g.sides!.length > 1 ? sideOf(project) : undefined}
-              {@const clone = g.repo && r.clone ? ` · ${r.clone}` : ""}
+              {@const project = g.cwd}
               <!-- Below md: only what follows the last "/" (the ticket part of "user/GH-1-fix"); the full name is the aria label and tooltip. Two rows of the project with the same tail keep the full branch; counted on all its rows, not just the searched ones. -->
-              {@const sameTail = (g.repo ? g.worktrees.filter((w) => w.side === r.side) : (worktrees?.[g.cwd] ?? g.worktrees)).filter((w) => lastSegment(w.branch ?? lastSegment(w.path)) === lastSegment(branch)).length > 1}
+              {@const sameTail = (worktrees?.[g.cwd] ?? g.worktrees).filter((w) => lastSegment(w.branch ?? lastSegment(w.path)) === lastSegment(branch)).length > 1}
               {@const shortBranch = sameTail ? branch : lastSegment(branch)}
-              {@const label = `${rowSide ? `${rowSide.label} · ` : ""}${kind} : ${branch}${clone}`}
-              <!-- The row text is the branch only: the kind is the row icon (house, branch), the Side an icon; the name and the tooltip say both. -->
-              {@const rowText = `${isNarrow.current ? shortBranch : branch}${clone}`}
+              {@const label = `${kind} : ${branch}`}
+              <!-- The row text is the branch only: the kind is the row icon (house, branch); the name and the tooltip say both. -->
+              {@const rowText = isNarrow.current ? shortBranch : branch}
               {@const busy = isBusy(r)}
               <!-- A linked worktree with no session at all is one line: no chevron, a click starts a session there. -->
               {@const compact = !r.main && usableWorktree(r) && !r.sessions.length && !baseGroup(g.cwd)?.worktrees.find((x) => x.path === r.path)?.sessions.length}
               {#snippet worktreeTip()}
-                <span>{`${rowSide ? `${rowSide.label} · ` : ""}${kind}`}</span>
-                <span class="font-medium">{`${branch}${clone}`}</span>
+                <span>{kind}</span>
+                <span class="font-medium">{branch}</span>
                 <span class="opacity-70">{r.missing ? t("sidebar.missingWorktreeTitle", { path: r.path }) : r.outsideRoots ? t("sidebar.outsideRootsTitle", { path: r.path }) : r.path}</span>
               {/snippet}
               {#snippet worktreeToggle({ props }: { props: Attrs })}
@@ -765,7 +679,6 @@
                   {:else}
                     <GitBranchIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />
                   {/if}
-                  {#if rowSide}<SideIcon cwd={project} />{/if}
                   <span class={cn("min-w-0 truncate", r.main ? "font-medium text-foreground" : compact ? "font-normal" : "font-medium")}>{rowText}</span>
                   {#if r.missing}
                     <span class="shrink-0 text-faint text-xs" data-testid="worktree-missing">{t("sidebar.missing")}</span>
@@ -800,7 +713,7 @@
                           <IconButton label={t("sidebar.newSessionIn", { name: label })} onClick={() => onNew(r.path)} disabled={busy} testId="worktree-new-session" class="size-6">
                             <SquarePenIcon />
                           </IconButton>
-                          {#if isNarrow.current || (g.repo && r.main)}
+                          {#if isNarrow.current}
                             <RowMenu {label} testId="worktree-menu" disabled={busy} entries={rowMenu(g, r, label, "worktree-menu-")} />
                           {:else if onRemoveWorktree && removableWorktree(worktrees?.[project] ?? [], r)}
                             <IconButton label={t("sidebar.removeNamed", { name: label })} onClick={() => onRemoveWorktree(project, r.path)} disabled={busy} onWarm={onWarmWorktree && (() => onWarmWorktree(project, r.path))} testId="worktree-remove" class="size-6">
@@ -812,7 +725,6 @@
                     </div>
                   {/snippet}
                 </RowContextMenu>
-                {#if status.statusRows.has(r.path)}<SideStatusLine cwd={project} inset />{/if}
                 {#if rowOpen && !compact && !r.sessions.length}<p class="py-1 pl-12 text-muted-foreground text-sm">{emptyText}</p>{/if}
                 {#if rowOpen && !compact}{@render days(r.sessions, 1, rowKey(r.path), label)}{/if}
               </div>

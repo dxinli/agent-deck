@@ -177,8 +177,12 @@ export type ClientMessage = { reqId: string; side?: string } & (
   // once: a repeat with the same key on the same session is not sent again; it gets the first one's reply or error (a retry after a lost reply). Ignored by an older daemon.
   // cold (› "Cold cache"): absent = no check. "check" (the prompt box): by the setting `sessions.coldCacheCompact` an eligible prompt is held back and the reply carries `cold` (Ask), compacts in place first (Always) or goes as is (Never, not eligible). "compact": the user picked Compact and send. "send": the user picked Send. The reply of "check"/"compact" carries `compacted` when a compact ran or was refused; a refused or failed compact never loses the prompt.
   | { type: "fs.upload"; name: string; data: string; cwd?: string; sessionId?: string; draft?: string }
-  /** Stops the running turn; a no-op while idle. */
-  | { type: "session.list"; since?: string }
+  /**
+   * The session list of one node (ADR-0046). Absent or `"local"`: this Hub's own list (structure, order, version/delta as
+   * before). `side: <sideId>`: the Hub forwards it to that Side and returns only that node's list. A list reply carries no
+   * Hub-wide discovery fields (`side.list` answers the configured Sides).
+   */
+  | { type: "session.list"; since?: string; side?: string }
   /** Every session ID this daemon has (live, or a transcript inside its roots), added project or not; the hub's lookup of an unlisted ID (GH-328), which names no ID. Reply SessionIdsResult. */
   | { type: "session.ids" }
   /** Adds a directory inside the roots to the known projects (kept across daemon restarts). */
@@ -845,27 +849,20 @@ export type WorkListResult = {
  * `.claude/worktrees/<name>` convention (unless that project or an ancestor was removed).
  * `sessions`: only sessions of those projects and of their worktrees inside the roots.
  * `recentProjects`: cwds with sessions that are not added, newest activity first: suggestions for the Open project dialog.
+ * Per node (ADR-0046): `session.list { side }` returns only that node's sessions, projects, worktrees, recent projects and origins.
+ * Hub-wide discovery (`sides`, `docker`, `ssh`) is not part of this reply; `side.list` answers the configured Sides.
  */
 export type ListResult = {
   sessions: SessionListItem[];
   projects: string[];
   recentProjects: RecentProject[];
-  /** A daemon with sides (WSL distros, Docker containers): every side, this daemon's own ("local": Windows, Linux or macOS) first. Absent: no sides. */
-  sides?: SideInfo[];
-  /**
-   * A hub with the docker command: `ok` (a running Linux container exists), `empty` (the engine runs none) or `down` (the engine does not answer).
-   * Absent: no docker command, or a daemon without this field (the Docker kind then shows only when a Docker side is listed).
-   */
-  docker?: DockerState;
-  /** A hub with the ssh command: the SSH kind shows (and Add SSH host works) even with no host in the ssh config. */
-  ssh?: true;
-  /** Side of each listed project, recent project and session cwd that is not local. */
+  /** Side of each listed project, recent project and session cwd that is not local (on a Side's own list, its Side id). Absent: the Hub's own list. */
   cwdSides?: Record<string, string>;
   /** Git worktrees of each listed project that is in a git repository, the main worktree first. */
   worktrees?: Record<string, Worktree[]>;
   /**
    * Repository of each listed project that is in a git repository with an `origin` remote: host and path of the URL, lower case, without
- * scheme, user, credentials, port and `.git` (`github.com/acme/repo`). The sidebar groups the projects with one key.
+ * scheme, user, credentials, port and `.git` (`github.com/acme/repo`).
    * Absent: no such project, or an older daemon.
    */
   origins?: Record<string, string>;
@@ -951,7 +948,7 @@ export type SideInfo = {
   mismatch?: { local: string; remote: string; localSchema: [number, number]; remoteSchema?: [number, number]; remoteOlder: boolean };
   /** `off` and the installed agent-deck is not this build: an update is needed (Update). */
   update?: true;
-  /** A saved side the hub does not list now (a Docker container that is not running); named for Settings and the sidebar. */
+  /** A saved side the hub does not list now (a Docker container that is not running); named for Settings. */
   missing?: true;
   /** A saved / configured Side that cannot be used until a dependency is fixed (tmux or a supported CLI missing): stays in Settings only. */
   blocked?: { reason: SideCheckReason; message: string };
@@ -985,7 +982,7 @@ export type SideCandidate = {
 };
 /** Reply of `side.discover`: reachable, non-Self candidates, grouped by machine fingerprint. */
 export type SideDiscoveryResult = { candidates: SideCandidate[] };
-/** The Docker engine as the hub sees it (`ListResult.docker`). */
+/** The Docker engine as the hub sees it (Settings discovery and saved Docker Side polling; not part of `ListResult`). */
 export type DockerState = "ok" | "down" | "empty";
 /** `side.start` setup mode: run only what is installed, install when needed (default), install again. */
 export type SideSetup = "never" | "needed" | "force";

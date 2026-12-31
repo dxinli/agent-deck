@@ -11,14 +11,13 @@
   /** IntelliJ-style options of the sidebar (kebab in the Projects header): behavior, what shows, grouping, project order; below md also Expand all / Collapse all. */
   interface Props {
     view: SidebarView;
-    canMerge: boolean;
     onView: (v: Partial<SidebarView>) => void;
     onExpand: () => void;
     onCollapse: () => void;
     treeHint: string;
     narrow: boolean;
   }
-  let { view, onView, canMerge, onExpand, onCollapse, treeHint, narrow }: Props = $props();
+  let { view, onView, onExpand, onCollapse, treeHint, narrow }: Props = $props();
 </script>
 
 {#snippet check(label: string, on: boolean, set: (on: boolean) => void, testId: string)}
@@ -60,7 +59,6 @@
           </MenuRadioItem>
         {/each}
       </MenuRadioGroup>
-      {#if canMerge}{@render check(t("sidebar.mergeSides"), view.merge, (merge) => onView({ merge }), "sidebar-opt-merge")}{/if}
     </MenuGroup>
     <MenuSeparator class="my-1 h-px bg-border" />
     <MenuGroup>

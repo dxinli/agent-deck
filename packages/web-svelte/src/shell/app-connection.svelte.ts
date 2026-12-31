@@ -1,5 +1,5 @@
 // Connection slice: the socket, the session list, the settings projection, the TUI Session broadcasts and the view cache (TUI-only, ADR-0011).
-import { LOCAL_SIDE, type CliCapabilities, type CliName, type ListResult, type PermissionCard, type SessionInfo, type SessionListItem, type SettingsResult, type UpdateCheckResult, type FsMediaResult, type RecentProject, type Worktree } from "@agent-deck/protocol";
+import { LOCAL_SIDE, type CliCapabilities, type CliName, type ListResult, type PermissionCard, type SessionInfo, type SessionListItem, type SettingsResult, type SideInfo, type SideListResult, type UpdateCheckResult, type FsMediaResult, type RecentProject, type Worktree } from "@agent-deck/protocol";
 import { clearDrafts } from "@web/drafts.ts";
 import { clearSaved } from "@web/editor-persist.ts";
 import { hashId, without } from "@web/app-shell.ts";
@@ -9,7 +9,7 @@ import { nextReloadFailed } from "@web/plugins.ts";
 import { cleanTitle } from "@web/pasted-text.ts";
 import { accountScopeOf } from "@web/project-settings.ts";
 import { pushSubscription, sendSubscription } from "@web/push.ts";
-import { sideLookup } from "@web/side-info.ts";
+import { loadSidebarSide, saveSidebarSide, sideLookup, usableSides } from "@web/side-info.ts";
 import { projectCwd } from "@web/sessions.ts";
 import { NEW_TAB } from "@web/tabs.ts";
 import { applySettingsChanged, fromSettingsGet, publishSettings, type SettingsView } from "@web/settings-projection.ts";
@@ -41,9 +41,12 @@ export function createConn(app: App): ConnSlice {
   let listCached = $state.raw(false);
   let projects = $state.raw<string[]>([]);
   let recentProjects = $state.raw<RecentProject[]>([]);
-  let sides = $state.raw<ListResult["sides"]>();
-  let docker = $state.raw<ListResult["docker"]>();
-  let ssh = $state.raw<ListResult["ssh"]>();
+  let sides = $state.raw<SideInfo[]>();
+  /** The Side the sidebar shows (ADR-0046): this Hub by default, remembered per browser; only ready Configured Sides are selectable. */
+  let selectedSide = $state.raw<string>(loadSidebarSide());
+  let sidesKnown = false;
+  let listStarted = false;
+  let nodeSeq = 0;
   /** TUI Session state per session id (fed by the tui.state broadcasts). Deep proxy: the handler writes in place. */
   let tuiStates = $state<Record<string, { state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown"; hookTrust?: "pending"; error?: string }>>({});
   let tuiCards = $state<Record<string, PermissionCard>>({});
@@ -98,7 +101,50 @@ export function createConn(app: App): ConnSlice {
     },
   );
 
+  function resetNodeList() {
+    list = [];
+    projects = [];
+    recentProjects = [];
+    origins = {};
+    worktrees = {};
+    cwdSides = {};
+    cliCapabilities = {};
+    listVersion = undefined;
+    listRows = undefined;
+    listFull = undefined;
+  }
+
+  /** Reconciles the remembered Side selector with the ready Configured Sides; offline or removed Sides fall back to this Hub. */
+  function reconcileSide() {
+    const next = selectedSide === LOCAL_SIDE ? LOCAL_SIDE : usableSides(sides).some((s) => s.id === selectedSide) ? selectedSide : LOCAL_SIDE;
+    if (next !== selectedSide) {
+      selectedSide = next;
+      saveSidebarSide(next);
+      resetNodeList();
+      nodeSeq += 1;
+      listStarted = true;
+      void refreshList();
+      return;
+    }
+    if (!listStarted) {
+      listStarted = true;
+      void refreshList();
+    }
+  }
+
+  async function refreshSides(): Promise<void> {
+    try {
+      const r = await client!.request<SideListResult>({ type: "side.list" });
+      if (Array.isArray(r?.sides)) sides = r.sides;
+    } catch {
+      // An older daemon without side.list: no Sides in the normal UI (this Hub only).
+    }
+    sidesKnown = true;
+    reconcileSide();
+  }
+
   function refreshList(): Promise<void> {
+    if (selectedSide !== LOCAL_SIDE && !sidesKnown) return Promise.resolve();
     if (refreshSoon !== undefined) (clearTimeout(refreshSoon), (refreshSoon = undefined));
     if (!listFlight) return (listFlight = loadList().finally(() => (listFlight = undefined)));
     return (listQueued ??= listFlight.then(() => ((listQueued = undefined), refreshList())));
@@ -112,8 +158,8 @@ export function createConn(app: App): ConnSlice {
     }, LIST_REFRESH_COALESCE_MS);
   }
 
-  function applyList(reply: ListResult, sessions: ListResult["sessions"], g?: number) {
-    const { projects: listedProjects, recentProjects: listedRecent = [], sides: listedSides, docker: listedDocker, ssh: listedSsh, cwdSides: listedCwdSides = {}, origins: listedOrigins = {}, worktrees: listedWorktrees = {}, cliCapabilities: listedCliCapabilities } = reply;
+  function applyList(reply: ListResult, sessions: ListResult["sessions"], g?: number, node = selectedSide) {
+    const { projects: listedProjects, recentProjects: listedRecent = [], cwdSides: listedCwdSides, origins: listedOrigins = {}, worktrees: listedWorktrees = {}, cliCapabilities: listedCliCapabilities } = reply;
     const reposBefore = listShown ? reposKey(projects, worktrees, origins) : undefined;
     if (g !== undefined) {
       app.cache.newer();
@@ -127,10 +173,13 @@ export function createConn(app: App): ConnSlice {
     projects = listedProjects;
     if (g !== undefined) app.guide.decide(listedProjects.length);
     recentProjects = listedRecent;
-    sides = listedSides;
-    docker = listedDocker;
-    ssh = listedSsh;
-    cwdSides = listedCwdSides;
+    // One node's list: on a Side every cwd belongs to that Side; the Hub's own list keeps any legacy cwdSides it was given.
+    if (node === LOCAL_SIDE) cwdSides = listedCwdSides ?? {};
+    else {
+      const map: Record<string, string> = { ...(listedCwdSides ?? {}) };
+      for (const p of [...sessions.map((s) => s.cwd), ...listedProjects, ...listedRecent.map((r) => r.cwd), ...Object.values(listedWorktrees).flatMap((ws) => ws.map((w) => w.path))]) if (p) map[p] = node;
+      cwdSides = map;
+    }
     origins = listedOrigins;
     worktrees = listedWorktrees;
     if (listedCliCapabilities) cliCapabilities = listedCliCapabilities;
@@ -141,10 +190,14 @@ export function createConn(app: App): ConnSlice {
   }
 
   async function loadList(whole = false): Promise<void> {
+    const node = selectedSide;
+    if (node !== LOCAL_SIDE && !sidesKnown) return;
+    const seq = nodeSeq;
     const listGen = gen;
     try {
       const since = whole ? undefined : listVersion;
-      const reply = await client!.request<ListResult>({ type: "session.list", since: since ?? "" });
+      const reply = await client!.request<ListResult>({ type: "session.list", ...(node !== LOCAL_SIDE && { side: node }), since: since ?? "" });
+      if (node !== selectedSide || seq !== nodeSeq) return;
       const rows = reply.delta && since !== listVersion ? undefined : applyListReply(listRows, reply);
       if (!rows) {
         listVersion = listRows = undefined;
@@ -153,7 +206,7 @@ export function createConn(app: App): ConnSlice {
       listRows = rows;
       listVersion = reply.version;
       const sessions = rows;
-      applyList(reply, sessions, listGen);
+      applyList(reply, sessions, listGen, node);
       {
         const { delta: _d, ids: _i, ...plain } = reply;
         listFull = { ...plain, sessions };
@@ -172,7 +225,20 @@ export function createConn(app: App): ConnSlice {
         }
       }
     } catch (e) {
-      if ((e as Error).message !== "disconnected") error = (e as Error).message;
+      if (node !== selectedSide || seq !== nodeSeq) return;
+      const err = e as RequestError;
+      if (node !== LOCAL_SIDE && (err.code === "side_not_ready" || err.code === "unknown_side")) {
+        // The Side left before side.list refreshed: fall back to this Hub and never show stale Side data.
+        selectedSide = LOCAL_SIDE;
+        saveSidebarSide(LOCAL_SIDE);
+        resetNodeList();
+        nodeSeq += 1;
+        listStarted = true;
+        void refreshSides();
+        void refreshList();
+        return;
+      }
+      if (err.message !== "disconnected") error = err.message;
     }
   }
 
@@ -193,7 +259,11 @@ export function createConn(app: App): ConnSlice {
     const c = connect({
       onSessionsChanged: (m) => {
         if (m.deleted) forget(m.deleted, true);
-        void refreshList();
+        const before = selectedSide;
+        void refreshSides().then(() => {
+          // A Side switch / offline fallback already started the new node's list.
+          if (selectedSide === before) void refreshList();
+        });
       },
       onSettingsChanged: (m) => (publishSettings(m.settings, "changed"), (settingsView = applySettingsChanged(settingsView, m)), (settingsChanged += 1), (reposSeq += 1)),
       onUpdate: (m) => (update = nextUpdate(update, m)),
@@ -214,7 +284,13 @@ export function createConn(app: App): ConnSlice {
         if (hello && app.cache.onHello(hello, g, resume)) return;
         resume();
         function resume() {
-          void refreshList();
+          sidesKnown = false;
+          listStarted = false;
+          void refreshSides();
+          if (selectedSide === LOCAL_SIDE) {
+            listStarted = true;
+            void refreshList();
+          }
           void pushSubscription().then((sub) => {
             app.alerts.pushOn = !!sub;
             if (sub) sendSubscription(c, sub).catch(() => {});
@@ -333,11 +409,18 @@ export function createConn(app: App): ConnSlice {
     get sides() {
       return sides;
     },
-    get docker() {
-      return docker;
+    get sidebarSide() {
+      return selectedSide;
     },
-    get ssh() {
-      return ssh;
+    setSidebarSide(id: string) {
+      const next = id === LOCAL_SIDE ? LOCAL_SIDE : usableSides(sides).some((s) => s.id === id) ? id : LOCAL_SIDE;
+      if (next === selectedSide) return;
+      selectedSide = next;
+      saveSidebarSide(next);
+      resetNodeList();
+      nodeSeq += 1;
+      listStarted = true;
+      void refreshList();
     },
     get cwdSides() {
       return cwdSides;
