@@ -7,6 +7,8 @@
 
   const app = useApp();
   const sid = $derived(app.addons.commandSession);
+  const side = $derived(sid ? app.ws.tabSide(sid) : undefined);
+  const cwd = $derived(app.ws.shown?.cwd);
   const frames = $derived(
     sid
       ? enabledAddons(app.addons.addons.addons)
@@ -20,6 +22,6 @@
 </script>
 
 {#each frames as f (f.key)}
-  <AddonFrame handle={(h) => app.addons.registerCommandFrame(f.key, h)} addon={f.addon} entry={f.entry} role="command" view="" sessionId={sid!} hidden />
+  <AddonFrame handle={(h) => app.addons.registerCommandFrame(f.key, h)} addon={f.addon} entry={f.entry} role="command" view="" sessionId={sid!} {side} {cwd} hidden />
   <CommandFrameKey frameKey={f.key} />
 {/each}

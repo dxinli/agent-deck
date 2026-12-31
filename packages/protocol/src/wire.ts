@@ -330,20 +330,21 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "fs.duplicate"; path: string }
   /** Replaces this connection's watched files; each change on disk sends `fs.changed`. */
   | { type: "fs.watch"; paths: string[] }
-  /** Starts the user's shell in a PTY in `cwd` (inside the roots). It runs until closed or its shell exits, across reconnects.
+  /** Starts the user's shell in a PTY in `cwd` (inside the roots of the owning node). It runs until closed or its shell exits, across reconnects.
    *  `login`: `true` (the legacy Claude login, sent by older clients and kept for older daemons) or a CLI id whose
-   *  adapter runs its dedicated login terminal. */
-  | { type: "terminal.create"; cwd: string; cols: number; rows: number; login?: true | CliName }
-  /** The terminals running in `cwd`, oldest first. */
-  | { type: "terminal.list"; cwd: string }
-  /** Replies the scrollback, then streams `terminal.output` to this connection. Attaching again is a no-op for the stream. */
-  | { type: "terminal.attach"; terminalId: string }
-  /** Stops streaming that terminal to this connection; it keeps running. */
-  | { type: "terminal.detach"; terminalId: string }
-  | { type: "terminal.input"; terminalId: string; data: string }
-  | { type: "terminal.resize"; terminalId: string; cols: number; rows: number }
-  /** Kills the shell. */
-  | { type: "terminal.close"; terminalId: string }
+   *  adapter runs its dedicated login terminal. `side`: the explicit owning node (ADR-0046); absent routes by `cwd`'s folder. */
+  | { type: "terminal.create"; cwd: string; cols: number; rows: number; login?: true | CliName; side?: string }
+  /** The terminals running in `cwd` on `side` (absent: routed by folder), oldest first. */
+  | { type: "terminal.list"; cwd: string; side?: string }
+  /** Replies the scrollback, then streams `terminal.output` to this connection. Attaching again is a no-op for the stream.
+   *  `side`: the explicit owning node (ADR-0046); absent routes by the terminal's learned owner. */
+  | { type: "terminal.attach"; terminalId: string; side?: string }
+  /** Stops streaming that terminal to this connection; it keeps running. `side`: the explicit owning node. */
+  | { type: "terminal.detach"; terminalId: string; side?: string }
+  | { type: "terminal.input"; terminalId: string; data: string; side?: string }
+  | { type: "terminal.resize"; terminalId: string; cols: number; rows: number; side?: string }
+  /** Kills the shell. `side`: the explicit owning node. */
+  | { type: "terminal.close"; terminalId: string; side?: string }
   /**
    * Filesystem tab and HOME Terminal (ADR 0015): whole-machine for a Host-local browser, else the Side's roots only.
    * Every `machine.*` message names its Side explicitly (`side`) and never falls back to path routing; the Hub-to-Side
@@ -1071,8 +1072,8 @@ export const CHUNK_BYTES = 1024 * 1024;
 /** Entries below the folder (none for a file or link); `more`: the count stopped at 10 000 entries or 2 s. */
 export type FsDeleteResult = { files: number; folders: number; more?: boolean };
 /** `title`: "Terminal N", the smallest N free in its cwd (a login terminal uses its CLI's title, e.g. "Codex login"). */
-/** `login`: runs a CLI's dedicated login terminal, not a shell; kept by `terminal.list`. */
-export type TerminalInfo = { id: string; title: string; login?: true };
+/** `login`: runs a CLI's dedicated login terminal, not a shell; kept by `terminal.list`. `side`: the Side that owns it (stamped by the Hub on a forwarded Side reply, ADR-0046); absent on the Hub's own. */
+export type TerminalInfo = { id: string; title: string; login?: true; side?: string };
 export type TerminalCreateResult = { terminal: TerminalInfo };
 export type TerminalListResult = { terminals: TerminalInfo[] };
 /** `buffer`: the last output (capped), to replay into a fresh view. */

@@ -1750,6 +1750,17 @@ export function createRouter(opts: {
     if (!(await claimSession(id, m.sessionId))) return send(conflict(m));
     send({ ...m, side: id });
   }
+  /** A forwarded Side terminal reply names its Side on each TerminalInfo (ADR 0046). */
+  const stampTerminalReply = (id: string, kind: string, m: Extract<ServerMessage, { type: "reply" }>): ServerMessage => {
+    if (kind !== "terminal.create" && kind !== "terminal.list") return m;
+    const r = m.result as { terminal?: unknown; terminals?: unknown } | null;
+    if (!r || typeof r !== "object") return m;
+    const withSide = (t: unknown) => (t && typeof t === "object" && !Array.isArray(t) ? { ...(t as object), side: id } : t);
+    const terminal = Object.hasOwn(r, "terminal") ? withSide(r.terminal) : undefined;
+    const terminals = Array.isArray(r.terminals) ? r.terminals.map(withSide) : undefined;
+    if (terminal === undefined && terminals === undefined) return m;
+    return { ...m, result: { ...r, ...(terminal !== undefined && { terminal }), ...(terminals !== undefined && { terminals }) } };
+  };
   /** One message of side `id`, after the ones before it (a claim may wait for the local check). */
   const onSide = async (id: string, m: ServerMessage) => {
     if (m.type === "tui.attach.result") return handleAttachResult(id, m);
@@ -1772,7 +1783,10 @@ export function createRouter(opts: {
         // A search streams results before its reply.
         if (!isStreamed(m)) f.delete(reqId);
       }
-      if (m.type === "reply" && !(await noteReply(id, m, kind))) return send(conflict(m));
+      if (m.type === "reply") {
+        if (!(await noteReply(id, m, kind))) return send(conflict(m));
+        return send(withSide(id, stampTerminalReply(id, kind, m)));
+      }
       return send(withSide(id, m));
     }
     // The browser's connection has the Hub's identity and epoch (GH-771); a side's hello would replace it.
@@ -1784,6 +1798,8 @@ export function createRouter(opts: {
     if (owner && owner !== id) return;
     // A side deletes its own sessions from the list only.
     if (m.type === "sessions.changed" && m.deleted !== undefined && sides.sessionSide.get(m.deleted) !== id) return send({ type: "sessions.changed", side: id });
+    // A shell terminal's exit ends its ownership entry (TUI `tui:` terminals resolve by session ownership instead).
+    if (m.type === "terminal.exit" && tuiSessionOf(m.terminalId) === undefined && sides.terminalSide.get(m.terminalId) === id) sides.terminalSide.delete(m.terminalId);
     send(withSide(id, m));
   };
   const router: Router = {
@@ -2199,6 +2215,9 @@ export function createRouter(opts: {
       }
       default: {
         if (route.by === "named" && typeof msg.side === "string" && msg.side !== "" && msg.side !== LOCAL_SIDE && !sides.has(msg.side))
+          return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `no such side: ${msg.side}` });
+        // A forwardable route honours an explicit side first (ADR 0046): an unknown Side is refused, never routed by path to the Hub.
+        if (route.by !== "explicit" && route.by !== "named" && typeof msg.side === "string" && msg.side !== "" && msg.side !== LOCAL_SIDE && !sides.has(msg.side))
           return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `no such side: ${msg.side}` });
         let id: string | null;
         if (route.by === "explicit") {

@@ -138,7 +138,7 @@ Start every script with `// @ts-check` and import from `./agent-deck-addon.js`.
 | `watchSession(fn)` | Pane or band showing session data: `fn(parts)` after `init`, again with all parts on every change. Call at module top level |
 | `on("command.run", (m) => …)` | Command handler: `m.name`, `m.args` |
 | `on("render", (m) => …)` | Renderer: `"fence" in m` → `m.fence.lang`, `m.fence.source`; else `m.tool.name`, `.input`, `.result` |
-| `on("init", (m) => …)`, `on("theme.changed", …)` | `m.addon`, `m.view`, `m.role`, `m.session`, `m.theme`, `m.mode` (`light`/`dark`) |
+| `on("init", (m) => …)`, `on("theme.changed", …)` | `m.addon`, `m.view`, `m.role`, `m.session`, `m.side` (`"local"` on the Hub, else its Side; `""` in a renderer), `m.cwd` (`""` in a renderer), `m.theme`, `m.mode` (`light`/`dark`) |
 | `autoHeight()` | Every band and renderer: keeps the frame as tall as the content (band 24-160 px, renderer up to 480) |
 | `insertPrompt(text)` | Fill the prompt box (≤ 32 KiB); the user sends it |
 | `setStatus(text \| null)`, `toast(text)` | ≤ 80 and ≤ 200 characters |
