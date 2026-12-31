@@ -228,4 +228,41 @@ describe("commands", () => {
     expect(document.querySelector('[data-testid="mcp-dialog"]')).toBeNull();
     expect(sent.some((m) => m.type === "mcp.list")).toBe(false);
   });
+
+  it("normal selectors show This machine (Hub) and ready Configured Sides only; Manage Sides opens Settings; Settings removes a Side through side.list and side.remove", async () => {
+    const local: SideInfo = { id: "local", label: "Linux", state: "ready", hostname: "hubbox" };
+    const ready: SideInfo = { id: "wsl:Ubuntu", label: "WSL: Ubuntu", state: "ready" };
+    const off: SideInfo = { id: "ssh:off", label: "SSH: off", state: "off" };
+    const blocked: SideInfo = { id: "docker:blocked", label: "Docker: blocked", state: "off", blocked: { reason: "tmux_missing", message: "Docker: blocked has no tmux." } };
+    let current = [local, ready, off, blocked];
+    replies["session.list"] = { sessions: [item(A, "Alpha")], projects: ["/p/demo"], sides: current, cwdSides: {}, ssh: true };
+    replies["side.list"] = () => ({ sides: current });
+    replies["side.remove"] = (m: { side?: string }) => {
+      current = current.filter((s) => s.id !== m.side);
+      return {};
+    };
+    replies["side.start"] = () => ({});
+    replies["settings.get"] = { settings: {}, daemon: { host: "box" } };
+    replies["fs.list"] = { entries: [] };
+    page.unmount();
+    location.hash = `#${A}`;
+    page = renderApp();
+    await settle();
+    document.querySelector<HTMLElement>('[data-testid="open-project"]')!.click();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="open-project-dialog"]')).not.toBeNull(), { timeout: 10000 });
+    await settle();
+    const kinds = [...document.querySelectorAll<HTMLElement>('[data-testid="side-kind"]')].map((k) => k.textContent!.trim());
+    expect(kinds).toEqual(["This machine (Hub)", "WSL"]);
+    const text = document.querySelector('[data-testid="open-project-dialog"]')!.textContent ?? "";
+    expect(text).not.toContain("SSH: off");
+    expect(text).not.toContain("Docker: blocked");
+    document.querySelector<HTMLElement>('[data-testid="manage-sides"]')!.click();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="settings-dialog"]')).not.toBeNull(), { timeout: 10000 });
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="settings-side-wsl:Ubuntu"]')).not.toBeNull(), { timeout: 10000 });
+    expect(document.querySelector('[data-testid="settings-side-local"]')).toBeNull();
+    expect(document.querySelector('[data-testid="settings-side-docker:blocked"]')!.textContent).toContain("no tmux");
+    document.querySelector<HTMLElement>('[data-testid="settings-side-remove-wsl:Ubuntu"]')!.click();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="settings-side-wsl:Ubuntu"]')).toBeNull(), { timeout: 10000 });
+    expect(sent.some((m) => m.type === "side.remove" && m.side === "wsl:Ubuntu")).toBe(true);
+  }, 30_000);
 });

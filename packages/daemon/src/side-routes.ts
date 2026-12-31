@@ -70,6 +70,8 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "side.start": HUB,
   "side.updateRemote": HUB,
   "side.check": HUB,
+  "side.list": HUB,
+  "side.remove": HUB,
   "side.discover": HUB,
   "ssh.add": HUB,
   "side.prefs": HUB,

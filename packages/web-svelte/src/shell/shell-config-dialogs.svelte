@@ -1,6 +1,6 @@
 <script lang="ts">
   // The `overlays` part 3: the open-path dialogs, Open project, the config dialogs (MCP, addons, plugins, settings) and addon command frames.
-  import type { FsListResult, SideCheck, SideSetup, SshAddResult } from "@agent-deck/protocol";
+  import type { FsListResult } from "@agent-deck/protocol";
   import { projectOf } from "@web/sessions.ts";
   import { projectName } from "@web/tabs.ts";
   import { pushSupported } from "@web/push.ts";
@@ -56,15 +56,10 @@
     onPick: act.openProject,
     recent: app.conn.recentProjects,
     sides: app.conn.sides,
-    ssh: !!app.conn.ssh,
-    onAddSshHost: async (command: string) => {
-      const r = await app.conn.request<SshAddResult>({ type: "ssh.add", command });
-      await app.conn.refreshList();
-      return r.side;
+    onManageSides: () => {
+      act.openingProject = false;
+      app.cmds.openSettingsGroup("sides");
     },
-    onStartSide: (side: string, setup?: SideSetup) => app.conn.request({ type: "side.start", side, ...(setup && { setup }) }),
-    onCheckSide: (side: string) => app.conn.request<SideCheck>({ type: "side.check", side }),
-    onUpdateRemote: (side: string) => app.conn.request({ type: "side.updateRemote", side }),
     sideOf: app.conn.sideOf.sideOf,
   }}
 />

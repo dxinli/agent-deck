@@ -8,11 +8,11 @@
 // the side; side -> hub {g, out: <base64 stdout>, err, error?: {message, code?, killed, signal?}} answers it (`wsl-git.ts`).
 import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, hostname as osHostname } from "node:os";
 import { join, posix } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { perf, type PerfSpanHandle } from "./perf.ts";
-import { CHUNK_BYTES, LOCAL_SIDE, NODE_MIN, NODE_MIN_MAJOR, TRANSFER_MAX_BYTES, TRANSFER_MAX_ENTRIES, type ClientMessage, type FsChunkResult, type FsWalkResult, type MachineInfo, type PushPayload, type ServerMessage, type SettingsResult, type Settings, type SideCheck, type SideCheckFacts, type SideCheckReason, type SideDiscoveryResult, type SshAddResult, type DockerState, type SideInfo, type SidePhase, type SideSetup } from "@agent-deck/protocol";
+import { CHUNK_BYTES, CLI_NAMES, LOCAL_SIDE, NODE_MIN, NODE_MIN_MAJOR, TRANSFER_MAX_BYTES, TRANSFER_MAX_ENTRIES, type CliName, type ClientMessage, type FsChunkResult, type FsWalkResult, type MachineInfo, type PushPayload, type ServerMessage, type SettingsResult, type Settings, type SideCheck, type SideCheckFacts, type SideCheckReason, type SideDiscoveryResult, type SshAddResult, type DockerState, type SideInfo, type SideListResult, type SidePhase, type SideSetup } from "@agent-deck/protocol";
 import type { BundleSource, Exec } from "./docker-side.ts";
 import type { GitRunOptions, GitRunOutput, GitRunner } from "./git-runner.ts";
 import { SideGone } from "./wsl-git.ts";
@@ -58,14 +58,14 @@ export function mismatchMessage(label: string, m: NonNullable<SideInfo["mismatch
 const fallbackNote = (s: { id: string; fallback?: string }) => (s.fallback ? `\nagent-deck used npm in the ${NOUN[kindOf(s.id) ?? "wsl"]} because ${s.fallback}.` : "");
 
 /** A side started with the hub ("Start with Agent Deck"): `key`: the agent-deck build it last ran; `update: false`: no automatic update. */
-export type SavedSide = { id: string; key?: string; update?: false };
+export type SavedSide = { id: string; key?: string; update?: false; /** Configured, but "Start with Agent Deck" is off: connects only when attached at the last shutdown, never starts a Hub. */ start?: false };
 /** sides.json: `{sides: [...]}`, or a legacy array of IDs (entries without a key). Anything else reads as none. */
 export function parseSaved(raw: unknown): SavedSide[] {
   const rows = Array.isArray(raw) ? raw : raw && typeof raw === "object" && Array.isArray((raw as { sides?: unknown }).sides) ? (raw as { sides: unknown[] }).sides : [];
   return rows.flatMap((r): SavedSide[] => {
-    const o = typeof r === "string" ? { id: r } : (r as { id?: unknown; key?: unknown; update?: unknown } | null);
+    const o = typeof r === "string" ? { id: r } : (r as { id?: unknown; key?: unknown; update?: unknown; start?: unknown } | null);
     if (typeof o?.id !== "string") return [];
-    return [{ id: o.id, key: typeof (o as { key?: unknown }).key === "string" ? ((o as { key: string }).key) : undefined, ...((o as { update?: unknown }).update === false && { update: false as const }) }];
+    return [{ id: o.id, key: typeof (o as { key?: unknown }).key === "string" ? ((o as { key: string }).key) : undefined, ...((o as { update?: unknown }).update === false && { update: false as const }), ...((o as { start?: unknown }).start === false && { start: false as const }) }];
   });
 }
 
@@ -358,6 +358,8 @@ export function checkScript(key: string, kind: "wsl" | "docker" | "ssh", source 
     "command -v make >/dev/null 2>&1 && emit make 1 || emit make 0",
     "command -v python3 >/dev/null 2>&1 && emit python3 1 || emit python3 0",
     "{ command -v g++ || command -v c++; } >/dev/null 2>&1 && emit cxx 1 || emit cxx 0",
+    "if command -v tmux >/dev/null 2>&1; then v=$(tmux -V 2>/dev/null | head -n 1); emit tmux \"${v:-yes}\"; else emit tmux none; fi",
+    "for c in claude codex pi; do if command -v $c >/dev/null 2>&1; then v=$($c --version 2>/dev/null | head -n 1); emit cli_$c \"${v:-yes}\"; else emit cli_$c none; fi; done",
     ...(docker
       ? [
           `w=; wr() { [ -d "$1" ] && [ -w "$1" ] && w="$w\${w:+,}$2"; }; wr /tmp /tmp; wr /dev/shm /dev/shm; wr "$HOME" '$HOME'; emit writable "$w"`,
@@ -391,6 +393,12 @@ type Checked = {
   node?: string;
   /** A Node.js in range that the side can run on (the one rule of usable_node). */
   foundNode?: boolean;
+  /** tmux version line; absent when tmux is missing. */
+  tmux?: string;
+  /** Supported CLIs found on the side (id -> version line); missing CLIs are absent. */
+  clis?: Partial<Record<CliName, string>>;
+  /** The check script reported tmux / CLI facts (an older or manually built check has none). */
+  depsChecked?: boolean;
   make: boolean;
   python3: boolean;
   cxx: boolean;
@@ -412,7 +420,7 @@ type Checked = {
 export function parseCheck(out: string): Checked | undefined {
   const kv = new Map<string, string>();
   for (const line of out.split(/\r?\n/)) {
-    const m = /^AGENT_DECK_CHECK ([a-zA-Z0-9]+)=(.*)$/.exec(line.trim());
+    const m = /^AGENT_DECK_CHECK ([a-zA-Z0-9_]+)=(.*)$/.exec(line.trim());
     if (m) kv.set(m[1]!, m[2]!.trim());
   }
   const inst = kv.get("installed");
@@ -420,9 +428,18 @@ export function parseCheck(out: string): Checked | undefined {
   const node = kv.get("node");
   const flag = (k: string) => kv.get(k) === "1";
   const hub = parseHub(out);
+  const tmux = kv.get("tmux");
+  const depsChecked = kv.has("tmux") || CLI_NAMES.some((c) => kv.has(`cli_${c}`));
+  const clis: Partial<Record<CliName, string>> = {};
+  for (const c of CLI_NAMES) {
+    const v = kv.get(`cli_${c}`);
+    if (v && v !== "none") clis[c] = v;
+  }
   return {
     ...(node && node !== "none" && { node }),
     ...(kv.has("foundnode") && { foundNode: flag("foundnode") }),
+    ...(tmux && tmux !== "none" && { tmux }),
+    ...(depsChecked && { clis, depsChecked: true }),
     make: flag("make"),
     python3: flag("python3"),
     cxx: flag("cxx"),
@@ -450,6 +467,10 @@ export function checkMessage(reason: SideCheckReason, side: string, o: { docker?
       return "This version of Agent Deck has no complete build yet. Wait for a running build to finish, or run npm start, then check again.";
     case "package_unreadable":
       return `${side} cannot read the agent-deck files on Windows. Wait for a running build to finish, then check again.`;
+    case "tmux_missing":
+      return `${side} has no tmux. Install tmux there (Debian or Ubuntu: apt-get install -y tmux), then check again.`;
+    case "cli_missing":
+      return `${side} has no supported CLI (claude, codex or pi). Install one of them there, then check again.`;
     case "node_missing":
       return o.docker ? `Node.js is not installed in ${side}. Use an image with Node.js ${NODE_MIN} or newer (for example node:${NODE_MIN_MAJOR}), or install it in the container. Then check again.` : `Node.js is not installed in ${side}. Install version ${NODE_MIN} or newer there (for example nvm install ${NODE_MIN_MAJOR}). Then check again.`;
     case "node_old":
@@ -493,12 +514,17 @@ export function verdictOf(o: { key: string; label: string; kind: "wsl" | "docker
     ...(o.network !== undefined && { network: o.network }),
     ...(c.bundled !== undefined && { bundled: c.bundled }),
     ...(c.hub && { hub: c.hub }),
+    ...(c.tmux && { tmux: c.tmux }),
+    ...(c.clis && { clis: c.clis }),
   };
-  // A bridge through the Hub there needs no build, Node.js or build tools of ours.
-  if (c.hub) return { verdict: "installed", key, facts };
   // A Node.js or build-tools block on the npm path says why the bundle is not used.
   const why = o.install?.method === "npm" && o.install.reason ? ` (agent-deck installs with npm here: ${o.install.reason}.)` : "";
+  // A Side runs TUI Sessions only with tmux and at least one supported CLI (ADR-0046).
   const blocked = (reason: SideCheckReason, detail?: string): SideCheck => ({ verdict: "blocked", reason, message: checkMessage(reason, label, { docker, detail, name: o.name, noun: o.noun }) + (reason === "node_missing" || reason === "node_old" || reason === "build_tools_missing" ? why : ""), key, facts });
+  if (!c.tmux) return blocked("tmux_missing");
+  if (!c.clis || Object.keys(c.clis).length === 0) return blocked("cli_missing");
+  // A bridge through the Hub there needs no build, Node.js or build tools of ours.
+  if (c.hub) return { verdict: "installed", key, facts };
   const needsInstall = c.installed !== "current";
   // The container's Node.js matters only when the side runs on it: not for a bundle install, nor for an installed build that carries its own.
   // An installed build on a bundle target is not blocked when its Node.js is gone: the start installs the pinned one.
@@ -596,7 +622,7 @@ function lines(stream: Readable, onLine: (line: string) => void, max = Infinity,
 }
 
 type GitCall = { ok: (o: GitRunOutput) => void; fail: (e: Error) => void; timer: NodeJS.Timeout };
-type Side = SideInfo & { /** GH-523: the side has a session running or waiting for the user (its `running` frame). */ running?: boolean; proc?: SideProcess; starting?: Promise<void>; conns: Map<number, (m: ServerMessage) => void>; gits: Map<number, GitCall>; killTree?: boolean; /** `reconnecting`: when the pipe dropped, and the attach tries since. */ lost?: { at: number; tries: number }; /** `updateRemote` runs: a mismatch or an ended pipe is not final, the Hub there is replaced and this Hub attaches again. */ updatingRemote?: boolean; /** Counts the ready frames of this Side (an update waits for the next one). */ gen?: number; /** The remote Hub was started by an attach (its `ready` frame): only such a Hub gets this Hub's settings and its Grace period. */ startedBy?: "attach"; beat?: ReturnType<typeof setInterval> };
+type Side = SideInfo & { /** GH-523: the side has a session running or waiting for the user (its `running` frame). */ running?: boolean; proc?: SideProcess; starting?: Promise<void>; conns: Map<number, (m: ServerMessage) => void>; gits: Map<number, GitCall>; killTree?: boolean; /** `reconnecting`: when the pipe dropped, and the attach tries since. */ lost?: { at: number; tries: number }; /** `updateRemote` runs: a mismatch or an ended pipe is not final, the Hub there is replaced and this Hub attaches again. */ updatingRemote?: boolean; /** Counts the ready frames of this Side (an update waits for the next one). */ gen?: number; /** The remote Hub was started by an attach (its `ready` frame): only such a Hub gets this Hub's settings and its Grace period. */ startedBy?: "attach"; beat?: ReturnType<typeof setInterval>; /** Removed from the Hub while a process was running: its late exit is ignored. */ removed?: boolean };
 
 let nextGit = 0;
 
@@ -633,6 +659,8 @@ export function createSides(opts: {
   checkMs?: number;
   /** Label of this daemon's own side (default "Windows"). */
   localLabel?: string;
+  /** This Hub's own hostname, shown as a hint next to the local entry (`SideInfo.hostname`). */
+  localHostname?: string;
   /** This daemon's own machine facts (platform, HOME, canonical roots) for the Filesystem tab / HOME Terminal (ADR 0015). */
   localMachine?: MachineInfo;
   /** Dynamic sides (Docker containers), called by refresh(); never rejects (returns [] on failure). */
@@ -672,8 +700,16 @@ export function createSides(opts: {
   maxLineChars?: number;
 }) {
   const sides = new Map<string, Side>(opts.targets.map((t) => [t.id, { ...t, state: "off", conns: new Map(), gits: new Map() }]));
+  const staticIds = new Set(opts.targets.map((t) => t.id));
   /** Candidates identified as Self (ADR-0046): never listed, started or managed as a Side. */
   const selfSides = new Set<string>();
+  /** Ids handed out by Settings discovery / ssh.add: check / start may name them before they are configured. */
+  const candidateIds = new Set<string>();
+  /** Last blocked check result per side (shown in Settings while it stays off). */
+  const blockedChecks = new Map<string, NonNullable<SideInfo["blocked"]>>();
+  /** Ids that discovery has listed (targets are known from the start): dynamic saved sides (Docker, SSH) stay `missing` until then. */
+  const discovered = new Set<string>(staticIds);
+  const needsDiscover = (id: string) => (kindOf(id) === "docker" || kindOf(id) === "ssh") && !!opts.discover;
   const localDirs = (opts.localDirs ?? (opts.posixLocal ? [homedir()] : [])).map((p) => posix.normalize(p).replace(/(.)\/+$/, "$1")).filter(canonical);
   const routers = new Set<Router>();
   const changeListeners = new Set<() => void>();
@@ -688,8 +724,21 @@ export function createSides(opts: {
    * Sides attached at the last shutdown. Added on ready; removed when the Side ends on purpose (no Hub, mismatch, lost for good);
    * kept on Hub close, a dropped pipe and an unreachable host.
    */
-  const attached = new Set(opts.attached?.read() ?? [...saved.keys()]);
+  const attached = new Set(opts.attached?.read() ?? [...saved.keys()].filter((id) => saved.get(id)?.start !== false));
+  /** Configured Sides: static targets, saved records (including legacy ones) and attached records. Only these are listed and routable. */
+  const configured = new Set<string>([...staticIds, ...saved.keys(), ...attached]);
+  /** Makes or finds the runtime entry of a known side ID; undefined for an unknown kind. */
+  function ensure(id: string): Side | undefined {
+    const existing = sides.get(id);
+    if (existing) return existing;
+    const k = kindOf(id);
+    if (!k) return undefined;
+    const s: Side = { ...sideTarget(k, nameOf(id)), state: "off", conns: new Map(), gits: new Map() };
+    sides.set(id, s);
+    return s;
+  }
   const setAttached = (id: string, on: boolean) => {
+    if (on) configured.add(id);
     if (closing || attached.has(id) === on) return;
     on ? attached.add(id) : attached.delete(id);
     opts.attached?.write([...attached]);
@@ -716,7 +765,8 @@ export function createSides(opts: {
   const startSaved = (id: string, retried = false) => {
     const e = saved.get(id);
     if (closing) return;
-    if (!e) {
+    const on = !!e && e.start !== false;
+    if (!on) {
       // "Start with Agent Deck" off: only a Side attached at the last shutdown is attached again; no Hub is started.
       if (attached.has(id)) start(id, "never", undefined, undefined, true).catch(() => {});
       return;
@@ -724,6 +774,8 @@ export function createSides(opts: {
     const same = (e.key !== undefined && e.key === opts.key?.()) || e.update === false;
     // "Start with Agent Deck" on is the owner's opt-in: the Side is connected and a Hub is started there when none runs (launch, not attach-only).
     start(id, same ? "never" : "needed", undefined, !same, undefined).catch((err) => {
+      // Blocked (tmux / no CLI): stays off in Settings with its reason, waits for Retry.
+      if ((err as { blocked?: boolean }).blocked) return;
       console.error(`starting ${id} failed:`, (err as Error).message);
       // A setup error is a fault the user fixes ("... then retry"): it waits for Retry. node_changed is transient: it keeps the one retry.
       const setup = (err as { setup?: string }).setup;
@@ -732,7 +784,19 @@ export function createSides(opts: {
   };
   const autoStart = (id: string) => {
     if (!(saved.has(id) || attached.has(id)) || autoTried.has(id)) return;
+    if (!sides.has(id) || (needsDiscover(id) && !discovered.has(id))) return;
     autoTried.add(id);
+    // A saved Side that needs tmux / a supported CLI stays off (blocked in Settings) until the dependency is fixed.
+    if (opts.check) {
+      void probe(id).then(
+        (c) => {
+          if (c.verdict === "blocked" && (c.reason === "tmux_missing" || c.reason === "cli_missing")) return;
+          startSaved(id);
+        },
+        () => startSaved(id),
+      );
+      return;
+    }
     startSaved(id);
   };
   /** Last list of each saved side (projects, recent projects, sessions, worktrees). */
@@ -747,7 +811,7 @@ export function createSides(opts: {
     const now = Date.now();
     const n = [...(exits.get(s.id) ?? []).filter((t) => now - t < 600_000), now];
     exits.set(s.id, n);
-    if (closing || !saved.has(s.id) || n.length > restartMs.length) return false;
+    if (closing || !saved.has(s.id) || saved.get(s.id)?.start === false || n.length > restartMs.length) return false;
     Object.assign(s, { state: "starting", message: undefined });
     later(s.id, restartMs[n.length - 1]!, async () => {
       // A container that is gone is not restarted: it starts when it is listed again.
@@ -884,6 +948,8 @@ export function createSides(opts: {
     void (async () => {
       let downAt = Date.now();
       for (let i = 0; !closing; ) {
+        // Removed while the update runs: never attach or start it again.
+        if (s.removed || !configured.has(id)) return;
         if (s.state === "ready" && s.gen !== from) break;
         if (s.state === "ready") downAt = Date.now();
         else if (Date.now() - downAt > SIDE_GRACE_MINUTES * 60_000 + 60_000) return void fail("did not come back after the update");
@@ -898,10 +964,13 @@ export function createSides(opts: {
 
   /** `attach`: attach to the Hub that runs there only (a reconnect, a Hub start of a Side attached before); else a Hub is started there when none runs. */
   function start(id: string, setup: SideSetup = "needed", nodeNote?: string, bundleOnly?: boolean, attach?: boolean): Promise<void> {
-    const s = sides.get(id);
+    const s = selfSides.has(id) ? undefined : ensure(id);
     if (!s) return Promise.reject(new Error(`unknown side ${id}`));
     if (s.state === "ready") return Promise.resolve();
     if (s.starting) return s.starting;
+    // Starting a side (Add, Retry, an Open project pick) configures it: it stays listed in Settings, even when it fails.
+    configured.add(id);
+    delete s.removed;
     clearTimeout(timers.get(id));
     timers.delete(id);
     delete s.update;
@@ -917,6 +986,16 @@ export function createSides(opts: {
     changed();
     spans.set(s, { top: perf.span("side.start") });
     s.starting = (async () => {
+      // A Side known to be blocked (tmux / a supported CLI missing) is re-checked before installing or starting anything (ADR-0046).
+      if (!attach && opts.check && blockedChecks.has(id)) {
+        const c = await probe(id).catch(() => undefined);
+        if (c?.verdict === "blocked" && (c.reason === "tmux_missing" || c.reason === "cli_missing")) {
+          delete s.phase;
+          Object.assign(s, { state: "off", message: undefined, proc: undefined });
+          changed();
+          throw Object.assign(new Error(c.message ?? `${s.label} cannot run sessions`), { blocked: true, check: c });
+        }
+      }
       let proc: SideProcess;
       const spawning = perf.span("side.spawn", spans.get(s)?.top);
       try {
@@ -941,6 +1020,8 @@ export function createSides(opts: {
         const raw = (e as Error).message;
         const message = (raw.startsWith(s.label) ? raw : `${s.label}: ${raw}`) + fallbackNote(s);
         delete s.phase;
+        delete s.blocked;
+        blockedChecks.delete(s.id);
         Object.assign(s, { state: "error", message, proc: undefined });
         changed();
         throw new Error(message);
@@ -1000,6 +1081,9 @@ export function createSides(opts: {
           delete s.phase;
           delete s.bundle;
           delete s.fallback;
+          delete s.blocked;
+          blockedChecks.delete(s.id);
+          configured.add(s.id);
           clashed.delete(s.id);
           Object.assign(s, { state: "ready", message: undefined, killTree: f.killTree, running: undefined, startedBy: f.startedBy, machine: f.machine, gen: (s.gen ?? 0) + 1 });
           // A Hub that an attach started and that runs another build is replaced by this build once nothing runs there; a Hub the user started is never touched.
@@ -1031,6 +1115,23 @@ export function createSides(opts: {
       }, opts.maxLineChars ?? MAX_SIDE_LINE_CHARS, () => console.error(`side ${s.id}: dropped a line (too long, more than ${opts.maxLineChars ?? MAX_SIDE_LINE_CHARS} chars)`));
       proc.on("exit", (code) => {
         clearInterval(s.beat);
+        if (s.removed) {
+          delete s.blocked;
+          blockedChecks.delete(s.id);
+          s.conns.clear();
+          s.running = false;
+          for (const [gid, c] of s.gits) {
+            clearTimeout(c.timer);
+            c.fail(new SideGone(`${s.label} was removed`, true));
+            s.gits.delete(gid);
+          }
+          for (const reqId of [...(requestsOf.get(s.id) ?? [])]) forgetRequest(reqId);
+          if (s.state !== "ready") reject(Object.assign(new Error(`${s.label} was removed`), setupCode && { setup: setupCode }));
+          routers.forEach((r) => r.detach(s.id));
+          return;
+        }
+        delete s.blocked;
+        blockedChecks.delete(s.id);
         const wasReady = s.state === "ready";
         // A crashed side logs `agent-deck daemon: uncaughtException: <error>` first; Node's own fatal print ends in frames and a `Node.js vX` trailer.
         const crash = CRASH.exec(partial)?.[1] ?? crashLine;
@@ -1168,29 +1269,54 @@ export function createSides(opts: {
 
   /** One check per side at a time: a second request gets the running one's answer. */
   const checking = new Map<string, Promise<SideCheck>>();
+  /** Keeps the blocked reason of the last check for Settings; clears it when the check passes. */
+  function recordCheck(id: string, r: SideCheck) {
+    const s = sides.get(id);
+    const prev = blockedChecks.get(id);
+    if (r.verdict === "blocked" && r.reason) {
+      const label = s?.label ?? sideTarget(kindOf(id) ?? "wsl", nameOf(id)).label;
+      const next = { reason: r.reason, message: r.message ?? checkMessage(r.reason, label) };
+      if (prev?.reason !== next.reason || prev?.message !== next.message) {
+        blockedChecks.set(id, next);
+        if (s && s.state !== "ready") s.blocked = next;
+        changed();
+      }
+      return;
+    }
+    let diff = blockedChecks.delete(id);
+    if (s?.blocked) (delete s.blocked, (diff = true));
+    if (diff) changed();
+  }
+  /** Runs the read-only check script for `id` (no ready/starting shortcut), one at a time. */
+  function probe(id: string): Promise<SideCheck> {
+    const running = checking.get(id);
+    if (running) return running;
+    const s = sides.get(id);
+    const key = opts.key?.() ?? "";
+    const docker = isDocker(id);
+    const label = s?.label ?? sideTarget(kindOf(id) ?? "wsl", nameOf(id)).label;
+    const ms = opts.checkMs ?? 30_000;
+    let timer: ReturnType<typeof setTimeout>;
+    const timeout = new Promise<SideCheck>((resolve) => (timer = setTimeout(() => resolve(blockedCheck(key, label, "unreachable", { docker, detail: "no answer in time" })), ms)));
+    const asked = (opts.check ? opts.check(id) : Promise.resolve(blockedCheck(key, label, "check_failed", { docker, detail: "this version of Agent Deck cannot check it" }))).catch((e) => blockedCheck(key, label, "check_failed", { docker, detail: (e as Error).message }));
+    const p = Promise.race([asked, timeout]).then((r) => (recordCheck(id, r), r)).finally(() => (clearTimeout(timer), checking.delete(id)));
+    checking.set(id, p);
+    return p;
+  }
   /**
    * `side.check`: read-only. A ready side answers `running` and a starting one `starting` without running anything; otherwise
    * `opts.check` looks at it (never rejects; no answer in `checkMs`: blocked `unreachable`).
    */
   function check(id: string): Promise<SideCheck> {
-    const s = sides.get(id)!;
+    const s = sides.get(id);
     const key = opts.key?.() ?? "";
     const facts = (running: boolean): SideCheck["facts"] => ({ reachable: true, running, installed: "current" });
-    if (s.state === "ready") return Promise.resolve({ verdict: "running", key, facts: facts(true) });
-    if (s.state === "starting") return Promise.resolve({ verdict: "starting", key, facts: facts(true), ...(s.phase && { phase: s.phase }) });
-    const running = checking.get(id);
-    if (running) return running;
-    const docker = isDocker(id);
-    const ms = opts.checkMs ?? 30_000;
-    let timer: ReturnType<typeof setTimeout>;
-    const timeout = new Promise<SideCheck>((resolve) => (timer = setTimeout(() => resolve(blockedCheck(key, s.label, "unreachable", { docker, detail: "no answer in time" })), ms)));
-    const asked = (opts.check ? opts.check(id) : Promise.resolve(blockedCheck(key, s.label, "check_failed", { docker, detail: "this version of Agent Deck cannot check it" }))).catch((e) => blockedCheck(key, s.label, "check_failed", { docker, detail: (e as Error).message }));
-    const p = Promise.race([asked, timeout]).finally(() => (clearTimeout(timer), checking.delete(id)));
-    checking.set(id, p);
-    return p;
+    if (s?.state === "ready") return Promise.resolve({ verdict: "running", key, facts: facts(true) });
+    if (s?.state === "starting") return Promise.resolve({ verdict: "starting", key, facts: facts(true), ...(s.phase && { phase: s.phase }) });
+    return probe(id);
   }
 
-  for (const id of new Set([...saved.keys(), ...attached])) if (sides.has(id)) autoStart(id);
+  for (const id of new Set([...saved.keys(), ...attached])) autoStart(id);
 
   let lastDiscover = 0;
   /** IDs the last discover() listed. */
@@ -1213,16 +1339,19 @@ export function createSides(opts: {
           let diff = opts.dockerState?.() !== before;
           const ids = new Set(found.map((t) => t.id));
           listed = ids;
-          for (const t of found)
+          for (const t of found) {
+            discovered.add(t.id);
             if (!sides.has(t.id)) {
               sides.set(t.id, { ...t, state: "off", conns: new Map(), gits: new Map() });
-              dynamic.add(t.id);
               diff = true;
             }
+            if (!staticIds.has(t.id)) dynamic.add(t.id);
+          }
           for (const id of dynamic)
             if (!ids.has(id) && sides.get(id)?.state === "off") {
               sides.delete(id);
               dynamic.delete(id);
+              discovered.delete(id);
               autoTried.delete(id);
               diff = true;
             }
@@ -1237,21 +1366,52 @@ export function createSides(opts: {
   // A saved Docker side that is not running starts when its container runs again, without a browser asking for a list.
   const poll = opts.discover
     ? setInterval(() => {
-        if ([...saved.keys()].some((id) => isDocker(id) && !["ready", "starting"].includes(sides.get(id)?.state ?? ""))) void refresh(true);
+        if ([...saved.keys()].some((id) => saved.get(id)?.start !== false && isDocker(id) && !["ready", "starting"].includes(sides.get(id)?.state ?? ""))) void refresh(true);
       }, opts.pollMs ?? 30_000)
     : undefined;
   poll?.unref();
 
   /** The side row of a saved ID the hub does not list. */
-  const missingRow = (id: string): SideInfo => ({ id, label: sideTarget(kindOf(id) ?? "wsl", nameOf(id)).label, state: "off", missing: true, autoStart: true });
+  const missingRow = (id: string): SideInfo => {
+    const blocked = blockedChecks.get(id);
+    return { id, label: sideTarget(kindOf(id) ?? "wsl", nameOf(id)).label, state: "off", missing: true, ...(saved.has(id) && saved.get(id)?.start !== false && { autoStart: true as const }), ...(blocked && { blocked }) };
+  };
+  /** A configured Docker / SSH side that the last discovery did not list yet: shown in Settings as missing, never in normal selectors. */
+  const isMissingNow = (id: string, s: Side | undefined) => configured.has(id) && needsDiscover(id) && !discovered.has(id) && (s?.state ?? "off") === "off";
 
   return {
-    /** Every side, local first. Self candidates are never listed. */
-    list: (): SideInfo[] => [
-      { id: LOCAL_SIDE, label: opts.localLabel ?? "Windows", state: "ready", ...(opts.localMachine && { machine: opts.localMachine }) },
-      ...[...sides.values()].filter((s) => !selfSides.has(s.id)).map(({ id, label, state, message, phase, bundle, fallback, nodeNote, update, updatePending, mismatch, machine }) => ({ id, label, state, ...(machine && { machine }), ...(message && { message }), ...(mismatch && { mismatch }), ...(phase && state === "starting" && { phase }), ...(bundle && state === "starting" && { bundle }), ...(fallback && (state === "starting" || state === "error" || (state === "off" && update)) && { fallback }), ...(nodeNote && state === "starting" && { nodeNote }), ...(saved.has(id) && { autoStart: true as const }), ...(updatePending && state === "ready" && { updatePending: true as const }), ...(saved.get(id)?.update === false && { autoUpdate: false as const }), ...(update && state === "off" && { update: true as const }) })),
-      ...[...saved.keys()].filter((id) => !sides.has(id) && !selfSides.has(id)).map(missingRow),
-    ],
+    /** Configured sides only, local first. Self candidates and unconfigured discovered candidates are never listed. */
+    list: (): SideInfo[] => {
+      const rows: SideInfo[] = [];
+      for (const s of sides.values()) {
+        if (!configured.has(s.id) || selfSides.has(s.id)) continue;
+        if (isMissingNow(s.id, s)) {
+          rows.push(missingRow(s.id));
+          continue;
+        }
+        const { id, label, state, message, phase, bundle, fallback, nodeNote, update, updatePending, mismatch, machine } = s;
+        const blocked = blockedChecks.get(id);
+        rows.push({
+          id,
+          label,
+          state,
+          ...(machine && { machine }),
+          ...(message && { message }),
+          ...(mismatch && { mismatch }),
+          ...(phase && state === "starting" && { phase }),
+          ...(bundle && state === "starting" && { bundle }),
+          ...(fallback && (state === "starting" || state === "error" || (state === "off" && update)) && { fallback }),
+          ...(nodeNote && state === "starting" && { nodeNote }),
+          ...(saved.has(id) && saved.get(id)?.start !== false && { autoStart: true as const }),
+          ...(updatePending && state === "ready" && { updatePending: true as const }),
+          ...(saved.get(id)?.update === false && { autoUpdate: false as const }),
+          ...(update && state === "off" && { update: true as const }),
+          ...(blocked && state !== "ready" && { blocked }),
+        });
+      }
+      for (const id of configured) if (!sides.has(id) && !selfSides.has(id)) rows.push(missingRow(id));
+      return [{ id: LOCAL_SIDE, label: opts.localLabel ?? "Windows", state: "ready", hostname: opts.localHostname ?? osHostname(), ...(opts.localMachine && { machine: opts.localMachine }) }, ...rows];
+    },
     /** Settings-only discovery (ADR-0046): read-only handshake; drops failures/Self, merges equal fingerprints, clears saved Self records. */
     async discoverCandidates(): Promise<SideDiscoveryResult> {
       const { candidates, selfIds } = await discoverSideCandidates({
@@ -1259,10 +1419,15 @@ export function createSides(opts: {
         handshake: opts.handshake ?? ((id: string) => handshakeCandidate(id)),
         selfFingerprint: opts.selfFingerprint ?? (() => localFingerprint()),
       });
+      for (const c of candidates) for (const a of c.aliases) candidateIds.add(a.id);
+      // A machine that is already a Configured Side is not a candidate to add again.
+      const visible = candidates.filter((c) => !c.aliases.some((a) => configured.has(a.id)));
       if (selfIds.length) {
         let dirty = false;
         for (const id of selfIds) {
           selfSides.add(id);
+          configured.delete(id);
+          blockedChecks.delete(id);
           if (saved.delete(id)) dirty = true;
           attached.delete(id);
           if (lists.delete(id)) (sigs.delete(id), (dirty = true));
@@ -1288,26 +1453,34 @@ export function createSides(opts: {
         if (dirty) (persist(), writeCache());
         changed();
       }
-      return { candidates };
+      return { candidates: visible };
     },
     /** "Start with Agent Deck" / "Update automatically" (side.prefs). False: no such side. Turning start on starts nothing now. */
     prefs(id: string, p: { start?: boolean; update?: boolean }): boolean {
-      if (selfSides.has(id) || (!sides.has(id) && !saved.has(id))) return false;
+      if (selfSides.has(id) || id === LOCAL_SIDE) return false;
+      if (!(configured.has(id) || sides.has(id) || saved.has(id) || attached.has(id) || candidateIds.has(id))) return false;
       if (p.start === false) {
-        saved.delete(id);
-        // A restart waiting for its timer shows `starting`: with the timer gone the side is off.
-        const s = sides.get(id);
-        clearTimeout(timers.get(id));
-        if (timers.delete(id) && s && s.state === "starting" && !s.starting) Object.assign(s, { state: "off", message: undefined });
-        if (lists.delete(id)) (sigs.delete(id), writeCache());
-      } else if (p.start === true && !saved.has(id)) {
-        saved.set(id, { id });
+        const e = saved.get(id);
+        if (e) {
+          e.start = false;
+          // A restart waiting for its timer shows `starting`: with auto-start off the side is off until Retry.
+          const s = sides.get(id);
+          clearTimeout(timers.get(id));
+          if (timers.delete(id) && s && s.state === "starting" && !s.starting) Object.assign(s, { state: "off", message: undefined });
+          if (lists.delete(id)) (sigs.delete(id), writeCache());
+        }
+      } else if (p.start === true) {
+        const e = saved.get(id);
+        if (e) delete e.start;
+        else saved.set(id, { id });
+        ensure(id);
+        configured.add(id);
         // Next hub start, not now (a listed container would start at once).
         autoTried.add(id);
       }
       const e = saved.get(id);
       if (e && p.update !== undefined) p.update ? delete e.update : (e.update = false);
-      persist();
+      if (e) persist();
       changed();
       return true;
     },
@@ -1323,7 +1496,60 @@ export function createSides(opts: {
     /** Last lists of the saved sides that are not ready. */
     cached: (): [string, unknown][] => [...lists].filter(([id]) => saved.has(id) && sides.get(id)?.state !== "ready").map(([id, j]) => [id, JSON.parse(j)]),
     docker: () => opts.dockerState?.(),
+    /** A known Side by ID (configured or discovered; never Self). UI selectors use `list()` and ready state. */
     has: (id: string) => sides.has(id) && !selfSides.has(id),
+    /** Whether Settings may check / start / save / remove this Side ID (a configured Side or a discovered candidate). */
+    manageable: (id: string) => id !== LOCAL_SIDE && !selfSides.has(id) && (configured.has(id) || sides.has(id) || saved.has(id) || attached.has(id) || candidateIds.has(id)),
+    /** Removes a Configured Side from this Hub only: saved, attached, runtime connection and cache; remote data stays. */
+    remove(id: string): boolean {
+      if (selfSides.has(id) || id === LOCAL_SIDE) return false;
+      if (!(configured.has(id) || saved.has(id) || attached.has(id))) return false;
+      saved.delete(id);
+      attached.delete(id);
+      configured.delete(id);
+      persist();
+      opts.attached?.write([...attached]);
+      clearTimeout(timers.get(id));
+      timers.delete(id);
+      autoTried.delete(id);
+      exits.delete(id);
+      blockedChecks.delete(id);
+      const s = sides.get(id);
+      if (s) {
+        s.removed = true;
+        clearInterval(s.beat);
+        try {
+          s.proc?.kill();
+        } catch {
+          // Already gone.
+        }
+        delete s.lost;
+        delete s.updatingRemote;
+        delete s.updatePending;
+        delete s.mismatch;
+        delete s.phase;
+        delete s.bundle;
+        delete s.fallback;
+        delete s.nodeNote;
+        delete s.update;
+        delete s.blocked;
+        s.conns.clear();
+        Object.assign(s, { state: "off", proc: undefined, starting: undefined, message: undefined, running: false });
+      }
+      for (const reqId of [...(requestsOf.get(id) ?? [])]) forgetRequest(reqId);
+      requestsOf.delete(id);
+      clashed.delete(id);
+      for (const [key, owner] of [...sessionSide]) if (owner === id) sessionSide.delete(key);
+      for (const [key, owner] of [...terminalSide]) if (owner === id) terminalSide.delete(key);
+      for (const [key, owner] of [...cwdSide]) if (owner === id) cwdSide.delete(key);
+      if (lists.delete(id)) (sigs.delete(id), writeCache());
+      dynamic.delete(id);
+      discovered.delete(id);
+      if (!staticIds.has(id)) sides.delete(id);
+      routers.forEach((r) => r.detach(id));
+      changed();
+      return true;
+    },
     /** The Hub there was started by an attach (ADR 0023): only such a Hub gets this Hub's settings; a Hub the user started keeps its own. */
     attachStarted: (id: string) => sides.get(id)?.startedBy === "attach",
     check,
@@ -1358,7 +1584,9 @@ export function createSides(opts: {
       if (!opts.addSshHost) throw new Error("ssh is not available on this machine.");
       const a = opts.addSshHost(command, alias);
       await refresh(true);
-      return sideTarget("ssh", a).id;
+      const id = sideTarget("ssh", a).id;
+      candidateIds.add(id);
+      return id;
     },
     /** The hub can add SSH hosts, so the web shows the SSH kind with no host yet. */
     sshAvailable: !!opts.addSshHost,
@@ -1835,8 +2063,13 @@ export function createRouter(opts: {
   }
   const hubOwn: { [T in ClientMessage["type"]]?: (msg: Msg) => Promise<unknown> } = {
     "side.start": async (msg) => {
-      if (typeof msg.side !== "string" || !sides.has(msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `unknown side ${String(msg.side)}` });
+      if (typeof msg.side !== "string" || !sides.manageable(msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `unknown side ${String(msg.side)}` });
       if (msg.setup !== undefined && msg.setup !== "never" && msg.setup !== "needed" && msg.setup !== "force") return send({ type: "error", reqId: msg.reqId, code: "bad_request", message: "setup must be never, needed or force" });
+      // tmux + at least one supported CLI are required to add / start a Configured Side (ADR-0046).
+      const c = await sides.check(msg.side);
+      if (c.verdict === "blocked" && (c.reason === "tmux_missing" || c.reason === "cli_missing")) {
+        return send({ type: "error", reqId: msg.reqId, code: "side_failed", message: c.message ?? (c.reason === "tmux_missing" ? "tmux is missing" : "no supported CLI is installed") });
+      }
       try {
         await sides.start(msg.side, msg.setup);
         router.attach(msg.side);
@@ -1846,7 +2079,7 @@ export function createRouter(opts: {
       }
     },
     "side.updateRemote": async (msg) => {
-      if (typeof msg.side !== "string" || !sides.has(msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `unknown side ${String(msg.side)}` });
+      if (typeof msg.side !== "string" || !sides.manageable(msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `unknown side ${String(msg.side)}` });
       try {
         await sides.updateRemote(msg.side);
         return send({ type: "reply", reqId: msg.reqId, result: {} });
@@ -1855,7 +2088,7 @@ export function createRouter(opts: {
       }
     },
     "side.prefs": async (msg) => {
-      if (typeof msg.side !== "string" || msg.side === LOCAL_SIDE || !sides.list().some((s) => s.id === msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `unknown side ${String(msg.side)}` });
+      if (typeof msg.side !== "string" || !sides.manageable(msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `unknown side ${String(msg.side)}` });
       const ok = (v: unknown) => v === undefined || typeof v === "boolean";
       // GH-1078: `graceMinutes` of an older browser is accepted and ignored (the Grace period is SIDE_GRACE_MINUTES).
       const graceOnly = msg.start === undefined && msg.update === undefined && (msg as { graceMinutes?: unknown }).graceMinutes !== undefined;
@@ -1874,8 +2107,16 @@ export function createRouter(opts: {
     },
     "side.check": async (msg) => {
       // Read-only and the hub's own: never forwarded to a side.
-      if (typeof msg.side !== "string" || !sides.has(msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `unknown side ${String(msg.side)}` });
+      if (typeof msg.side !== "string" || !sides.manageable(msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `unknown side ${String(msg.side)}` });
       return send({ type: "reply", reqId: msg.reqId, result: await sides.check(msg.side) });
+    },
+    "side.list": async (msg) => {
+      // Lightweight configured Side status for Settings and the normal UI (local first).
+      return send({ type: "reply", reqId: msg.reqId, result: { sides: sides.list() } satisfies SideListResult });
+    },
+    "side.remove": async (msg) => {
+      if (typeof msg.side !== "string" || !sides.remove(msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `unknown side ${String(msg.side)}` });
+      return send({ type: "reply", reqId: msg.reqId, result: {} });
     },
     "side.discover": async (msg) => {
       // Settings-only and strictly read-only (ADR-0046): never forwarded to a side and never fills the normal side list.

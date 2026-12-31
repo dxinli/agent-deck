@@ -248,7 +248,7 @@ describe("docker sides", () => {
 
 describe("checkDockerSide (side.check of a container)", () => {
   const out = (lines: string[]) => lines.map((l) => `AGENT_DECK_CHECK ${l}`).join("\n");
-  const ALL = ["node=22.4.0", "foundnode=1", "make=1", "python3=1", "cxx=1", "credentials=1", "writable=/tmp", "installed=none"];
+  const ALL = ["node=22.4.0", "foundnode=1", "make=1", "python3=1", "cxx=1", "tmux=tmux 3.4", "cli_claude=2.0.0", "credentials=1", "writable=/tmp", "installed=none"];
   const running = { inspect: { code: 0, stdout: "true\n" } };
   const run = (answers: Record<string, Answer>, pkgDir = pkg()) => {
     const f = fake({ ...running, ...answers });
@@ -327,7 +327,7 @@ describe("checkDockerSide (side.check of a container)", () => {
 });
 
 describe("prepareDockerSide: the host-assembled bundle", () => {
-  const probeOut = (arch: string, libc = "glibc") => ["arch=" + arch, "libc=" + libc, "glibc=2.36", "cxxrt=1"].map((l) => `AGENT_DECK_CHECK ${l}`).join("\n");
+  const probeOut = (arch: string, libc = "glibc") => ["arch=" + arch, "libc=" + libc, "glibc=2.36", "cxxrt=1", "tmux=tmux 3.4", "cli_claude=2.0.0"].map((l) => `AGENT_DECK_CHECK ${l}`).join("\n");
   const sideBuildPkg = (withSide = true) => {
     const d = pkg();
     if (withSide) {

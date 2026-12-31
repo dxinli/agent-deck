@@ -17,7 +17,7 @@ const hasSh = spawnSync("sh", ["-c", "true"]).status === 0;
 const SH = existsSync("/bin/sh") ? "/bin/sh" : "sh";
 const KEY = "0.5.0-1700";
 
-const base = { make: true, python3: true, cxx: true, installed: "none" as "current" | "other" | "none", node: "22.4.0" as string | undefined, foundNode: true as boolean | undefined };
+const base = { make: true, python3: true, cxx: true, installed: "none" as "current" | "other" | "none", node: "22.4.0" as string | undefined, foundNode: true as boolean | undefined, tmux: "tmux 3.4" as string | undefined, clis: { claude: "2.0.0" } as Partial<Record<"claude" | "codex" | "pi", string>> | undefined, depsChecked: true };
 const verdict = (checked: Partial<Parameters<typeof verdictOf>[0]["checked"]>, o: Partial<Parameters<typeof verdictOf>[0]> = {}) => verdictOf({ key: KEY, label: "WSL: Ubuntu", kind: "wsl", build: true, checked: { ...base, ...checked }, ...o });
 
 describe("checkScript", () => {
@@ -57,6 +57,13 @@ describe("checkScript", () => {
     expect(w).not.toContain("nvm.sh");
   });
 
+  it("reports tmux and the supported CLIs (read-only command lookups and versions)", () => {
+    for (const kind of ["wsl", "docker", "ssh"] as const) {
+      const s = checkScript(KEY, kind, "C:\\pkg");
+      for (const part of ["command -v tmux", "tmux -V", "for c in claude codex pi", "cli_$c", "emit tmux"]) expect(s).toContain(part);
+    }
+  });
+
   it("is plain sh", () => {
     if (hasSh) for (const kind of ["wsl", "docker", "ssh"] as const) expect(spawnSync("sh", ["-n", "-c", checkScript(KEY, kind, "/p")]).status).toBe(0);
   });
@@ -79,6 +86,9 @@ describe("parseCheck", () => {
     }
     {
       expect(parseCheck(out(["node=22.4.0", "make=1"]))).toBeUndefined();
+      expect(parseCheck(out(["tmux=tmux 3.4", "cli_claude=2.0.0", "cli_codex=0.9.0", "cli_pi=none", "installed=none"]))).toMatchObject({ tmux: "tmux 3.4", clis: { claude: "2.0.0", codex: "0.9.0" }, depsChecked: true });
+      expect(parseCheck(out(["tmux=none", "cli_claude=none", "cli_codex=none", "cli_pi=none", "installed=none"]))).toMatchObject({ clis: {}, depsChecked: true });
+      expect(parseCheck(out(["tmux=none", "cli_claude=none", "cli_codex=none", "cli_pi=none", "installed=none"]))!.tmux).toBeUndefined();
       expect(parseCheck("bash: wsl: command not found")).toBeUndefined();
       expect(parseCheck(out(["installed=maybe"]))).toBeUndefined();
     }
@@ -107,6 +117,9 @@ describe("verdictOf", () => {
   it("running on a table of facts", () => {
     const table: [string, Partial<typeof base> & { installed?: "current" | "other" | "none"; installedKey?: string; packageVisible?: boolean; writable?: string[] }, Partial<Parameters<typeof verdictOf>[0]>, string, string | undefined][] = [
       ["install", {}, {}, "install", undefined],
+      ["no tmux", { tmux: undefined }, {}, "blocked", "tmux_missing"],
+      ["no supported CLI", { clis: {} }, {}, "blocked", "cli_missing"],
+      ["one supported CLI missing: not blocked", { clis: { codex: "0.9.0" } }, {}, "install", undefined],
       ["update", { installed: "other", installedKey: "0.4.0-1" }, {}, "update", undefined],
       ["installed", { installed: "current" }, {}, "installed", undefined],
       ["no build", { installed: "current" }, { build: false }, "blocked", "no_build"],
@@ -134,7 +147,7 @@ describe("verdictOf", () => {
 
   it("facts carry what was seen; the message never names the copy method", () => {
     const r = verdict({ installed: "other", installedKey: "0.4.0-1", writable: ["/tmp"] }, { kind: "docker", label: "Docker: dev", name: "dev", cpUsable: true });
-    expect(r.facts).toEqual({ reachable: true, running: true, node: "22.4.0", nodeOk: true, buildTools: { make: true, python3: true, cxx: true }, installed: "other", installedKey: "0.4.0-1", writable: ["/tmp"] });
+    expect(r.facts).toEqual({ reachable: true, running: true, node: "22.4.0", nodeOk: true, buildTools: { make: true, python3: true, cxx: true }, installed: "other", installedKey: "0.4.0-1", writable: ["/tmp"], tmux: "tmux 3.4", clis: { claude: "2.0.0" } });
     for (const reason of ["gone", "not_running", "unreachable", "no_build", "package_unreadable", "node_missing", "node_old", "build_tools_missing", "no_writable_path", "check_failed"] as const)
       for (const docker of [true, false]) expect(checkMessage(reason, "X", { docker, detail: "d", name: "n" }), reason).not.toMatch(/docker cp|docker exec|\bcp\b|stream|exec/i);
   });
@@ -185,6 +198,8 @@ describe("verdictOf", () => {
   it("every reason has a short plain message", () => {
     expect(checkMessage("node_old", "WSL: Ubuntu", { detail: "20.1.0" })).toContain("20.1.0");
     expect(checkMessage("not_running", "Docker: dev", { docker: true, name: "dev" })).toContain("docker start dev");
+    expect(checkMessage("tmux_missing", "WSL: Ubuntu")).toContain("tmux");
+    expect(checkMessage("cli_missing", "WSL: Ubuntu")).toContain("CLI");
     expect(blockedCheck(KEY, "X", "gone").facts).toEqual({ reachable: false, installed: "none" });
   });
 });

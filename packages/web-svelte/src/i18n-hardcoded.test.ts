@@ -14,7 +14,7 @@ const READABLE_ARIA = new Set(["arialabel", "ariadescription", "ariavaluetext", 
 /** Attributes whose string value is an identifier, a style, a variant or a protocol value, never text a person reads. Compared lower-case, without `-`. */
 const DENY = new Set(
   [
-    "className", "class", "id", "key", "type", "role", "href", "src", "rel", "target", "name", "value", "method", "htmlFor", "for", "autoComplete", "inputMode", "enterKeyHint", "lang", "dir", "form", "accept", "pattern",
+    "className", "class", "id", "key", "type", "role", "href", "src", "rel", "target", "name", "value", "method", "htmlFor", "for", "toggleTestId", "autoComplete", "inputMode", "enterKeyHint", "lang", "dir", "form", "accept", "pattern",
     "d", "viewBox", "fill", "stroke", "xmlns", "variant", "size", "side", "align", "kind", "mode", "testId",
     // Component props that take an id, a command name, a state or an HTML/SVG enum.
     "area", "as", "command", "controls", "describedBy", "field", "from", "grouping", "ids", "initial", "language", "path", "resize", "scope", "sendMode", "state", "surface", "tier", "toolName",

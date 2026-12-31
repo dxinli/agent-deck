@@ -247,6 +247,10 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "side.updateRemote"; side: string }
   /** Read-only look at a side (nothing is installed or started; the hub answers it, a side never sees it): reply `SideCheck`, error `unknown_side`. */
   | { type: "side.check"; side: string }
+  /** Lightweight status of the configured sides (this Hub first as `local`): reply `SideListResult`. */
+  | { type: "side.list" }
+  /** Remove a Configured Side from this Hub: clears saved, attached, runtime connections and cache; remote daemon, sessions, projects and data stay. Labels and project overrides stay. Reply `{}`; error `unknown_side`. */
+  | { type: "side.remove"; side: string }
   /** Settings only (ADR-0046): discover Side candidates (WSL distros on a Windows Hub, running Linux Docker containers, ssh config hosts with Include) and run the read-only Side handshake on each. Reply `SideDiscoveryResult`; handshake failures, Self and duplicate-fingerprint candidates are already filtered / merged. Nothing is installed, started or written on any machine. */
   | { type: "side.discover" }
   /** Add SSH host: writes a `Host` block for `ssh user@host -p N [-i key] [-J jump]` to the ssh config (alias defaults to the host name). Reply `SshAddResult`; error `bad_request` with the reason (bad command, alias exists, no ssh). Broadcasts nothing: the list is read again. */
@@ -923,6 +927,8 @@ export function worktreeNameError(name: string): string | undefined {
 export type SideInfo = {
   id: string;
   label: string;
+  /** This Hub's own hostname (only the local row); tooltip / subtitle of the local entry in selectors and status. */
+  hostname?: string;
   /** The Side's own machine facts (platform, HOME, canonical roots); absent for an older Side or one not ready. */
   machine?: MachineInfo;
   /** `reconnecting`: the pipe to the Hub of the Side dropped; that Hub keeps running and this hub attaches again. */
@@ -947,7 +953,11 @@ export type SideInfo = {
   update?: true;
   /** A saved side the hub does not list now (a Docker container that is not running); named for Settings and the sidebar. */
   missing?: true;
+  /** A saved / configured Side that cannot be used until a dependency is fixed (tmux or a supported CLI missing): stays in Settings only. */
+  blocked?: { reason: SideCheckReason; message: string };
 };
+/** Reply of `side.list`: the configured sides (this Hub's own `local` row first). */
+export type SideListResult = { sides: SideInfo[] };
 /** What a starting side is doing (`SideInfo.phase`, only while `state` is `starting`). `downloading`: the hub fetches bundle parts. */
 export type SidePhase = "downloading" | "packing" | "copying" | "installing" | "starting";
 /** One way to reach a Side candidate: a WSL distro, Linux Docker container or SSH host alias. */
@@ -982,7 +992,7 @@ export type SideSetup = "never" | "needed" | "force";
 /** `running`/`starting`: the side is up (nothing was run); `installed`: this build is installed, or a schema-compatible Hub runs there (can start); `install`/`update`: setup is needed; `blocked`: see `reason`. */
 export type SideCheckVerdict = "running" | "starting" | "installed" | "install" | "update" | "blocked";
 /** Why a check is blocked. */
-export type SideCheckReason = "gone" | "not_running" | "unreachable" | "no_build" | "package_unreadable" | "node_missing" | "node_old" | "build_tools_missing" | "unpack_tools_missing" | "no_writable_path" | "npm_missing" | "windows_host" | "check_failed";
+export type SideCheckReason = "gone" | "not_running" | "unreachable" | "no_build" | "package_unreadable" | "tmux_missing" | "cli_missing" | "node_missing" | "node_old" | "build_tools_missing" | "unpack_tools_missing" | "no_writable_path" | "npm_missing" | "windows_host" | "check_failed";
 export type SideCheckFacts = {
   reachable: boolean;
   running?: boolean;
@@ -1007,6 +1017,10 @@ export type SideCheckFacts = {
   bundled?: boolean;
   /** A live Hub there whose frame schema overlaps ours (GH-619): a start bridges through it, nothing is installed. */
   hub?: { version: string };
+  /** tmux on the Side (version line, e.g. "tmux 3.4"); absent when missing. */
+  tmux?: string;
+  /** Supported CLIs found on the Side, by CLI id, with their version line; a missing CLI is absent. */
+  clis?: Partial<Record<CliName, string>>;
 };
 /** Reply of `ssh.add`: the new SSH Side (`ssh:<alias>`), already in the list. */
 export type SshAddResult = { side: string };

@@ -4,7 +4,8 @@
   // WSL distros and Docker containers: a kind row (machine, WSL, Docker) with a distro or container dropdown above the browser picks
   // whose folders it lists (VS Code's "Connect to WSL", then the folder); Docker lists the containers first.
   import XIcon from "@lucide/svelte/icons/x";
-  import { LOCAL_SIDE, type FsEntry, type SideInfo, type DockerState, type SideSetup, type SideCheck, type RecentProject } from "@agent-deck/protocol";
+  import { LOCAL_SIDE, type FsEntry, type SideInfo, type RecentProject } from "@agent-deck/protocol";
+  import { usableSides } from "@web/side-info.ts";
   import { trapTab } from "@web/focus-trap.ts";
   import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
   import { t } from "@/lib/runes/i18n.svelte";
@@ -28,15 +29,8 @@
     list: (path?: string, side?: string) => Promise<FsEntry[]>;
     onPick: (cwd: string, side?: string) => Promise<unknown>;
     sides?: SideInfo[];
-    /** The Docker engine as the hub sees it: any value shows the Docker kind (even with no container), absent: no docker command or an older daemon. */
-    docker?: DockerState;
-    /** The hub has ssh: the SSH kind shows with no host, and its list offers Add SSH host (`onAddSshHost`, rejecting with the reason). */
-    ssh?: boolean;
-    onAddSshHost?: (command: string) => Promise<string>;
-    onStartSide?: (side: string, setup?: SideSetup) => Promise<unknown>;
-    onCheckSide?: (side: string) => Promise<SideCheck>;
-    /** `side.updateRemote`: updates the older Hub there that cannot work with this one; resolves once its update command succeeded. */
-    onUpdateRemote?: (side: string) => Promise<unknown>;
+    /** Opens Settings › Sides: the one place to add, check, install, remove, retry or update Sides. */
+    onManageSides?: () => void;
     /** Side of a recent project. */
     sideOf?: (cwd: string) => string;
     /** Projects that are not added but have sessions, newest first: offered above the folders (OpenCode's "Recent projects"). */
@@ -45,10 +39,12 @@
     finalFocus?: HTMLElement | null /* bindable: ref -> $bindable element */;
   }
 
-  let { open, onOpenChange, list, onPick, recent, finalFocus = $bindable(), sides: listed, docker, ssh, onAddSshHost, onStartSide, onCheckSide, onUpdateRemote, sideOf = () => LOCAL_SIDE, mode = "open", onCreate, onClone, onCancelClone }: Props = $props();
+  let { open, onOpenChange, list, onPick, recent, finalFocus = $bindable(), sides: listed, onManageSides, sideOf = () => LOCAL_SIDE, mode = "open", onCreate, onClone, onCancelClone }: Props = $props();
 
-  // A saved side the hub does not list now (a container that is not running) has a row in Settings, not here.
-  const sides = $derived(listed?.filter((x) => !x.missing));
+  // Normal Open project only offers this Hub and ready Configured Sides (ADR-0046); everything else lives in Settings.
+  const sides = $derived(usableSides(listed));
+  const usable = $derived(new Set(sides.map((s) => s.id)));
+  const shownRecent = $derived((recent ?? []).filter((r) => usable.has(sideOf(r.cwd))));
   let input = $state<HTMLInputElement | null>(null);
   // Set when a pick starts: the parent closes the dialog before onPick resolves.
   let picked = false;
@@ -95,8 +91,8 @@
       {/if}
     </div>
     {#if mode === "clone"}<UrlField {form} />{/if}
-    {#if sides && (sides.length > 1 || docker || ssh)}
-      <SidePicker bind:input {list} onPick={pick} {recent} {mode} {form} {sides} {docker} {ssh} {onAddSshHost} {onStartSide} {onCheckSide} {onUpdateRemote} {sideOf} />
+    {#if listed}
+      <SidePicker bind:input {list} onPick={pick} recent={shownRecent} {mode} {form} {sides} {sideOf} {onManageSides} />
     {:else}
       <Browser bind:input {list} onPick={pick} recent={mode === "open" ? recent : []} footer={mode === "open" ? undefined : projectFooter} locked={form.running} />
     {/if}
