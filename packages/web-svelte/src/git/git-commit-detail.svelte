@@ -1,7 +1,8 @@
 <script lang="ts">
   // Commit detail of the Git pane (read-only): metadata at the top and the same files + diff layout as Current changes,
-  // with filter, A/D/M markers, diff stats, Open in editor and Maximize2. Embedded in the side panel, its header stays
-  // compact like Current changes; unified / split, previous / next file and Expand all live in the Maximize2 popup.
+  // with filter, A/D/M markers, diff stats, Open in editor and Maximize2. Embedded in the side panel, the metadata is hidden
+  // (it shows in the Maximize2 popup), the header stays compact and has a back button before the file count; unified / split,
+  // previous / next file and Expand all live in the Maximize2 popup.
   import ArchiveIcon from "@lucide/svelte/icons/archive";
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
   import ArrowRightIcon from "@lucide/svelte/icons/arrow-right";
@@ -62,12 +63,14 @@
     /** The project's repositories, for a submodule file's "Show changes in". */
     repos?: GitRepo[];
     onOpen: (path: string) => void;
+    /** Embedded sidebar: returns to Current changes. */
+    onBack?: () => void;
     onPopOut?: (hash: string) => void;
     onShowRepo?: (rel: string) => void;
     onSend?: (text: string) => void;
   }
 
-  let { client, cwd, rootCwd, exact = false, hash, reload, refs, stacked = false, embedded = false, repos, onOpen, onPopOut, onShowRepo, onSend }: Props = $props();
+  let { client, cwd, rootCwd, exact = false, hash, reload, refs, stacked = false, embedded = false, repos, onOpen, onBack, onPopOut, onShowRepo, onSend }: Props = $props();
 
   const ex = $derived(exact ? { exact: true as const } : {});
   let detail = $state.raw<GitCommitDetail>();
@@ -122,6 +125,7 @@
     if (lastAt === at) return;
     lastAt = at;
     untrack(() => {
+      detail = undefined;
       sides = {};
       asked.clear();
       selected = undefined;
@@ -181,18 +185,21 @@
   const index = $derived(active ? shown.indexOf(active) : -1);
 
   let narrowWindow = $state.raw<[number, number]>([0, -1]);
-  const wanted = $derived(stacked ? shown.slice(narrowWindow[0], narrowWindow[1] + 1).filter((r) => expanded[r.path]).map((r) => r.path) : active ? [active.path] : []);
-  const wantedKey = $derived(wanted.join("\n"));
+  // Relative paths, as `d.files` names them: the sides loop matches `f.path` against them.
+  const relsOf = (rs: Row[]) => rs.flatMap((r) => (r.rel === undefined ? [] : [r.rel]));
+  const wanted = $derived(stacked ? relsOf(shown.slice(narrowWindow[0], narrowWindow[1] + 1).filter((r) => expanded[r.path])) : active?.rel !== undefined ? [active.rel] : []);
+  const wantedKey = $derived(JSON.stringify(wanted));
   $effect(() => {
     const d = detail;
-    if (!d) return;
+    if (!d || d.hash !== hash) return;
     void [client, cwd, exact, d.hash, wantedKey, reload];
     untrack(() => {
-      const want = new Set(wantedKey ? wantedKey.split("\n") : []);
+      const want = new Set(wanted);
+      const reqGen = gen;
       for (const f of d.files) {
         if (f.submodule || !want.has(f.path)) continue;
         const path = joinPath(cwd, f.path);
-        const key = `${gen}:${f.path}`;
+        const key = `${reqGen}:${f.path}`;
         if (asked.has(key)) continue;
         asked.add(key);
         const parent = d.parents[0];
@@ -202,11 +209,13 @@
           f.status === "D" ? Promise.resolve("") : readAt(d.hash, f.path),
         ]).then(
           ([before, rawAfter]) => {
+            if (reqGen !== gen) return;
             const after = gitEol(before, rawAfter);
             const stats = f.added === undefined ? fileStats(before, after, f.path) : undefined;
             sides = { ...sides, [path]: { before, after, ...(stats && { stats }), ...(!stats && f.added === undefined && before !== after && { large: true }) } };
           },
           (e: RequestError) => {
+            if (reqGen !== gen) return;
             const fail = readFailure(e);
             sides = { ...sides, [path]: { error: fail.text, notice: fail.notice } };
           },
@@ -347,16 +356,23 @@
   {:else if loading && !detail}
     <p class="p-3 text-muted-foreground" data-testid="commit-loading">{t("files.graph.loading")}</p>
   {:else if detail}
-    <div class="shrink-0 border-b px-3 py-2 text-sm" data-testid="commit-meta">
-      <p class="font-medium">{detail.subject}</p>
-      {#if body}<p class="whitespace-pre-wrap text-muted-foreground">{body}</p>{/if}
-      <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground text-xs">
-        <span>{detail.author}</span>
-        <span class="select-all break-all font-mono">{detail.hash}</span>
-        <span>{date(detail)}</span>
+    {#if !embedded}
+      <div class="shrink-0 border-b px-3 py-2 text-sm" data-testid="commit-meta">
+        <p class="font-medium">{detail.subject}</p>
+        {#if body}<p class="whitespace-pre-wrap text-muted-foreground">{body}</p>{/if}
+        <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground text-xs">
+          <span>{detail.author}</span>
+          <span class="select-all break-all font-mono">{detail.hash}</span>
+          <span>{date(detail)}</span>
+        </div>
       </div>
-    </div>
+    {/if}
     <div class="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-1.5" data-testid="commit-files-header">
+      {#if onBack}
+        <Button size="icon-sm" variant="ghost" onclick={onBack} title={t("files.changes.showCurrent")} aria-label={t("files.changes.showCurrent")} data-testid="commit-back">
+          <ArrowLeftIcon />
+        </Button>
+      {/if}
       <span class="font-medium text-sm">{t("files.graph.filesChanged", { count: detail.files.length })}</span>
       {#if rows.some((r) => r.stats)}<StatsText stats={total} />{/if}
       {#if !embedded && shown.length > 0}

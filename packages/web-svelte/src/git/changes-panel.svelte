@@ -75,7 +75,7 @@
   type Side = { base?: string; before?: string; after?: string; error?: string; notice?: boolean; stats?: Stats; large?: boolean; image?: { before?: ImagePane; after?: ImagePane } };
   type GitListRow = GitRow & { dirty?: number; dirtyOnly?: boolean; repoRel?: string };
 
-  /** `hidden`: mounted behind another pane, only to report `onCount` and `onSummary` for the pane tab / Git pane. */
+  /** `hidden`: mounted behind another pane, only to report `onCount` for the pane tab / Git pane. */
   interface Props {
     client: Client;
     view: SessionView;
@@ -85,8 +85,6 @@
     onCopy?: (text: string, what: string) => void;
     hidden?: boolean;
     onCount?: (n: number) => void;
-    /** The listed file count and the summed line stats: the Git pane shows them to switch back from a commit. */
-    onSummary?: (summary: { count: number; added: number; removed: number; hasStats: boolean }) => void;
     /** The changed summary text selects Current changes (Git pane). */
     onSelectChanges?: () => void;
     /** Keys the panel's own diff mode choice (kept in memory while the page lives). */
@@ -128,7 +126,7 @@
     commitBoxSeq?: number;
   }
 
-  let { client, view, cwd, onOpen, onCopy, hidden, onCount, onSummary, onSelectChanges, sessionId, initialChoice, onPopOut, reveal, emptyText, repos, ignoreSubmodules, onReload, onGitWrite, onResolve, project, onSend, generateGap, embedded, stacked, refreshSeq, commitBoxSeq }: Props = $props();
+  let { client, view, cwd, onOpen, onCopy, hidden, onCount, onSelectChanges, sessionId, initialChoice, onPopOut, reveal, emptyText, repos, ignoreSubmodules, onReload, onGitWrite, onResolve, project, onSend, generateGap, embedded, stacked, refreshSeq, commitBoxSeq }: Props = $props();
 
   const narrowNow = narrowRune();
   const narrow = $derived(narrowNow.current);
@@ -664,13 +662,7 @@
   let listEl = $state<HTMLDivElement | null>(null);
   $effect(() => {
     const n = rows.length;
-    const added = total.added;
-    const removed = total.removed;
-    const hasStats = rows.some((r) => r.stats);
-    untrack(() => {
-      onCount?.(n);
-      onSummary?.({ count: n, added, removed, hasStats });
-    });
+    untrack(() => onCount?.(n));
   });
   $effect(() => {
     const onKey = (e: KeyboardEvent) => {

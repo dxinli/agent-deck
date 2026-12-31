@@ -162,16 +162,16 @@ describe("Git pane in the workbench shell", () => {
     list.dispatchEvent(new Event("scroll"));
     await settle(80);
     expect.soft(logs().map((m) => m.skip), "logs().map((m) => m.skip)").toEqual([0, 20]);
-    // Select a loaded commit: read-only detail with metadata and the same files + diff layout; no CommitBox or checkboxes.
+    // Select a loaded commit: read-only detail with the compact header and the same files + diff layout; no CommitBox or checkboxes.
     const row = commitRows()[0]!;
-    const selectedHash = row.dataset.hash!;
     row.click();
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="commit-detail"]')).not.toBeNull(), { timeout: 5000 });
     const d = page.el.querySelector<HTMLElement>('[data-testid="commit-detail"]')!;
-    expect.soft(d.textContent, "d.textContent").toContain(`commit ${Number.parseInt(selectedHash, 16)}`);
-    expect.soft(d.textContent, "d.textContent").toContain("body text");
-    expect.soft(d.textContent, "d.textContent").toContain("Ann");
-    expect.soft(d.textContent, "d.textContent").toContain(selectedHash);
+    // Embedded sidebar hides the commit metadata and shows the back button before the file count.
+    expect.soft(d.querySelector('[data-testid="commit-meta"]'), "embedded hides commit metadata").toBeNull();
+    expect.soft(d.textContent, "d.textContent").not.toContain("body text");
+    expect.soft(d.querySelector('[data-testid="commit-back"]'), "d.querySelector('[data-testid=\"commit-back\"]')").not.toBeNull();
+    expect.soft(d.querySelector('[data-testid="commit-files-header"]')?.textContent, "commit header").toContain("2 files changed");
     expect.soft(d.querySelector('[data-testid="commit-check"]'), "d.querySelector('[data-testid=\"commit-check\"]')").toBeNull();
     expect.soft(d.querySelector('[data-testid="commit-button"]'), "d.querySelector('[data-testid=\"commit-button\"]')").toBeNull();
     expect.soft(d.querySelectorAll('[data-testid="commit-file-row"]'), "d.querySelectorAll('[data-testid=\"commit-file-row\"]')").toHaveLength(2);
@@ -226,8 +226,8 @@ describe("Git pane in the workbench shell", () => {
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="commit-detail"]')).not.toBeNull(), { timeout: 5000 });
     expect.soft(changesShown(), "commit selected").toBe(false);
 
-    // The changed summary text in the commit header returns to Current changes.
-    page.el.querySelector<HTMLElement>('[data-testid="commit-changes-bar"] [data-testid="changes-summary"]')!.click();
+    // The back button in the commit header returns to Current changes.
+    page.el.querySelector<HTMLElement>('[data-testid="commit-back"]')!.click();
     await vi.waitFor(() => expect(changesShown()).toBe(true), { timeout: 5000 });
     commitRows()[0]!.click();
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="commit-detail"]')).not.toBeNull(), { timeout: 5000 });
