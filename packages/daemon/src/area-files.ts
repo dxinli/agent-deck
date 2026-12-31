@@ -39,10 +39,15 @@ import { MAX_FILE_BYTES, decodeText } from "./text-file.ts";
 // ponytail: stat polling, robust to atomic rename-writes and WSL; fs.watch per directory if many tabs make polling costly.
 export const WATCH_INTERVAL_MS = 1000;
 
-export type FilesAreaContext = Pick<DaemonContext, "git" | "allowed" | "outsideGrants" | "inside" | "roots" | "missingInRoots" | "localHistory" | "replaceUndo" | "reposOf" | "lastOpen" | "appSettings" | "media" | "fsOps" | "uploads" | "checkArtifact" | "within" | "sessionMediaFile"> & { opts: Pick<DaemonContext["opts"], "openExternal"> };
+export type FilesAreaContext = Pick<DaemonContext, "git" | "allowed" | "outsideGrants" | "inside" | "roots" | "missingInRoots" | "localHistory" | "replaceUndo" | "reposOf" | "lastOpen" | "appSettings" | "media" | "fsOps" | "uploads" | "checkArtifact" | "within" | "sessionMediaFile" | "workflow"> & { opts: Pick<DaemonContext["opts"], "openExternal"> };
 
 export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<FilesTypes> {
-  const { git, allowed, outsideGrants, inside, roots, missingInRoots, localHistory, replaceUndo, reposOf, lastOpen, appSettings, media, fsOps, uploads, checkArtifact, within, sessionMediaFile, opts } = ctx;
+  const { git, allowed, outsideGrants, inside, roots, missingInRoots, localHistory, replaceUndo, reposOf, lastOpen, appSettings, media, fsOps, uploads, checkArtifact, within, sessionMediaFile, workflow, opts } = ctx;
+  /** Invalidates caches for a written path and wakes the Workflow monitor so active runs re-check local `.scratch` changes. */
+  const touched = (path?: string) => {
+    invalidateFileCaches(path);
+    if (path) workflow?.onFileChanged(path);
+  };
   // fs.watch: watched path as the client gave it → canonical path and its stat listener.
   const watched = new Map<string, { real: string; listener: (curr: Stats, prev: Stats) => void }>();
   /** The running `fs.grep` of this connection: stopped by a newer one and the close. */
@@ -140,7 +145,7 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
       // Closed first: NTFS may set the write time when the handle closes, and the editor keeps this value as its next baseMtime.
       closeSync(fd);
       fd = undefined;
-      invalidateFileCaches(file);
+      touched(file);
       return r.reply({ mtime: statSync(file).mtimeMs });
     } catch (err) {
       return fsFail(r, err, path);
@@ -401,20 +406,20 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
 
   const create = async (msg: Msg<"fs.create">, res: Respond) => {
     const r = createEntry(fsOps, msg.path, msg.dir === true);
-    if (!("code" in r)) invalidateFileCaches(msg.path);
+    if (!("code" in r)) touched(msg.path);
     return "code" in r ? res.fail(r.code, r.message) : res.reply(r);
   };
 
   const rename = async (msg: Msg<"fs.rename">, res: Respond) => {
     if (msg.dir !== undefined && typeof msg.dir !== "string") return res.fail("bad_request", "dir must be a string");
     const r = await renameEntry(fsOps, msg.path, msg.name, msg.dir, msg.replace === true, (f) => localHistory.before(f, "paste"));
-    if (!("code" in r)) invalidateFileCaches(msg.path);
+    if (!("code" in r)) touched(msg.path);
     return "code" in r ? res.fail(r.code, r.message) : res.reply(r);
   };
 
   const remove = async (msg: Msg<"fs.delete">, res: Respond) => {
     const r = await deleteEntry(fsOps, msg.path, msg.dryRun === true);
-    if (!("code" in r)) invalidateFileCaches(msg.path);
+    if (!("code" in r)) touched(msg.path);
     return "code" in r ? res.fail(r.code, r.message) : res.reply(r);
   };
 
@@ -425,7 +430,7 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
 
   const copy = async (msg: Msg<"fs.copy">, res: Respond) => {
     const r = await copyEntry(fsOps, msg.from, msg.to);
-    if (!("code" in r)) invalidateFileCaches(msg.to);
+    if (!("code" in r)) touched(msg.to);
     return "code" in r ? res.fail(r.code, r.message) : res.reply(r);
   };
 
@@ -439,13 +444,13 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
     if (!Number.isSafeInteger(msg.offset) || msg.offset < 0 || typeof msg.data !== "string" || msg.data.length > Math.ceil(CHUNK_BYTES / 3) * 4 + 4) return res.fail("bad_request", "offset must be an integer, data a base64 string of at most CHUNK_BYTES");
     if (msg.mode !== undefined && !Number.isSafeInteger(msg.mode)) return res.fail("bad_request", "mode must be an integer");
     const r = await writeFileChunk(fsOps, msg.path, msg.offset, Buffer.from(msg.data, "base64"), msg.mode);
-    if (!("code" in r)) invalidateFileCaches(msg.path);
+    if (!("code" in r)) touched(msg.path);
     return "code" in r ? res.fail(r.code, r.message) : res.reply(r);
   };
 
   const duplicate = async (msg: Msg<"fs.duplicate">, res: Respond) => {
     const r = await duplicateFile(fsOps, msg.path);
-    if (!("code" in r)) invalidateFileCaches(msg.path);
+    if (!("code" in r)) touched(msg.path);
     return "code" in r ? res.fail(r.code, r.message) : res.reply(r);
   };
 
@@ -479,6 +484,7 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
           // The editor and the Changes panel read git again on this event: they must not join a read that started before the change.
           dropShares();
           invalidateWorkCachePath(canon);
+          workflow?.onFileChanged(canon);
           conn.send({ type: "fs.changed", path, mtime: curr.mtimeMs });
         }
       };

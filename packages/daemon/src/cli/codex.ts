@@ -117,6 +117,7 @@ const CAPABILITIES: CliCapabilities = {
   commitMessage: { supported: true, commitMessageModelAliases: false },
   imagePaste: { supported: true, daemonImageAttach: true },
   contextMeter: { supported: true, contextMeterQuery: true },
+  promptDelivery: { supported: false, reason: "Codex reports SessionStart only on the first prompt, so startup prompt delivery is unavailable" },
 };
 
 /** The first line of a file, read incrementally (session_meta lines can be large). */

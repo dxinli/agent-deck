@@ -45,6 +45,8 @@ describe("TUI wire surface (DESIGN section 4.2, ADR-0007)", () => {
   it("carries tui.create / tui.attach / tui.detach and the TUI server messages in the unions", () => {
     const client: ClientMessage = { reqId: "1", type: "tui.create", name: "n", cwd: "/p", resume: "new" };
     expect(client.type).toBe("tui.create");
+    const prompted: ClientMessage = { reqId: "11", type: "tui.create", name: "n", cwd: "/p", prompt: "/to-tickets #125" };
+    expect(prompted).toMatchObject({ type: "tui.create", prompt: "/to-tickets #125" });
     // A resumed conversation carries no client-side title provenance: the daemon derives its title from the transcript.
     const reverse: ClientMessage = { reqId: "7", type: "tui.create", name: "n", cwd: "/p", resumeSessionId: "claude-id" };
     expect(reverse).toMatchObject({ type: "tui.create", resumeSessionId: "claude-id" });
@@ -98,7 +100,29 @@ describe("TUI CLI wire contract (GH-50)", () => {
       "interactiveCommands",
       "imagePaste",
       "contextMeter",
+      "promptDelivery",
     ]);
+  });
+
+  it("carries the Workflow action request, run summary/broadcast and WorkListResult.runs", () => {
+    const action: ClientMessage = { reqId: "12", type: "workflow.action", cwd: "/p", action: "to-tickets", target: { kind: "spec", key: "github:125" } };
+    expect(action).toMatchObject({ type: "workflow.action", action: "to-tickets", target: { kind: "spec", key: "github:125" } });
+    const run = {
+      sessionId: "s",
+      cwd: "/p",
+      action: "to-tickets" as const,
+      target: { kind: "spec" as const, key: "github:125" },
+      targetKey: "github:125",
+      status: "waiting" as const,
+      expected: "new-ticket" as const,
+      actions: [],
+      title: "to-tickets #125",
+      sessionState: "idle" as const,
+    };
+    const broadcast: ServerMessage = { type: "workflow.runs", cwd: "/p", runs: [run] };
+    const result: { runs?: typeof run[] } = { runs: [run] };
+    expect(broadcast).toMatchObject({ type: "workflow.runs", cwd: "/p" });
+    expect(result.runs?.[0]).toMatchObject({ action: "to-tickets", status: "waiting" });
   });
 
   it("tui.create carries an optional cli; Settings.sessions.defaultCli and ProjectOverrides.cli are typed", () => {

@@ -1,0 +1,429 @@
+// Workflow action execution and Workflow run monitoring (ADR-0046). The daemon owns target locking, CLI choice,
+// prompt construction, Session creation and run metadata; run status is derived from Session state + Work data only
+// (never by parsing transcripts/plans/hooks, ADR-0016). No separate store: metadata rides on the Session record.
+import { sep } from "node:path";
+import type {
+  CliName,
+  SessionListItem,
+  WorkListResult,
+  WorkSpecSummary,
+  WorkTicketSummary,
+  WorkflowActionResult,
+  WorkflowExpectedArtifact,
+  WorkflowRunMeta,
+  WorkflowRunSummary,
+  WorkflowTarget,
+} from "@agent-deck/protocol";
+import {
+  WORKFLOW_ACTIONS,
+  WORKFLOW_ACTIONS_SUPPORTED,
+  availableWorkflowActions,
+  deriveWorkflowRunStatus,
+  isWorkflowActionId,
+  isWorkflowRunActive,
+  newWorkflowItems,
+  workflowActionPrompt,
+  workflowSessionName,
+  type WorkflowRef,
+} from "@agent-deck/protocol";
+import type { GhRunner, OriginResolver } from "./work-tracker.ts";
+import { createWorkReader } from "./work-list.ts";
+
+/** The manager subset the Workflow service uses (a fake in area tests). */
+export type WorkflowTui = {
+  create(o: { cwd: string; name: string; cli?: CliName; prompt?: string }): Promise<{ session: SessionListItem } | { code: string; message: string }>;
+  list(): SessionListItem[];
+  workflowRuns(): { sessionId: string; cwd: string; workflow: WorkflowRunMeta }[];
+  setWorkflow(sessionId: string, workflow: WorkflowRunMeta | undefined): boolean;
+};
+
+export type WorkflowTimers = {
+  setInterval(fn: () => void, ms: number): unknown;
+  clearInterval(handle: unknown): void;
+};
+
+export type WorkflowDeps = {
+  allowed: (path: unknown) => string | undefined;
+  missingInRoots: (path: unknown) => boolean;
+  tui: WorkflowTui;
+  ghRunner: GhRunner;
+  originRepo?: OriginResolver;
+  now?: () => number;
+  /** GitHub Work list refresh while an expected-artifact run is active (default 15 s). */
+  pollMs?: number;
+  timers?: WorkflowTimers;
+  /** Run summaries changed for a Project: broadcast `workflow.runs`. */
+  onRunsChanged?: (cwd: string, runs: WorkflowRunSummary[]) => void;
+  /** The Work data affecting this Project changed: drop the short-lived Work list cache. */
+  onWorkChanged?: (cwd: string) => void;
+};
+
+export type WorkflowActionInput = { cwd: string; action: string; target?: WorkflowTarget; topic?: string };
+export type WorkflowActionOutcome = { ok: true; result: WorkflowActionResult } | { ok: false; code: string; message: string };
+
+export type WorkflowService = {
+  action(input: WorkflowActionInput): Promise<WorkflowActionOutcome>;
+  /** Run summaries of a Project, optionally using the Work list just computed by `work.list`. */
+  runs(cwd: string, work?: WorkListResult): Promise<WorkflowRunSummary[]>;
+  /** Recomputes run statuses/artifacts; used by tests and the monitor. */
+  check(cwd: string, o?: { refresh?: RefreshMode }): Promise<WorkflowRunSummary[]>;
+  onSessionEvent(e: { sessionId: string; cwd: string; kind: "state" | "exited" | "deleted" | "workflow" }): void;
+  onFileChanged(path: string): void;
+  /** Rebuilds monitoring from persisted Session records after a daemon restart. */
+  start(): Promise<void>;
+  stop(): void;
+};
+
+export type RefreshMode = "full" | "local" | "cached";
+
+const DEFAULT_POLL_MS = 15_000;
+const specKeyOf = (s: WorkSpecSummary): string => (s.source === "github" ? `github:${s.id}` : `scratch:${s.slug}`);
+const isMap = (s: WorkSpecSummary): boolean => s.source === "github" && s.map === true;
+const expectedOf = (meta: WorkflowRunMeta): WorkflowExpectedArtifact => meta.expected ?? WORKFLOW_ACTIONS[meta.action]?.expectedArtifact ?? "none";
+const targetKeyOf = (meta: WorkflowRunMeta): string | undefined => meta.targetKey ?? (meta.target?.kind === "spec" ? meta.target.key : undefined);
+
+/** Union of two Work snapshots by identity: keeps newly seen Specs/Tickets when a filtered work.list result meets the snapshot. */
+function mergeWorkData(prev: WorkListResult, next: WorkListResult): WorkListResult {
+  const specs = new Map<string, WorkSpecSummary>();
+  for (const s of prev.specs) specs.set(`${specKeyOf(s)}|${isMap(s) ? "map" : "spec"}`, s);
+  for (const s of next.specs) specs.set(`${specKeyOf(s)}|${isMap(s) ? "map" : "spec"}`, s);
+  const tickets = new Map<string, WorkTicketSummary>();
+  for (const t of prev.tickets) tickets.set(`${t.source}:${t.id}`, t);
+  for (const t of next.tickets) tickets.set(`${t.source}:${t.id}`, t);
+  return { ...next, specs: [...specs.values()], tickets: [...tickets.values()], artifacts: next.artifacts };
+}
+
+/** The expected artifact of a run was produced, judged only from the current Work list (never transcripts/hooks). */
+export function workflowArtifactFound(meta: WorkflowRunMeta, data: WorkListResult | undefined): boolean {
+  const expected = expectedOf(meta);
+  if (expected === "none") return false;
+  if (expected === "new-ticket") {
+    const key = targetKeyOf(meta);
+    if (!key || !data) return false;
+    const current = data.tickets.filter((t) => t.parentKey === key).map((t) => t.id);
+    return newWorkflowItems(meta.baseline?.ticketIds, current).length > 0;
+  }
+  if (expected === "new-spec") {
+    if (!data) return false;
+    const current = data.specs.filter((s) => !isMap(s)).map(specKeyOf);
+    return newWorkflowItems(meta.baseline?.specKeys, current).length > 0;
+  }
+  // `grilling-artifact` is delivered with the Grilling slice.
+  return false;
+}
+
+/** Builds the run summary from metadata, the Session row and the current Work data. */
+function summaryOf(entry: { sessionId: string; cwd: string; workflow: WorkflowRunMeta }, row: SessionListItem, data: WorkListResult | undefined): WorkflowRunSummary {
+  const meta = entry.workflow;
+  const expected = expectedOf(meta);
+  const artifactFound = workflowArtifactFound(meta, data);
+  const status = deriveWorkflowRunStatus({ expected, artifactFound, sessionState: row.state });
+  return {
+    sessionId: entry.sessionId,
+    cwd: entry.cwd,
+    action: meta.action,
+    ...(meta.stage !== undefined && { stage: meta.stage }),
+    ...(meta.target !== undefined && { target: meta.target }),
+    ...(meta.targetKey !== undefined && { targetKey: meta.targetKey }),
+    status,
+    expected,
+    actions: [],
+    title: row.title,
+    sessionState: row.state,
+    ...(meta.topic !== undefined && { topic: meta.topic }),
+    ...(meta.slug !== undefined && { slug: meta.slug }),
+    ...(meta.linkedSpecKey !== undefined && { linkedSpecKey: meta.linkedSpecKey }),
+  };
+}
+
+type CwdState = {
+  snapshot?: WorkListResult;
+  lastGithubAt?: number;
+  timer?: unknown;
+  /** JSON of the last runs the client already knows (from work.list or a broadcast). */
+  published?: string;
+};
+
+export function createWorkflowService(deps: WorkflowDeps): WorkflowService {
+  const reader = createWorkReader({ ghRunner: deps.ghRunner, ...(deps.originRepo && { originRepo: deps.originRepo }), ...(deps.now && { now: deps.now }) });
+  const now = deps.now ?? Date.now;
+  const pollMs = deps.pollMs ?? DEFAULT_POLL_MS;
+  const timers: WorkflowTimers = deps.timers ?? {
+    setInterval: (fn, ms) => {
+      const h = setInterval(fn, ms);
+      h.unref?.();
+      return h;
+    },
+    clearInterval: (h) => clearInterval(h as ReturnType<typeof setInterval>),
+  };
+  const states = new Map<string, CwdState>();
+  const targetLocks = new Map<string, Promise<void>>();
+  let stopped = false;
+
+  const stateOf = (cwd: string): CwdState => {
+    let st = states.get(cwd);
+    if (!st) states.set(cwd, (st = {}));
+    return st;
+  };
+  const metasOf = (cwd: string) => deps.tui.workflowRuns().filter((r) => r.cwd === cwd);
+  const requiresData = (metas: { workflow: WorkflowRunMeta }[]) => metas.some((m) => expectedOf(m.workflow) !== "none");
+  const rowsById = () => new Map(deps.tui.list().map((r) => [r.id, r]));
+
+  const buildRuns = (cwd: string, rows: ReadonlyMap<string, SessionListItem>, data: WorkListResult | undefined): WorkflowRunSummary[] => {
+    const entries = metasOf(cwd)
+      .map((entry, index) => ({ entry, index }))
+      .sort((a, b) => (b.entry.workflow.startedAt ?? 0) - (a.entry.workflow.startedAt ?? 0) || a.index - b.index);
+    const out: WorkflowRunSummary[] = [];
+    for (const { entry } of entries) {
+      const row = rows.get(entry.sessionId);
+      if (row) out.push(summaryOf(entry, row, data));
+    }
+    return out;
+  };
+
+  const clearTimer = (st: CwdState) => {
+    if (st.timer === undefined) return;
+    timers.clearInterval(st.timer);
+    st.timer = undefined;
+  };
+
+  const syncTimer = (cwd: string, runs: WorkflowRunSummary[]) => {
+    const st = stateOf(cwd);
+    const activeExpected = runs.some((r) => r.expected !== undefined && r.expected !== "none" && r.status !== "complete" && r.status !== "exited");
+    if (stopped || !activeExpected) return clearTimer(st);
+    if (st.timer !== undefined) return;
+    st.timer = timers.setInterval(() => void check(cwd, { refresh: "full" }), pollMs);
+  };
+
+  const loadData = async (cwd: string, mode: RefreshMode): Promise<WorkListResult | undefined> => {
+    const st = stateOf(cwd);
+    if (mode === "full") {
+      const data = await reader.read(cwd, "all");
+      st.snapshot = data;
+      st.lastGithubAt = now();
+      return data;
+    }
+    if (!st.snapshot) return loadData(cwd, "full");
+    if (mode === "cached") return st.snapshot;
+    // Local refresh: re-read .scratch without another gh call while keeping cached GitHub rows.
+    if (st.snapshot.tracker.kind === "github") {
+      const local = reader.readLocal(cwd, "all");
+      const data: WorkListResult = {
+        ...st.snapshot,
+        specs: [...st.snapshot.specs.filter((s) => s.source === "github"), ...local.specs],
+        tickets: [...st.snapshot.tickets.filter((t) => t.source === "github"), ...local.tickets],
+        artifacts: local.artifacts,
+      };
+      st.snapshot = data;
+      return data;
+    }
+    const data = await reader.read(cwd, "all");
+    st.snapshot = data;
+    return data;
+  };
+
+  const publishIfChanged = (cwd: string, runs: WorkflowRunSummary[], st: CwdState, notify: boolean) => {
+    const key = JSON.stringify(runs);
+    const changed = st.published !== key;
+    st.published = key;
+    if (notify && changed) {
+      deps.onWorkChanged?.(cwd);
+      deps.onRunsChanged?.(cwd, runs);
+    }
+    return changed;
+  };
+
+  const runs = async (cwd: string, work?: WorkListResult): Promise<WorkflowRunSummary[]> => {
+    const metas = metasOf(cwd);
+    const st = stateOf(cwd);
+    if (!metas.length) {
+      clearTimer(st);
+      const key = JSON.stringify([]);
+      if (st.published !== undefined && st.published !== key) st.published = key;
+      return [];
+    }
+    const needs = requiresData(metas);
+    let data: WorkListResult | undefined;
+    if (needs) {
+      if (work) {
+        st.snapshot = st.snapshot ? mergeWorkData(st.snapshot, work) : work;
+        data = st.snapshot;
+      } else data = st.snapshot ?? (await loadData(cwd, "full"));
+    } else data = work ?? st.snapshot;
+    const list = buildRuns(cwd, rowsById(), data);
+    syncTimer(cwd, list);
+    st.published = JSON.stringify(list);
+    return list;
+  };
+
+  const check = async (cwd: string, o: { refresh?: RefreshMode } = {}): Promise<WorkflowRunSummary[]> => {
+    const metas = metasOf(cwd);
+    const st = stateOf(cwd);
+    if (!metas.length) {
+      clearTimer(st);
+      const key = JSON.stringify([]);
+      const changed = st.published !== undefined && st.published !== key;
+      st.published = key;
+      if (changed) {
+        deps.onWorkChanged?.(cwd);
+        deps.onRunsChanged?.(cwd, []);
+      }
+      return [];
+    }
+    const needs = requiresData(metas);
+    let data = st.snapshot;
+    if (needs) data = await loadData(cwd, o.refresh ?? "cached");
+    const list = buildRuns(cwd, rowsById(), data);
+    syncTimer(cwd, list);
+    publishIfChanged(cwd, list, st, true);
+    return list;
+  };
+
+  /** Serializes actions that target the same Spec/Ticket so two concurrent clicks cannot start two runs. */
+  const withTargetLock = async <T>(key: string, fn: () => Promise<T>): Promise<T> => {
+    const prev = targetLocks.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const queued = prev.then(() => gate);
+    targetLocks.set(key, queued);
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (targetLocks.get(key) === queued) targetLocks.delete(key);
+    }
+  };
+
+  const fail = (code: string, message: string): WorkflowActionOutcome => ({ ok: false, code, message });
+
+  const runAction = async (input: WorkflowActionInput): Promise<WorkflowActionOutcome> => {
+    const rawCwd = input.cwd;
+    const cwd = typeof rawCwd === "string" && rawCwd ? deps.allowed(rawCwd) : undefined;
+    if (!cwd) return fail(deps.missingInRoots(rawCwd) ? "not_found" : "path_not_allowed", `not a directory inside the allowlisted roots: ${String(rawCwd)}`);
+    if (!isWorkflowActionId(input.action)) return fail("bad_request", `unknown workflow action: ${String(input.action)}`);
+    const action = input.action;
+    if (!WORKFLOW_ACTIONS_SUPPORTED.includes(action)) return fail("action_unavailable", `workflow action ${action} is not available`);
+    const def = WORKFLOW_ACTIONS[action];
+    if (def.target !== "spec") return fail("action_unavailable", `workflow action ${action} has no Spec target`);
+    const target = input.target;
+    if (!target || target.kind !== "spec" || typeof target.key !== "string") return fail("bad_request", "a Spec target is required");
+    if (!/^(?:github:\d+|scratch:[^/\\\0]+)$/.test(target.key)) return fail("bad_request", "target must be a Spec key (github:<id> or scratch:<slug>)");
+
+    return withTargetLock(`${cwd}\0${target.key}`, async (): Promise<WorkflowActionOutcome> => {
+      // Fresh unfiltered Work data: validates the target and becomes the launch baseline.
+      const data = await reader.read(cwd, "all");
+      const st = stateOf(cwd);
+      const rows = rowsById();
+      const targetKey = target.key;
+      const existing = metasOf(cwd).filter((m) => targetKeyOf(m.workflow) === targetKey);
+      for (const entry of existing) {
+        const row = rows.get(entry.sessionId);
+        if (!row) continue;
+        const meta = entry.workflow;
+        const expected = expectedOf(meta);
+        const found = workflowArtifactFound(meta, data);
+        if (!isWorkflowRunActive({ expected, artifactFound: found, sessionState: row.state })) continue;
+        // Target lock: any action on a target with an active run opens that Session instead of creating a second run.
+        st.snapshot = data;
+        st.lastGithubAt = now();
+        const list = buildRuns(cwd, rows, data);
+        syncTimer(cwd, list);
+        st.published = JSON.stringify(list);
+        return { ok: true, result: { session: row, run: summaryOf(entry, row, data), reused: true } };
+      }
+      st.snapshot = data;
+      st.lastGithubAt = now();
+
+      const resolved = await reader.resolve(cwd);
+      if (targetKey.startsWith("github:")) {
+        if (resolved.tracker !== "github") return fail("not_found", `no such GitHub spec: ${targetKey.slice("github:".length)}`);
+        const githubSpecs = data.specs.filter((s) => s.source === "github");
+        if (data.fallback && githubSpecs.length === 0) {
+          const reason = data.tracker.kind === "github" ? data.tracker.reason : undefined;
+          return reason === "this Project has no origin remote" ? fail("tracker_unavailable", reason) : fail("gh_failed", reason ?? "the GitHub tracker failed");
+        }
+      }
+      const spec = data.specs.find((s) => specKeyOf(s) === targetKey);
+      if (!spec) return fail("not_found", `no such spec: ${targetKey}`);
+      if (isMap(spec)) return fail("action_unavailable", "wayfinder map rows are not Spec targets");
+      if (spec.status === "closed") return fail("target_closed", `the target Spec is closed: ${targetKey}`);
+      const hasTickets = data.tickets.some((t) => t.parentKey === targetKey);
+      const available = availableWorkflowActions({ kind: "spec", open: true, hasTickets }).some((a) => a.id === action);
+      if (!available) return fail("action_unavailable", `workflow action ${action} is not available for this Spec`);
+
+      if (def.cli === "session") return fail("action_unavailable", `workflow action ${action} needs a Session context`);
+      const cli: CliName = def.cli;
+      const ref: WorkflowRef =
+        spec.source === "github" ? { source: "github", id: spec.id } : { source: "local", path: `.scratch/${spec.slug}/spec.md` };
+      const prompt = workflowActionPrompt(def, cli, ref);
+      const name = workflowSessionName(action, ref);
+      const baseline = {
+        specKeys: data.specs.filter((s) => !isMap(s)).map(specKeyOf),
+        ticketIds: data.tickets.filter((t) => t.parentKey === targetKey).map((t) => t.id),
+      };
+      const meta: WorkflowRunMeta = {
+        action,
+        stage: action,
+        target: { kind: "spec", key: targetKey },
+        targetKey,
+        expected: def.expectedArtifact,
+        baseline,
+        startedAt: now(),
+      };
+      const created = await deps.tui.create({ cwd, name, cli, prompt });
+      if (!("session" in created)) return fail(created.code, created.message);
+      // The snapshot is already set, so a synchronous workflow event from setWorkflow sees current data.
+      if (!deps.tui.setWorkflow(created.session.id, meta)) return fail("internal_error", "the new Session vanished before its run metadata was saved");
+      const afterRows = rowsById();
+      if (!afterRows.has(created.session.id)) afterRows.set(created.session.id, created.session);
+      const list = buildRuns(cwd, afterRows, data);
+      syncTimer(cwd, list);
+      publishIfChanged(cwd, list, st, true);
+      const run = list.find((r) => r.sessionId === created.session.id) ?? summaryOf({ sessionId: created.session.id, cwd, workflow: meta }, created.session, data);
+      return { ok: true, result: { session: created.session, run, reused: false } };
+    });
+  };
+
+  const action = async (input: WorkflowActionInput): Promise<WorkflowActionOutcome> => {
+    try {
+      return await runAction(input);
+    } catch (e) {
+      return fail("internal_error", String((e as { message?: string })?.message ?? e));
+    }
+  };
+
+  const onSessionEvent: WorkflowService["onSessionEvent"] = (e) => {
+    void check(e.cwd, { refresh: "cached" });
+  };
+
+  const onFileChanged: WorkflowService["onFileChanged"] = (path) => {
+    const cwds = new Set<string>();
+    for (const [cwd, st] of states) if (st.snapshot || st.timer !== undefined) cwds.add(cwd);
+    for (const m of deps.tui.workflowRuns()) cwds.add(m.cwd);
+    for (const cwd of cwds) {
+      if (path === cwd || path.startsWith(cwd + sep)) void check(cwd, { refresh: "local" });
+    }
+  };
+
+  const start = async (): Promise<void> => {
+    stopped = false;
+    const cwds = new Set(deps.tui.workflowRuns().map((m) => m.cwd));
+    for (const cwd of cwds) {
+      const st = stateOf(cwd);
+      const needs = requiresData(metasOf(cwd));
+      const data = needs ? await loadData(cwd, "full") : st.snapshot;
+      const list = buildRuns(cwd, rowsById(), data);
+      syncTimer(cwd, list);
+      // Initial read after a restart seeds the published baseline without a broadcast (clients fetch work.list).
+      st.published = JSON.stringify(list);
+    }
+  };
+
+  const stop = () => {
+    stopped = true;
+    for (const st of states.values()) clearTimer(st);
+  };
+
+  return { action, runs, check, onSessionEvent, onFileChanged, start, stop };
+}

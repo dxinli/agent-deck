@@ -26,6 +26,7 @@ export const CLI_CAPABILITY_KEYS = [
   "interactiveCommands",
   "imagePaste",
   "contextMeter",
+  "promptDelivery",
 ] as const;
 
 export type CliCapabilityKey = (typeof CLI_CAPABILITY_KEYS)[number];

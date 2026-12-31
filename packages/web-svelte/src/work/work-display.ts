@@ -49,6 +49,16 @@ export function workErrorText(e: RequestError, fallback: Key): string {
       return t("app.work.error.ghFailed", { message: e.message });
     case "unsupported_action":
       return t("app.work.error.unsupportedAction");
+    case "target_closed":
+      return t("app.work.error.targetClosed");
+    case "action_unavailable":
+      return t("app.work.error.actionUnavailable");
+    case "prompt_delivery_unsupported":
+      return t("app.work.error.promptDeliveryUnsupported", { message: e.message });
+    case "claude_missing":
+    case "codex_missing":
+    case "pi_missing":
+      return t("app.work.error.cliMissing", { message: e.message });
     default:
       return t(fallback, { message: e.message });
   }

@@ -895,3 +895,107 @@ describe("title provenance", { tags: ["regression"] }, () => {
     expect(rows.find((r) => r.sessionId === S2)).toMatchObject({ cliSessionId: A2, name: "Custom title", userTitle: true });
   });
 });
+
+describe("tui.create prompt delivery and workflow metadata (ADR-0046)", () => {
+  const flushWrites = () => {
+    const writes: string[] = [];
+    const writeMaster = (_fd: number, chunk: Buffer) => (writes.push(chunk.toString("utf8")), chunk.length);
+    return { writes, writeMaster };
+  };
+
+  it("waits for SessionStart readiness, holds the prompt while a dialog blocks, then delivers it once at an idle prompt", async () => {
+    const { writes, writeMaster } = flushWrites();
+    const s = setup({ writeMaster, hookBase: () => BASE });
+    const created = await s.mgr.create({ cwd: REAL, name: "to-tickets #125", prompt: "/to-tickets #125" });
+    const id = (created as { session: { id: string } }).session.id;
+    expect(s.mgr.list()[0]).toMatchObject({ id, title: "to-tickets #125", state: "idle" });
+    expect(writes).toEqual([]);
+    // Initial idle is not readiness: Stop/Notification do not deliver the queued prompt.
+    expect(s.mgr.hook(id, s.row()["hookToken"] as string, payload("Stop"))).toBe("ok");
+    expect(writes).toEqual([]);
+    // A blocking dialog (permission/trust) before readiness: still nothing written.
+    expect(s.mgr.hook(id, s.row()["hookToken"] as string, payload("PermissionRequest", { tool_name: "Bash" }))).toBe("ok");
+    expect(s.mgr.list()[0]!.state).toBe("needs_input");
+    expect(writes).toEqual([]);
+    // SessionStart is the readiness signal, but the open dialog keeps the base state running: no write yet.
+    expect(s.mgr.hook(id, s.row()["hookToken"] as string, payload("SessionStart", { session_id: OLD, source: "startup" }))).toBe("ok");
+    expect(writes).toEqual([]);
+    // Once the user resolves the dialog and the CLI sits idle at its prompt, the prompt is typed once with Enter.
+    expect(s.mgr.hook(id, s.row()["hookToken"] as string, payload("Stop"))).toBe("ok");
+    expect(s.mgr.list()[0]!.state).toBe("idle");
+    expect(writes).toEqual(["/to-tickets #125\r"]);
+    // Later Stop/Notification events do not deliver it again.
+    s.mgr.hook(id, s.row()["hookToken"] as string, payload("Stop"));
+    s.mgr.hook(id, s.row()["hookToken"] as string, payload("Notification", { notification_type: "idle_prompt" }));
+    expect(writes).toEqual(["/to-tickets #125\r"]);
+  });
+
+  it("retries a prompt write after input_backlog until the terminal queue drains", async () => {
+    const writes: string[] = [];
+    let drain = false;
+    const writeMaster = (_fd: number, chunk: Buffer) => {
+      if (!drain) return 0;
+      writes.push(chunk.toString("utf8"));
+      return chunk.length;
+    };
+    const s = setup({ writeMaster, promptRetryMs: 80, hookBase: () => BASE });
+    const created = await s.mgr.create({ cwd: REAL, name: "to-tickets #125", prompt: "/to-tickets #125" });
+    const id = (created as { session: { id: string } }).session.id;
+    // Fill the Attach PTY queue to the 1 MiB cap: the prompt's write is refused with input_backlog.
+    const big = "x".repeat(1_048_570);
+    expect(s.mgr.terminal(`tui:${id}`)!.write(big)).toBeUndefined();
+    expect(s.mgr.hook(id, s.row()["hookToken"] as string, payload("SessionStart", { session_id: OLD, source: "startup" }))).toBe("ok");
+    // Nothing delivered yet (backlogged); the prompt stays pending and is retried after the queue drains.
+    expect(writes.filter((w) => w === "/to-tickets #125\r")).toEqual([]);
+    drain = true;
+    await vi.waitFor(() => expect(writes.filter((w) => w === "/to-tickets #125\r")).toHaveLength(1), { timeout: 2_000 });
+  });
+
+  it("persists workflow metadata on the Session record, survives restart and disappears with the Session", async () => {
+    const s = setup();
+    const { id } = await created(s);
+    const meta = {
+      action: "to-tickets" as const,
+      stage: "to-tickets" as const,
+      target: { kind: "spec" as const, key: "scratch:login-flow" },
+      targetKey: "scratch:login-flow",
+      expected: "new-ticket" as const,
+      baseline: { ticketIds: ["login-flow/01"] },
+      startedAt: 1_000,
+    };
+    expect(s.mgr.setWorkflow(id, meta)).toBe(true);
+    expect(s.mgr.setWorkflow("00000000-0000-0000-0000-000000000000", meta)).toBe(false);
+    expect(s.row()["workflow"]).toEqual(meta);
+    expect(s.mgr.list()[0]!.workflow).toEqual({ action: "to-tickets", target: meta.target, targetKey: meta.targetKey, expected: "new-ticket" });
+    expect(s.mgr.workflowRuns()).toEqual([{ sessionId: id, cwd: REAL, workflow: meta }]);
+
+    // A restarted daemon restores the metadata from the registry and rebuilds the monitor view.
+    s.mgr.close();
+    const liveRun: TmuxRunner = async (argv) => {
+      if (argv[1] === "-V") return { status: 0, stdout: "tmux 3.4\n", stderr: "" };
+      if (argv.includes("list-sessions")) return { status: 0, stdout: `${tmuxNameOf(id)}\n`, stderr: "" };
+      if (argv.includes("display-message")) return { status: 0, stdout: `0  ${REAL} claude\n`, stderr: "" };
+      return { status: 0, stdout: "", stderr: "" };
+    };
+    const restarted = setup({ stateDir: s.dir, run: liveRun });
+    await restarted.mgr.start();
+    expect(restarted.mgr.workflowRuns()).toEqual([{ sessionId: id, cwd: REAL, workflow: meta }]);
+    expect(restarted.mgr.list().find((r) => r.id === id)?.workflow).toEqual({ action: "to-tickets", target: meta.target, targetKey: meta.targetKey, expected: "new-ticket" });
+
+    // Deleting the Session removes its run metadata.
+    expect(await restarted.mgr.delete(id)).toBeUndefined();
+    expect(restarted.mgr.workflowRuns()).toEqual([]);
+    expect(restarted.mgr.list()).toEqual([]);
+  });
+
+  it("keeps an exited Workflow Session row (and its metadata) even when it produced no transcript", async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "tui-workflow-empty-"));
+    const s = setup({ projectsDir, hookBase: () => BASE });
+    const { id } = await created(s);
+    s.mgr.setWorkflow(id, { action: "to-tickets", target: { kind: "spec", key: "scratch:login-flow" }, targetKey: "scratch:login-flow", expected: "new-ticket" });
+    expect(await s.mgr.closeSession(id)).toMatchObject({ session: { id, state: "exited" } });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(s.mgr.list()).toContainEqual(expect.objectContaining({ id, state: "exited", workflow: expect.objectContaining({ action: "to-tickets" }) }));
+    expect(s.mgr.workflowRuns()).toHaveLength(1);
+  });
+});

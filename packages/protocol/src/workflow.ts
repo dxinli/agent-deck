@@ -1,0 +1,234 @@
+// Workflow action / Workflow run model shared by the daemon, protocol and web (ADR-0046):
+// a data-driven catalog of mattpocock skill actions, pure availability/ref/prompt/status helpers, and the
+// persisted run metadata kept on an existing TUI Session record (no separate store).
+import { isCliName, type CliName } from "./cli.ts";
+import type { SessionState } from "./parts.ts";
+
+export const WORKFLOW_ACTION_IDS = ["grill-with-docs", "to-spec", "to-tickets", "implement-spec", "implement"] as const;
+export type WorkflowActionId = (typeof WORKFLOW_ACTION_IDS)[number];
+
+export const isWorkflowActionId = (v: unknown): v is WorkflowActionId => typeof v === "string" && (WORKFLOW_ACTION_IDS as readonly string[]).includes(v);
+
+/** The target an action works on: none (Grilling), a Spec key, a Ticket id or a Grilling run. */
+export type WorkflowActionTargetKind = "none" | "spec" | "ticket" | "grilling";
+/** What completing the action is expected to produce in the Work list (or project files). */
+export type WorkflowExpectedArtifact = "none" | "new-spec" | "new-ticket" | "grilling-artifact";
+
+export type WorkflowActionDef = {
+  id: WorkflowActionId;
+  label: string;
+  target: WorkflowActionTargetKind;
+  /** Default CLI; `"session"` follows the Session the action runs in (to-spec). */
+  cli: CliName | "session";
+  expectedArtifact: WorkflowExpectedArtifact;
+  /** The installed skill name the prompt invokes (the mattpocock action ids match their skill names). */
+  skill: string;
+  /** True when the action takes a target reference argument (`{ref}`). */
+  takesRef: boolean;
+};
+
+/** Built-in mattpocock skills. Keeping the definitions as data makes adding actions and CLI defaults configuration, not flow code. */
+export const WORKFLOW_ACTIONS: Readonly<Record<WorkflowActionId, WorkflowActionDef>> = {
+  "grill-with-docs": { id: "grill-with-docs", label: "Grill", target: "none", cli: "claude", expectedArtifact: "none", skill: "grill-with-docs", takesRef: false },
+  "to-spec": { id: "to-spec", label: "to-spec", target: "grilling", cli: "session", expectedArtifact: "new-spec", skill: "to-spec", takesRef: false },
+  "to-tickets": { id: "to-tickets", label: "to-tickets", target: "spec", cli: "claude", expectedArtifact: "new-ticket", skill: "to-tickets", takesRef: true },
+  "implement-spec": { id: "implement-spec", label: "implement-spec", target: "spec", cli: "pi", expectedArtifact: "none", skill: "implement-spec", takesRef: true },
+  implement: { id: "implement", label: "implement", target: "ticket", cli: "pi", expectedArtifact: "none", skill: "implement", takesRef: true },
+};
+
+/**
+ * Actions whose execution is wired in this build. The catalog already describes every built-in action so later slices
+ * only enable execution/UI and settings; availability and the daemon both filter by this list.
+ */
+export const WORKFLOW_ACTIONS_SUPPORTED: readonly WorkflowActionId[] = ["to-tickets"];
+
+/** The target reference shown in prompts (and session names): GitHub issue number or a local `.scratch` file path. */
+export type WorkflowRef = { source: "github"; id: string } | { source: "local"; path: string };
+
+/** `#125` for GitHub Specs/Tickets, a cwd-relative forward-slash path for local `.scratch` files. */
+export function formatWorkflowRef(ref: WorkflowRef): string {
+  if (ref.source === "github") return `#${ref.id}`;
+  const p = ref.path.replace(/\\/g, "/");
+  return p.startsWith("./") ? p.slice(2) : p;
+}
+
+/** The CLI's own skill invocation syntax: Claude `/name args`, Pi `/skill:name args`, Codex `$name args`. */
+export function skillInvocation(cli: CliName, skill: string, args?: string): string {
+  const head = cli === "claude" ? `/${skill}` : cli === "pi" ? `/skill:${skill}` : `$${skill}`;
+  const tail = args?.trim();
+  return tail ? `${head} ${tail}` : head;
+}
+
+/** The prompt sent to a CLI for one action: the installed skill invocation plus the formatted target ref when the action takes one. */
+export function workflowActionPrompt(action: WorkflowActionId | WorkflowActionDef, cli: CliName, ref?: WorkflowRef): string {
+  const def = typeof action === "string" ? WORKFLOW_ACTIONS[action] : action;
+  const args = def.takesRef && ref ? formatWorkflowRef(ref) : undefined;
+  return skillInvocation(cli, def.skill, args);
+}
+
+/** The created Session's name: `<action> <ref>` (`to-tickets #125`, `to-tickets login-flow`). */
+export function workflowSessionName(action: WorkflowActionId, ref?: WorkflowRef): string {
+  if (!ref) return action;
+  if (ref.source === "github") return `${action} #${ref.id}`;
+  const path = ref.path.replace(/\\/g, "/").replace(/^\.\//, "");
+  const slug = /^\.scratch\/([^/]+)\/spec\.md$/.exec(path)?.[1] ?? path;
+  return `${action} ${slug}`;
+}
+
+/** What the Work pane knows about a target row when deciding which actions it offers. */
+export type WorkflowTargetInfo = {
+  kind: "spec" | "ticket" | "grilling" | "none";
+  /** Closed items offer no actions. */
+  open?: boolean;
+  /** For a Spec: whether any Ticket is linked to it in the current Work list. */
+  hasTickets?: boolean;
+  /** For a GitHub wayfinder map pseudo-row: never a Spec target. */
+  map?: boolean;
+};
+
+/**
+ * Pure availability matrix (ADR-0046):
+ * open Spec without linked Tickets -> to-tickets; open Spec with linked Tickets -> implement-spec; open Ticket -> implement;
+ * closed items and wayfinder map pseudo-rows -> none; Grilling/run follow-ups are added by their slices.
+ * `supported` defaults to the actions this build can execute; daemon validation and the Work pane share this function.
+ */
+export function availableWorkflowActions(target: WorkflowTargetInfo, supported: readonly WorkflowActionId[] = WORKFLOW_ACTIONS_SUPPORTED): WorkflowActionDef[] {
+  const pick = (id: WorkflowActionId) => (supported.includes(id) ? [WORKFLOW_ACTIONS[id]] : []);
+  if (target.kind === "spec") {
+    if (!target.open || target.map) return [];
+    return pick(target.hasTickets ? "implement-spec" : "to-tickets");
+  }
+  if (target.kind === "ticket") {
+    if (!target.open) return [];
+    return pick("implement");
+  }
+  return [];
+}
+
+/** A target reference in the wire and persisted metadata: Work Spec key (`github:<id>` / `scratch:<slug>`) or Ticket id. */
+export type WorkflowTarget = { kind: "spec"; key: string } | { kind: "ticket"; id: string };
+
+export type WorkflowRunStatus = "running" | "waiting" | "complete" | "exited";
+
+/** The launch baseline captured when a run starts: existing Spec keys, Ticket ids under the target, or an artifact path/mtime. */
+export type WorkflowBaseline = {
+  specKeys?: string[];
+  ticketIds?: string[];
+  artifactPath?: string;
+  artifactMtime?: number;
+};
+
+/** Persisted run metadata on a TUI Session record (`TuiMeta.workflow`): additive, registry version stays 1. */
+export type WorkflowRunMeta = {
+  action: WorkflowActionId;
+  /** Current stage of a chained run (starts equal to the action; to-spec/to-tickets advance it later). */
+  stage?: WorkflowActionId;
+  target?: WorkflowTarget;
+  /** The key matching `target` in the Work list (`github:<id>` / `scratch:<slug>` / Ticket id). */
+  targetKey?: string;
+  expected?: WorkflowExpectedArtifact;
+  baseline?: WorkflowBaseline;
+  /** Grilling topic and slug (later slices). */
+  topic?: string;
+  slug?: string;
+  /** Linked Spec key once a Grilling chain's new Spec appears (later slices). */
+  linkedSpecKey?: string;
+  /** Epoch ms when the current action was started (artifact mtime baseline). */
+  startedAt?: number;
+};
+
+/** The lightweight workflow summary carried on a Session row (`SessionInfo.workflow`). */
+export type WorkflowSessionInfo = {
+  action: WorkflowActionId;
+  target?: WorkflowTarget;
+  targetKey?: string;
+  expected?: WorkflowExpectedArtifact;
+};
+
+/** One Workflow run summary in `work.list` / the `workflow.runs` broadcast. */
+export type WorkflowRunSummary = {
+  sessionId: string;
+  cwd: string;
+  action: WorkflowActionId;
+  stage?: WorkflowActionId;
+  target?: WorkflowTarget;
+  targetKey?: string;
+  status: WorkflowRunStatus;
+  expected?: WorkflowExpectedArtifact;
+  /** Follow-up Workflow actions currently possible on this run (e.g. release notes / to-spec); empty in the core slice. */
+  actions: WorkflowActionId[];
+  /** Session title and base state for the run row. */
+  title: string;
+  sessionState: SessionState;
+  topic?: string;
+  slug?: string;
+  linkedSpecKey?: string;
+};
+
+export const workflowSessionInfo = (meta: WorkflowRunMeta): WorkflowSessionInfo => ({
+  action: meta.action,
+  ...(meta.target && { target: meta.target }),
+  ...(meta.targetKey && { targetKey: meta.targetKey }),
+  ...(meta.expected && { expected: meta.expected }),
+});
+
+/**
+ * Derives a run's status from the Session base state and whether its expected artifact appeared (no transcript/hook parsing):
+ * expected artifact found -> complete (even after the Session later exits); else exited -> exited; else needs_input/idle ->
+ * waiting (paused for the user); else running.
+ */
+export function deriveWorkflowRunStatus(o: { expected: WorkflowExpectedArtifact; artifactFound: boolean; sessionState: SessionState }): WorkflowRunStatus {
+  if (o.expected !== "none" && o.artifactFound) return "complete";
+  if (o.sessionState === "exited") return "exited";
+  if (o.sessionState === "needs_input" || o.sessionState === "idle") return "waiting";
+  return "running";
+}
+
+/** Active run per ADR-0046: its Session has not exited and (when it expects an artifact) the artifact has not appeared yet. */
+export function isWorkflowRunActive(o: { expected: WorkflowExpectedArtifact; artifactFound: boolean; sessionState: SessionState }): boolean {
+  if (o.sessionState === "exited") return false;
+  return o.expected === "none" || !o.artifactFound;
+}
+
+/** Current ids/keys that were not in the run's launch baseline. */
+export function newWorkflowItems(baseline: readonly string[] | undefined, current: readonly string[]): string[] {
+  const known = new Set(baseline ?? []);
+  return current.filter((id) => !known.has(id));
+}
+
+const str = (v: unknown, max: number): v is string => typeof v === "string" && v.length > 0 && v.length <= max && !v.includes("\0");
+const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const stringList = (v: unknown, max: number): v is string[] => Array.isArray(v) && v.length <= max && v.every((x) => str(x, 4096));
+
+/** Validates persisted `workflow` metadata: an invalid workflow is dropped whole while its Session row is kept. */
+export function normaliseWorkflowMeta(raw: unknown): WorkflowRunMeta | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  if (!isWorkflowActionId(r.action)) return undefined;
+  const out: WorkflowRunMeta = { action: r.action };
+  if (isWorkflowActionId(r.stage)) out.stage = r.stage;
+  if (r.target && typeof r.target === "object" && !Array.isArray(r.target)) {
+    const t = r.target as Record<string, unknown>;
+    if (t.kind === "spec" && str(t.key, 4096)) out.target = { kind: "spec", key: t.key };
+    else if (t.kind === "ticket" && str(t.id, 512)) out.target = { kind: "ticket", id: t.id };
+  }
+  if (str(r.targetKey, 4096)) out.targetKey = r.targetKey;
+  if (r.expected === "none" || r.expected === "new-spec" || r.expected === "new-ticket" || r.expected === "grilling-artifact") out.expected = r.expected;
+  if (r.baseline && typeof r.baseline === "object" && !Array.isArray(r.baseline)) {
+    const b = r.baseline as Record<string, unknown>;
+    const baseline: WorkflowBaseline = {};
+    if (stringList(b.specKeys, 4000)) baseline.specKeys = b.specKeys;
+    if (stringList(b.ticketIds, 4000)) baseline.ticketIds = b.ticketIds;
+    if (str(b.artifactPath, 4096)) baseline.artifactPath = b.artifactPath;
+    if (finite(b.artifactMtime)) baseline.artifactMtime = b.artifactMtime;
+    if (Object.keys(baseline).length) out.baseline = baseline;
+  }
+  if (str(r.topic, 1000)) out.topic = r.topic;
+  if (str(r.slug, 200)) out.slug = r.slug;
+  if (str(r.linkedSpecKey, 4096)) out.linkedSpecKey = r.linkedSpecKey;
+  if (finite(r.startedAt)) out.startedAt = r.startedAt;
+  return out;
+}
+
+/** True when `value` is a known CLI name (re-exported helper for callers that validate action overrides). */
+export { isCliName };

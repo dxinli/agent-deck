@@ -1,0 +1,138 @@
+// @module-tag contract
+import { describe, expect, it } from "vitest";
+import {
+  WORKFLOW_ACTIONS,
+  WORKFLOW_ACTION_IDS,
+  availableWorkflowActions,
+  deriveWorkflowRunStatus,
+  formatWorkflowRef,
+  isWorkflowRunActive,
+  newWorkflowItems,
+  normaliseWorkflowMeta,
+  skillInvocation,
+  workflowActionPrompt,
+  workflowSessionName,
+  type WorkflowRunMeta,
+} from "../src/workflow.ts";
+
+describe("workflow action catalog and prompts", () => {
+  it("declares the built-in mattpocock actions with their target, default CLI and expected artifact", () => {
+    expect([...WORKFLOW_ACTION_IDS]).toEqual(["grill-with-docs", "to-spec", "to-tickets", "implement-spec", "implement"]);
+    expect(WORKFLOW_ACTIONS["grill-with-docs"]).toMatchObject({ target: "none", cli: "claude", expectedArtifact: "none" });
+    expect(WORKFLOW_ACTIONS["to-spec"]).toMatchObject({ target: "grilling", cli: "session", expectedArtifact: "new-spec" });
+    expect(WORKFLOW_ACTIONS["to-tickets"]).toMatchObject({ target: "spec", cli: "claude", expectedArtifact: "new-ticket" });
+    expect(WORKFLOW_ACTIONS["implement-spec"]).toMatchObject({ target: "spec", cli: "pi", expectedArtifact: "none" });
+    expect(WORKFLOW_ACTIONS.implement).toMatchObject({ target: "ticket", cli: "pi", expectedArtifact: "none" });
+  });
+
+  it("uses each CLI's own skill invocation syntax", () => {
+    expect(skillInvocation("claude", "to-tickets", "#125")).toBe("/to-tickets #125");
+    expect(skillInvocation("pi", "implement", "#126")).toBe("/skill:implement #126");
+    expect(skillInvocation("codex", "to-tickets", "#125")).toBe("$to-tickets #125");
+    expect(skillInvocation("claude", "to-spec")).toBe("/to-spec");
+  });
+
+  it("formats GitHub and local target references and builds to-tickets prompts", () => {
+    expect(formatWorkflowRef({ source: "github", id: "125" })).toBe("#125");
+    expect(formatWorkflowRef({ source: "local", path: ".scratch\\login\\spec.md" })).toBe(".scratch/login/spec.md");
+    expect(workflowActionPrompt("to-tickets", "claude", { source: "github", id: "125" })).toBe("/to-tickets #125");
+    expect(workflowActionPrompt("to-tickets", "claude", { source: "local", path: ".scratch/login-flow/spec.md" })).toBe("/to-tickets .scratch/login-flow/spec.md");
+    expect(workflowActionPrompt("to-tickets", "pi", { source: "github", id: "125" })).toBe("/skill:to-tickets #125");
+    expect(workflowActionPrompt("to-spec", "claude")).toBe("/to-spec");
+    expect(workflowActionPrompt("implement", "pi", { source: "github", id: "126" })).toBe("/skill:implement #126");
+  });
+
+  it("names created Sessions after the action and target", () => {
+    expect(workflowSessionName("to-tickets", { source: "github", id: "125" })).toBe("to-tickets #125");
+    expect(workflowSessionName("to-tickets", { source: "local", path: ".scratch/login-flow/spec.md" })).toBe("to-tickets login-flow");
+    expect(workflowSessionName("implement-spec", { source: "github", id: "125" })).toBe("implement-spec #125");
+    expect(workflowSessionName("implement", { source: "github", id: "126" })).toBe("implement #126");
+  });
+});
+
+describe("workflow availability matrix", () => {
+  const all = [...WORKFLOW_ACTION_IDS];
+  const ids = (target: Parameters<typeof availableWorkflowActions>[0], supported?: readonly (typeof all)[number][]) =>
+    availableWorkflowActions(target, supported ?? all).map((a) => a.id);
+
+  it("offers to-tickets on an open Spec without linked Tickets and implement-spec when Tickets exist", () => {
+    expect(ids({ kind: "spec", open: true })).toEqual(["to-tickets"]);
+    expect(ids({ kind: "spec", open: true, hasTickets: false })).toEqual(["to-tickets"]);
+    expect(ids({ kind: "spec", open: true, hasTickets: true })).toEqual(["implement-spec"]);
+  });
+
+  it("offers nothing on closed items, wayfinder maps and grilling/other targets", () => {
+    expect(ids({ kind: "spec", open: false })).toEqual([]);
+    expect(ids({ kind: "spec", open: true, map: true })).toEqual([]);
+    expect(ids({ kind: "spec", open: true, hasTickets: false, map: true })).toEqual([]);
+    expect(ids({ kind: "ticket", open: false })).toEqual([]);
+    expect(ids({ kind: "grilling" })).toEqual([]);
+    expect(ids({ kind: "none" })).toEqual([]);
+  });
+
+  it("offers implement on open Tickets; the default supported list exposes only to-tickets in the core slice", () => {
+    expect(ids({ kind: "ticket", open: true })).toEqual(["implement"]);
+    expect(availableWorkflowActions({ kind: "spec", open: true }).map((a) => a.id)).toEqual(["to-tickets"]);
+    expect(availableWorkflowActions({ kind: "spec", open: true, hasTickets: true }).map((a) => a.id)).toEqual([]);
+    expect(availableWorkflowActions({ kind: "ticket", open: true }).map((a) => a.id)).toEqual([]);
+  });
+});
+
+describe("workflow run status and baselines", () => {
+  it("derives complete, exited, waiting and running from the Session state and artifact presence", () => {
+    expect(deriveWorkflowRunStatus({ expected: "new-ticket", artifactFound: true, sessionState: "idle" })).toBe("complete");
+    expect(deriveWorkflowRunStatus({ expected: "new-ticket", artifactFound: true, sessionState: "exited" })).toBe("complete");
+    expect(deriveWorkflowRunStatus({ expected: "new-ticket", artifactFound: false, sessionState: "exited" })).toBe("exited");
+    expect(deriveWorkflowRunStatus({ expected: "new-ticket", artifactFound: false, sessionState: "needs_input" })).toBe("waiting");
+    expect(deriveWorkflowRunStatus({ expected: "new-ticket", artifactFound: false, sessionState: "idle" })).toBe("waiting");
+    expect(deriveWorkflowRunStatus({ expected: "new-ticket", artifactFound: false, sessionState: "running" })).toBe("running");
+    // Actions without an expected artifact follow the Session state only.
+    expect(deriveWorkflowRunStatus({ expected: "none", artifactFound: true, sessionState: "running" })).toBe("running");
+    expect(deriveWorkflowRunStatus({ expected: "none", artifactFound: false, sessionState: "idle" })).toBe("waiting");
+    expect(deriveWorkflowRunStatus({ expected: "none", artifactFound: false, sessionState: "exited" })).toBe("exited");
+  });
+
+  it("considers a run active until its Session exits or its expected artifact appears", () => {
+    expect(isWorkflowRunActive({ expected: "new-ticket", artifactFound: false, sessionState: "running" })).toBe(true);
+    expect(isWorkflowRunActive({ expected: "new-ticket", artifactFound: false, sessionState: "waiting" as never })).toBe(true);
+    expect(isWorkflowRunActive({ expected: "new-ticket", artifactFound: false, sessionState: "exited" })).toBe(false);
+    expect(isWorkflowRunActive({ expected: "new-ticket", artifactFound: true, sessionState: "running" })).toBe(false);
+    expect(isWorkflowRunActive({ expected: "none", artifactFound: false, sessionState: "running" })).toBe(true);
+    expect(isWorkflowRunActive({ expected: "none", artifactFound: false, sessionState: "exited" })).toBe(false);
+  });
+
+  it("finds new items relative to the launch baseline", () => {
+    expect(newWorkflowItems(["login-flow/01"], ["login-flow/01", "login-flow/02"])).toEqual(["login-flow/02"]);
+    expect(newWorkflowItems(undefined, ["a"])).toEqual(["a"]);
+    expect(newWorkflowItems(["a"], ["a"])).toEqual([]);
+  });
+});
+
+describe("persisted workflow metadata", () => {
+  const valid: WorkflowRunMeta = {
+    action: "to-tickets",
+    stage: "to-tickets",
+    target: { kind: "spec", key: "scratch:login-flow" },
+    targetKey: "scratch:login-flow",
+    expected: "new-ticket",
+    baseline: { specKeys: ["scratch:login-flow"], ticketIds: ["login-flow/01"] },
+    startedAt: 1_000,
+  };
+
+  it("round-trips valid metadata and drops invalid optional fields", () => {
+    expect(normaliseWorkflowMeta(valid)).toEqual(valid);
+    expect(normaliseWorkflowMeta({ ...valid, stage: "bogus", targetKey: 42, expected: "x", baseline: { ticketIds: "bad", artifactPath: ".scratch/a.html" } })).toEqual({
+      ...valid,
+      stage: undefined,
+      targetKey: undefined,
+      expected: undefined,
+      baseline: { artifactPath: ".scratch/a.html" },
+    });
+  });
+
+  it("drops metadata without a known action (the Session row is kept)", () => {
+    expect(normaliseWorkflowMeta(undefined)).toBeUndefined();
+    expect(normaliseWorkflowMeta({ ...valid, action: "review" })).toBeUndefined();
+    expect(normaliseWorkflowMeta({ ...valid, action: 7 })).toBeUndefined();
+  });
+});

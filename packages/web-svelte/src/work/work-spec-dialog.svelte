@@ -1,7 +1,7 @@
 <script lang="ts">
   // Spec detail dialog of the Work pane: Markdown preview and edit/save for `.scratch` specs (GitHub Spec issues stay read-only).
   import type { EditorView } from "@codemirror/view";
-  import type { FsWriteResult, SpecReadResult, WorkSpecSummary } from "@agent-deck/protocol";
+  import type { FsWriteResult, SpecReadResult, WorkSpecSummary, WorkflowActionDef } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
   import { workSpecKey } from "@web/work-keys.ts";
   import { Button } from "@/components/ui/button";
@@ -24,9 +24,14 @@
     onClose: () => void;
     /** Called after a save so the list can revalidate. */
     onChanged?: () => void;
+    /** Workflow actions offered on this Spec (shared with the row menu). */
+    actions?: WorkflowActionDef[];
+    actionBusy?: boolean;
+    workflowError?: string;
+    onAction?: (action: WorkflowActionDef) => void;
   }
 
-  let { client, cwd, spec, opener, refreshSeq = 0, onClose, onChanged }: Props = $props();
+  let { client, cwd, spec, opener, refreshSeq = 0, onClose, onChanged, actions = [], actionBusy = false, workflowError = "", onAction }: Props = $props();
 
   let mode: "preview" | "edit" = $state("preview");
   let disk = $state("");
@@ -242,6 +247,16 @@
   {#snippet edit()}
     {#if spec && spec.source === "scratch"}
       <CodeEditor path={spec.path} doc={draft} {viewRef} onChange={(d) => (draft = d)} onSave={() => void save()} />
+    {/if}
+  {/snippet}
+  {#snippet footer()}
+    {#if spec && actions.length > 0}
+      <div class="flex shrink-0 flex-wrap items-center gap-1.5 border-t px-3 py-2" data-testid="spec-workflow-actions">
+        {#each actions as action (action.id)}
+          <Button size="xs" variant="outline" class="max-md:h-11 pointer-coarse:h-11" disabled={actionBusy} onclick={() => onAction?.(action)} data-testid={`work-action-${action.id}`}>{action.label}</Button>
+        {/each}
+        {#if workflowError}<p role="alert" class="text-destructive text-xs" data-testid="workflow-action-error">{workflowError}</p>{/if}
+      </div>
     {/if}
   {/snippet}
 </WorkDetailDialog>

@@ -10,7 +10,22 @@
   import ImagesIcon from "@lucide/svelte/icons/images";
   import NetworkIcon from "@lucide/svelte/icons/network";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
-  import { workListKey, workListKeyCwd, type ArtifactListResult, type ScratchArtifact, type WorkFilter, type WorkListResult, type WorkSpecSummary, type WorkTicketSummary } from "@agent-deck/protocol";
+  import {
+    availableWorkflowActions,
+    workListKey,
+    workListKeyCwd,
+    type ArtifactListResult,
+    type ScratchArtifact,
+    type WorkFilter,
+    type WorkListResult,
+    type WorkSpecSummary,
+    type WorkTicketSummary,
+    type WorkflowActionDef,
+    type WorkflowActionResult,
+    type WorkflowRunSummary,
+    type WorkflowTarget,
+    type SessionInfo,
+  } from "@agent-deck/protocol";
   import { sessionArtifacts } from "@web/artifacts.ts";
   import type { RequestError } from "@web/client.ts";
   import type { SessionView } from "@web/store.ts";
@@ -27,12 +42,17 @@
   import { cacheDropCwd, cacheGet, cacheSet } from "./work-list-cache.ts";
   import { isScratchPath, ticketBadge, trackerText, workErrorText, workSpecKey } from "./work-display.ts";
 
-  let { client, cwd, sessionView, visible = true }: { client: Client; cwd: string; sessionView?: SessionView; visible?: boolean } = $props();
+  let { client, cwd, sessionView, visible = true, onOpenSession }: { client: Client; cwd: string; sessionView?: SessionView; visible?: boolean; onOpenSession?: (sessionId: string, session?: SessionInfo) => void } = $props();
 
   let filter = $state<WorkFilter>(loadWorkFilter());
   let viewMode = $state<WorkView>(loadWorkView());
   let result = $state.raw<WorkListResult>();
   let artifacts = $state.raw<ScratchArtifact[]>();
+  let runs = $state.raw<WorkflowRunSummary[]>([]);
+  let menuSpecKey = $state<string>();
+  let actionBusy = $state(false);
+  let actionError = $state("");
+  let lastWatchKey = "";
   let listError = $state("");
   let loading = $state(false);
   let detailSeq = $state(0);
@@ -76,6 +96,31 @@
     return spec && isGithubMap(spec) ? mapTicketSummary(spec) : undefined;
   };
   const activeTicket = $derived(result?.tickets.find((x) => x.id === activeTicketId) ?? mapTicketFor(activeTicketId));
+  const activeTicketIsMap = $derived(!!activeTicketId && (result?.specs.some((s) => isGithubMap(s) && s.id === activeTicketId) ?? false));
+
+  function runStatusLabel(status: WorkflowRunSummary["status"]): string {
+    switch (status) {
+      case "running":
+        return t("app.work.run.status.running");
+      case "waiting":
+        return t("app.work.run.status.waiting");
+      case "complete":
+        return t("app.work.run.status.complete");
+      case "exited":
+        return t("app.work.run.status.exited");
+    }
+  }
+  const specActions = (spec: WorkSpecSummary): WorkflowActionDef[] =>
+    availableWorkflowActions({
+      kind: "spec",
+      open: spec.status === "open",
+      map: isGithubMap(spec),
+      hasTickets: (spec.progress?.total ?? 0) > 0 || (result?.tickets.some((x) => x.parentKey === workSpecKey(spec)) ?? false),
+    });
+  const ticketActions = (ticket: WorkTicketSummary): WorkflowActionDef[] => availableWorkflowActions({ kind: "ticket", open: !ticket.completed });
+  const runsForSpec = (key: string) => runs.filter((run) => (run.target?.kind === "spec" && run.target.key === key) || run.targetKey === key);
+  const activeSpecActions = $derived(activeSpec ? specActions(activeSpec) : []);
+  const activeTicketActions = $derived(activeTicket && !activeTicketIsMap ? ticketActions(activeTicket) : []);
   const scratchPath = (sel: ArtifactSelection | undefined) => (sel?.kind === "scratch" ? sel.path : undefined);
   const activeArtifact = $derived((() => {
     const path = scratchPath(activeSelection);
@@ -138,6 +183,7 @@
         if (keyNow() !== key) return;
         result = r;
         artifacts = r.artifacts;
+        runs = r.runs ?? [];
         loading = false;
         listError = "";
         revalidatedKey = key;
@@ -168,10 +214,12 @@
         if (cached) {
           result = cached;
           artifacts = cached.artifacts;
+          runs = cached.runs ?? [];
           loading = false;
         } else {
           result = undefined;
           artifacts = undefined;
+          runs = [];
           loading = true;
         }
         listError = "";
@@ -207,6 +255,104 @@
     } catch (e) {
       if (seq !== artSeq || cwd !== cwdAt) return;
       listError = workErrorText(e as RequestError, "app.work.list.listFailed");
+    }
+  }
+
+  // Workflow run broadcasts replace the Project's run rows; a newly completed run revalidates the list so new Tickets appear.
+  watch(
+    () => [client, cwd],
+    () => {
+      const c = client;
+      const cwdAt = cwd;
+      if (!c || !cwdAt) return;
+      return c.onWorkflowRuns?.((m) => {
+        if (m.cwd !== cwdAt) return;
+        const prev = runs;
+        runs = m.runs;
+        if (result) result = { ...result, runs: m.runs };
+        const cachedKey = keyNow();
+        const cached = cachedKey ? cacheGet(c, cachedKey) : undefined;
+        if (cachedKey && cached) cacheSet(c, cachedKey, { ...cached, runs: m.runs });
+        const becameComplete = m.runs.some((run) => run.status === "complete" && prev.find((p) => p.sessionId === run.sessionId)?.status !== "complete");
+        if (becameComplete && cwd === cwdAt) {
+          cacheDropCwd(c, cwdAt);
+          revalidatedKey = undefined;
+          if (visible) {
+            const key = workListKey(cwdAt, filter);
+            if (loadedKey === key) requestList(c, cwdAt, filter, key, false);
+          }
+        }
+      });
+    },
+  );
+
+  /** Local `.scratch` paths/dirs to watch so agent edits and new Tickets arrive through the existing fs.changed path. */
+  function scratchWatchPaths(cwdAt: string, r: WorkListResult): string[] {
+    const paths = new Set<string>();
+    const add = (p?: string) => {
+      if (p && paths.size < 64) paths.add(p);
+    };
+    const dirOf = (p: string) => {
+      const i = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
+      return i > 0 ? p.slice(0, i) : p;
+    };
+    const base = cwdAt.replace(/[\\/]+$/, "");
+    const sep = base.includes("\\") && !base.includes("/") ? "\\" : "/";
+    add(`${base}${sep}.scratch`);
+    for (const s of r.specs) if (s.source === "scratch") (add(s.path), add(dirOf(s.path)));
+    for (const t of r.tickets) if (t.source === "scratch" && t.path) (add(t.path), add(dirOf(t.path)));
+    for (const a of r.artifacts) (add(a.path), add(dirOf(a.path)));
+    return [...paths];
+  }
+
+  watch(
+    () => [client, cwd, visible, result],
+    () => {
+      const c = client;
+      const cwdAt = cwd;
+      if (!c || !cwdAt || !visible || !result) return;
+      const paths = scratchWatchPaths(cwdAt, result);
+      const watchKey = JSON.stringify(paths);
+      if (watchKey === lastWatchKey) return;
+      lastWatchKey = watchKey;
+      void c.request({ type: "fs.watch", paths }).catch(() => {});
+    },
+  );
+
+  const openRunSession = (sessionId: string) => {
+    menuSpecKey = undefined;
+    onOpenSession?.(sessionId);
+  };
+  const toggleSpecMenu = (key: string) => {
+    menuSpecKey = menuSpecKey === key ? undefined : key;
+  };
+  async function runWorkflowAction(action: WorkflowActionDef, target: WorkflowTarget) {
+    const c = client;
+    const cwdAt = cwd;
+    if (!c || !cwdAt || actionBusy) return;
+    actionBusy = true;
+    actionError = "";
+    menuSpecKey = undefined;
+    try {
+      const res = await c.request<WorkflowActionResult>({ type: "workflow.action", cwd: cwdAt, action: action.id, target });
+      if (cwd !== cwdAt) return;
+      const nextRuns = [res.run, ...runs.filter((r) => r.sessionId !== res.run.sessionId)];
+      runs = nextRuns;
+      if (result) result = { ...result, runs: nextRuns };
+      const key = keyNow();
+      const cached = key ? cacheGet(c, key) : undefined;
+      if (key && cached) cacheSet(c, key, { ...cached, runs: nextRuns });
+      if (activeSpecKey || activeTicketId) {
+        closeSpec();
+        closeTicket();
+      }
+      onOpenSession?.(res.session.id, res.session);
+      listChanged();
+    } catch (e) {
+      if (cwd !== cwdAt) return;
+      actionError = workErrorText(e as RequestError, "app.work.error.actionFailed");
+    } finally {
+      actionBusy = false;
     }
   }
 
@@ -253,6 +399,7 @@
     saveWorkView(v);
   };
   const openSpec = (key: string, el: HTMLElement | null) => {
+    actionError = "";
     const spec = result?.specs.find((s) => workSpecKey(s) === key);
     if (spec && isGithubMap(spec)) {
       activeTicketId = spec.id;
@@ -263,6 +410,7 @@
     specOpener = el;
   };
   const openTicket = (id: string, el: HTMLElement | null) => {
+    actionError = "";
     activeTicketId = id;
     ticketOpener = el;
   };
@@ -383,6 +531,9 @@
   {#if listError}
     <p role="alert" class="shrink-0 border-b px-3 py-1.5 text-destructive text-xs" data-testid="work-list-error">{listError}</p>
   {/if}
+  {#if actionError && !activeSpecKey && !activeTicketId}
+    <p role="alert" class="shrink-0 border-b px-3 py-1.5 text-destructive text-xs" data-testid="workflow-action-error">{actionError}</p>
+  {/if}
 
   {#if viewMode === "specs"}
     <nav class="flex min-h-0 flex-1 flex-col overflow-auto p-1" aria-label={t("app.work.title")} data-testid="work-spec-list">
@@ -397,6 +548,7 @@
           {@const openDefault = g.spec.status === "open"}
           {@const isOpen = expandedOf(g.key, openDefault)}
           {@const progress = g.spec.progress ?? { done: g.tickets.filter((x) => x.completed).length, total: g.tickets.length }}
+          {@const specActs = specActions(g.spec)}
           <div data-testid="work-spec-group" data-spec-key={g.key} data-spec-status={g.spec.status} data-spec-map={g.spec.source === "github" && g.spec.map ? "true" : undefined}>
             <div class="flex items-center">
               <button
@@ -433,7 +585,43 @@
                   <span class="shrink-0 text-muted-foreground text-xs" data-testid="work-spec-progress">{progress.done}/{progress.total}</span>
                 {/if}
               </button>
+              {#if specActs.length > 0}
+                <div class="relative shrink-0">
+                  <button
+                    type="button"
+                    class="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-muted/50"
+                    aria-label={t("app.work.run.menu")}
+                    aria-haspopup="menu"
+                    aria-expanded={menuSpecKey === g.key}
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      toggleSpecMenu(g.key);
+                    }}
+                    data-testid="work-spec-menu"
+                  >⋯</button>
+                  {#if menuSpecKey === g.key}
+                    <div role="menu" class="absolute top-full right-0 z-20 mt-0.5 min-w-36 rounded-md border bg-popover p-1 shadow-md" data-testid="work-spec-menu-popup">
+                      {#each specActs as action (action.id)}
+                        <button
+                          type="button"
+                          role="menuitem"
+                          class="flex w-full items-center rounded px-2 py-1 text-left text-xs hover:bg-muted disabled:opacity-50"
+                          disabled={actionBusy}
+                          onclick={(e) => {
+                            e.stopPropagation();
+                            void runWorkflowAction(action, { kind: "spec", key: g.key });
+                          }}
+                          data-testid={`work-menu-action-${action.id}`}
+                        >{action.label}</button>
+                      {/each}
+                    </div>
+                  {/if}
+                </div>
+              {/if}
             </div>
+            {#each runsForSpec(g.key) as run (run.sessionId)}
+              {@render runRow(run)}
+            {/each}
             {#if isOpen}
               {#each g.tickets as ticket (ticket.id)}
                 {@render ticketRow(ticket)}
@@ -529,10 +717,71 @@
     onPick={pickGraphNode}
     onClose={closeGraph}
   />
-  <WorkSpecDialog {client} {cwd} spec={activeSpec} opener={specOpener} refreshSeq={detailSeq} onClose={closeSpec} onChanged={listChanged} />
-  <WorkTicketDialog {client} {cwd} ticket={activeTicket} opener={ticketOpener} refreshSeq={detailSeq} onClose={closeTicket} onChanged={listChanged} />
+  <WorkSpecDialog
+    {client}
+    {cwd}
+    spec={activeSpec}
+    opener={specOpener}
+    refreshSeq={detailSeq}
+    onClose={closeSpec}
+    onChanged={listChanged}
+    actions={activeSpecActions}
+    {actionBusy}
+    workflowError={actionError}
+    onAction={(action) => activeSpec && void runWorkflowAction(action, { kind: "spec", key: workSpecKey(activeSpec) })}
+  />
+  <WorkTicketDialog
+    {client}
+    {cwd}
+    ticket={activeTicket}
+    opener={ticketOpener}
+    refreshSeq={detailSeq}
+    onClose={closeTicket}
+    onChanged={listChanged}
+    actions={activeTicketActions}
+    {actionBusy}
+    workflowError={actionError}
+    onAction={(action) => activeTicket && void runWorkflowAction(action, { kind: "ticket", id: activeTicket.id })}
+  />
   <WorkArtifactDialog {client} {cwd} view={sessionView} selection={activeSelection} artifact={activeArtifact} opener={artifactOpener} refreshSeq={detailSeq} onClose={closeArtifact} onChanged={listChanged} />
 </div>
+
+{#snippet runRow(run: WorkflowRunSummary)}
+  <div
+    class="flex cursor-pointer items-center gap-1.5 rounded py-0.5 pr-2 pl-7 text-xs hover:bg-muted/50"
+    role="button"
+    tabindex="0"
+    aria-label={t("app.work.run.aria", { action: run.action, status: runStatusLabel(run.status) })}
+    onclick={() => openRunSession(run.sessionId)}
+    onkeydown={(e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        openRunSession(run.sessionId);
+      }
+    }}
+    data-testid="work-run-row"
+    data-run-session={run.sessionId}
+    data-run-action={run.action}
+    data-run-target={run.targetKey}
+    data-run-status={run.status}
+  >
+    <span class="shrink-0 text-muted-foreground" data-testid="work-run-action">{run.action}</span>
+    <span class="shrink-0" data-testid="work-run-status">{runStatusLabel(run.status)}</span>
+    <span class="flex-1"></span>
+    {#if run.status === "waiting" || run.status === "exited"}
+      <Button
+        size="xs"
+        variant="outline"
+        class="max-md:h-11 pointer-coarse:h-11"
+        onclick={(e) => {
+          e.stopPropagation();
+          openRunSession(run.sessionId);
+        }}
+        data-testid="work-run-open"
+      >{t("app.work.run.openSession")}</Button>
+    {/if}
+  </div>
+{/snippet}
 
 {#snippet ticketRow(ticket: WorkTicketSummary)}
   {@const badge = ticketBadge(ticket)}
