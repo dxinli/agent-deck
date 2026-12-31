@@ -763,6 +763,7 @@ export default {
   "app.work.error.actionUnavailable": "Thao tác này không khả dụng cho mục này.",
   "app.work.error.promptDeliveryUnsupported": "CLI này không nhận được prompt khởi động: {message}",
   "app.work.error.cliMissing": "CLI chưa được cài đặt: {message}",
+  "app.work.error.sessionNotIdle": "Phiên chưa rảnh; hãy mở phiên và chờ đến khi sẵn sàng.",
   "app.work.error.actionFailed": "Không khởi chạy được thao tác: {message}",
   "app.work.run.status.running": "Đang chạy",
   "app.work.run.status.waiting": "Đang chờ bạn",

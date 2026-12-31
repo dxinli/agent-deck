@@ -53,6 +53,10 @@ export function workErrorText(e: RequestError, fallback: Key): string {
       return t("app.work.error.targetClosed");
     case "action_unavailable":
       return t("app.work.error.actionUnavailable");
+    case "cwd_not_allowed":
+      return t("app.work.error.pathNotAllowed");
+    case "session_not_idle":
+      return t("app.work.error.sessionNotIdle");
     case "prompt_delivery_unsupported":
       return t("app.work.error.promptDeliveryUnsupported", { message: e.message });
     case "claude_missing":

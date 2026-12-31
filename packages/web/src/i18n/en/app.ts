@@ -762,6 +762,7 @@ export default {
   "app.work.error.actionUnavailable": "That action is not available for this item.",
   "app.work.error.promptDeliveryUnsupported": "This CLI cannot receive a startup prompt: {message}",
   "app.work.error.cliMissing": "The CLI is not installed: {message}",
+  "app.work.error.sessionNotIdle": "The session is not idle; open it and wait until it is ready.",
   "app.work.error.actionFailed": "Could not start the action: {message}",
   "app.work.run.status.running": "Running",
   "app.work.run.status.waiting": "Waiting for you",

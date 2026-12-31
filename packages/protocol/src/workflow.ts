@@ -40,7 +40,25 @@ export const WORKFLOW_ACTIONS: Readonly<Record<WorkflowActionId, WorkflowActionD
  * Actions whose execution is wired in this build. The catalog already describes every built-in action so later slices
  * only enable execution/UI and settings; availability and the daemon both filter by this list.
  */
-export const WORKFLOW_ACTIONS_SUPPORTED: readonly WorkflowActionId[] = ["to-tickets"];
+export const WORKFLOW_ACTIONS_SUPPORTED: readonly WorkflowActionId[] = ["to-tickets", "implement-spec", "implement"];
+
+/** Actions whose CLI can be configured (global default + Project override); grill-with-docs is fixed Claude and to-spec follows its Session. */
+export const WORKFLOW_CLI_ACTIONS = ["to-tickets", "implement-spec", "implement"] as const;
+export type WorkflowCliActionId = (typeof WORKFLOW_CLI_ACTIONS)[number];
+export type WorkflowCliField = "toTickets" | "implementSpec" | "implement";
+/** Settings field names of the configurable actions, aligned with `Settings.workflow` and `ProjectOverrides.workflow`. */
+export const WORKFLOW_CLI_FIELDS: Record<WorkflowCliActionId, WorkflowCliField> = { "to-tickets": "toTickets", "implement-spec": "implementSpec", implement: "implement" };
+export type WorkflowActionClis = Record<WorkflowCliField, CliName>;
+/** Built-in defaults of the configurable actions, derived from the catalog so the two cannot drift. */
+export const WORKFLOW_DEFAULT_CLIS: WorkflowActionClis = {
+  toTickets: WORKFLOW_ACTIONS["to-tickets"].cli as CliName,
+  implementSpec: WORKFLOW_ACTIONS["implement-spec"].cli as CliName,
+  implement: WORKFLOW_ACTIONS.implement.cli as CliName,
+};
+
+/** The `workflow` settings field of a configurable action; undefined for fixed / follow-session actions. */
+export const workflowCliFieldOf = (action: WorkflowActionId): WorkflowCliField | undefined =>
+  action === "to-tickets" || action === "implement-spec" || action === "implement" ? WORKFLOW_CLI_FIELDS[action] : undefined;
 
 /** The target reference shown in prompts (and session names): GitHub issue number or a local `.scratch` file path. */
 export type WorkflowRef = { source: "github"; id: string } | { source: "local"; path: string };
@@ -66,13 +84,16 @@ export function workflowActionPrompt(action: WorkflowActionId | WorkflowActionDe
   return skillInvocation(cli, def.skill, args);
 }
 
-/** The created Session's name: `<action> <ref>` (`to-tickets #125`, `to-tickets login-flow`). */
+/** The created Session's name: `<action> <ref>` (`to-tickets #125`, `to-tickets login-flow`, `implement login-flow/02`). */
 export function workflowSessionName(action: WorkflowActionId, ref?: WorkflowRef): string {
   if (!ref) return action;
   if (ref.source === "github") return `${action} #${ref.id}`;
   const path = ref.path.replace(/\\/g, "/").replace(/^\.\//, "");
-  const slug = /^\.scratch\/([^/]+)\/spec\.md$/.exec(path)?.[1] ?? path;
-  return `${action} ${slug}`;
+  const specSlug = /^\.scratch\/([^/]+)\/spec\.md$/.exec(path)?.[1];
+  if (specSlug) return `${action} ${specSlug}`;
+  const ticket = /^\.scratch\/([^/]+)\/issues\/(\d+)[^/]*\.md$/i.exec(path);
+  if (ticket) return `${action} ${ticket[1]}/${ticket[2]}`;
+  return `${action} ${path}`;
 }
 
 /** What the Work pane knows about a target row when deciding which actions it offers. */

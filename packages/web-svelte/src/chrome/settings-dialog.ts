@@ -73,6 +73,12 @@ export const SECTIONS = {
     intro: "settings.sessions.intro",
     rows: [{ sec: "sessions", key: "defaultCli", kind: "select", options: CLI_NAMES.map((value) => ({ value, label: `tui.cli.${value}` as Key })) }],
   },
+  workflow: {
+    id: "workflow",
+    title: "settings.section.workflow",
+    intro: "settings.workflow.intro",
+    rows: ["toTickets", "implementSpec", "implement"].map((key) => ({ sec: "workflow", key, kind: "select" as const, options: CLI_NAMES.map((value) => ({ value, label: `tui.cli.${value}` as Key })) })),
+  },
 } satisfies Record<string, DaemonSection>;
 
 /** The global rows (`section.key`) the Project overrides; a string is overridden when it is not empty, as the daemon reads it. */
@@ -82,5 +88,8 @@ export function overriddenRows(o: ProjectOverrides): Set<string> {
   if (o.commitMessage?.model) rows.add("git.commitMessageModel");
   if (o.commitMessage?.format) rows.add("git.commitMessageFormat");
   if (o.cli !== undefined) rows.add("sessions.defaultCli");
+  if (o.workflow?.toTickets) rows.add("workflow.toTickets");
+  if (o.workflow?.implementSpec) rows.add("workflow.implementSpec");
+  if (o.workflow?.implement) rows.add("workflow.implement");
   return rows;
 }
