@@ -106,11 +106,11 @@ describe("fixed panels", () => {
     const tabs = [...sidePanel().querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')].map((t) => t.dataset.paneTab);
     expect(tabs).toEqual(["files", "git", "work"]);
     expect(sidePanel().querySelector('[data-testid="pane-terminal"]')).toBeNull();
-    // The side header right side holds only the Terminal and Database icon toggles with a thin divider.
+    // The side header right side holds only the Terminal and Database icon toggles, with no divider between them.
     expect(sidePanel().querySelector('[data-testid="terminal-tab"]')).toBeNull();
     expect(sidePanel().querySelector('[data-testid="side-terminal-toggle"]')?.getAttribute("aria-label")).toBe("Terminal");
     expect(sidePanel().querySelector('[data-testid="side-databases-toggle"]')?.getAttribute("aria-label")).toBe("Database");
-    expect(sidePanel().querySelector('[data-testid="side-toggle-divider"]')).not.toBeNull();
+    expect(sidePanel().querySelector('[data-testid="side-toggle-divider"]')).toBeNull();
     expect(sidePanel().querySelector('[data-testid^="dock-refresh"]')).toBeNull();
     expect(sidePanel().querySelector('[data-testid="pane-tabs-refresh"]')).toBeNull();
     // No movable-pane menus / flip / reset controls exist.
@@ -597,15 +597,17 @@ describe("Work pane", () => {
   });
 });
 
-describe("Session files stay in the Files pane", () => {
+describe("Session files open in the file dialog", () => {
   const ent = (path: string, isDir = false) => ({ name: path.split("/").at(-1)!, path, isDir });
   const treeReplies = () => {
     replies["fs.list"] = (m: { path?: string }) => ({ entries: m.path === "/p/demo/src" ? [ent("/p/demo/src/a.ts")] : m.path === "/p/demo" ? [ent("/p/demo/src", true)] : [] });
     replies["fs.read"] = { content: "export const a = 1;", mtime: 1 };
     replies["fs.search"] = (m: { query?: string }) => ({ paths: m.query ? ["src/a.ts"] : [] });
   };
-  const filesTabs = () => [...page.el.querySelectorAll<HTMLElement>('[data-testid="files-panel"] [data-testid="editor-tab"]')];
+  const dialog = () => document.querySelector<HTMLElement>('[data-testid="file-dialog"]');
+  const filesTabs = () => [...(dialog()?.querySelectorAll<HTMLElement>('[data-testid="editor-tab"]') ?? [])];
   const waitFilesEditor = async (path: string) => {
+    await vi.waitFor(() => expect(dialog()).not.toBeNull(), { timeout: 5000 });
     await vi.waitFor(() => expect(filesTabs().map((t) => t.getAttribute("title"))).toEqual([path]), { timeout: 5000 });
   };
   const fillQuickOpen = async (rel: string) => {
@@ -634,14 +636,16 @@ describe("Session files stay in the Files pane", () => {
     await waitFilesEditor("/p/demo/src/a.ts");
     expect(tabIds(page.el)).toEqual([ID]);
     expect(page.el.querySelector('[data-tab-id^="file:"]')).toBeNull();
-    // Quick Open (Enter) focuses the same Files editor tab, with no duplicate and no top-level file tab.
+    // Quick Open (Enter) opens the same file in the dialog, with no duplicate tab and no top-level file tab.
+    document.querySelector<HTMLElement>('[data-testid="viewer-close"]')!.click();
+    await vi.waitFor(() => expect(dialog()).toBeNull(), { timeout: 3000 });
     const input = await fillQuickOpen("src/a.ts");
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     await settle();
     expect(document.querySelector('[data-testid="quick-open"]')).toBeNull();
     expect(tabIds(page.el)).toEqual([ID]);
-    expect(filesTabs()).toHaveLength(1);
     await waitFilesEditor("/p/demo/src/a.ts");
+    expect(filesTabs()).toHaveLength(1);
   });
 
   it("Quick Open Alt+Enter also opens in the Files pane and creates no file tab", async () => {
@@ -668,8 +672,13 @@ describe("Session files stay in the Files pane", () => {
     await import("@/files/files-panel.svelte");
     await mount();
     await openSide();
+    const row = (p: string) => page.el.querySelector<HTMLElement>(`[data-testid="tree-entry"][data-path="${p}"]`);
+    // Restoring the tabs selects the restored file and reveals it in the tree.
+    await vi.waitFor(() => expect(row("/p/demo/src/a.ts")).not.toBeNull(), { timeout: 5000 });
+    row("/p/demo/src/a.ts")!.click();
+    await settle();
     await waitFilesEditor("/p/demo/src/a.ts");
-    await vi.waitFor(() => expect(page.el.querySelector('[data-testid="files-panel"] .cm-content')?.textContent).toContain("DRAFT"), { timeout: 5000 });
+    await vi.waitFor(() => expect(dialog()!.querySelector(".cm-content")?.textContent).toContain("DRAFT"), { timeout: 5000 });
     expect(tabIds(page.el)).toEqual([ID]);
     expect(JSON.parse(localStorage.getItem("agent-deck.tabs")!)).toEqual([ID]);
   });

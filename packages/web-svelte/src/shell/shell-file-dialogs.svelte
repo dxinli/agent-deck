@@ -33,7 +33,7 @@
       project: projectOf(vcwd, app.conn.worktrees),
       ...(generateGap && { generateGap }),
       onClose: () => (pn.viewer = undefined),
-      onOpenInEditor: (p: string, line?: number) => ((pn.viewer = undefined), (pn.openFile = { path: p, line, focus: true }), pn.reveal("files")),
+      onOpenInEditor: (p: string, line?: number) => ((pn.viewer = undefined), pn.openInFiles(p, line)),
     }}
   />
 {/if}
@@ -45,14 +45,10 @@
       open: !!dlg,
       opener: dlg?.opener,
       client,
-      status: app.conn.status,
       cwd: dcwd,
       side: app.conn.sideOf.sideOf(dcwd),
-      sideLabel: app.conn.sideOf.label(dcwd),
       store: pn.editors,
-      gitStamp: pn.treeStamp,
       repos: pn.repoList,
-      onShowGraph: () => ((pn.fileDialog = undefined), pn.reveal("git")),
       onOpenCommit: (repo: GitRepo, hash: string) => ((pn.fileDialog = undefined), pn.openCommit(repo, hash)),
       onClose: () => (pn.fileDialog = undefined),
       onSend: () => {
@@ -60,8 +56,6 @@
         pn.setPane("session");
       },
       onCopy: (text: string, what: string) => app.ui.copyText(text, what),
-      onShowChanges: (path: string) => ((pn.fileDialog = undefined), (pn.changesReveal = { path, seq: (pn.changesReveal?.seq ?? 0) + 1 }), pn.reveal("git")),
-      onOpenInFiles: () => ((pn.fileDialog = undefined), pn.reveal("files")),
     }}
   />
 {/if}

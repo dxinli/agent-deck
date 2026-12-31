@@ -38,7 +38,7 @@ function setup(props: Partial<ComponentProps<typeof FileTree>> = {}, replies: Re
   const handle = createRef<FileTreeHandle | undefined>() as { current: FileTreeHandle | undefined };
   const onOpen = vi.fn();
   const render = (p: Partial<ComponentProps<typeof FileTree>> = {}) =>
-    act(async () => root.render(FileTree, { client: client, cwd: "/p", onOpen: onOpen, onViewer: () => {}, handleRef: handle, ...props, ...p }));
+    act(async () => root.render(FileTree, { client: client, cwd: "/p", onOpen: onOpen, handleRef: handle, ...props, ...p }));
   const rows = () => [...el.querySelectorAll<HTMLElement>("[role=treeitem]")];
   const names = () => rows().map((r) => r.dataset.path!.slice(3));
   const row = (path: string) => rows().find((r) => r.dataset.path === path)!;
@@ -148,7 +148,7 @@ it("GH-360 right click opens the menu of the row under it: file, folder, empty s
   const t = setup();
   await t.render();
   await ctxMenu(t.row("/p/README.md"));
-  expect(menuIds()).toEqual(["open", "viewer", "cut", "copy", "mention", "copyPath", "copyRel", "rename", "duplicate", "delete"]);
+  expect(menuIds()).toEqual(["open", "cut", "copy", "mention", "copyPath", "copyRel", "rename", "duplicate", "delete"]);
   expect(menuItem("rename").getAttribute("aria-keyshortcuts")).toBe("F2");
   await closeMenu();
   await ctxMenu(t.row("/p/src"));
@@ -160,12 +160,11 @@ it("GH-360 right click opens the menu of the row under it: file, folder, empty s
   t.unmount();
 });
 
-it("GH-360 menu commands: Open pins and focuses the editor, copy, mention, viewer, collapse, refresh", async () => {
+it("GH-360 menu commands: Open pins and focuses the editor, copy, mention, collapse, refresh", async () => {
   const onCopy = vi.fn();
   const onMention = vi.fn();
-  const onViewer = vi.fn();
   const onReload = vi.fn();
-  const t = setup({ onCopy, onMention, onViewer, onReload });
+  const t = setup({ onCopy, onMention, onReload });
   await t.render();
   t.row("/p/src").click(); await settle();
   const run = async (path: string, id: string) => {
@@ -183,8 +182,6 @@ it("GH-360 menu commands: Open pins and focuses the editor, copy, mention, viewe
   expect(onMention).toHaveBeenLastCalledWith([{ path: "/p/src/app.ts", isDir: false }]);
   await run("/p/src/lib", "mention");
   expect(onMention).toHaveBeenLastCalledWith([{ path: "/p/src/lib", isDir: true }]);
-  await run("/p/src/app.ts", "viewer");
-  expect(onViewer).toHaveBeenLastCalledWith("/p/src/app.ts");
   await run("/p/src", "collapse");
   expect(t.row("/p/src").getAttribute("aria-expanded")).toBe("false");
   await ctxMenu(t.el.querySelector('[data-testid="tree-empty-space"]')!);
@@ -491,9 +488,9 @@ it("GH-360 deleting a row from the filter results removes it from the list", asy
   t.unmount();
 });
 
-it("GH-394 the file dialog's own tree (no onViewer) has no Open in file dialog item", async () => {
+it("GH-394 a file's menu has no Open in tab or Open in file dialog item", async () => {
   const t = setup();
-  await t.render({ onViewer: undefined });
+  await t.render();
   await ctxMenu(t.row("/p/README.md"));
   expect(menuIds()).toEqual(["open", "cut", "copy", "mention", "copyPath", "copyRel", "rename", "duplicate", "delete"]);
   await closeMenu();
@@ -888,7 +885,7 @@ it("GH-645 the open-in-app entries show for this machine and a WSL side, not for
   const ext = { editors: [{ id: "code" as const, label: "VS Code" }], canOpen: () => true, isLocal: () => true, isRemote: (cwd: string) => cwd.startsWith("ssh:"), run: vi.fn(), runOnSide: vi.fn() };
   const ids = async (side: string) => {
     const t = setup({ side });
-    const render = () => act(async () => t.root.render(WithContext, { setup: () => OpenExternalContext.set(constant(ext)), child: hx(FileTree, { client: { request: t.request } as never, cwd: "/p", side: side, onOpen: () => {}, onViewer: () => {} }) }));
+    const render = () => act(async () => t.root.render(WithContext, { setup: () => OpenExternalContext.set(constant(ext)), child: hx(FileTree, { client: { request: t.request } as never, cwd: "/p", side: side, onOpen: () => {} }) }));
     await render();
     await ctxMenu(t.row("/p/README.md"));
     const found = menuIds().filter((i) => i.startsWith("ext-menu-"));

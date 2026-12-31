@@ -55,8 +55,6 @@
     onOpen: (path: string, opts: OpenOptions) => void;
     /** Copy path / Copy relative path: the text and what it is (for the toast). */
     onCopy?: (text: string, what: string) => void;
-    /** Open in file dialog (hidden when unset). */
-    onViewer?: (path: string) => void;
     /** Show changes (a file with a git mark). */
     onShowChanges?: (path: string) => void;
     /** GH-722: Show me of the Find in files recommendation. */
@@ -94,7 +92,6 @@
     gitNudge = 0,
     onOpen,
     onCopy,
-    onViewer,
     onShowChanges,
     onFindInFiles,
     repos,
@@ -110,7 +107,7 @@
   }: Props = $props();
 
   /** Commands that move focus themselves (an input, a dialog, the editor): the menu does not return it to the row. */
-  const MOVES_FOCUS = new Set<TreeCommand>(["open", "viewer", "changes", "repoChanges", "repoGraph", "mention", "rename", "duplicate", "delete", "newFile", "newFolder"]);
+  const MOVES_FOCUS = new Set<TreeCommand>(["open", "changes", "repoChanges", "repoGraph", "mention", "rename", "duplicate", "delete", "newFile", "newFolder"]);
 
   let model = $state.raw<TreeModel>({ dirs: {}, expanded: new Set() });
   let query = $state("");
@@ -670,8 +667,6 @@
         return void startNew(path, true);
       case "open":
         return onOpen(path, { pinned: true, focusEditor: true });
-      case "viewer":
-        return onViewer?.(path);
       case "changes": {
         // The file's own repository is the one Changes lists.
         const own = repos?.list ? repoOfPath(path, repos.list, cwd) : undefined;
@@ -765,7 +760,7 @@
 
   const clear = () => ((query = ""), (found = undefined));
   const coarse = "max-md:h-11 pointer-coarse:h-11";
-  const sections = $derived(treeMenuSections(menuTarget, MAC, !!onViewer, !!onShowGraph, !!clip, external ? externalEntries({ isDir: menuTarget.kind !== "file", editors: external.editors, local: side === LOCAL_SIDE, remote: isSshSide(side) || !!external.remoteBrowser }) : [], !canOpenSide(side)));
+  const sections = $derived(treeMenuSections(menuTarget, MAC, !!onShowGraph, !!clip, external ? externalEntries({ isDir: menuTarget.kind !== "file", editors: external.editors, local: side === LOCAL_SIDE, remote: isSshSide(side) || !!external.remoteBrowser }) : [], !canOpenSide(side)));
   const chain = <E extends Event>(ours: (e: E) => void, theirs: unknown) => (e: E) => {
     ours(e);
     if (!e.defaultPrevented && typeof theirs === "function") theirs(e);

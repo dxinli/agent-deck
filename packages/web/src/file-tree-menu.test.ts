@@ -8,15 +8,10 @@ const ids = (s: ReturnType<typeof treeMenuSections>) => s.map((x) => x.map((e) =
 
 describe("treeMenuSections (GH-360)", () => {
   it("a file: open, prompt and copy, change (no main-area file tab entry)", () => {
-    expect(ids(treeMenuSections({ kind: "file", entry: file, changed: false }, false))).toEqual([["open", "viewer"], ["cut", "copy"], ["mention", "copyPath", "copyRel"], ["rename", "duplicate", "delete"]]);
-  });
-  it("the file dialog item is named so and left out where there is no dialog", () => {
-    const t = { kind: "file", entry: file, changed: false } as const;
-    expect(treeMenuSections(t, false)[0]!.find((e) => e.id === "viewer")!.label).toBe("Open in file dialog");
-    expect(ids(treeMenuSections(t, false, false))[0]).toEqual(["open"]);
+    expect(ids(treeMenuSections({ kind: "file", entry: file, changed: false }, false))).toEqual([["open"], ["cut", "copy"], ["mention", "copyPath", "copyRel"], ["rename", "duplicate", "delete"]]);
   });
   it("Show changes only for a changed file", () => {
-    expect(ids(treeMenuSections({ kind: "file", entry: file, changed: true }, false))[0]).toEqual(["open", "viewer", "changes"]);
+    expect(ids(treeMenuSections({ kind: "file", entry: file, changed: true }, false))[0]).toEqual(["open", "changes"]);
   });
   it("a folder: new, copy, change, collapse (disabled when collapsed)", () => {
     const s = treeMenuSections({ kind: "dir", entry: dir, expanded: false }, false);
@@ -34,13 +29,13 @@ describe("treeMenuSections (GH-360)", () => {
   });
   it("Download: a file of an SSH or container Side only, in its own section before rename", () => {
     const f = { kind: "file", entry: file, changed: false } as const;
-    expect(ids(treeMenuSections(f, false, true, false, false, [], true))[3]).toEqual(["download"]);
+    expect(ids(treeMenuSections(f, false, false, false, [], true))[3]).toEqual(["download"]);
     expect(ids(treeMenuSections(f, false)).flat()).not.toContain("download");
-    const d = ids(treeMenuSections({ kind: "dir", entry: dir, expanded: false }, false, true, false, false, [], true));
+    const d = ids(treeMenuSections({ kind: "dir", entry: dir, expanded: false }, false, false, false, [], true));
     const rn = d.findIndex((s) => s.includes("rename"));
     expect(d[rn - 1]).toEqual(["download"]);
     expect(ids(treeMenuSections({ kind: "dir", entry: dir, expanded: false }, false)).flat()).not.toContain("download");
-    expect(ids(treeMenuSections({ kind: "root" }, false, true, false, false, [], true)).flat()).not.toContain("download");
+    expect(ids(treeMenuSections({ kind: "root" }, false, false, false, [], true)).flat()).not.toContain("download");
   });
 });
 
@@ -48,7 +43,7 @@ describe("cut, copy, paste (GH-555)", () => {
   const flat = (s: ReturnType<typeof treeMenuSections>) => s.flat();
   it("shortcut labels per platform; Paste is disabled with an empty clipboard and on for a folder and the root", () => {
     const d = { kind: "dir", entry: dir, expanded: true } as const;
-    const pick = (mac: boolean, canPaste: boolean) => Object.fromEntries(flat(treeMenuSections(d, mac, true, false, canPaste)).filter((e) => ["cut", "copy", "paste"].includes(e.id)).map((e) => [e.id, e]));
+    const pick = (mac: boolean, canPaste: boolean) => Object.fromEntries(flat(treeMenuSections(d, mac, false, canPaste)).filter((e) => ["cut", "copy", "paste"].includes(e.id)).map((e) => [e.id, e]));
     expect(pick(false, false).cut!.shortcut).toBe("Ctrl+X");
     expect(pick(false, false).copy!.keys).toBe("Control+C");
     expect(pick(true, true).paste!.shortcut).toBe("⌘V");
@@ -56,7 +51,7 @@ describe("cut, copy, paste (GH-555)", () => {
     expect(pick(false, false).paste!.disabled).toBe(true);
     expect(pick(false, true).paste!.disabled).toBe(false);
     expect(flat(treeMenuSections({ kind: "file", entry: file, changed: false }, false)).some((e) => e.id === "paste")).toBe(false);
-    expect(flat(treeMenuSections({ kind: "root" }, false, true, false, true)).find((e) => e.id === "paste")!.disabled).toBeFalsy();
+    expect(flat(treeMenuSections({ kind: "root" }, false, false, true)).find((e) => e.id === "paste")!.disabled).toBeFalsy();
   });
   it("error texts of the new refusals", () => {
     expect(opErrorText("too_many", "m", "a")).toContain("10,000");
@@ -101,16 +96,16 @@ describe("GH-392 repository folder items", () => {
   const repo = { path: "/p/src", rel: "src", kind: "nested" as const };
   it("a repository folder: Show changes and Show graph first, then the folder items; no Show graph without onShowGraph; a plain folder has neither", () => {
     const t = { kind: "dir", entry: dir, expanded: true, repo } as const;
-    expect(ids(treeMenuSections(t, false, true, true))[0]).toEqual(["repoChanges", "repoGraph"]);
-    expect(ids(treeMenuSections(t, false, true, true)).slice(1)).toEqual(ids(treeMenuSections({ kind: "dir", entry: dir, expanded: true }, false)));
+    expect(ids(treeMenuSections(t, false, true))[0]).toEqual(["repoChanges", "repoGraph"]);
+    expect(ids(treeMenuSections(t, false, true)).slice(1)).toEqual(ids(treeMenuSections({ kind: "dir", entry: dir, expanded: true }, false)));
     expect(ids(treeMenuSections(t, false))[0]).toEqual(["repoChanges"]);
-    expect(ids(treeMenuSections({ kind: "dir", entry: dir, expanded: true }, false, true, true)).flat()).not.toContain("repoChanges");
+    expect(ids(treeMenuSections({ kind: "dir", entry: dir, expanded: true }, false, true)).flat()).not.toContain("repoChanges");
   });
 });
 
-it("GH-399 a file menu no longer offers Open in tab", () => {
+it("GH-399 a file menu no longer offers Open in tab or a duplicate Open in file dialog", () => {
   const t = { kind: "file", entry: { name: "a.ts", path: "/p/a.ts", type: "file" }, changed: false } as never;
-  expect(treeMenuSections(t, false)[0]!.map((e) => e.id)).toEqual(["open", "viewer"]);
-  expect(treeMenuSections(t, false, true, false)[0]!.map((e) => e.id)).toEqual(["open", "viewer"]);
+  expect(treeMenuSections(t, false)[0]!.map((e) => e.id)).toEqual(["open"]);
   expect(treeMenuSections(t, false).flat().map((e) => e.id)).not.toContain("openTab");
+  expect(treeMenuSections(t, false).flat().map((e) => e.id)).not.toContain("viewer");
 });

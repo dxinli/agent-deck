@@ -53,7 +53,9 @@ describe("commands", () => {
     await vi.waitFor(() => expect(document.querySelector('[data-testid="tree-entry"][data-path="/p/demo/a.ts"]')).not.toBeNull(), { timeout: 5000 });
     document.querySelector<HTMLElement>('[data-testid="tree-entry"][data-path="/p/demo/a.ts"]')!.click();
     await settle();
-    await vi.waitFor(() => expect(document.querySelector('[data-testid="editor-tab"]')).not.toBeNull(), { timeout: 5000 });
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="file-dialog"] [data-testid="editor-tab"]')).not.toBeNull(), { timeout: 5000 });
+    document.querySelector<HTMLElement>('[data-testid="viewer-close"]')!.click();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="file-dialog"]')).toBeNull(), { timeout: 3000 });
     await press({ key: "k", code: "KeyK", ctrlKey: true });
     const ids = [...document.querySelectorAll<HTMLElement>("[data-id]")].map((e) => e.dataset.id);
     expect(ids.length).toBeGreaterThan(0);

@@ -274,14 +274,14 @@ _Avoid_: dock pane
 **Main area** 里并排或上下两个 **Session** 的分屏；pane 不参与分屏。
 
 **Files tab**:
-side panel 里的 pane，带文件树和编辑器标签，根是 owner 的目录；文件不再作为 **Main area** 的独立标签打开。
+side panel 里的 pane，只显示文件列表：文件树（过滤、git 标记、上下文菜单）和当前文件的 Timeline，根是 owner 的目录；点击文件在 **File dialog** 中打开并渲染，不在 pane 内嵌编辑器标签；文件不再作为 **Main area** 的独立标签打开。
 
 **Git pane**:
-**Side panel** 里的 **Pane**（标签 `git`），合并 **Current changes** 与提交历史：顶部共享仓库、分支 / 同步与筛选工具栏；历史列顶部固定 Current changes，下面是提交列表；详情区统一用文件列表 + diff 布局（提交条目只读，Current changes 可提交与 Rollback）；每次打开默认落在 Current changes；`Maximize2` 打开全尺寸弹窗。
+**Side panel** 里的 **Pane**（标签固定 `git`，不显示改动数量），合并 **Current changes** 与提交历史：顶部共享仓库、分支 / 同步与筛选工具栏；历史列只有提交列表（默认 6 条提交的高度），没有单独的 Current changes 行；详情区统一用文件列表 + diff 布局（提交条目只读，Current changes 可提交与 Rollback）；侧栏内紧凑布局把模式下拉、可点击的改动摘要和筛选放在一行，CommitBox 在底部，Expand all / 上一 / 下一个文件 / unified-split 切换只在 `Maximize2` 弹窗里；点击改动摘要回到 Current changes；每次打开默认落在 Current changes。
 _Avoid_: Changes pane, Changes tab, Graph pane, Git graph pane
 
 **Current changes**:
-**Git pane** 里当前未提交改动的视图（默认选中）：Uncommitted（工作区对 HEAD）或 Branch（工作区对某个分支）两种模式；保留提交框、勾选、Rollback、冲突条与 Resolve。
+**Git pane** 里当前未提交改动的视图（默认选中）：Uncommitted（工作区对 HEAD）或 Branch（工作区对某个分支）两种模式；保留提交框、勾选、Rollback、冲突条与 Resolve；摘要文本（`N files +A -D`）可点击切回。
 _Avoid_: review panel
 
 **Work pane**:
@@ -293,10 +293,10 @@ _Avoid_: Spec pane, Tickets pane, Artifacts pane, Artifacts tab
 
 **Open in app**:
 用外部应用打开文件或文件夹的入口，菜单里显示为 "Open in <应用名>"。Host-local browser 让 Daemon 在它所在的机器上打开（Reveal、默认应用、自定义命令、编辑器；WSL Side 经宿主 Windows 互操作，SSH Side 由 Hub 编辑器经 SSH 远程打开）；Remote browser 只显示有远程 URI 的 VS Code / Cursor / OpenIDEA，在浏览器所在设备用 URI scheme 经 Remote-SSH 打开，不触发 Daemon 宿主或 Side 的应用；Android 不显示。Winc 有 SSH 远程 CLI 但没有远程 URI，只在 Host-local browser 出现。见 ADR-0032、ADR-0038。
-_Avoid_: external editor、外部编辑器（口语除外）；不要与 UI 里指应用内 Files 编辑器的 "Open in editor" 混用
+_Avoid_: external editor、外部编辑器（口语除外）；不要与 UI 里指应用内文件弹窗编辑器的 "Open in file dialog" 混用
 
 **File dialog**:
-打开/保存文件的对话框（按路径输入、最近项目、Side 选择）。
+点击 Files tab 的列表项、文件链接或 Read 卡片时弹出的模态渲染层，使用共享 **Editor state**：顶部文件标签和当前文件的编辑/预览（源码 / 预览 / 分屏、Save、Annotate、媒体与 Add to chat）；不显示文件树，关闭后焦点回到打开它的元素。
 
 **In-app notification**:
 应用内的通知卡片（权限请求、回合结束、会话需要你等）。

@@ -7,7 +7,7 @@ import type { GitRepo } from "@agent-deck/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 import type { connect } from "@web/client.ts";
 import { createEditorStore } from "@web/editor-store.ts";
-import FilesPanel from "./files-panel.svelte";
+import EditorPane from "./file-editor-pane.svelte";
 import { askPanel } from "@web/panel-ask.ts";
 
 // No layout in jsdom: CodeMirror measures text through ranges.
@@ -41,7 +41,7 @@ async function setup(over: { repos?: { list: GitRepo[]; projectKey: string }; bl
   document.body.append(el);
   root = createRoot(el);
   const onOpenCommit = vi.fn();
-  root!.render(FilesPanel, { client: client, status: "connected", cwd: "/p", editors: store, repos: "repos" in over ? over.repos : { list: [main], projectKey: "/p" }, onOpenCommit: onOpenCommit, onSend: () => {}, showTree: false, onToggleTree: () => {} }); await settle();
+  root!.render(EditorPane, { client: client, cwd: "/p", store, repos: "repos" in over ? over.repos : { list: [main], projectKey: "/p" }, onOpenCommit, onSend: () => {} }); await settle();
   const q = (id: string) => el.querySelector<HTMLElement>(`[data-testid="${id}"]`);
   const marks = () => [...el.querySelectorAll<HTMLElement>(".cm-blame-mark")];
   return { calls, q, el, store, onOpenCommit, marks, blames: () => calls.filter((c) => c.type === "git.blame") };

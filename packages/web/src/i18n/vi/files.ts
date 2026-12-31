@@ -195,7 +195,7 @@ export default {
   // viewer-dialog.tsx
   "files.viewer.plan": "Kế hoạch",
   "files.viewer.changes": "Thay đổi",
-  "files.viewer.openInFiles": "Mở trong tab Tệp",
+  "files.viewer.openInFiles": "Mở trong hộp thoại tệp",
   "files.viewer.view": "Xem",
   "files.viewer.diff": "Diff",
   "files.viewer.file": "Tệp",
@@ -282,7 +282,9 @@ export default {
   "files.changes.filesShown": "Tệp hiển thị",
   "files.changes.project": "Dự án",
   "files.changes.all": "Tất cả",
-  "files.changes.count": { other: "{count} tệp thay đổi" },
+  "files.changes.count": { other: "{count} tệp" },
+  "files.changes.filter": "Lọc",
+  "files.changes.showCurrent": "Hiện thay đổi hiện tại",
   "files.changes.notGit": "Không phải kho Git: hiển thị thay đổi của phiên.",
   "files.changes.outsideHidden": "{count} tệp ngoài dự án bị ẩn",
   "files.changes.collapseAll": "Thu gọn tất cả",
@@ -314,7 +316,6 @@ export default {
   "files.changes.noAgainstBefore": "Không có thay đổi so với tệp trước phiên này.",
   "files.changes.beforeUnknown": "Không biết tệp trước phiên này: hiển thị từng lần sửa.",
   // git-pane.svelte
-  "files.git.currentChanges": "Thay đổi hiện tại",
   "files.git.resizeHistory": "Đổi kích thước lịch sử",
   // git-graph-panel.tsx
   "files.graph.textOrHash": "Văn bản hoặc hash",
@@ -332,9 +333,6 @@ export default {
   "files.graph.fetchAll": "Fetch mọi remote",
   "files.graph.fetch": "Fetch",
   "files.graph.fetchMenu": "Thao tác nhánh",
-  "files.graph.fetchBranch": "Nhánh: {branch}",
-  "files.graph.chooseBranch": "Chọn một nhánh",
-  "files.graph.noBranchSelected": "Chưa chọn nhánh. Chọn một nhánh để xem thao tác.",
   "files.graph.fetchDetached": "HEAD đang detached — hãy checkout một nhánh trước",
   // git-stash.tsx
   "files.graph.stashes": "Stash",

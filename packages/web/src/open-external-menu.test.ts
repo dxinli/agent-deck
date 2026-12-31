@@ -53,9 +53,9 @@ describe("treeMenuSections with the section", () => {
   const ids = (s: ReturnType<typeof treeMenuSections>) => s.map((x) => x.map((e) => e.id));
   it("one section after the copy section; none without entries", () => {
     const f = { kind: "file", entry: { name: "a", path: "/p/a", isDir: false }, changed: false } as const;
-    expect(ids(treeMenuSections(f, false, true, false, false, ext))[3]).toEqual(["ext:reveal", "ext:default"]);
+    expect(ids(treeMenuSections(f, false, false, false, ext))[3]).toEqual(["ext:reveal", "ext:default"]);
     expect(treeMenuSections(f, false)).toHaveLength(4);
-    expect(ids(treeMenuSections({ kind: "root" }, false, true, false, false, ext))[2]).toEqual(["ext:reveal", "ext:default"]);
+    expect(ids(treeMenuSections({ kind: "root" }, false, false, false, ext))[2]).toEqual(["ext:reveal", "ext:default"]);
   });
 });
 

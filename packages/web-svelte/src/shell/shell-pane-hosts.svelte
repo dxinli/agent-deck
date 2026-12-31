@@ -23,7 +23,7 @@
   const shownCaps = $derived(sid ? app.ws.sessionOf(sid)?.capabilities : undefined);
   const generateGap = $derived(gapReason(shownCaps, "commitMessage"));
   const onSend = () => pn.setPane("session");
-  const changesOpen = (path: string) => ((pn.openFile = { path }), pn.reveal("files"));
+  const changesOpen = (path: string) => pn.openInFiles(path);
   const onResolve = (prompt: string) => {
     if (sid) {
       app.addons.addonApi.insert(sid, prompt);
@@ -41,33 +41,23 @@
         {@const FilesPanel = m.default}
         <FilesPanel
           {client}
-          status={app.conn.status}
           cwd={tgt.cwd}
           side={app.conn.sideOf.sideOf(tgt.cwd)}
           sideLabel={app.conn.sideOf.label(tgt.cwd)}
           {onSend}
           onCopy={(text: string, what: string) => app.ui.copyText(text, what)}
-          onViewer={(path: string) => pn.popFile(path)}
+          onOpenFile={(path, o) => pn.popFile(path, undefined, undefined, { preview: !o?.pinned, focusEditor: o?.focusEditor })}
           editors={pn.editors}
-          suspended={!!pn.fileDialog}
-          onPopOut={() => pn.popFile()}
           onShowChanges={(path: string) => ((pn.changesReveal = { path, seq: (pn.changesReveal?.seq ?? 0) + 1 }), pn.reveal("git"))}
           onFindInFiles={() => app.cmds.showFind()}
-          openPath={pn.openFile?.path}
-          openLine={pn.openFile?.line}
-          openFocus={pn.openFile?.focus}
           revealPath={pn.treeReveal && inDir(pn.treeReveal.path, tgt.cwd) ? pn.treeReveal : undefined}
           onRevealed={() => (pn.treeReveal = undefined)}
-          onOpened={() => (pn.openFile = undefined)}
-          watch={pn.changedPaths}
           showTree={pn.fileTree}
           onToggleTree={() => (pn.fileTree = !pn.fileTree)}
           gitStamp={pn.treeStamp}
           repos={pn.repoList}
           onShowGraph={() => pn.reveal("git")}
-          onOpenCommit={pn.openCommit}
           visible={pn.inSight("files")}
-          sync={false}
         />
       {/await}
   </div>

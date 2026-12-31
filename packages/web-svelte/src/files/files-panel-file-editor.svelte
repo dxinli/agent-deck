@@ -1,8 +1,8 @@
 <script lang="ts">
-  // The editor body of one Files editor tab: conflict bar, error, notice, media, header (breadcrumb, markdown view, Save, `place`), CodeEditor, markdown preview. Files panel, file dialog and the Filesystem Tool view show it.
+  // The editor body of one Files editor tab: conflict bar, error, notice, media, header (breadcrumb, markdown view, Save), CodeEditor, markdown preview. The file dialog and the Filesystem Tool view show it.
   import MessageSquarePlusIcon from "@lucide/svelte/icons/message-square-plus";
   import type { EditorView } from "codemirror";
-  import { untrack, type Snippet } from "svelte";
+  import { untrack } from "svelte";
   import { LOCAL_SIDE, type FsMediaResult, type GitBlameResult, type GitRepo, type HtmlPreviewResult } from "@agent-deck/protocol";
   import { blameEntries, type BlameEntry } from "@web/blame.ts";
   import type { RequestError } from "@web/client.ts";
@@ -49,13 +49,11 @@
     onFolder?: (dir: string) => void;
     /** A link of the markdown preview to a file. */
     onLink: (path: string, line?: number) => void;
-    /** The header's last button(s): Pop out, Open in editor. */
-    place?: Snippet;
     /** View-level read-only (ADR 0015): a machine file outside the Side's roots stays read-only in the Filesystem Tool view. */
     viewReadOnly?: boolean;
   }
 
-  let { store, path, cwd, side = LOCAL_SIDE, client, viewRef, onSend, onFolder, onLink, place, repos, onOpenCommit, viewReadOnly }: Props = $props();
+  let { store, path, cwd, side = LOCAL_SIDE, client, viewRef, onSend, onFolder, onLink, repos, onOpenCommit, viewReadOnly }: Props = $props();
 
   const snap = editorStore(() => store);
   const tabs = $derived(snap.current.tabs);
@@ -201,14 +199,6 @@
 
 {#snippet addIcon()}<MessageSquarePlusIcon />{/snippet}
 
-{#snippet placeHeader()}
-  {#if place}
-    <div class="flex min-h-10 shrink-0 items-center justify-end border-b px-3 py-1" data-testid="file-path-header">
-      {@render place()}
-    </div>
-  {/if}
-{/snippet}
-
 {#snippet htmlToggle()}
   <div class="flex rounded-md bg-secondary p-0.5" role="group" aria-label={t("files.panel.htmlView")}>
     {#each ["source", "preview"] as const as m (m)}
@@ -250,11 +240,7 @@
     {#if html}
       <div class="flex min-h-10 shrink-0 flex-wrap items-center gap-2 border-b px-3 py-1 text-xs" data-testid="file-path-header">
         {@render htmlToggle()}
-        <span class="flex-1"></span>
-        {@render place?.()}
       </div>
-    {:else}
-      {@render placeHeader()}
     {/if}
     {#if htmlPreview}{@render htmlFrame()}{/if}
     {#if !htmlPreview}
@@ -283,7 +269,6 @@
       {#if active.error}<p class="border-b px-2 py-1 text-destructive text-xs">{active.error}</p>{/if}
       {#if draftsNotKept}<p class="border-b px-2 py-1 text-destructive text-xs">{t("files.panel.draftsNotKept")}</p>{/if}
       {#if active.media}
-        {@render placeHeader()}
         {#key active.media.url}
           <MediaView {path} media={active.media} onShowSource={mediaKind(path) === "svg" ? () => void store.switchView(key, true) : undefined} />
         {/key}
@@ -326,7 +311,6 @@
               {t("files.panel.save")}
             </Button>
           {/if}
-          {@render place?.()}
         </div>
         {#if annotateNotice}
           <p class="border-b px-2 py-1 text-muted-foreground text-xs" role="status" data-testid="annotate-notice">

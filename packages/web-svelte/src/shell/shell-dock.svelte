@@ -32,7 +32,6 @@
   >
     <TerminalIcon />
   </IconButton>
-  <span class="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden="true" data-testid="side-toggle-divider"></span>
   <IconButton
     label={databasesLabel}
     pressed={databasesReady && pn.inSight("databases")}
