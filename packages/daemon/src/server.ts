@@ -64,7 +64,7 @@ import { serveStatic } from "./static.ts";
 import { machineFacts } from "./machine-facts.ts";
 import { createTranscriptStampCache, type Scanned } from "./session-scan.ts";
 import { resolveDatabasesEnvironment, resolveSourceTarget, type DatabasesEnvironment } from "./databases.ts";
-import { createDatabasesEndpointManager, isVisibleProjectSource } from "./databases-endpoints.ts";
+import { createDatabasesEndpointManager, isVisibleProjectSource, parseEndpointStoreKey } from "./databases-endpoints.ts";
 
 /**
  * What the connection handler and the keep-alive pinger use of a socket. Both a `ws` WebSocket and a side's SideSocket (sides.ts)
@@ -290,7 +290,12 @@ export function createDaemon(opts: {
   const databaseEndpoints = createDatabasesEndpointManager(databases, {
     tailscaleEnabled: databases.tailscaleEnabled,
     ...(databases.tailscaleHostname ? { tailscaleHostname: databases.tailscaleHostname } : {}),
-    resolveTarget: (sourceKey) => resolveSourceTarget(databases, allowedProjectCwds(), sourceKey),
+    resolveTarget: async (storeKey) => {
+      const parsed = parseEndpointStoreKey(storeKey);
+      if (parsed.side) return { side: parsed.side, sourceKey: parsed.sourceKey };
+      return resolveSourceTarget(databases, allowedProjectCwds(), parsed.sourceKey);
+    },
+    connectSide: (side, sourceKey, client) => (opts.sides ? opts.sides.connectDatabaseRelay(side, sourceKey, client) : Promise.reject(new Error("Sides are not configured"))),
     visibleSource: (sourceKey) => isVisibleProjectSource(sourceKey, allowedProjectCwds()),
   });
   const sessionCwd = (cwd: string) => (process.platform === "win32" && allowed(cwd)) || cwd;
@@ -1477,6 +1482,7 @@ export function createDaemon(opts: {
         media: sideMedia,
         page: sidePage,
         remoteApp: sideRemoteApp,
+        databaseEndpoints,
         mediaTimeoutMs: opts.sideCallTimeoutMs,
       });
     ws.on("message", (data) =>
@@ -1513,6 +1519,8 @@ export function createDaemon(opts: {
   http.on("close", () => (void stopEndpoints().catch(() => {}), clearInterval(sleepTimer), addons?.close(), opts.keepAwake?.close(), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), tui.close()));
   return Object.assign(http, {
     accept,
+    /** The actual target of a Discovered source on this daemon (Side database relay, ADR-0046): resolved per connection. */
+    databaseTarget: (sourceKey: string) => resolveSourceTarget(databases, allowedProjectCwds(), sourceKey),
     transcriptCaches: () => [],
     loadedSessions: () => [] as string[],
     /** Browser connections: the real WebSocket clients, not the virtual connections of attached Hubs. */

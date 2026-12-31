@@ -33,6 +33,8 @@ export function createAttachServer(o: {
   helloMs?: number;
   /** How often the Grace period is counted (default 1 s). */
   tickMs?: number;
+  /** Resolves a Data source's actual target on this Side for a Hub Data endpoint relay connection (ADR-0046). */
+  databaseTarget?: (sourceKey: string) => Promise<{ host: string; port: number } | undefined>;
 }) {
   let graceMs = o.graceMs ?? DEFAULT_GRACE_MS;
   const pipes = new Set<ReturnType<typeof runSide>>();
@@ -63,6 +65,7 @@ export function createAttachServer(o: {
       git: o.git,
       heartbeatMs: o.heartbeatMs ?? HEARTBEAT_MS,
       ready: { schema: SIDE_SCHEMA, version: o.version, build: o.build, ...(o.startedBy && { startedBy: o.startedBy }), ...(o.machine && { machine: o.machine }) },
+      ...(o.databaseTarget && { databaseTarget: o.databaseTarget }),
       onGrace: (ms) => (graceMs = ms),
       onEnd: () => {
         pipes.delete(mine);

@@ -334,7 +334,7 @@ const server = createDaemon({ daemonId, openExternal, shortcut, addonsDir: confi
 // records its install folder in `.live` (the install sweep keeps it) and ends after its Grace period.
 const attachSock = process.platform === "win32" ? undefined : attachSocketPath(process.env, configDir());
 const live = liveInstall(process.argv[1] ?? "");
-const attach = attachSock ? createAttachServer({ accept: server.accept, machine: localMachine, git: runGit, busy: server.busy, browsers: server.browsers, stopIdle: server.stopAll, exit: () => void shutdown(0), version, build: live && basename(live.dir), startedBy }) : undefined;
+const attach = attachSock ? createAttachServer({ accept: server.accept, databaseTarget: server.databaseTarget, machine: localMachine, git: runGit, busy: server.busy, browsers: server.browsers, stopIdle: server.stopAll, exit: () => void shutdown(0), version, build: live && basename(live.dir), startedBy }) : undefined;
 if (attach) ((attachPush = attach.push), (attachRunning = attach.running), (stopAccepting = () => (attach.stopAccepting(), attachNet?.close())));
 let attachNet: ReturnType<typeof netServer> | undefined;
 let removeTailscaleServe: { stop: () => Promise<void> } | undefined;
