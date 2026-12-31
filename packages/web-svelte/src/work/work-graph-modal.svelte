@@ -1,11 +1,9 @@
 <script lang="ts">
   // Full-size Work relation graph modal: Spec parent nodes and Ticket child nodes laid out by the pure `workGraphLayout`
   // helper, with solid Spec→Ticket parent lines and dashed Ticket→Ticket blocker arrows behind the nodes.
-  // Shares the Work pane's Open | Closed filter and opens the existing detail dialog when a node is picked.
-  import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
-  import CircleDotIcon from "@lucide/svelte/icons/circle-dot";
+  // Shows the same filtered result as the Work list (the filter lives in the Work header) and opens the existing detail dialog when a node is picked.
   import XIcon from "@lucide/svelte/icons/x";
-  import type { WorkFilter, WorkListResult } from "@agent-deck/protocol";
+  import type { WorkListResult } from "@agent-deck/protocol";
   import { trapTab } from "@web/focus-trap.ts";
   import { workGraphLayout, type WorkGraphEdge, type WorkGraphNode, type WorkGraphStatus } from "@web/work-graph.ts";
   import { Button } from "@/components/ui/button";
@@ -14,7 +12,6 @@
 
   interface Props {
     open: boolean;
-    filter: WorkFilter;
     result?: WorkListResult;
     loading?: boolean;
     error?: string;
@@ -22,12 +19,11 @@
     opener?: HTMLElement | null;
     /** False while closing to open a detail dialog: the detail dialog handles the focus return. */
     restoreFocus?: boolean;
-    onFilter: (filter: WorkFilter) => void;
     onPick: (node: WorkGraphNode) => void;
     onClose: () => void;
   }
 
-  let { open, filter, result, loading = false, error = "", opener, restoreFocus = true, onFilter, onPick, onClose }: Props = $props();
+  let { open, result, loading = false, error = "", opener, restoreFocus = true, onPick, onClose }: Props = $props();
 
   let lastOpener: HTMLElement | null | undefined;
 
@@ -84,22 +80,6 @@
     >
       <div class="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b py-1 pr-2 pl-4">
         <DialogTitle class="min-w-0 flex-1 truncate font-medium text-[15px] tracking-[-0.13px]" data-testid="work-graph-title">{t("app.work.graph.title")}</DialogTitle>
-        <div class="flex items-center gap-0.5 rounded-md bg-secondary p-0.5" role="group" aria-label={t("app.work.filter.label")} data-testid="work-graph-filter">
-          {#each [
-            ["open", CircleDotIcon, t("app.work.filter.open")],
-            ["closed", CircleCheckIcon, t("app.work.filter.closed")],
-          ] as const as [f, Icon, label] (f)}
-            <button
-              type="button"
-              aria-pressed={filter === f}
-              aria-label={label}
-              title={label}
-              class={`flex size-6 items-center justify-center rounded transition-colors ${filter === f ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
-              onclick={() => onFilter(f)}
-              data-testid={`work-graph-filter-${f}`}
-            ><Icon class="size-3.5" /></button>
-          {/each}
-        </div>
         <Button variant="ghost" size="icon-sm" aria-label={t("app.work.graph.close")} title={t("app.work.graph.close")} data-testid="work-graph-close" onclick={onClose}>
           <XIcon class="size-4" />
         </Button>
