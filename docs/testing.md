@@ -100,6 +100,14 @@
 
 没有夜间全量。E2E（`npm run e2e`）不进 CI。
 
+## Side 与多机回归门禁（ADR-0046，待实现）
+
+- **Hub 本机零回归**：`session.list { side: "local" }` 与改动前的本机列表在结构、排序、version / delta 行为上一致；Hub 本机的 Session 生命周期、Side panel、Bottom panel、Tool view（含本机 Databases）、Open Project、设置、标签、项目 overrides 全部保持原行为，既有测试不删不弱化；升级不丢已有 TUI 记录、tmux 会话、项目与设置；Side 的失败 / 离线 / 协议不匹配不影响 Hub 本机。
+- **发现与握手**：候选只通过 Settings 触发；握手检查连通性 + agent-deck 探测 + 机器指纹；Self 过滤（ssh config 指向自己 / 自己所在容器 / 同机不同入口）、候选去重、不可达隐藏、缺 tmux / 没有受支持 CLI 的 blocked、schema 不匹配提示更新；已保存 Side 的迁移与 Remove Side 保留远端数据。
+- **隔离与按 Side 拉取**：`session.list { side }` 只返回该节点；侧栏 Side 选择器默认本机（Hub）、按浏览器记住选择；Hub 本机会话只在“本机（Hub）”视图；多 Side tab 共存；New session 草稿与项目列表按节点隔离；不再跨 Side 合并项目 / 会话；不显示离线的假会话 / 缓存列表，打开过的 tab 保留离线遮罩并能重连。
+- **Side 会话与工作台**：Side 上 TUI 生命周期（create / attach / transcript / restart / close / rename / delete / image / media）、外部会话 Resume、Missing-cwd Resume、hooks / push side 标记、terminal input / resize 归属 `(side, sessionId)`、显式 side 路由、Addon 上下文、Side Databases（Side 发现 + Hub endpoint 中继）、Tool view 的本机（Hub）/ Side 切换与 Databases 范围。
+- **测试层次**：daemon 单测 / 集成测试用假 Side（现有 `scriptedSide` 模式）和真实 socket / 临时目录覆盖握手、Self 过滤、路由、流式帧、媒体代理、数据库中继；web-svelte 组件测试覆盖 Side 选择器、隔离列表、Settings 添加 / 移除 / Retry、离线遮罩；Hub 本机回归以现有测试全量为基线。
+
 ## 关键用户旅程（E2E 范围）
 
 TUI-only（ADR-0011）：一个 Session 是 TUI Session，或只读的 External terminal conversation。
@@ -114,5 +122,6 @@ TUI-only（ADR-0011）：一个 Session 是 TUI Session，或只读的 External 
 8. Terminal：开 Shell Terminal 并跑一条命令。
 9. SSH host side：attach、reattach、断线后存活。
 10. 窄布局（390×844）：上述旅程仍可用（Main area 保持 Session，pane 走 Pane sheet）。
+11. Side 会话与隔离（ADR-0046）：Settings 添加 Side（握手、Self 过滤、缺 tmux / CLI blocked）；在 Side 上新建 / attach / Transcript / 离线遮罩与恢复；按 Side 隔离的侧栏与多 Side tab；Hub 本机会话回归。
 
 映射不到这些旅程的场景移到单测或删掉。票据里不属于这些旅程的验收标准由 UI tester 的实跑与截图验证；它的 scenario 在提交前删掉。

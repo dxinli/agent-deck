@@ -28,7 +28,7 @@
 
 ## Pane 视图
 
-`views[].kind === "pane"`（需要 `ui.pane`）固定作为 **Side panel** 的 pane 标签出现，不提供布局位置声明。只有启用的 addon 才显示，未启用时不占入口或空位；宽屏以下进入 **Pane sheet**（遵守视图的 `phone` 规则）；pane 多了走标签行的溢出菜单。
+`views[].kind === "pane"`（需要 `ui.pane`）固定作为 **Side panel** 的 pane 标签出现，不提供布局位置声明。只有启用的 addon 才显示，未启用时不占入口或空位；宽屏以下进入 **Pane sheet**（遵守视图的 `phone` 规则）；pane 多了走标签行的溢出菜单。ADR-0046 起 addon pane 的桥接上下文补充当前会话的 `side` 与 `cwd`，addon 发起的文件 / git / 会话请求按该会话所属 Side 路由；addon 仍只安装在 Hub，不在 Side 上单独安装或列出（待实现）。
 
 ## 能力（capabilities）
 

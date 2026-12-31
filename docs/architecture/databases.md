@@ -1,10 +1,12 @@
 # Databases 与 Data endpoint
 
+> 状态：本页已按 [ADR-0046](../adr/0046-side-full-support-and-discovery.md)（accepted，待实现）加入 Side 发现与 Hub endpoint 中继的目标设计；标有“（ADR-0046，待实现）”的部分尚未落地。
+
 术语以 `CONTEXT.md` 为准：**Data source** 是被发现的数据库/消息服务，**Data endpoint** 是 Daemon 为它分配的稳定 tailnet 入口，**Open in DBX** 是在客户端设备打开 DBX 的 handoff。
 
 ## 范围（v1）
 
-- **Machine**：Linux / WSL Hub 本机的宿主服务与 Docker 容器；**Projects**：所有 POSIX Hub 本机已添加的 Project 配置；v1 不转发 Side，不列 Side 上的来源。
+- **Machine**：拥有该节点的 Daemon 所在机器（Hub 或 Side）的宿主服务与 Docker 容器；**Projects**：该节点上所有已添加的 POSIX Project 配置。ADR-0046 起 Hub 可按 Side 请求 `databases.*` 并由 Side 发现其来源；v1 的 Hub 本机行为不变（ADR-0046，待实现）。
 - **引擎**：PostgreSQL、MySQL/MariaDB、Redis、MongoDB、RabbitMQ。
 - **客户端**：桌面版 DBX；Android/移动端不做配套。
 - **不做**：内置 SQL 面板、未发布端口容器的隧道、自动读取系统配置密码、应用框架专属配置解析、compose 多文件合并、Git worktree 单独扫描。
@@ -27,7 +29,7 @@
   - 同容器多端口按服务默认端口选（PostgreSQL 5432、MySQL 3306、Redis 6379、MongoDB 27017、RabbitMQ 5672）；RabbitMQ 忽略 15672 管理口，只发布管理口时标不可达（`unreachable` + `no_published_port`）；未发布端口优先于缺密码状态。
   - 密码只从已知 env 读取：`POSTGRES_*`、`MYSQL_*`、`MONGO_INITDB_*`、`REDIS_PASSWORD`、`RABBITMQ_DEFAULT_*` 等；`*_PASSWORD_FILE` v1 不深入容器读文件，标为缺少密码。
   - `databases.list` 只返回 `hasPassword` 与 `credentialSource`（环境变量名），永不返回值。
-  - 没有发布到宿主机的端口显示“未发布端口/不可达”；v1 不建 `docker exec` 隧道或 sidecar 代理。
+  - 没有发布到宿主机的端口显示“未发布端口/不可达”；v1 不建 `docker exec` 隧道或 sidecar 代理（Side 发现同样遵循此规则：端口需在 Side 机器上可达，Hub 只负责从 Hub endpoint 正常转发到该目标 host:port）。
   - `docker` 未安装（ENOENT）、引擎未运行、权限不足或命令失败时，Machine 扫描仍返回宿主服务结果，并通过 `docker` 状态给出原因与下一步。
 
 ### Projects（Hub 本机已添加的 Project）
@@ -119,8 +121,8 @@ RabbitMQ 的 `vhost` 映射到 `database`，未发现自定义 vhost 时为 `/`�
 
 ## 面板行为
 
-- 工作台另有 **Project Databases** Pane（Bottom panel，见 ADR-0043）：只显示当前 Project 的 Project 类 Data source，与这里 Tool view 的 Databases 面板无关；Tool view 面板保持原样。
-- Databases 是统一 **Tool view**（`/tools`）的右侧面板（旧 `/tools/databases` 重定向到 `/tools` 并展开该面板），固定分 **Machine** 和 **Projects** 两区；不涉及页面级 Side 选择器，只做 Hub 本机；面板默认收起，打开 Tool view 时工作台卸载，返回后恢复。项目菜单的 Databases 跳转与 `databases.open` 命令改为打开工作台的 **Project Databases** Pane，不再跳 `/tools`（ADR-0043）。
+- 工作台另有 **Project Databases** Pane（Bottom panel，见 ADR-0043）：只显示当前 **Session** 所属节点上当前 Project 的 Project 类 Data source，与这里 Tool view 的 Databases 面板无关；Side 会话显示该 Side 上的 Project 来源（ADR-0046，待实现）。
+- Databases 是统一 **Tool view**（`/tools`）的右侧面板（旧 `/tools/databases` 重定向到 `/tools` 并展开该面板），固定分 **Machine** 和 **Projects** 两区；ADR-0046 起跟随页面级 **Side selector**：选 Side 时显示该 Side 的 Machine 与 Project 来源，选 **本机（Hub）** 时只做 Hub 本机（待实现）；面板默认收起，打开 Tool view 时工作台卸载，返回后恢复。项目菜单的 Databases 跳转与 `databases.open` 命令改为打开工作台的 **Project Databases** Pane，不再跳 `/tools`（ADR-0043）。
 - 面板正文顶部有 Refresh；首次展开面板时扫描一次，之后靠 Refresh 重新扫描，不做后台常驻监视。
 - Project 区只显示当前浏览器 roots 覆盖的 Project。
 - Machine 区按 Docker 容器 / 宿主服务分组；Projects 区按 Project → compose 文件路径 → service 分组。
@@ -133,11 +135,11 @@ RabbitMQ 的 `vhost` 映射到 `database`，未发现自定义 vhost 时为 `/`�
 ## 安全与多机
 
 - 数据库凭据不存 agent-deck；`databases.list` 永不返回密码，密码只在显式动作中经已认证 WebSocket 下发。
-- 已认证的 Remote browser 可以列出 Hub 本机 Machine Data source 和允许 roots 内 Project 的配置、按需分配 endpoint，并在浏览器所在设备跳 `dbx://` 或 Copy DSN；Project 配置与已保存映射仍受当前浏览器 roots 限制。Remote browser 的深链 handoff 不经过 Daemon。
-- `databases.list`、`databases.connection`、`databases.forget` 在路由表中都是 `hub` 路由：带 `side` 字段也不会转发到 Side，v1 不列出或操作 Side 上的来源。
+- 已认证的 Remote browser 可以列出目标节点的 Machine Data source 和允许 roots 内 Project 的配置、按需分配 endpoint，并在浏览器所在设备跳 `dbx://` 或 Copy DSN；Project 配置与已保存映射仍受当前浏览器 roots 限制。Remote browser 的深链 handoff 不经过 Daemon。
+- `databases.list`、`databases.connection`、`databases.forget` 在 ADR-0046 起按目标 `side` 路由（缺省 / `local` 为 Hub 本机，`side: <id>` 转发给该 Side，待实现）：Side daemon 扫描自己的 Machine / Project 来源并返回 descriptor；**Data endpoint 仍由 Hub 分配并监听**（Hub loopback / Tailscale），连接字节经 Side 管道转发到 Side 上的目标 source；Docker / WSL / SSH 统一走这条路径，不要求 Side 暴露端口或配置 Tailscale。
 - `fs.openExternal` / `machine.openExternal` 的 Host-local 门禁不变：Remote browser 不能让 Hub/Side 启动 DBX 或任意应用。
 - 只有显式 `databases.connection { includePassword: true }` 的已认证 WebSocket 回复携带密码；`databases.list`、普通连接回复、错误信息、Daemon 日志、endpoint 存储与普通 UI 状态都不包含密码或带密码的 DSN。
 
 ## v1 之后
 
-Side 转发、更多引擎（如 Kafka/NATS/RocketMQ）、应用框架专属配置、容器网络隧道、macOS/Windows 原生 Machine 扫描、移动端配套都不在 v1。
+更多引擎（如 Kafka/NATS/RocketMQ）、应用框架专属配置、容器网络隧道、macOS/Windows 原生 Machine 扫描、移动端配套都不在 v1（Side 数据库支持由 ADR-0046 纳入）。

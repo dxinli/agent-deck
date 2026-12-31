@@ -1,5 +1,7 @@
 # 架构概览
 
+> 状态：本页已按 [ADR-0046](../adr/0046-side-full-support-and-discovery.md)（accepted，待实现）更新 Side 相关目标设计；标有“（ADR-0046，待实现）”的部分尚未落地。
+
 **agent-deck** 是一个在你自己机器（们）上运行终端 coding agent 会话的浏览器工作台。核心取向是 **terminal-first**：会话区就是真实终端，语义（状态、标题、Transcript、权限卡）来自 CLI 自己的文件和 hooks，不从屏幕反推。
 
 术语以 `CONTEXT.md` 为准。下面说“怎么工作”。
@@ -26,24 +28,25 @@
    CLI 自己的文件：Transcript（JSONL）+ hook 回调 → 只读旁路
 ```
 
-- **Daemon** 一个进程做完一切：静态资源、WebSocket、settings、会话、git、终端、Databases 发现与 Data endpoint。没有单独的数据库。
-- **Hub / Side**：浏览器连的是 Hub；Side 是另一台机器（或 WSL / 容器）上的同款 Daemon，由 Hub 通过 attach 管道挂上。每台机器只有一个 Hub。
+- **Daemon** 一个进程做完一切：静态资源、WebSocket、settings、会话、git、终端、Databases 发现与 Data endpoint。没有单独的数据库。Side 上跑的是同款 Daemon，因此它也能拥有 TUI Session、项目、文件、终端与数据库来源；Hub 按路由把这些请求转给它（ADR-0046，待实现）。
+- **Hub / Side**：浏览器连的是 Hub；Side 是另一台机器（或 WSL / 容器）上的同款 Daemon，由 Hub 通过 attach 管道挂上，拥有那台机器上的项目、文件、终端、TUI Session 与数据库来源。每台机器只有一个 Hub；Hub 本机在 UI 中显示为“本机（Hub）”，不是 Side。正常界面只显示已安装且连接就绪的 Configured Side；候选发现、握手、Self 过滤、添加 / 移除与离线 Retry 只在 Settings 管理（ADR-0046，待实现）。
 - **持久化**：TUI Session 的宿主是 tmux server（不是 Daemon 进程）；对话历史是 CLI 自己的 Transcript；Daemon 在 config 目录里只存自己的状态（设置、会话登记表、本地历史、缓存、Data endpoint 映射等）。数据库凭据不落盘，连接与密码最终归 DBX。
 - **语义**：Transcript（只读）+ Hook Event（尽力而为）→ Part / Activity / 权限卡 / 标题。**不抓屏**。
 
 ## 浏览器工作台布局
 
+- **侧栏 Side selector（ADR-0046，待实现）**：侧栏顶部选择当前节点，选项为 **本机（Hub）** 与就绪的 Configured Side；默认本机，按浏览器记住上次选择。侧栏的项目、会话列表、搜索、Needs attention、Clean up、新建 worktree、项目设置、移除项目等只作用于当前节点；Hub 本机会话只在“本机（Hub）”视图出现，不与 Side 会话混排，不再跨 Side 合并项目 / 会话。New session 草稿按节点隔离；多节点 Session tab 可同时打开，每个 tab 记住所属 Side。
 - **顶部 tab 条**只放 **Session tab** 与 **New session tab**，平铺（无分组、折叠、compact、pin），可手动拖拽排序；每个 Session tab 保留项目色 / 图标和 tooltip（project / worktree / cwd / Side）。
 - **Main area** 在任何宽度都只渲染 **Session**（TUI mode / Transcript mode）；**Split view** 只允许两个 Session 左右或上下分屏。文件、Artifact 和 Tool view 不进入 Main area。
 - **Side panel** 固定右侧，默认收起，只放固定 Pane：`files`（**Files tab**）、`git`（**Git pane**）、`work`（**Work pane**）与启用的 addon pane（多了走溢出菜单）；**Bottom panel** 固定底部，默认收起，放 **Shell Terminal** 与 **Project Databases** 两个独立的 Pane tab，一次显示一个；关闭一个 tab 不影响另一个，关闭 dock 中最后一个 tab 时整个 Bottom panel 收起。Side panel 标签行右侧只有 `Terminal` 与 `Database` 两个图标开关（中间细分隔线、带按下态与 tooltip），分别把对应 tab 挂到 dock（未打开时）、切换到已挂上的 tab，或关闭当前显示的 tab；不再有统一 Refresh 按钮。两块面板记住每个浏览器上次开关、打开的 tab 集合与尺寸；pane 不能互移、翻转或 reset layout。Files tab 只显示文件列表（文件树与 Timeline），点击文件在文件弹窗（编辑器标签 + 源码 / 预览 / 媒体）中打开和编辑；Artifact 预览留在 Work 的 Artifacts 视图的模态对话框。
 - **Git pane**：合并 **Current changes** 与提交历史。顶部共享原 Git graph 的仓库 / 分支（含 merge、rebase、stash）/ 筛选 / Fetch、Pull、Push / Stash 工具栏；历史列只有提交列表，默认显示 6 条提交的高度、底边可拖动并按浏览器记住、滚到底每次自动加载 20 条（保留 lane、ref chips 与提交元信息），不再单独显示 `Current changes` 行；详情区侧栏内为紧凑布局：一行放模式下拉、可点击的改动摘要（`N files +A -D`）与筛选（默认是搜索图标，点击展开输入框），下面是文件列表 / diff，CommitBox 固定在底部，复杂操作（Expand all、上一 / 下一个文件、unified / split 切换）只在 `Maximize2` 弹窗里提供；提交详情在侧栏内保持同样的精简头部和筛选交互：隐藏提交信息（Pop out 后显示），并在文件数前用回退按钮切回 Current changes。分支菜单里的 Create pull request…（GitLab 为 Create merge request…）在浏览器新标签页打开托管平台的创建页面，描述用项目 `.github/pull_request_template.md`（没有则用设置里的默认 PR 模板）预填；本地分支未推送、远端不受支持或是远端默认分支时禁用并显示原因。每次打开默认回到 Current changes。Side panel 的 `git` 标签固定显示名称，不带改动数量。文件树的 Show changes、命令面板 commit box 与 graph / commit 跳转都落到这里。
 - **Work pane**：合并 **Spec**、**Ticket**、**Artifact**。默认 `Specs & Tickets` 分组列表（顶部 `Open | Closed | All`，默认 Open、按浏览器记住；Spec 父行含状态点与子 Ticket 进度，Ticket 子行只留 `#id`、标题、一个状态徽标与 blocker 标记；未关联 Ticket 归 `Unlinked`；点击打开现有详情弹窗）；父子关系本地按 `.scratch` feature slug、GitHub 只认 sub-issue / `Part of #N` / wayfinder map 等明确关系。页头「关系图」用全尺寸弹窗画 Spec→Ticket 父子与 Ticket blocker 依赖并共享筛选。Artifacts 是 Work 内第二个视图 `Specs & Tickets | Artifacts`。关闭项默认隐藏、只在选择 Closed / All 时请求；列表走 daemon 聚合接口与短 TTL 内存缓存（约 30 秒），列表不取正文，GitHub 用一次 `gh` 调用，切换 Pane 不重查（stale-while-revalidate），Refresh 强制 fresh，写入或 `.scratch` 变化失效，无轮询。
 - **逐 Pane 刷新**：没有统一刷新；Files 在文件面板头部、Git 在 Git 工具栏、Work 在 Work 头部（当前视图 + 打开的详情）、Project Databases 在内容头部各有自己的 Refresh；Shell Terminal 无刷新，addon pane 无统一刷新；Pane sheet 也没有全局刷新。
-- **Project Databases**：Bottom panel 里的项目级 Databases Pane，只显示当前 Project 的 Project 类 Data source（不显示 Machine、不混入其它 Project）；无当前 Session / Project 时入口禁用；首次打开扫描一次，之后靠自己的 Refresh；Open in DBX、Copy DSN、Forget 沿用现有行为；窄屏与 Shell Terminal 一起进 Pane sheet。它与 **Tool view**（`/tools`）里的 Databases 右侧面板无关，后者及相关路由、协议、代码保持不动。左侧栏底部不再有 Databases 按钮；项目菜单的 Databases 跳转与 `databases.open` 打开工作台的 Project Databases。
+- **Project Databases**：Bottom panel 里的项目级 Databases Pane，只显示当前 Session 所属节点上当前 Project 的 Project 类 Data source（不显示 Machine、不混入其它 Project）；无当前 Session / Project 时入口禁用；首次打开扫描一次，之后靠自己的 Refresh；Open in DBX、Copy DSN、Forget 沿用现有行为；窄屏与 Shell Terminal 一起进 Pane sheet。它对 Side 会话经 Hub 转发的 `databases.*` 取 Side 来源，Data endpoint 仍由 Hub 分配并中继（ADR-0046，待实现）。它与 **Tool view**（`/tools`）里的 Databases 右侧面板无关。左侧栏底部不再有 Databases 按钮；项目菜单的 Databases 跳转与 `databases.open` 打开工作台的 Project Databases。
 - **Pane sheet**：`lg` 以下隐藏 Side / Bottom panel，会话头部的 Panes 按钮打开整屏 Pane sheet，展示与桌面相同的 pane（含 Shell Terminal、Project Databases 与 addon phone 规则）；关闭 / Back / Escape 回到会话，Main area 保持 Session。
-- **Tool view**：单个整页路由 `/tools`，不是 tab 或 pane；打开时整个工作台树卸载（会话继续在 tmux / Daemon 运行），Back / Close 或浏览器历史返回后恢复先前 Session 并回放终端快照。页面内部仿工作台同时包含三块区域：**Filesystem** 主区域（现有左右两级列表与页内编辑器不变，始终显示）、**HOME Terminal** 底部 dock（界面标题 “Terminal”）、**Databases** 右侧面板；Terminal dock 与 Databases 面板默认收起，页头各有开关，开合与尺寸按浏览器记忆；Databases 首次展开时扫描、保留 Refresh。页头放 Back / Close、标题 **Tools**、一个同时作用于 Filesystem 与 HOME Terminal 的页面级 **Side** 选择器（各 Side 的 HOME Terminal shell 与编辑器标签保留）和两个区域开关；Databases 只针对 Hub 本机，与工作台的 **Project Databases** 无关。窄屏（`lg` 以下）主区只显示 Filesystem，Terminal 与 Databases 由页头开关以整屏面板打开。旧 `/tools/filesystem`、`/tools/home-terminal`、`/tools/databases` 与 `agent-deck open <file>` 全部重定向到 `/tools` 并触发对应区域（`?side=` 保留，`?path=` 定位文件）。默认在当前浏览器标签页打开。
+- **Tool view**：单个整页路由 `/tools`，不是 tab 或 pane；打开时整个工作台树卸载（会话继续在 tmux / Daemon 运行），Back / Close 或浏览器历史返回后恢复先前 Session 并回放终端快照。页面内部仿工作台同时包含三块区域：**Filesystem** 主区域（现有左右两级列表与页内编辑器不变，始终显示）、**HOME Terminal** 底部 dock（界面标题 “Terminal”）、**Databases** 右侧面板；Terminal dock 与 Databases 面板默认收起，页头各有开关，开合与尺寸按浏览器记忆；Databases 首次展开时扫描、保留 Refresh。页头放 Back / Close、标题 **Tools**、一个同时作用于 Filesystem、HOME Terminal 与 Databases 的页面级 **Side selector**（选项为 **本机（Hub）** 与就绪的 Configured Side；各 Side 的 HOME Terminal shell 与编辑器标签保留）和两个区域开关。选 Side 时 Databases 显示该 Side 的 Machine / Project 来源，选本机时仍只针对 Hub 本机；与工作台的 **Project Databases** 无关（ADR-0046，待实现）。窄屏（`lg` 以下）主区只显示 Filesystem，Terminal 与 Databases 由页头开关以整屏面板打开。旧 `/tools/filesystem`、`/tools/home-terminal`、`/tools/databases` 与 `agent-deck open <file>` 全部重定向到 `/tools` 并触发对应区域（`?side=` 保留，`?path=` 定位文件）。默认在当前浏览器标签页打开。
 - **Tools 入口**：标题栏一个图标、手机抽屉一个图标、命令面板一条 “Open tools” 命令（无默认键，可绑定 `tools.open`）替换原来的三个入口；入口始终可点，Filesystem / HOME Terminal 的不可用或权限提示在页面内对应区域显示。
-- **持久化与旧状态**：`agent-deck.tabs` 只存 Session / New session，`agent-deck.split` 只存 Session；`agent-deck.paneTabs` 只使用新 id `files`、`git`、`work`、`terminal`、`databases`，旧 Pane id（`changes` / `graph` / `plan` / `tickets` / `artifacts`）当缓存直接忽略、不迁移并回退 `files`；命令只有 `pane.files`、`pane.git`、`pane.work`，旧 `pane.*` 命令删除、无别名（`mod+shift+g` 归 `pane.git`，原 `mod+shift+h` 取消）；Work 子视图与筛选、Git 历史高度按浏览器记住；旧 Pane / item / standalone / Databases 记录与设置被过滤或清理，旧 hash 降级到 owner Session 或 workspace（详见 `docs/reference/settings.md`）。
+- **持久化与旧状态**：`agent-deck.tabs` 只存 Session / New session，`agent-deck.split` 只存 Session；每个已打开的 Session tab 还保存所属 side 与标题快照，用于 Side 离线时保留 tab 与遮罩（ADR-0046，待实现）；侧栏 Side 选择按浏览器记住。`agent-deck.paneTabs` 只使用新 id `files`、`git`、`work`、`terminal`、`databases`，旧 Pane id（`changes` / `graph` / `plan` / `tickets` / `artifacts`）当缓存直接忽略、不迁移并回退 `files`；命令只有 `pane.files`、`pane.git`、`pane.work`，旧 `pane.*` 命令删除、无别名（`mod+shift+g` 归 `pane.git`，原 `mod+shift+h` 取消）；Work 子视图与筛选、Git 历史高度按浏览器记住；旧 Pane / item / standalone / Databases 记录与设置被过滤或清理，旧 hash 降级到 owner Session 或 workspace（详见 `docs/reference/settings.md`）。
 
 ## 进程模型与启停
 
@@ -73,8 +76,8 @@
 ## 一次浏览器请求怎么走
 
 1. 浏览器连到 Hub 的 WebSocket（`/`，带 token；见 `docs/architecture/protocol.md`）。
-2. 每条客户端消息按它的 **Routing class**（`packages/daemon/src/side-routes.ts`）找到目标：`hub`（Hub 自己）、`session`（拥有该 Session ID 的 daemon）、`sessionOrPath`、`path`（按路径归属的 Side）、`terminal`、`named`（按 `side` 字段）、`explicit`（必须显式给 `side`：Filesystem / HOME Terminal 区域）、`request`（发起请求的那个 Side）或 `fanOut`（所有 ready 的 Side，回包合并）。
-3. 目标是本机就在 Hub 内处理；是 Side 就经 attach 管道的帧（`ready`/`hb`/`running`/`push`/`message`/`git`）转发。
+2. 每条客户端消息按它的 **Routing class**（`packages/daemon/src/side-routes.ts`）找到目标：`hub`（Hub 自己）、`session`（拥有该 Session ID 的 daemon）、`sessionOrPath`、`path`（按路径归属的 Side）、`terminal`、`named`（按 `side` 字段）、`explicit`（必须显式给 `side`：Filesystem / HOME Terminal 区域）、`request`（发起请求的那个 Side）或 `fanOut`（所有 ready 的 Side，回包合并）。`session.list` 改成按 `side` 拉取单节点（缺省 / `local` 只取 Hub 本机）；`tui.*` 按 `path` / `session` / `sessionOrPath` 转发给拥有会话的 Side；会话 / 工作台请求显式带 `side`（ADR-0046，待实现）。
+3. 目标是本机就在 Hub 内处理；是 Side 就经 attach 管道的帧（`ready`/`hb`/`running`/`push`/`message`/`git`，ADR-0046 起 schema `[2,2]`）转发。Side 的流式事件与 `push` 带来源 Side，会话真实身份是 `(side, sessionId)`；`tui.image` / `tui.transcriptMedia` 的媒体由 Hub 代理，Databases 的 Data endpoint 由 Hub 监听并经 Side 管道中继到 Side 上的目标（ADR-0046，待实现）。
 
 ## 访问方式
 
@@ -100,5 +103,6 @@
 11. **平台**：tmux 可用的 Linux / WSL；Windows 原生不支持；macOS 可用。
 12. **TUI 是唯一的 Session 形态**：没有 Session kind、SDK 会话、Engine、composer、handoff。
 13. **一个 CLI 一种适配器**：UI 和管理层不按 CLI 名字分叉，一律走 `CliAdapter` + 能力表。
+14. **Side 隔离与归属（ADR-0046，待实现）**：Session 的真实身份是 `(side, sessionId)`（Hub 本机为 `local`）；不同 Side 的会话 / 项目只在各自视图中出现；Side 候选必须通过握手且不能是 Self；未配置候选与离线 Side 只在 Settings 管理。
 
 对应决策记录在 `docs/adr/`（尤其 0001–0016、0029–0030）。

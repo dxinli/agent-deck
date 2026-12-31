@@ -3,6 +3,7 @@
 - 状态：draft
 - 日期：2026-12-10
 - 关联：C3、C4、R2、R6
+- 修订：[ADR-0046](0046-side-full-support-and-discovery.md) 放开“TUI Session 的 cwd allowlist 限 Hub 本机；Side 上的目录不作为 TUI 的 cwd”的限制：Side 也可以拥有 TUI Session（tmux + Attach PTY 契约不变）。
 
 ## 背景
 

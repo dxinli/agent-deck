@@ -13,11 +13,31 @@ _Avoid_: server, backend
 _Avoid_: main daemon, host daemon
 
 **Side**:
-一台机器（WSL 发行版、Docker 容器或 SSH 主机）上的同款 Daemon，由另一个 **Hub** 附着后替它干活。每台机器只有一个 Hub；没有 Hub 时，附着的 Hub 会启动一个。
+一台机器（WSL 发行版、Docker 容器或 SSH 主机）上的同款 Daemon，由另一个 **Hub** 附着后替它干活；它拥有那台机器上的项目、文件、git、终端、TUI Session 与数据库来源，请求由 Hub 按归属转发过来。只有 **Configured Side** 且连接就绪时才出现在工作台（ADR-0046）。每台机器只有一个 Hub；没有 Hub 时，附着的 Hub 会启动一个。
 _Avoid_: remote, node, peer Hub, upstream（也不是侧边栏）
 
+**Configured Side**:
+用户在 Settings 中明确安装 / 添加并保存过的 Side。只有 Configured Side 连接就绪时才出现在侧栏 **Side selector**、Open Project、Tool view 等正常界面；离线或依赖缺失（缺 tmux / 没有受支持的 CLI）时只在 Settings 显示状态与 Retry。
+_Avoid_: saved side, configured machine, manual side
+
+**Side candidate**:
+在 Settings 的“添加 Side”中发现并通过 **Side handshake** 的候选机器（WSL 发行版、运行中的 Linux Docker 容器、SSH Host），尚未安装 / 保存，不出现在工作台。
+_Avoid_: discovered side, pending side
+
+**Side handshake**:
+对 Side candidate 或待验证 Side 的只读探测：检查连通性（SSH / Docker / WSL）、是否已有运行中的 agent-deck、以及机器指纹；不安装、不启动。握手失败的候选不显示，属于 **Self** 的候选被过滤（见 ADR-0046）。
+_Avoid_: probe, ping, health check
+
+**Self**:
+与 Hub 是同一机器身份（平台、hostname 与稳定机器标识组成的机器指纹）的候选或已保存 Side。它永远是 **本机（Hub）**，不作为 Side 展示；已保存的 Self 记录会被清掉（见 ADR-0046）。
+_Avoid_: local side, itself
+
+**本机（Hub）**:
+Hub 所在的机器及其 Daemon，协议字段值是 `local`。UI 统一显示为“本机”（需要与 Side 并列区分时显示“本机（Hub）”，tooltip / 副标题显示 hostname）；它不是 Side，不计入 Side 数量，不出现在 Settings 的 Side 管理或 Side 发现里。
+_Avoid_: local side, host daemon
+
 **SSH host**:
-用户 ssh config 里的一个 `Host` 条目，以它的别名出现在 SSH 类型的 Side 里。
+用户 ssh config 里的一个 `Host` 条目，以它的别名出现在 SSH 类型的 **Side candidate / Configured Side** 里；指向 **Self** 的条目会被过滤。
 _Avoid_: server, remote, machine
 
 **Host-local browser**:
@@ -37,7 +57,7 @@ _Avoid_: route type, target kind
 _Avoid_: timeout, keep-alive
 
 **Claude account**:
-Daemon 的 CLI 进程使用的 Claude 凭据：Default（Daemon 的环境）、CLI 登录、或 `claude setup-token` 生成的有名 token。只存在 Hub 本地，在 Settings 或 Project settings 里选。
+Daemon 的 CLI 进程使用的 Claude 凭据：Default（Daemon 的环境）、CLI 登录、或 `claude setup-token` 生成的有名 token。只存在 Hub 本地，在 Settings 或 Project settings 里选；不会自动复制到 **Side**，Side Session 使用 Side 自己的 CLI 登录 / 环境（ADR-0046）。
 _Avoid_: profile, user
 
 **External provider**:
@@ -71,7 +91,7 @@ _Avoid_: engine, agent, harness
 _Avoid_: chat, conversation, thread
 
 **TUI Session**:
-由 Daemon 在 tmux 里运行、通过浏览器驱动的 Session：一个 Attach PTY 负责输入和尺寸，`pipe-pane` 负责输出，浏览器用终端渲染它；Transcript + hooks 是只读语义旁路。TUI Session 是唯一的 Session 形态。
+由拥有它的 Daemon（**Hub** 或 **Side**）在 tmux 里运行、通过浏览器驱动的 Session：一个 Attach PTY 负责输入和尺寸，`pipe-pane` 负责输出，浏览器用终端渲染它；Transcript + hooks 是只读语义旁路。TUI Session 是唯一的 Session 形态。Side 上运行 TUI Session 要求该机器有 tmux 与受支持的 CLI（ADR-0046）。
 _Avoid_: SDK session, composer session, TUI mode
 
 **External terminal conversation**:
@@ -91,7 +111,7 @@ _Avoid_: mode, renderer, view
 _Avoid_: engine, driver adapter
 
 **Default CLI**:
-新 TUI Session 没指定 CLI 时用哪个：Project 的 `cli` 覆盖 → 全局 `sessions.defaultCli` → `claude`。设置里有 "Default CLI"，Project settings 有 "Session CLI" 覆盖。
+新 TUI Session 没指定 CLI 时用哪个，由拥有该会话的 Daemon 解析：Project 的 `cli` 覆盖 → 全局 `sessions.defaultCli` → `claude`。设置里有 "Default CLI"，Project settings 有 "Session CLI" 覆盖。
 _Avoid_: default agent, default engine
 
 **Transcript**:
@@ -228,7 +248,7 @@ _Avoid_: top tab, project tab
 顶部 **Session tab** 条和它下面的区域：只显示一个 **Session**，或两个 **Session** 的 **Split view**；不显示 **Pane**、文件或 **Tool view**。
 
 **Current session**:
-当前激活 **Session tab** 的 Session。**Side panel**、**Bottom panel** 和 **Pane sheet** 里的 pane 跟着它；**Tool view** 激活时工作台卸载，没有 current session。
+当前激活 **Session tab** 的 Session。**Side panel**、**Bottom panel** 和 **Pane sheet** 里的 pane 跟着它（以及它所属的 Side）；**Tool view** 激活时工作台卸载，没有 current session。
 
 **Side panel**:
 固定在右侧的 pane 区，默认收起。只显示固定归属的 **Pane**（**Files tab**、**Git pane**、**Work pane**、addon pane），不能与 bottom panel / **Main area** 互移。头部左侧是 Pane 标签行，右侧只有 `Terminal` 与 `Database` 两个图标开关（把对应 tab 挂到 Bottom panel；当前正显示对应 Pane 时再点只关闭该 tab）；没有统一刷新按钮，每个 Pane 自带刷新。
@@ -239,7 +259,7 @@ _Avoid_: dock, right sidebar
 _Avoid_: dock, terminal dock
 
 **Project Databases**:
-工作台 **Bottom panel** 里的 **Pane**，只显示当前 **Project** 的 Project 类 **Data source**（不列 Machine，也不混入其它 Project）；跟随 Session / Project 切换，首次打开扫描，之后靠自己的 Refresh。与 **Tool view** 里的 Databases 区域无关。
+工作台 **Bottom panel** 里的 **Pane**，只显示当前 **Session** 所属节点上当前 **Project** 的 Project 类 **Data source**（不列 Machine，也不混入其它 Project）；跟随 Session / Project 及其 Side 切换，首次打开扫描，之后靠自己的 Refresh。与 **Tool view** 里的 Databases 区域无关。
 _Avoid_: sidebar databases, databases tab
 
 **Pane sheet**:
@@ -251,8 +271,12 @@ _Avoid_: narrow pane tabs, mobile pane switcher
 _Avoid_: tools tab, tool launcher
 
 **Tool view**:
-整页显示的统一工具页面（`/tools`），从 **Tools** 入口打开；内部同时包含三块区域：Filesystem（主区域，始终显示）、**HOME Terminal**（底部 dock）、Databases（右侧面板）。它不是 tab、不是 **Pane**、也不在 **Main area**；打开时工作台卸载（会话继续在 tmux / Daemon 里跑），返回恢复。Filesystem 与 HOME Terminal 共用一个页面级 **Side** 选择器；Databases 只针对 Hub 本机，与工作台的 **Project Databases** 无关。HOME Terminal dock 与 Databases 面板默认收起、按浏览器记住开合与尺寸；Databases 首次展开时扫描；窄屏（`lg` 以下）由页头开关以整屏面板打开。旧 `/tools/filesystem`、`/tools/home-terminal`、`/tools/databases` 重定向到 `/tools` 并触发对应区域。
+整页显示的统一工具页面（`/tools`），从 **Tools** 入口打开；内部同时包含三块区域：Filesystem（主区域，始终显示）、**HOME Terminal**（底部 dock）、Databases（右侧面板）。它不是 tab、不是 **Pane**、也不在 **Main area**；打开时工作台卸载（会话继续在 tmux / Daemon 里跑），返回恢复。Filesystem、HOME Terminal 与 Databases 共用一个页面级 **Side selector**（选项为 **本机（Hub）** 与就绪的 **Configured Side**）；选 Side 时 Databases 显示该 Side 的 Machine / Project 来源，选本机时仍只做 Hub 本机；与工作台的 **Project Databases** 无关（ADR-0046）。HOME Terminal dock 与 Databases 面板默认收起、按浏览器记住开合与尺寸；Databases 首次展开时扫描；窄屏（`lg` 以下）由页头开关以整屏面板打开。旧 `/tools/filesystem`、`/tools/home-terminal`、`/tools/databases` 重定向到 `/tools` 并触发对应区域。
 _Avoid_: Filesystem tab, HOME Terminal tab, Databases tab, standalone pane, global page, Tools page
+
+**Side selector**:
+侧栏顶部与 **Tool view** 页头的节点选择器：选项为 **本机（Hub）** 与就绪的 **Configured Side**；切换后侧栏作用域 / 工具目标一起切换。默认是本机，按浏览器记住上次选择。侧栏的会话列表与项目列表只显示当前选中节点，不做跨 Side 合并；Hub 本机会话只在“本机（Hub）”视图出现（ADR-0046）。
+_Avoid_: machine switcher, side filter, side picker（不要把 Open project 里选 cwd 的 Side 选择器混为一谈）
 
 **HOME Terminal**:
 Side 的 HOME 下的 shell 终端，显示在 **Tool view** 的底部 dock（界面标题 “Terminal”）；shell 归 Daemon 内存，不进入 Session 的 **Shell Terminal** pane。
@@ -316,11 +340,11 @@ _Avoid_: onboarding, walkthrough, wizard
 _Avoid_: offline mode, local history
 
 **Data source**:
-一个被发现的数据库或消息服务：kind、地址、端口和读取到的凭据来源，不是持久化的连接对象。来源分 Machine（Hub 本机的 WSL 宿主服务与 Docker 容器）和 Project（项目目录里的 compose、`.env` 等配置）；凭据归 DBX 所有，agent-deck 不落盘保存。
+一个被发现的数据库或消息服务：kind、地址、端口和读取到的凭据来源，不是持久化的连接对象。来源分 Machine（拥有该节点的 Daemon 所在机器的宿主服务与 Docker 容器）和 Project（该节点上项目目录里的 compose、`.env` 等配置）；Hub 或 Side 各自按自己所在机器发现；凭据归 DBX 所有，agent-deck 不落盘保存。
 _Avoid_: database connection, service connection, DB connection
 
 **Data endpoint**:
-Daemon 为某个 Data source 在 tailnet 上暴露的稳定入口：固定的 tailnet 端口指向 Daemon 本机 relay，relay 每次新连接时再按当前状态转发到该 source 的实际端口。按需分配，端口按 source key 持久化、绝不复用给别的 source。
+Hub 为某个 Data source 暴露的稳定入口：固定的端口在 Hub 的 loopback / tailnet 上监听，relay 每次新连接时再按当前状态转发到该 source 的实际端口（Hub 本机的 source 直接转发；Side 上的 source 经 Side 管道转发到 Side 上的目标，ADR-0046）。按需分配，端口按 source key 持久化、绝不复用给别的 source。
 _Avoid_: DB endpoint, service endpoint, port mapping
 
 **Open in DBX**:
@@ -341,7 +365,7 @@ Claude 能看到多少 skill：On、Name only、User only、Off（Claude Code �
 _Avoid_: extension, addon
 
 **Addon**:
-跑在浏览器里的 agent-deck 定制：主题、面板、slash command、消息/代码块渲染器等等。由 Hub 的拥有者从 git 或本地目录安装并批准能力，对所有连上来的浏览器生效；它只能通过自己声明的能力做事，不能自己提交 prompt。
+跑在浏览器里的 agent-deck 定制：主题、面板、slash command、消息/代码块渲染器等等。由 Hub 的拥有者从 git 或本地目录安装并批准能力，对所有连上来的浏览器生效；它只能通过自己声明的能力做事，不能自己提交 prompt。addon pane 可以拿到当前会话的 Side 与 cwd 上下文，发起的请求按该 Side 路由；Side 上不单独安装 addon（ADR-0046）。
 _Avoid_: plugin, extension, mod, UI mod
 
 **Claude Code mod**:
