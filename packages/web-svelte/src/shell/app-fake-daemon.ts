@@ -16,6 +16,8 @@ export let slept: (m: unknown) => void = () => {};
 export let planUsage: (u: unknown) => void = () => {};
 /** A TUI broadcast (tui.state, permission, ...) to the app's onTui listener. */
 export let tuiState: (m: unknown) => void = () => {};
+/** A terminal frame (terminal.output / geometry / exit) to the app's onTerminal listeners. */
+export let emitTerminal: (m: unknown) => void = () => {};
 export let accountUsage: (key: string, u: unknown) => void = () => {};
 export const probed: number[] = [];
 
@@ -31,6 +33,10 @@ type Opts = {
 };
 /** `connect` of a fake daemon: connects in a microtask and answers from `replies`. */
 export function fakeConnect(opts: Opts) {
+  const terminalListeners = new Set<(m: unknown) => void>();
+  emitTerminal = (m) => {
+    for (const l of [...terminalListeners]) l(m);
+  };
   emit = (e) => opts.onEvents([e]);
   emitBatch = opts.onEvents;
   slept = opts.onSlept ?? (() => {});
@@ -48,7 +54,7 @@ export function fakeConnect(opts: Opts) {
     probe: () => void probed.push(1),
     search: async () => ({}),
     onFsChanged: () => () => {},
-    onTerminal: () => () => {},
+    onTerminal: (l: (m: unknown) => void) => (terminalListeners.add(l), () => void terminalListeners.delete(l)),
     onMachineTerminal: () => () => {},
     close() {},
   };
@@ -58,5 +64,6 @@ export function resetFakeDaemon() {
   sent.length = 0;
   probed.length = 0;
   for (const k of Object.keys(replies)) delete replies[k];
+  emitTerminal = () => {};
   screen.width = 1440;
 }

@@ -1,5 +1,5 @@
 // Actions slice: rename, delete, projects (open, create, clone, remove), worktrees, Clean up, labels, project settings, sidebar row state (TUI-only, ADR-0011).
-import type { ProjectOpenResult, SessionListItem, SessionState, WorktreeBranchesResult, WorktreeCreateResult, WorktreeRemoveResult, WorktreeStatusResult } from "@agent-deck/protocol";
+import { LOCAL_SIDE, type ProjectOpenResult, type SessionListItem, type SessionState, type WorktreeBranchesResult, type WorktreeCreateResult, type WorktreeRemoveResult, type WorktreeStatusResult } from "@agent-deck/protocol";
 import type { CloneProgressMessage, Request, RequestError } from "@web/client.ts";
 import { lastSegment, type RemovingWt } from "@web/app-shell.ts";
 import { ignoredText, type CleanupScope } from "@web/cleanup.ts";
@@ -288,25 +288,25 @@ export function createActions(app: App): ActionsSlice {
       .catch((e: Error) => setError(e.message));
   }
 
+  /** Selects the node a just-opened/created Project lives on before refreshing its list and starting its draft (ADR-0046). */
+  async function projectAdded(cwd: string, side?: string) {
+    openingProject = false;
+    const target = side ?? LOCAL_SIDE;
+    if (target !== app.conn.sidebarSide) app.conn.setSidebarSide(target);
+    await app.conn.refreshList();
+    app.send.newSession(cwd, target);
+  }
   async function openProject(path: string, side?: string) {
     const { cwd } = await client().request<ProjectOpenResult>({ type: "project.open", cwd: path, ...(side && { side }) });
-    openingProject = false;
-    await app.conn.refreshList();
-    app.send.newSession(cwd);
-  }
-
-  async function projectAdded(cwd: string) {
-    openingProject = false;
-    await app.conn.refreshList();
-    app.send.newSession(cwd);
+    await projectAdded(cwd, side);
   }
   async function createProject({ parent, name, gitInit, side }: { parent: string; name: string; gitInit: boolean; side?: string }) {
     const { cwd } = await client().request<ProjectOpenResult>({ type: "project.create", path: parent, name, gitInit, ...(side && { side }) });
-    await projectAdded(cwd);
+    await projectAdded(cwd, side);
   }
   async function cloneRepo({ parent, url, name, id, side }: { parent: string; url: string; name: string; id: string; side?: string }, onProgress: (p: CloneProgress) => void) {
     const { cwd } = await client().stream<ProjectOpenResult, CloneProgressMessage>({ type: "project.clone", path: parent, url, name, id, ...(side && { side }) }, ({ line, phase, percent }) => onProgress({ line, phase, percent }));
-    await projectAdded(cwd);
+    await projectAdded(cwd, side);
   }
 
   async function removeProject(cwd: string, all?: string[]) {

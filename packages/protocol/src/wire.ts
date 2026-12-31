@@ -388,7 +388,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "machine.terminal.resize"; terminalId: string; cols: number; rows: number }
   | { type: "machine.terminal.close"; terminalId: string }
   /** TUI Session mode (docs/architecture/sessions.md): creates a tmux-hosted CLI TUI session in `cwd` (an allowlisted
-   * root, Hub machine only). `name`: the session's label; `resume`: "new" (a fresh CLI Session ID) or omitted; "last" is
+   * root of the owning daemon: the Hub or the Side that owns `cwd`; ADR-0046). `name`: the session's label; `resume`: "new" (a fresh CLI Session ID) or omitted; "last" is
    * `bad_request` until a per-project resume choice exists. `resumeSessionId`: resume that existing transcript into the
    * new TUI Session (the Resume action of an exited external terminal conversation), refused while another live CLI holds
    * it (`session_running`), when another TUI Session owns it (`session_owned`), when the conversation was deleted
@@ -682,24 +682,24 @@ export type Event = { type: "event"; sessionId: string; seq: number; part: Part 
 export type PosPart = { part: Part; pos: number };
 
 export type ServerMessage =
-  | { type: "reply"; reqId: string; result: unknown }
+  | { type: "reply"; reqId: string; result: unknown; side?: string }
   /** The first message on every connection: this daemon's persistent identity (`<config dir>/daemon-id`). A side daemon's hello is not relayed by the Hub. */
   | { type: "daemon_hello"; daemonId: string; logEpoch: string }
-  /** A watched file changed on disk; `path` as given in `fs.watch`, `mtime` 0 when it was deleted. */
-  | { type: "fs.changed"; path: string; mtime: number }
-  /** Sent to every connection after a rename, delete, project open or project remove, worktree create or remove, TUI state change: refetch `session.list`; `deleted`: drop that session. */
-  | { type: "sessions.changed"; deleted?: string }
+  /** A watched file changed on disk; `path` as given in `fs.watch`, `mtime` 0 when it was deleted. `side`: the Side that forwarded it (ADR-0046); absent on the Hub's own. */
+  | { type: "fs.changed"; path: string; mtime: number; side?: string }
+  /** Sent to every connection after a rename, delete, project open or project remove, worktree create or remove, TUI state change: refetch `session.list`; `deleted`: drop that session. `side`: the Side that forwarded it (ADR-0046). */
+  | { type: "sessions.changed"; deleted?: string; side?: string }
   /** One session's hits of a running `sessions.search`; `reqId` is the search request's. */
-  | ({ type: "sessions.search.result"; reqId: string } & SessionSearchHits)
+  | ({ type: "sessions.search.result"; reqId: string; side?: string } & SessionSearchHits)
   /** Progress of a running `project.clone` (`reqId` is the clone request's): `line` is git's last progress line, `phase` and `percent` when it names them. At most 5 per second. */
-  | { type: "project.clone.progress"; reqId: string; line: string; phase?: string; percent?: number }
-  /** Output of an attached terminal. */
-  | { type: "terminal.output"; terminalId: string; data: string }
+  | { type: "project.clone.progress"; reqId: string; line: string; phase?: string; percent?: number; side?: string }
+  /** Output of an attached terminal. `side`: the Side that forwarded it (ADR-0046); absent on the Hub's own. */
+  | { type: "terminal.output"; terminalId: string; data: string; side?: string }
   /** The terminal's shell exited (or it was closed); sent to every attached connection. The terminal is gone. */
-  | { type: "terminal.exit"; terminalId: string; exitCode: number }
+  | { type: "terminal.exit"; terminalId: string; exitCode: number; side?: string }
   /** A TUI terminal's pane geometry changed (another viewer resized the Attach PTY): the live terminal.output frames are
    *  laid out at `cols` x `rows`, so every attached view resizes its terminal grid to match before writing them. */
-  | { type: "terminal.geometry"; terminalId: string; cols: number; rows: number }
+  | { type: "terminal.geometry"; terminalId: string; cols: number; rows: number; side?: string }
   /** HOME Terminal output: the per-Side `home` Shell Terminal group (`terminalId` is a HOME terminal). */
   | { type: "machine.terminal.output"; terminalId: string; data: string }
   | { type: "machine.terminal.exit"; terminalId: string; exitCode: number }
@@ -708,29 +708,29 @@ export type ServerMessage =
    *  `rows`, followed by this connection's live terminal.output frames (also laid out at `cols` x `rows`). The client
    *  must size its terminal grid to `cols` x `rows` before writing `scrollback`: the snapshot uses absolute rows with
    *  autowrap off and is truncated in any other grid. */
-  | { type: "tui.attach.result"; reqId: string; sessionId: string; terminalId: string; scrollback: string; cols: number; rows: number }
-  /** The TUI session's state (R13). `attached`: this session has subscribers now (overlay badge only); `activity`: latest hook event summary; `hooks`: hook channel health; `hookTrust`: optional first-run hook-trust flag ("pending" when the CLI waits for the user to trust its hooks). */
-  | { type: "tui.state"; sessionId: string; state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown"; hookTrust?: "pending"; error?: string }
+  | { type: "tui.attach.result"; reqId: string; sessionId: string; terminalId: string; scrollback: string; cols: number; rows: number; side?: string }
+  /** The TUI session's state (R13). `attached`: this session has subscribers now (overlay badge only); `activity`: latest hook event summary; `hooks`: hook channel health; `hookTrust`: optional first-run hook-trust flag ("pending" when the CLI waits for the user to trust its hooks). `side`: the Side that forwarded it (ADR-0046). */
+  | { type: "tui.state"; sessionId: string; state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown"; hookTrust?: "pending"; error?: string; side?: string }
   /** A Permission Card from the PermissionRequest hook: read-only display. `permission.resolved` follows with the outcome. */
-  | { type: "permission"; sessionId: string; card: PermissionCard }
+  | { type: "permission"; sessionId: string; card: PermissionCard; side?: string }
   /** The outcome of one permission request: `decision` "allow", "deny" or "timeout". Closes the matching card. */
-  | { type: "permission.resolved"; sessionId: string; cardId: string; decision: "allow" | "deny" | "timeout" }
+  | { type: "permission.resolved"; sessionId: string; cardId: string; decision: "allow" | "deny" | "timeout"; side?: string }
   /** The session's Transcript file changed on disk (mtime or a new file): a client showing a transcript timeline refetches it (DESIGN section 9). */
-  | { type: "transcript.changed"; sessionId: string }
+  | { type: "transcript.changed"; sessionId: string; side?: string }
   /** To every connection of this daemon after `settings.set`. */
-  | { type: "settings_changed"; settings: Settings; jiraToken?: boolean; jiraTokens?: string[]; claudeAccounts?: ClaudeAccountInfo[]; codexAccounts?: CodexAccountInfo[] }
+  | { type: "settings_changed"; settings: Settings; jiraToken?: boolean; jiraTokens?: string[]; claudeAccounts?: ClaudeAccountInfo[]; codexAccounts?: CodexAccountInfo[]; side?: string }
   /** On connect: this daemon runs older code than is on disk. `note` says which. */
   | { type: "daemon_stale"; note: string }
   /** GH-518: the Hub's machine slept while a session ran; to every connection when found, the last one again to each new connection. */
   | { type: "daemon_slept"; at: number; gapMs: number }
   /** To every connection after a config write (e.g. `mcp.add`) in `cwd`: an open dialog of that project refreshes (`cwd` "" for addons: Hub-wide). `reloadFailed`: sessions whose plugin reload failed (unused by TUI-only; kept for wire compatibility). */
-  | { type: "config.changed"; kind: ConfigKind; cwd: string; reloadFailed?: string[] }
+  | { type: "config.changed"; kind: ConfigKind; cwd: string; reloadFailed?: string[]; side?: string }
   /** A newer agent-deck is in the update manifest: on connect and when a check finds it. */
   | { type: "update_available"; version: string; current: string }
   /** The update under way, to every connection; after an install failure `update_available` is sent again. */
   | ({ type: "update_state" } & UpdateState)
   /** `size`: bytes of the file, on an fs.read refusal (binary, not_utf8, too_large). */
-  | { type: "error"; reqId?: string; code: string; message: string; size?: number };
+  | { type: "error"; reqId?: string; code: string; message: string; size?: number; side?: string };
 
 /**
  * `installing`: npm runs. `waiting`: the restart waits for `waitingFor` busy sessions (running turn, pending input or running

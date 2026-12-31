@@ -1,5 +1,5 @@
 // Tabs slice: flat tab strip, close variants, Undo, Clean up tabs, auto-close, unread marks, tab menu commands, Reopen closed tab (TUI-only, ADR-0011).
-import { draftKeys, NEW_TAB_DRAFT } from "@web/drafts.ts";
+import { draftKeys } from "@web/drafts.ts";
 import { count, offer } from "@web/recommendations.ts";
 import { displayTitle, projectCwd, projectOf, worktreeName } from "@web/sessions.ts";
 import { tuiSessionState } from "@web/tab-status.ts";
@@ -188,7 +188,7 @@ export function createTabs(app: App): TabsSlice {
     const shownAt = (id: string) => ((shownActivity[id] ?? shown[id]) === undefined ? undefined : Math.max(shownActivity[id] ?? 0, shown[id] ?? 0));
     const visible = new Set(app.split.visibleIds);
     return app.ws.store.get().tabs.map((id): TabFacts => {
-      if (id === NEW_TAB) return { id, unread: false, draft: drafts.has(NEW_TAB_DRAFT), listed: true, transcript: false, busy: false, lastUsed: usedAt(id) };
+      if (id === NEW_TAB) return { id, unread: false, draft: drafts.has(app.send.draftKey), listed: true, transcript: false, busy: false, lastUsed: usedAt(id) };
       const item = app.conn.list.find((s) => s.id === id);
       const at = shownAt(id);
       return {

@@ -115,10 +115,12 @@ export interface WsSlice {
 }
 
 export interface SendSlice {
-  newSession(cwd?: string): void;
+  newSession(cwd?: string, side?: string): void;
   createSession(cwd: string, opts: { name?: string; cli?: CliName }): Promise<void>;
   newPrompt: HTMLElement | null;
   draftCwd: string | undefined; draftTitle: string | undefined;
+  /** The prompt draft key of the new-session tab of the selected node (ADR-0046). */
+  readonly draftKey: string;
   readonly draftShown: boolean; readonly startable: string[]; readonly draftProject: string | undefined;
   readonly project: string | undefined;
   upload(owner: () => UploadOwner, cwd?: string, rotate?: () => void): (file: File) => Promise<string>;

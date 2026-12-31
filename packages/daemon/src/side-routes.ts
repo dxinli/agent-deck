@@ -11,7 +11,7 @@ export type OnSide = "forward" | "unsupported" | "media" | "page" | "openApp";
  * - `session`: the owner of `sessionId` (an unlisted ID is looked up on every Side; contested = `side_conflict`).
  * - `sessionOrPath`: `sessionId` when it is a string, else the folder of `cwd`/`path`.
  * - `path`: the Side that owns `cwd ?? path`, else the Hub.
- * - `terminal`: the Side that owns `terminalId`, else the Hub.
+ * - `terminal`: the Side that owns `terminalId`, else the Hub (`tui:<sessionId>` resolves by session ownership, ADR 0046).
  * - `named`: only `side`; absent or `"local"` = the Hub (`session.list` pulls one node, ADR 0046).
  * - `explicit`: a required `side` that names the Hub or an existing, ready Side (ADR 0015); absent or unknown is
  *   refused and never inferred from a path.
@@ -150,20 +150,21 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "machine.terminal.input": EXPLICIT,
   "machine.terminal.resize": EXPLICIT,
   "machine.terminal.close": EXPLICIT,
-  // TUI sessions live on the Hub's tmux (DESIGN section 3, ADR-0002): never forwarded to a Side.
-  "tui.create": HUB,
-  "tui.attach": HUB,
-  "tui.detach": HUB,
-  "tui.restart": HUB,
-  "tui.close": HUB,
-  "tui.rename": HUB,
-  "tui.delete": HUB,
-  "tui.transcript": HUB,
-  "tui.transcriptPrompts": HUB,
-  "tui.context": HUB,
-  "tui.image": HUB,
-  "tui.imagePaste": HUB,
-  "tui.transcriptMedia": HUB,
+  // TUI Sessions follow their node (ADR 0046): `tui.create` routes by its cwd/path; session-scoped lifecycle and
+  // terminal actions by the session's owner; transcript/context/image reads by session or an external conversation's cwd.
+  "tui.create": PATH,
+  "tui.attach": SESSION,
+  "tui.detach": SESSION,
+  "tui.restart": SESSION,
+  "tui.close": SESSION,
+  "tui.rename": SESSION,
+  "tui.delete": SESSION,
+  "tui.transcript": SESSION_OR_PATH,
+  "tui.transcriptPrompts": SESSION_OR_PATH,
+  "tui.context": SESSION_OR_PATH,
+  "tui.image": SESSION_OR_PATH,
+  "tui.imagePaste": SESSION,
+  "tui.transcriptMedia": SESSION_OR_PATH,
   "git.status": PATH,
   "git.refs": PATH,
   "git.repos": PATH,

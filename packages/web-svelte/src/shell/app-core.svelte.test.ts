@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem, SideInfo } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
+import { openSelect, pickItem } from "@/chrome/settings-test-utils.svelte";
 import { reconnect, renderApp, replies, resetFakeDaemon, resize, sent, sessionsChanged, setStatus, settingsChanged, settle, tabIds, tuiState } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
@@ -383,5 +384,137 @@ describe("sidebar Side selector and node isolation (ADR-0046)", () => {
     await mountPage();
     expect([...page.el.querySelectorAll<HTMLElement>('[data-testid="session-group"]')].map((g) => g.dataset.cwd)).toEqual(["/r/acme", "/srv/acme-code"]);
     expect(q('[data-testid="sides-chip"]')).toBeNull();
+  });
+});
+
+describe("Side TUI sessions and per-node new-session drafts (ADR-0046)", () => {
+  const localSide: SideInfo = { id: "local", label: "Linux", state: "ready", hostname: "hubbox" };
+  const wslSide: SideInfo = { id: "wsl:Ubuntu", label: "WSL: Ubuntu", state: "ready" };
+  const sideId = "77777777-2222-3333-4444-555555555555";
+  const localItem: SessionListItem = { ...item(ID, "/p/demo", "Local"), terminalId: `tui:${ID}` };
+  const sideItem: SessionListItem = { ...item(sideId, "/srv/ubuntu", "Ubuntu work"), terminalId: `tui:${sideId}` };
+  const localList = {
+    sessions: [localItem],
+    projects: ["/p/demo", "/p/two"],
+    worktrees: {
+      "/p/demo": [
+        { path: "/p/demo", main: true, branch: "main" },
+        { path: "/p/demo/.claude/worktrees/wt-local", main: false, branch: "wt-local" },
+      ],
+      "/p/two": [{ path: "/p/two", main: true, branch: "main" }],
+    },
+  };
+  const sideList = {
+    sessions: [sideItem],
+    projects: ["/srv/ubuntu"],
+    worktrees: {
+      "/srv/ubuntu": [
+        { path: "/srv/ubuntu", main: true, branch: "main" },
+        { path: "/srv/ubuntu/.claude/worktrees/wt-side", main: false, branch: "wt-side" },
+      ],
+    },
+  };
+  const listBySide = (m: { side?: string }) => (m.side === "wsl:Ubuntu" ? sideList : localList);
+  const select = () => q<HTMLSelectElement>('[data-testid="sidebar-side-select"]')!;
+  const chip = () => q('[data-testid="project-chip"]')!;
+  const options = () => [...document.querySelectorAll<HTMLElement>('[data-testid="project-option"]')].map((x) => x.dataset.project);
+  const chooseSide = async (id: string) => {
+    select().value = id;
+    select().dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+  };
+  const setTitle = async (text: string) => {
+    q('[data-testid="tui-launch-name-toggle"]')!.click();
+    await settle(0);
+    const input = q<HTMLInputElement>('[data-testid="tui-launch-name"]')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await settle(0);
+  };
+
+  it("lists only the selected node's projects and worktrees, keeps drafts per node and starts a Side session with its Side", async () => {
+    replies["side.list"] = { sides: [localSide, wslSide] };
+    replies["session.list"] = listBySide;
+    replies["tui.attach"] = (m: { sessionId: string }) => ({ sessionId: m.sessionId, terminalId: `tui:${m.sessionId}`, scrollback: "" });
+    replies["tui.create"] = (m: { cwd: string; name: string; side?: string }) => ({
+      session: { ...(m.side === "wsl:Ubuntu" ? sideItem : localItem), id: m.side === "wsl:Ubuntu" ? sideId : ID, cwd: m.cwd, title: m.name, terminalId: `tui:${m.side === "wsl:Ubuntu" ? sideId : ID}` },
+    });
+    await mountPage();
+    q('[data-testid="tab-new"]')!.click();
+    await settle();
+    // Hub draft: the picker lists only this Hub's projects, and a pick is kept per node.
+    chip().click();
+    await settle(0);
+    expect(options()).toEqual(["/p/demo", "/p/two"]);
+    await pickItem(document.querySelector<HTMLElement>('[data-testid="project-option"][data-project="/p/two"]')!);
+    await setTitle("Local draft");
+    expect(chip().textContent).toContain("two");
+    expect(q('[data-testid="tui-launch-title"]')?.textContent).toBe("Local draft");
+
+    // Switch to the Side: its own projects and worktrees only, no Hub draft title, no refusal.
+    await chooseSide("wsl:Ubuntu");
+    await vi.waitFor(() => expect(chip().textContent).toContain("ubuntu"), { timeout: 3000 });
+    expect(q('[data-testid="tui-launch-title"]')?.textContent).not.toContain("Local draft");
+    expect(q('[data-testid="project-not-allowed"]')).toBeNull();
+    expect((q('[data-testid="tui-launch-start"]') as HTMLButtonElement).disabled).toBe(false);
+    chip().click();
+    await settle(0);
+    expect(options()).toEqual(["/srv/ubuntu"]);
+    await pickItem(document.querySelector<HTMLElement>('[data-testid="project-option"][data-project="/srv/ubuntu"]')!);
+    await openSelect(q('[data-testid="worktree-chip"]')!);
+    const wts = [...document.querySelectorAll<HTMLElement>('[data-testid="worktree-option"]')];
+    expect(wts.map((x) => x.dataset.worktree)).toEqual(["/srv/ubuntu", "/srv/ubuntu/.claude/worktrees/wt-side"]);
+    await pickItem(wts.find((x) => x.dataset.worktree === "/srv/ubuntu/.claude/worktrees/wt-side")!);
+    await setTitle("Side draft");
+    expect(q('[data-testid="tui-launch-title"]')?.textContent).toBe("Side draft");
+
+    // Back to this Hub: its project and title are still there.
+    await chooseSide("local");
+    await vi.waitFor(() => expect(chip().textContent).toContain("two"), { timeout: 3000 });
+    expect(q('[data-testid="tui-launch-title"]')?.textContent).toBe("Local draft");
+
+    // Back to the Side: its title and worktree draft are kept; Start names the Side explicitly.
+    await chooseSide("wsl:Ubuntu");
+    await vi.waitFor(() => expect(chip().textContent).toContain("ubuntu"), { timeout: 3000 });
+    expect(q('[data-testid="tui-launch-title"]')?.textContent).toBe("Side draft");
+    expect(q('[data-testid="tui-launch-hint"]')?.textContent).toContain("wt-side");
+    q('[data-testid="tui-launch-start"]')!.click();
+    await settle();
+    expect(sent).toContainEqual(expect.objectContaining({ type: "tui.create", cwd: "/srv/ubuntu/.claude/worktrees/wt-side", side: "wsl:Ubuntu", name: "Side draft", cli: "claude" }));
+  });
+
+  it("project menu New session switches the sidebar Side selector to the project's node", async () => {
+    replies["side.list"] = { sides: [localSide, wslSide] };
+    replies["session.list"] = (m: { side?: string }) =>
+      m.side === "wsl:Ubuntu" ? sideList : { sessions: [localItem], projects: ["/p/demo", "/srv/ubuntu"], cwdSides: { "/srv/ubuntu": "wsl:Ubuntu" } };
+    replies["tui.attach"] = (m: { sessionId: string }) => ({ sessionId: m.sessionId, terminalId: `tui:${m.sessionId}`, scrollback: "" });
+    await mountPage();
+    const header = page.el.querySelector<HTMLElement>('[data-cwd="/srv/ubuntu"] h3')!;
+    expect(header).not.toBeNull();
+    header.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    await settle(0);
+    [...document.querySelectorAll<HTMLElement>('[data-testid="group-menu-new-session"]')].at(-1)!.click();
+    await settle();
+    await vi.waitFor(() => expect(select().value).toBe("wsl:Ubuntu"), { timeout: 3000 });
+    expect(localStorage.getItem("agent-deck.sidebarSide")).toBe("wsl:Ubuntu");
+    expect(sent.some((m) => m.type === "session.list" && m.side === "wsl:Ubuntu")).toBe(true);
+    await vi.waitFor(() => expect(chip().textContent).toContain("ubuntu"), { timeout: 3000 });
+    expect(q('[data-testid="tui-launcher"]')).not.toBeNull();
+  });
+
+  it("a Hub-local new session keeps its request unchanged (no side) with Sides configured", async () => {
+    replies["side.list"] = { sides: [localSide, wslSide] };
+    replies["session.list"] = listBySide;
+    replies["tui.attach"] = (m: { sessionId: string }) => ({ sessionId: m.sessionId, terminalId: `tui:${m.sessionId}`, scrollback: "" });
+    replies["tui.create"] = (m: { cwd: string; name: string }) => ({ session: { ...localItem, id: ID, cwd: m.cwd, title: m.name, terminalId: `tui:${ID}` } });
+    await mountPage();
+    q('[data-testid="tab-new"]')!.click();
+    await settle();
+    q('[data-testid="tui-launch-start"]')!.click();
+    await settle();
+    const created = sent.find((m) => m.type === "tui.create")!;
+    expect(created).toMatchObject({ type: "tui.create", cwd: "/p/demo", name: "demo", cli: "claude" });
+    expect("side" in created).toBe(false);
   });
 });
