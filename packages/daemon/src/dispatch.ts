@@ -38,7 +38,7 @@ export type Connection = {
  * Types no area handles: `ping` is answered by the connection's `onMessage`, the others by the router's `hubOwn`.
  * Without a router they answer `unknown_type`.
  */
-export const ANSWERED_BEFORE_DISPATCH = ["ping", "side.start", "side.updateRemote", "side.check", "side.discover", "side.prefs", "ssh.add"] as const;
+export const ANSWERED_BEFORE_DISPATCH = ["ping", "side.start", "side.updateRemote", "side.check", "side.list", "side.remove", "side.discover", "side.prefs", "ssh.add"] as const;
 export type DispatchedType = Exclude<ClientType, (typeof ANSWERED_BEFORE_DISPATCH)[number]>;
 
 /** Any area: its handlers, whatever types it owns (the exhaustive check is `connectAreas`). */

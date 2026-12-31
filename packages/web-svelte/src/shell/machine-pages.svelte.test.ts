@@ -20,7 +20,7 @@ const WSL = "wsl:Ubuntu";
 
 const item = (id: string, cwd: string, title: string): SessionListItem => ({ ...TEST_CLI_FIELDS, id, cwd, state: "idle", title, lastActivity: 0, transcript: true });
 const side = (id: string, label: string, state: SideInfo["state"] = "ready"): SideInfo => ({ id, label, state, machine: { platform: "linux", home: "/home/u", roots: ["/home/u"] } });
-const localSide = (state: SideInfo["state"] = "ready") => side("local", "Linux", state);
+const localSide = (state: SideInfo["state"] = "ready") => ({ ...side("local", "Linux", state), hostname: "hubbox" });
 const entry = (path: string, kind: MachineEntry["kind"] = "dir"): MachineEntry => ({ name: path.slice(path.lastIndexOf("/") + 1) || path, path, kind, expandable: kind === "dir" });
 const infoFor = (sideId: string, over: Partial<MachineInfoResult> = {}): MachineInfoResult => ({
   side: sideId,
@@ -303,7 +303,8 @@ describe("unified Tool view page", () => {
     expect.soft(q('[data-testid="tool-view-close"]'), "Close button").not.toBeNull();
     expect.soft(q('[data-testid="tool-view-title"]')?.textContent, "Tool view title").toBe("Tools");
     expect.soft(sideSelect(), "no Side selector for a single Side").toBeNull();
-    expect.soft(q('[data-testid="tool-view-side-label"]')?.textContent, "Side label").toBe("Linux");
+    expect.soft(q('[data-testid="tool-view-side-label"]')?.textContent, "Side label").toBe("This machine (Hub)");
+    expect.soft(q('[data-testid="tool-view-side-label"]')?.getAttribute("title"), "local hostname hint").toContain("hubbox");
     expect.soft(view.querySelectorAll('[data-testid="tool-view-side-select"], [data-testid="tool-view-side-label"]'), "one page-level Side selector").toHaveLength(1);
     expect.soft(
       view.querySelectorAll('[data-testid="machine-fs-side-select"], [data-testid="machine-fs-side"], [data-testid="home-terminal-side-select"], [data-testid="home-terminal-side"]'),
@@ -598,7 +599,7 @@ describe("one Side at a time, switching preserves each Side's state", () => {
     expect.soft(toolView(), "Tool view closed with one Back").toBeNull();
   });
 
-  it("a configured Side removed while selected falls back to the local Side; an offline Side keeps its view with a status", async () => {
+  it("a Side that goes offline or blocked leaves the selector and falls back to this machine; a removed Side does too", async () => {
     const seed = (sides: SideInfo[]) => ({ sides, extra: { "machine.info": (m: { side?: string }) => infoFor(m.side ?? "local") } });
     await mount(seed([localSide(), side(WSL, "WSL: Ubuntu")]));
     await click(toolsButton());
@@ -606,23 +607,41 @@ describe("one Side at a time, switching preserves each Side's state", () => {
     await chooseSide(WSL);
     await vi.waitFor(() => expect(visibleMachineFs()?.dataset.side).toBe(WSL), { timeout: 3000 });
     expect.soft(visibleMachineFs()?.dataset.side, "WSL selected").toBe(WSL);
+    expect.soft([...sideSelect()!.querySelectorAll("option")].map((o) => o.value), "selector grouped options").toEqual(["local", WSL]);
+    expect.soft([...sideSelect()!.querySelectorAll("optgroup")].map((g) => g.label), "local and Sides are grouped apart").toEqual(["This machine", "Sides"]);
 
-    // Offline but still configured: the view stays and shows the Side unavailable banner.
+    // Offline: only this machine stays in the normal selector and the view falls back to it (Settings keeps Retry).
     replies["session.list"] = { sessions: [], projects: [], sides: [localSide(), side(WSL, "WSL: Ubuntu", "off")] };
     sessionsChanged({ type: "sessions.changed" });
     await settle();
-    expect.soft(visibleMachineFs()?.dataset.side, "offline Side view kept").toBe(WSL);
-    expect.soft(visibleMachineFs()?.querySelector('[data-testid="machine-fs-side-unavailable"]'), "Side unavailable banner shown").not.toBeNull();
-    expect.soft([...sideSelect()!.querySelectorAll("option")].find((o) => o.value === WSL)!.disabled, "offline Side option disabled").toBe(true);
+    await vi.waitFor(() => expect(location.search).toBe("?side=local"), { timeout: 3000 });
+    expect.soft(visibleMachineFs()?.dataset.side, "offline Side falls back to local").toBe("local");
+    expect.soft(sideSelect(), "no selector with only this machine").toBeNull();
+    expect.soft(q('[data-testid="tool-view-side-label"]')?.textContent, "local label").toBe("This machine (Hub)");
 
-    // Removed from the configuration: the Tool view falls back to the Hub's local Side.
+    // Blocked: also stays out of the normal selector and view.
+    replies["session.list"] = { sessions: [], projects: [], sides: [localSide(), { ...side(WSL, "WSL: Ubuntu"), blocked: { reason: "tmux_missing", message: "no tmux" } }] };
+    sessionsChanged({ type: "sessions.changed" });
+    await settle();
+    expect.soft(location.search, "blocked Side does not enter the selector").toBe("?side=local");
+    expect.soft(visibleMachineFs()?.dataset.side, "blocked Side view not shown").toBe("local");
+
+    // Removed from the configuration: stays on this machine, removed Side view unmounted.
     replies["session.list"] = { sessions: [], projects: [], sides: [localSide()] };
     sessionsChanged({ type: "sessions.changed" });
     await settle();
     await vi.waitFor(() => expect(location.search).toBe("?side=local"), { timeout: 3000 });
-    expect.soft(visibleMachineFs()?.dataset.side, "removed Side falls back to local").toBe("local");
-    expect.soft(location.search, "URL query updated to local").toBe("?side=local");
     expect.soft(page.el.querySelector('[data-testid="tool-view-side"].hidden[data-side="wsl:Ubuntu"]'), "removed Side view unmounted").toBeNull();
+  });
+
+  it("the Tool view Manage Sides entry opens Settings at the Sides group; the local option carries its hostname hint", async () => {
+    await mount({ sides: [localSide(), side(WSL, "WSL: Ubuntu")] });
+    await click(toolsButton());
+    await vi.waitFor(() => expect(visibleMachineFs()).not.toBeNull(), { timeout: 3000 });
+    expect.soft(sideSelect()?.getAttribute("title"), "selected Side tooltip with hostname").toContain("This machine (Hub) · hubbox");
+    await click(q('[data-testid="tool-view-manage-sides"]')!);
+    await vi.waitFor(() => expect(localStorage.getItem("agent-deck.settingsGroup")).toBe("sides"), { timeout: 3000 });
+    expect.soft(localStorage.getItem("agent-deck.settingsGroup"), "Settings opens at Sides").toBe("sides");
   });
 });
 

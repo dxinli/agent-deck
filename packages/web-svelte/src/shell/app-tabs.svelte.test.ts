@@ -146,8 +146,8 @@ describe("flat Session tabs", () => {
       },
     });
     const tab = (id: string) => page.el.querySelector<HTMLElement>(`[data-tab-id="${id}"]`)!;
-    expect(tab(ID).querySelector('[data-testid="side-badge"]')?.textContent?.replace(/\s+/g, "")).toBe("Local");
-    expect(tab(ID).querySelector('[role="tab"]')!.getAttribute("aria-label")).toBe("Local one, Local");
+    expect(tab(ID).querySelector('[data-testid="side-badge"]')?.textContent?.replace(/\s+/g, "")).toBe("Hub");
+    expect(tab(ID).querySelector('[role="tab"]')!.getAttribute("aria-label")).toBe("Local one, This machine (Hub)");
     expect(tab(S2).querySelector('[data-testid="side-badge"]')?.textContent?.replace(/\s+/g, "")).toBe("SSH");
     expect(tab(S2).querySelector('[role="tab"]')!.getAttribute("aria-label")).toBe("Remote one, Remote box");
     expect(tab(ID).title).toContain("acme");

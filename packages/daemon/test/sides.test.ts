@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { PassThrough } from "node:stream";
 import type { AddressInfo } from "node:net";
@@ -251,7 +251,7 @@ describe("sides", () => {
     const c = await client();
     const before = await c.request({ type: "session.list" });
     expect(before.result.sides).toEqual([
-      { id: "local", label: "Windows", state: "ready" },
+      { id: "local", label: "Windows", state: "ready", hostname: hostname() },
       { id: "wsl:Ubuntu", label: "WSL: Ubuntu", state: "off" },
       { id: "wsl:Old", label: "WSL: Old", state: "off" },
     ]);
@@ -769,14 +769,16 @@ describe.skipIf(process.platform === "win32")("docker sides", () => {
   const dport = async () => (await ready, (dhub.address() as AddressInfo).port);
   afterAll(() => void (dhub.close(), dsides.close()));
 
-  it("lists running containers as sides after discovery; local is Linux", async () => {
+  it("lists only configured sides; discovered but unconfigured containers stay hidden; local is Linux", async () => {
     const c = await client(await dport());
     await dsides.refresh();
     const list = await c.request({ type: "session.list" });
-    expect(list.result.sides).toEqual([
-      { id: "local", label: "Linux", state: "ready" },
-      { id: "docker:dev", label: "Docker: dev", state: "off" },
-      { id: "docker:stopped", label: "Docker: stopped", state: "off" },
+    expect(list.result.sides).toEqual([{ id: "local", label: "Linux", state: "ready", hostname: hostname() }]);
+    // Saving configures a discovered container: it joins the list as off until started.
+    expect(dsides.prefs("docker:dev", { start: true })).toBe(true);
+    expect((await c.request({ type: "session.list" })).result.sides).toEqual([
+      { id: "local", label: "Linux", state: "ready", hostname: hostname() },
+      { id: "docker:dev", label: "Docker: dev", state: "off", autoStart: true },
     ]);
     c.ws.close();
   });
@@ -799,7 +801,7 @@ describe.skipIf(process.platform === "win32")("docker sides", () => {
     const r = await c.request({ type: "side.start", side: "docker:stopped" });
     expect(r).toMatchObject({ type: "error", code: "side_failed", message: "Docker: stopped is not running. Start it (docker start stopped), then retry." });
     const list = await c.request({ type: "session.list" });
-    expect(list.result.sides[2]).toEqual({ id: "docker:stopped", label: "Docker: stopped", state: "error", message: r.message });
+    expect(list.result.sides.find((s: { id: string }) => s.id === "docker:stopped")).toEqual({ id: "docker:stopped", label: "Docker: stopped", state: "error", message: r.message });
     c.ws.close();
   });
 
@@ -813,12 +815,12 @@ describe.skipIf(process.platform === "win32")("docker sides", () => {
     c.ws.close();
   });
 
-  it("a gone container leaves the list unless it failed; a new one joins", async () => {
+  it("a gone container leaves the list unless it failed; an unconfigured new one stays hidden", async () => {
     const c = await client(await dport());
     containers = ["dev", "new"];
     await dsides.refresh();
     const ids = (r: any) => r.result.sides.map((s: { id: string; state: string }) => `${s.id}:${s.state}`);
-    expect(ids(await c.request({ type: "session.list" }))).toEqual(["local:ready", "docker:dev:ready", "docker:stopped:error", "docker:new:off"]);
+    expect(ids(await c.request({ type: "session.list" }))).toEqual(["local:ready", "docker:dev:ready", "docker:stopped:error"]);
     containers = ["dev"];
     await dsides.refresh();
     expect(ids(await c.request({ type: "session.list" }))).toEqual(["local:ready", "docker:dev:ready", "docker:stopped:error"]);

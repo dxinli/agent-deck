@@ -1,7 +1,7 @@
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect as netConnect, createServer as netServer, type AddressInfo } from "node:net";
-import { homedir, networkInterfaces, userInfo } from "node:os";
+import { homedir, hostname as osHostname, networkInterfaces, userInfo } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -175,6 +175,10 @@ const daemonId = loadDaemonId();
 const sidesFile = join(configDir(), "sides.json");
 const listsFile = join(configDir(), "side-lists.json");
 const attachedFile = join(configDir(), "side-attached.json");
+const savedSides = parseSaved(readJson(sidesFile));
+const attachedIds = ((a) => (Array.isArray(a) ? a.filter((x): x is string => typeof x === "string") : []))(readJson(attachedFile));
+/** WSL distros saved or attached before: static targets keep their auto-start; every other WSL distro is a Settings-only candidate. */
+const configuredWsl = new Set([...savedSides.map((e) => e.id), ...attachedIds]);
 // A Hub started by an attach is headless: it shows no desktop notification; its pushes go to the attached Hubs (and its own subscribers).
 const hubPush = createPush({ desktop: () => state.appSettings.get().notifications.desktop, ...((osNotify === false || startedBy) && { notify: false as const }) });
 let attachPush: (p: Parameters<Push["send"]>[0]) => void = () => {};
@@ -236,8 +240,10 @@ const candidateSources = (): Promise<ReturnType<typeof sideTarget>[]> =>
     ...(ssh && { ssh: () => listSshHosts(sshConfig) }),
   });
 const sides = createSides({
-  targets: distros.map(wslSide),
+  // WSL distros are discovered on demand in Settings (side.discover); only configured (saved / attached) distros are static targets.
+  targets: distros.filter((d) => configuredWsl.has(wslSide(d).id)).map(wslSide),
   localLabel: process.platform === "win32" ? "Windows" : process.platform === "darwin" ? "macOS" : "Linux",
+  localHostname: osHostname(),
   localMachine,
   posixLocal: process.platform !== "win32",
   localDirs: [homedir(), ...roots].flatMap((p) => [p, realOr(p)]),
@@ -267,7 +273,7 @@ const sides = createSides({
   // A start that ssh itself ended (login, host key, network): the message says what to do.
   exitMessage: (id, code, stderr) => (kindOf(id) === "ssh" ? sshError(nameOf(id), { code, stderr }) : undefined),
   onPush: forwardSidePush(push),
-  saved: parseSaved(readJson(sidesFile)),
+  saved: savedSides,
   save: (list: SavedSide[]) => writeFileSync(sidesFile, JSON.stringify({ sides: list })),
   cache: { read: () => ((c) => (c && typeof c === "object" && !Array.isArray(c) ? (c as Record<string, unknown>) : {}))(readJson(listsFile)), write: (c) => (writeFileSync(listsFile, JSON.stringify(c), { mode: 0o600 }), chmodSync(listsFile, 0o600)) },
 });

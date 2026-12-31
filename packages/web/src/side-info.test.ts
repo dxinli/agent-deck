@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import type { SideInfo } from "@agent-deck/protocol";
-import { defaultTarget, fromMnt, fromWslUnc, kindsOf, localIsWindows, machineSideOf, sideKind, sideLookup, sideName, sideNameOf, sideStatus, sideTitle } from "./side-info.ts";
+import { defaultTarget, fromMnt, fromWslUnc, kindsOf, localHostname, localIsWindows, machineSideOf, sideKind, sideLookup, sideName, sideNameOf, sideStatus, sideTitle, usableSides } from "./side-info.ts";
 
 it("reads a WSL path written the Windows way as its distro's POSIX path", () => {
   expect(fromWslUnc("\\\\wsl.localhost\\Ubuntu\\home\\me")).toEqual({ side: "wsl:Ubuntu", path: "/home/me" });
@@ -19,8 +19,8 @@ it("maps a /mnt drive folder to its Windows path", () => {
 it("labels cwds only when there is more than one side", () => {
   const sides = [{ id: "local", label: "Windows", state: "ready" as const }, { id: "wsl:Ubuntu", label: "WSL: Ubuntu", state: "ready" as const }];
   const l = sideLookup(sides, { "/home/me/p": "wsl:Ubuntu" });
-  expect([l.label("/home/me/p"), l.label("C:\\p")]).toEqual(["WSL: Ubuntu", "Windows"]);
-  expect([l.badge("/home/me/p")?.short, l.badge("C:\\p")?.short]).toEqual(["WSL", "Win"]);
+  expect([l.label("/home/me/p"), l.label("C:\\p")]).toEqual(["WSL: Ubuntu", "This machine (Hub)"]);
+  expect([l.badge("/home/me/p")?.short, l.badge("C:\\p")?.short]).toEqual(["WSL", "Hub"]);
   const two = sideLookup([...sides, { id: "wsl:Debian", label: "WSL: Debian", state: "off" }], { "/home/me/p": "wsl:Ubuntu" });
   expect(two.badge("/home/me/p")).toEqual({ label: "WSL: Ubuntu", short: "Ubuntu" });
   expect(sideLookup(undefined).label("C:\\p")).toBeUndefined();
@@ -33,11 +33,11 @@ it("short badges: Docker or the container name, WSL counted on its own, local by
   const dev = { id: "docker:dev", label: "Docker: dev", state: "ready" as const };
   const cwds = { "/a": "wsl:Ubuntu", "/b": "docker:dev", "/c": "docker:api" };
   const one = sideLookup([local, wsl, dev], cwds);
-  expect([one.badge("C:\\p")?.short, one.badge("/a")?.short, one.badge("/b")?.short]).toEqual(["Win", "WSL", "Docker"]);
+  expect([one.badge("C:\\p")?.short, one.badge("/a")?.short, one.badge("/b")?.short]).toEqual(["Hub", "WSL", "Docker"]);
   const two = sideLookup([local, wsl, dev, { id: "docker:api", label: "Docker: api", state: "off" as const }], cwds);
   expect([two.badge("/b")?.short, two.badge("/c")?.short, two.badge("/a")?.short]).toEqual(["dev", "api", "WSL"]);
   const linux = [{ id: "local", label: "Linux", state: "ready" as const }, dev];
-  expect(sideLookup(linux, cwds).badge("/home/me")?.short).toBe("Linux");
+  expect(sideLookup(linux, cwds).badge("/home/me")?.short).toBe("Hub");
   expect([localIsWindows([local, wsl]), localIsWindows(linux)]).toEqual([true, false]);
 });
 
@@ -73,7 +73,7 @@ describe("sideStatus", () => {
     expect(sideStatus(side({ state: "reconnecting" }))).toEqual({ text: "Reconnecting…" });
     expect(sideStatus(side({ state: "error", message: "WSL: U stopped (exit code 1). Retry to start it again." }))).toEqual({ text: "WSL: U stopped (exit code 1). Retry to start it again.", action: "retry" });
     expect(sideStatus(side({ state: "off", update: true }))).toEqual({ text: "Needs an update", action: "update" });
-    expect(sideStatus(side({ state: "off" }))).toEqual({ text: "Not running" });
+    expect(sideStatus(side({ state: "off" }))).toEqual({ text: "Not running", action: "retry" });
     expect(sideStatus(side({ state: "off", message: "The remote Hub has ended." }))).toEqual({ text: "The remote Hub has ended.", action: "retry" });
   });
   it("an SSH Side whose remote Daemon runs another build says update pending, with no action; a Side with a message shows it with Retry", () => {
@@ -118,8 +118,8 @@ it("a custom side name replaces label and short, the icon is returned, the Windo
   const l = sideLookup(sides, cwds, { "wsl:Ubuntu": { name: "Dev box", icon: "🐧" }, local: { icon: "💻" } });
   expect(l.badge("/home/me/p")).toEqual({ label: "Dev box", short: "Dev box", icon: "🐧" });
   expect(l.label("/home/me/p")).toBe("Dev box");
-  expect(l.badge("C:\\p")).toEqual({ label: "Windows", short: "Win", icon: "💻" });
-  expect(sideLookup(sides, cwds).badge("C:\\p")).toEqual({ label: "Windows", short: "Win" });
+  expect(l.badge("C:\\p")).toEqual({ label: "This machine (Hub)", short: "Hub", icon: "💻" });
+  expect(sideLookup(sides, cwds).badge("C:\\p")).toEqual({ label: "This machine (Hub)", short: "Hub" });
   expect(sideTitle(sides[1]!, { "wsl:Ubuntu": { name: "Dev box" } })).toBe("Dev box");
   expect(sideTitle(sides[1]!, {})).toBe("WSL: Ubuntu");
   expect(sideNameOf(sides[1]!, { "wsl:Ubuntu": { name: "Dev box" } })).toBe("Dev box");
@@ -141,7 +141,7 @@ it("looks up titles and badges by Side id, including unknown ids", () => {
   const one = sideLookup([local], {}, names);
   expect(one.labelOf("local")).toBeUndefined();
   expect(one.badgeOf("local")).toBeUndefined();
-  expect(one.titleOf("local")).toBe("Linux");
+  expect(one.titleOf("local")).toBe("This machine (Hub)");
   expect(one.titleOf("missing")).toBeUndefined();
   expect(one.ofId("local")?.id).toBe("local");
 
@@ -155,6 +155,30 @@ it("looks up titles and badges by Side id, including unknown ids", () => {
   expect(many.labelOf("missing")).toBeUndefined();
   expect(many.badgeOf("missing")).toBeUndefined();
   expect(many.titleOf("missing")).toBeUndefined();
+});
+
+describe("normal selector targets (ADR-0046)", () => {
+  it("offers this Hub and ready Configured Sides only; blocked, offline and missing Sides stay out; local hostname is a hint", () => {
+    const local = { id: "local", label: "Linux", state: "ready" as const, hostname: "hubbox" };
+    const sides: SideInfo[] = [
+      local,
+      { id: "wsl:ready", label: "WSL: ready", state: "ready" },
+      { id: "wsl:off", label: "WSL: off", state: "off" },
+      { id: "docker:blocked", label: "Docker: blocked", state: "ready", blocked: { reason: "tmux_missing", message: "no tmux" } },
+      { id: "ssh:missing", label: "SSH: missing", state: "ready", missing: true },
+    ];
+    expect(usableSides(sides).map((s) => s.id)).toEqual(["local", "wsl:ready"]);
+    expect(usableSides(undefined)).toEqual([]);
+    expect(localHostname(sides)).toBe("hubbox");
+    expect(localHostname(undefined)).toBeUndefined();
+  });
+});
+
+it("sideStatus shows a blocked reason with Retry (Settings only)", () => {
+  expect(sideStatus({ id: "wsl:U", label: "WSL: U", state: "off", blocked: { reason: "cli_missing", message: "No supported CLI (claude, codex or pi) is installed." } })).toEqual({
+    text: "No supported CLI (claude, codex or pi) is installed.",
+    action: "retry",
+  });
 });
 
 describe("machine Side resolution (ADR 0015)", () => {

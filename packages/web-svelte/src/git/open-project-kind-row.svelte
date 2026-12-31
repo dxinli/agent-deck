@@ -5,8 +5,8 @@
   import LabelIcon from "@/components/app/label-icon.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
 
-  type Props = { kinds: SideKind[]; kind: SideKind; label: (k: SideKind) => string; localIcon?: string; onChoose: (k: SideKind) => void };
-  let { kinds, kind, label, localIcon, onChoose }: Props = $props();
+  type Props = { kinds: SideKind[]; kind: SideKind; label: (k: SideKind) => string; localIcon?: string; onChoose: (k: SideKind) => void; title?: (k: SideKind) => string | undefined };
+  let { kinds, kind, label, localIcon, onChoose, title }: Props = $props();
   const refs: (HTMLButtonElement | null)[] = [];
   const onKeyDown = (e: KeyboardEvent, i: number) => {
     const to = e.key === "ArrowRight" || e.key === "ArrowDown" ? i + 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? kinds.length - 1 : undefined;
@@ -24,6 +24,7 @@
       aria-checked={k === kind}
       tabindex={k === kind ? 0 : -1}
       onclick={() => onChoose(k)}
+      title={title?.(k)}
       onkeydown={(e) => onKeyDown(e, i)}
       class={cn(
         "h-7 rounded-md px-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11",

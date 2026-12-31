@@ -1,16 +1,18 @@
 // @module-tag user-visible
 // ADR-0046: Settings Side discovery through the Hub's WebSocket + in-process sides seam: handshake gating, Self clearing,
 // fingerprint merging, on-demand probing and no leakage into the normal side list.
+import { EventEmitter } from "node:events";
 import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
-import { afterAll, describe, expect, it } from "vitest";
+import { PassThrough } from "node:stream";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
-import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ServerMessage, type SideDiscoveryResult } from "@agent-deck/protocol";
+import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ServerMessage, type SideCheck, type SideDiscoveryResult, type SideListResult } from "@agent-deck/protocol";
 import { createProjects } from "../src/projects.ts";
 import { createDaemon } from "../src/server.ts";
-import { createSides, dockerSide, wslSide } from "../src/sides.ts";
+import { createSides, dockerSide, wslSide, type SideProcess } from "../src/sides.ts";
 import { sideTarget } from "../src/side-kinds.ts";
 import type { SideHandshakeResult } from "../src/side-handshake.ts";
 
@@ -160,5 +162,198 @@ describe("side discovery in the Hub", () => {
     cleanups.push(() => c.ws.close());
     const r = await c.request({ type: "side.discover" });
     expect(r).toMatchObject({ type: "error", code: "side_discover_failed", message: "docker exploded" });
+  });
+});
+
+
+/** A side process that says ready and answers requests with `answer`. */
+function scriptedProc(answer: (m: { type: string; [k: string]: unknown }) => unknown = () => ({}), schema: [number, number] = [2, 2]): SideProcess {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const exit = new EventEmitter();
+  let buf = "";
+  stdin.on("data", (d) => {
+    buf += d;
+    const parts = buf.split("\n");
+    buf = parts.pop()!;
+    for (const line of parts) {
+      let f: { c?: number; m?: { type: string; reqId: string } };
+      try {
+        f = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (f && typeof f.c === "number" && f.m) stdout.write(JSON.stringify({ c: f.c, m: { type: "reply", reqId: f.m.reqId, result: answer(f.m) } }) + "\n");
+    }
+  });
+  queueMicrotask(() => !stdin.destroyed && stdout.write(JSON.stringify({ ready: true, killTree: true, schema, version: "1.0.0", startedBy: "attach" }) + "\n"));
+  return { stdin, stdout, stderr: new PassThrough(), kill: () => exit.emit("exit", 0), on: (e: "exit", l: (c: number | null) => void) => exit.on(e, l) } satisfies SideProcess;
+}
+
+describe("Configured Side lifecycle (ADR-0046)", () => {
+  const cleanups: (() => unknown)[] = [];
+  afterAll(() => cleanups.splice(0).forEach((f) => f()));
+
+  it("a candidate blocked for tmux or no supported CLI cannot be added; a passing check saves, starts, attaches and lists it; unconfigured candidates stay hidden", async () => {
+    let checkResult: SideCheck = { verdict: "blocked", reason: "tmux_missing", message: "WSL: Ubuntu has no tmux.", key: "k", facts: { reachable: true, installed: "none" } };
+    const spawn = vi.fn(() => scriptedProc());
+    const saves: unknown[] = [];
+    const attachedWrites: string[][] = [];
+    const sides = createSides({
+      targets: [],
+      localLabel: "Linux",
+      localHostname: "hubbox",
+      spawn,
+      check: async () => checkResult,
+      saved: [],
+      save: (l) => saves.push(l),
+      attached: { read: () => [], write: (ids) => attachedWrites.push(ids) },
+      candidates: async () => [wslSide("Ubuntu"), dockerSide("dev")],
+      handshake: async (id) => (id === "wsl:Ubuntu" ? { fingerprint: "a".repeat(64), platform: "linux", hostname: "ubox" } : { fingerprint: "b".repeat(64), platform: "linux", hostname: "dbox" }),
+      selfFingerprint: async () => "c".repeat(64),
+      discoverMs: 0,
+    });
+    const hub = createDaemon({ webRoot, token, roots: [root], projects: createProjects(), sides });
+    await new Promise<void>((r) => hub.listen(0, "127.0.0.1", r));
+    const { port } = hub.address() as AddressInfo;
+    cleanups.push(() => hub.close(), () => sides.close());
+    const c = await client(port);
+    cleanups.push(() => c.ws.close());
+
+    // Local first with its hostname hint; only local until a candidate is added.
+    expect(await c.request({ type: "side.list" })).toMatchObject({ type: "reply", result: { sides: [{ id: "local", label: "Linux", state: "ready", hostname: "hubbox" }] } });
+    const disc = await c.request({ type: "side.discover" });
+    expect(disc).toMatchObject({ type: "reply" });
+    expect((disc.result as SideDiscoveryResult).candidates.map((x) => x.id)).toEqual(["wsl:Ubuntu", "docker:dev"]);
+
+    // tmux missing: blocked and not addable (no start, no save, not listed).
+    expect(await c.request({ type: "side.check", side: "wsl:Ubuntu" })).toMatchObject({ type: "reply", result: { verdict: "blocked", reason: "tmux_missing" } });
+    expect(await c.request({ type: "side.start", side: "wsl:Ubuntu", setup: "needed" })).toMatchObject({ type: "error", code: "side_failed", message: expect.stringContaining("tmux") });
+    expect(spawn).not.toHaveBeenCalled();
+    expect(saves).toEqual([]);
+    expect((await c.request({ type: "side.list" })).result.sides.map((s: { id: string }) => s.id)).toEqual(["local"]);
+
+    // No supported CLI is blocked the same way.
+    checkResult = { verdict: "blocked", reason: "cli_missing", message: "WSL: Ubuntu has no supported CLI.", key: "k", facts: { reachable: true, installed: "none" } };
+    expect(await c.request({ type: "side.check", side: "wsl:Ubuntu" })).toMatchObject({ type: "reply", result: { verdict: "blocked", reason: "cli_missing" } });
+    expect(await c.request({ type: "side.start", side: "wsl:Ubuntu", setup: "needed" })).toMatchObject({ type: "error", code: "side_failed" });
+    expect(spawn).not.toHaveBeenCalled();
+
+    // One supported CLI missing is fine: the check reports the CLIs found and the candidate can be added.
+    checkResult = { verdict: "install", message: "Install agent-deck there.", key: "k", facts: { reachable: true, installed: "none", tmux: "tmux 3.4", clis: { claude: "2.0.0" } } };
+    expect(await c.request({ type: "side.check", side: "wsl:Ubuntu" })).toMatchObject({ type: "reply", result: { verdict: "install", facts: { tmux: "tmux 3.4", clis: { claude: "2.0.0" } } } });
+    expect(await c.request({ type: "side.prefs", side: "wsl:Ubuntu", start: true })).toMatchObject({ type: "reply", result: {} });
+    expect(await c.request({ type: "side.start", side: "wsl:Ubuntu", setup: "needed" })).toMatchObject({ type: "reply", result: {} });
+    expect(spawn).toHaveBeenCalledTimes(1);
+    await expect.poll(() => sides.list().find((s) => s.id === "wsl:Ubuntu")?.state).toBe("ready");
+    const listed = await c.request({ type: "side.list" });
+    expect(listed).toMatchObject({ type: "reply" });
+    expect((listed.result as SideListResult).sides.map((s) => s.id)).toEqual(["local", "wsl:Ubuntu"]);
+    expect((listed.result as SideListResult).sides[1]).toMatchObject({ id: "wsl:Ubuntu", state: "ready", autoStart: true });
+    expect(saves.at(-1)).toMatchObject([{ id: "wsl:Ubuntu" }]);
+    // The other, unconfigured candidate stays out of the normal list; the configured one is no longer an Add candidate.
+    expect((await c.request({ type: "session.list" })).result.sides.map((s: { id: string }) => s.id)).toEqual(["local", "wsl:Ubuntu"]);
+    expect(((await c.request({ type: "side.discover" })).result as SideDiscoveryResult).candidates.map((x) => x.id)).toEqual(["docker:dev"]);
+  });
+
+  it("a saved blocked Side stays in Settings and is not auto-started; Retry starts it after the dependency is fixed; old schema Sides show an update row", async () => {
+    let checkResult: SideCheck = { verdict: "blocked", reason: "tmux_missing", message: "WSL: Ubuntu has no tmux.", key: "k", facts: { reachable: true, installed: "none" } };
+    const spawn = vi.fn(() => scriptedProc());
+    const sides = createSides({
+      targets: [wslSide("Ubuntu")],
+      localLabel: "Linux",
+      spawn,
+      check: async () => checkResult,
+      saved: [{ id: "wsl:Ubuntu" }],
+      save: () => {},
+      attached: { read: () => [], write: () => {} },
+    });
+    const hub = createDaemon({ webRoot, token, roots: [root], projects: createProjects(), sides });
+    await new Promise<void>((r) => hub.listen(0, "127.0.0.1", r));
+    const { port } = hub.address() as AddressInfo;
+    cleanups.push(() => hub.close(), () => sides.close());
+    const c = await client(port);
+    cleanups.push(() => c.ws.close());
+
+    const row = () => sides.list().find((s) => s.id === "wsl:Ubuntu")!;
+    await expect.poll(() => row().blocked?.reason).toBe("tmux_missing");
+    expect(spawn).not.toHaveBeenCalled();
+    expect(row()).toMatchObject({ state: "off", autoStart: true, blocked: { reason: "tmux_missing", message: expect.stringContaining("tmux") } });
+    expect((await c.request({ type: "side.list" })).result.sides[1]).toMatchObject({ id: "wsl:Ubuntu", state: "off", blocked: { reason: "tmux_missing" } });
+
+    // Still blocked on Retry: stays off, nothing spawned.
+    expect(await c.request({ type: "side.start", side: "wsl:Ubuntu" })).toMatchObject({ type: "error", code: "side_failed", message: expect.stringContaining("tmux") });
+    expect(spawn).not.toHaveBeenCalled();
+
+    // Dependency fixed: Retry starts and clears the blocked reason.
+    checkResult = { verdict: "installed", key: "k", facts: { reachable: true, installed: "current", tmux: "tmux 3.4", clis: { claude: "2.0.0" } } };
+    expect(await c.request({ type: "side.start", side: "wsl:Ubuntu" })).toMatchObject({ type: "reply", result: {} });
+    expect(spawn).toHaveBeenCalledTimes(1);
+    await expect.poll(() => row().state).toBe("ready");
+    expect(row().blocked).toBeUndefined();
+
+    // A configured Side that speaks an old frame schema is a mismatch row: Settings shows Update there.
+    const old = createSides({ targets: [wslSide("Old")], spawn: () => scriptedProc(() => ({}), [1, 1]), saved: [{ id: "wsl:Old" }], save: () => {}, attached: { read: () => [], write: () => {} }, version: "2.0.0" });
+    await expect.poll(() => old.list().find((s) => s.id === "wsl:Old")?.state).toBe("error");
+    expect(old.list().find((s) => s.id === "wsl:Old")).toMatchObject({ state: "error", mismatch: { remoteOlder: true, localSchema: [2, 2], remoteSchema: [1, 1] } });
+    old.close();
+  });
+
+  it("Remove Side clears saved, attached, connection and cache but keeps Hub labels and project overrides; re-adding restores remote data", async () => {
+    const sessionId = "9d1e2f3a-4b5c-4d6e-8f70-81a2b3c4d5e9";
+    const cwd = "/work/remote";
+    const answer = (m: { type: string }) => (m.type === "session.list" ? { sessions: [{ id: sessionId, cwd, lastActivity: 1 }], projects: [cwd], recentProjects: [] } : {});
+    const saves: unknown[] = [];
+    let attached: string[] = [];
+    const cacheWrites: Record<string, unknown>[] = [];
+    const spawned: SideProcess[] = [];
+    const sides = createSides({
+      targets: [wslSide("Ubuntu")],
+      localLabel: "Linux",
+      spawn: () => {
+        const p = scriptedProc(answer);
+        spawned.push(p);
+        return p;
+      },
+      saved: [{ id: "wsl:Ubuntu" }],
+      save: (l) => saves.push(l),
+      attached: { read: () => [...attached], write: (ids) => (attached = ids) },
+      cache: { read: () => ({}), write: (c) => cacheWrites.push(c) },
+      discoverMs: 0,
+    });
+    const hub = createDaemon({ webRoot, token, roots: [root], projects: createProjects(), sides });
+    await new Promise<void>((r) => hub.listen(0, "127.0.0.1", r));
+    const { port } = hub.address() as AddressInfo;
+    cleanups.push(() => hub.close(), () => sides.close());
+    const c = await client(port);
+    cleanups.push(() => c.ws.close());
+
+    await expect.poll(() => sides.list().find((s) => s.id === "wsl:Ubuntu")?.state).toBe("ready");
+    // Hub labels and project overrides for the Side.
+    expect(
+      await c.request({ type: "settings.set", patch: { labels: { projects: {}, sides: { "wsl:Ubuntu": { name: "Lab" } } }, projects: { overrides: { "wsl:Ubuntu": { "/work/remote": { cli: "codex" } } } } } }),
+    ).toMatchObject({ type: "reply" });
+    expect((await c.request({ type: "session.list" })).result.sessions.map((s: { id: string }) => s.id)).toContain(sessionId);
+    sides.remember("wsl:Ubuntu", { sessions: [{ id: sessionId, cwd, lastActivity: 1 }], projects: [cwd], recentProjects: [] });
+
+    expect(await c.request({ type: "side.remove", side: "wsl:Ubuntu" })).toMatchObject({ type: "reply", result: {} });
+    expect(saves.at(-1)).toEqual([]);
+    expect(attached).toEqual([]);
+    expect(cacheWrites.at(-1)).toEqual({});
+    expect(sides.list().map((s) => s.id)).toEqual(["local"]);
+    expect((await c.request({ type: "side.list" })).result.sides.map((s: { id: string }) => s.id)).toEqual(["local"]);
+    expect((await c.request({ type: "session.list" })).result.sessions.map((s: { id: string }) => s.id)).not.toContain(sessionId);
+    // Hub-side labels and overrides stay.
+    const got = await c.request({ type: "settings.get" });
+    expect(got.result.settings.labels.sides["wsl:Ubuntu"]).toEqual({ name: "Lab" });
+    expect(got.result.settings.projects.overrides["wsl:Ubuntu"]).toEqual({ "/work/remote": { cli: "codex" } });
+    expect(await c.request({ type: "side.remove", side: "wsl:Nope" })).toMatchObject({ type: "error", code: "unknown_side" });
+
+    // Re-adding the same machine saves, starts and sees its remote sessions again.
+    expect(await c.request({ type: "side.prefs", side: "wsl:Ubuntu", start: true })).toMatchObject({ type: "reply" });
+    expect(await c.request({ type: "side.start", side: "wsl:Ubuntu" })).toMatchObject({ type: "reply" });
+    await expect.poll(() => sides.list().find((s) => s.id === "wsl:Ubuntu")?.state).toBe("ready");
+    expect(spawned.length).toBeGreaterThanOrEqual(2);
+    expect((await c.request({ type: "session.list" })).result.sessions.map((s: { id: string }) => s.id)).toContain(sessionId);
   });
 });
