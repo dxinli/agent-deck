@@ -4,7 +4,7 @@ import type { CloneProgressMessage, Request, RequestError } from "@web/client.ts
 import { lastSegment, type RemovingWt } from "@web/app-shell.ts";
 import { ignoredText, type CleanupScope } from "@web/cleanup.ts";
 import { inProject, patchSession, repoOf } from "@web/sessions.ts";
-import { isMissingCwd, resumeDirectoryDefault, resumeProjectCandidates } from "@web/resume-directory.ts";
+import { isMissingCwd, resumeDirectoryDefault, resumeDirectoryOptions, resumeProjectCandidates } from "@web/resume-directory.ts";
 import { quickWorktreeTarget } from "@web/create-worktree.ts";
 import type { SessionAction } from "@web/session-action.ts";
 import { sameRecord } from "@web/stable.ts";
@@ -43,6 +43,11 @@ export function createActions(app: App): ActionsSlice {
   const client = () => app.conn.client!;
   const setError = (m: string | undefined) => (app.conn.error = m);
   const setToast = app.ui.setToast;
+  /** A row of the current node or of a cached inactive node (multi-node tabs). */
+  const rowOf = (id: string): SessionListItem | undefined => app.conn.list.find((s) => s.id === id) ?? (app.conn.infos[id] as SessionListItem | undefined);
+  /** The owning node of a session (learned from lists / Side-stamped frames, else the current node). */
+  const sideOfSession = (id: string, row?: { cwd?: string }) => app.conn.sessionSides[id] ?? (row?.cwd ? app.conn.sideOf.sideOf(row.cwd) : app.conn.sidebarSide);
+  const sideField = (side: string | undefined) => (side && side !== LOCAL_SIDE ? { side } : {});
 
   $effect(() => {
     if (openingProject) void app.conn.refreshList();
@@ -106,7 +111,7 @@ export function createActions(app: App): ActionsSlice {
   /** Resume (an exited external conversation): adopt it into a TUI Session, then open it and close its read-only tab. */
   async function continueInTui(sessionId: string, targetCwd?: string): Promise<void> {
     if (resuming.has(sessionId)) return;
-    const row = app.conn.list.find((x) => x.id === sessionId);
+    const row = rowOf(sessionId);
     if (!row) return;
     if (row.capabilities?.continueInTui?.supported === false) {
       setError(row.capabilities.continueInTui.reason ?? t("tui.resumeUnsupported"));
@@ -115,9 +120,16 @@ export function createActions(app: App): ActionsSlice {
     setError(undefined);
     setResuming(sessionId, true);
     const cwd = targetCwd ?? row.cwd;
-    const side = app.conn.sessionSides[sessionId] ?? app.conn.sidebarSide;
+    const side = sideOfSession(sessionId, row);
     try {
-      const r = await client().request<{ session: SessionListItem }>({ type: "tui.create", name: row.title || lastSegment(cwd), cwd, cli: row.cli, resumeSessionId: row.cliSessionId ?? sessionId });
+      const r = await client().request<{ session: SessionListItem }>({
+        type: "tui.create",
+        name: row.title || lastSegment(cwd),
+        cwd,
+        cli: row.cli,
+        resumeSessionId: row.cliSessionId ?? sessionId,
+        ...sideField(side),
+      });
       app.conn.rememberSessionSide(r.session.id, side);
       if (app.ws.tabs.includes(sessionId)) app.ws.close(sessionId);
       app.ws.openFrom(r.session.id, { side });
@@ -184,14 +196,14 @@ export function createActions(app: App): ActionsSlice {
     }
   }
 
-  function restartTui(sessionId: string, targetCwd?: string): Promise<void> {
+  function restartTui(sessionId: string, targetCwd?: string, side?: string): Promise<void> {
     if (resuming.has(sessionId)) return Promise.resolve();
     setError(undefined);
     setResuming(sessionId, true);
     return client()
-      .request({ type: "tui.restart", sessionId, ...(targetCwd !== undefined && { cwd: targetCwd }) })
+      .request({ type: "tui.restart", sessionId, ...(targetCwd !== undefined && { cwd: targetCwd }), ...sideField(side) })
       .then(
-        () => app.ws.openFrom(sessionId),
+        () => app.ws.openFrom(sessionId, side ? { side } : undefined),
         (e: RequestError) => {
           if (e.message === "disconnected") return;
           setError(resumeErrorText(e));
@@ -202,30 +214,44 @@ export function createActions(app: App): ActionsSlice {
   }
 
   /** Resume an exited row in the chosen directory (or its recorded cwd): an External conversation is adopted, a TUI Session restarted. */
-  const resumeOrAdopt = (row: SessionListItem | undefined, sessionId: string, targetCwd?: string): Promise<void> =>
-    row?.external ? continueInTui(sessionId, targetCwd) : restartTui(sessionId, targetCwd);
+  const resumeOrAdopt = (row: SessionListItem | undefined, sessionId: string, targetCwd?: string): Promise<void> => {
+    const side = sideOfSession(sessionId, row);
+    return row?.external ? continueInTui(sessionId, targetCwd) : restartTui(sessionId, targetCwd, side);
+  };
 
   const stateOf = (s: SessionListItem) => app.conn.tuiStates[s.id]?.state ?? s.state;
 
-  /** A Missing-cwd Session resumes in the directory the user picks (opened Projects and their worktrees). */
-  function askResumeDir(sessionId: string) {
-    const row = app.conn.list.find((s) => s.id === sessionId);
+  let resumeAsk = 0;
+  /** A Missing-cwd Session resumes in the directory the user picks (the owning node's opened Projects and their worktrees). */
+  async function askResumeDir(sessionId: string): Promise<void> {
+    const row = rowOf(sessionId);
     if (!row) return;
     setError(undefined);
-    const projects = resumeProjectCandidates(app.conn.projects, app.conn.list);
-    const initial = resumeDirectoryDefault(row.cwd, projects, app.conn.worktrees);
-    resumeDir = { sessionId, ...(initial !== undefined && { initial }) };
+    const token = ++resumeAsk;
+    const side = sideOfSession(sessionId, row);
+    let data = side === app.conn.sidebarSide ? { projects: app.conn.projects, worktrees: app.conn.worktrees, sessions: app.conn.list } : app.conn.sideData(side);
+    if (!data && app.conn.sideData(side) === undefined) {
+      await app.conn.hydrateSide(side);
+      data = app.conn.sideData(side);
+    }
+    if (token !== resumeAsk) return;
+    const projects = resumeProjectCandidates(data?.projects ?? [], data?.sessions ?? []);
+    const worktrees = data?.worktrees ?? {};
+    const initial = resumeDirectoryDefault(row.cwd, projects, worktrees);
+    resumeDir = { sessionId, ...(initial !== undefined && { initial }), options: resumeDirectoryOptions(projects, worktrees) };
   }
 
   const cancelResumeDir = () => {
+    resumeAsk += 1;
     resumeDir = undefined;
   };
 
   async function confirmResumeDir(targetCwd: string): Promise<void> {
+    resumeAsk += 1;
     const target = resumeDir;
     resumeDir = undefined;
     if (!target) return;
-    const row = app.conn.list.find((s) => s.id === target.sessionId);
+    const row = rowOf(target.sessionId);
     await resumeOrAdopt(row, target.sessionId, targetCwd);
   }
 
@@ -233,7 +259,7 @@ export function createActions(app: App): ActionsSlice {
   function openSessionRow(sessionId: string) {
     if (resuming.has(sessionId)) return;
     const row = app.conn.list.find((s) => s.id === sessionId);
-    const side = app.conn.sessionSides[sessionId] ?? app.conn.sidebarSide;
+    const side = sideOfSession(sessionId, row);
     if (!row) return app.ws.openFrom(sessionId);
     if (stateOf(row) !== "exited" || (row.external && row.capabilities?.continueInTui?.supported === false)) return app.ws.openFrom(sessionId, { side });
     if (isMissingCwd(row.cwd, app.conn.worktrees, row.missing)) return void askResumeDir(sessionId);
@@ -243,7 +269,8 @@ export function createActions(app: App): ActionsSlice {
   function sessionAction(where: "list" | "tab") {
     return (sessionId: string, a: string) => {
       const act = a as SessionAction;
-      const row = app.conn.list.find((s) => s.id === sessionId);
+      const row = rowOf(sessionId);
+      const side = sideOfSession(sessionId, row);
       setError(undefined);
       if (act === "rename" || act === "rename-inline") {
         if (row?.external) return;
@@ -255,12 +282,13 @@ export function createActions(app: App): ActionsSlice {
         return;
       }
       if (act === "restart") {
-        if (row && isMissingCwd(row.cwd, app.conn.worktrees, row.missing)) return void askResumeDir(sessionId);
+        const worktrees = side === app.conn.sidebarSide ? app.conn.worktrees : (app.conn.sideData(side)?.worktrees ?? {});
+        if (row && isMissingCwd(row.cwd, worktrees, row.missing)) return void askResumeDir(sessionId);
         return void resumeOrAdopt(row, sessionId);
       }
       if (act === "close")
         return void client()
-          .request({ type: "tui.close", sessionId })
+          .request({ type: "tui.close", sessionId, ...sideField(side) })
           .then(
             () => setToast(t("tui.closed")),
             (e: Error) => e.message !== "disconnected" && setError(e.message),
@@ -276,20 +304,22 @@ export function createActions(app: App): ActionsSlice {
       return;
     }
     if (!title) return;
-    const row = app.conn.list.find((s) => s.id === sessionId) ?? app.conn.infos[sessionId];
+    const row = rowOf(sessionId);
     if (row?.external) return;
+    const side = sideOfSession(sessionId, row);
     app.conn.list = patchSession(app.conn.list, sessionId, { title });
     app.conn.titles = { ...app.conn.titles, [sessionId]: title };
     app.ws.noteTabMeta(sessionId, { title });
     client()
-      .request({ type: "tui.rename", sessionId, name: title })
+      .request({ type: "tui.rename", sessionId, name: title, ...sideField(side) })
       .catch((e: Error) => (setError(e.message), void app.conn.refreshList()));
   }
 
   function deleteSession(sessionId: string) {
     deleting = undefined;
+    const side = sideOfSession(sessionId, rowOf(sessionId));
     client()
-      .request({ type: "tui.delete", sessionId })
+      .request({ type: "tui.delete", sessionId, ...sideField(side) })
       .catch((e: Error) => setError(e.message));
   }
 

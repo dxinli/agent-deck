@@ -3,15 +3,16 @@
 // forwarded tui.attach, resolves tui:<sessionId> terminals by (side, sessionId), stamps streaming frames with their Side,
 // and keeps Hub-local TUI Sessions unchanged when Sides are configured.
 import { EventEmitter } from "node:events";
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
-import { CLI_CAPABILITY_KEYS, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ServerMessage, type SessionListItem } from "@agent-deck/protocol";
+import { CLI_CAPABILITY_KEYS, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type PushPayload, type ServerMessage, type SessionListItem } from "@agent-deck/protocol";
 import { createProjects } from "../src/projects.ts";
+import { createSecrets } from "../src/secrets.ts";
 import { createDaemon } from "../src/server.ts";
 import { createSettings } from "../src/settings.ts";
 import { createRouter, createSides, runSide, wslSide, type SideProcess } from "../src/sides.ts";
@@ -28,13 +29,23 @@ function fakeTui(prefix: string) {
   const calls: string[] = [];
   const rows: SessionListItem[] = [];
   const listeners = new Map<string, Map<object, TuiListener>>();
+  const fixture = {
+    transcript: { parts: [] } as unknown,
+    prompts: { epoch: "", reset: true, prompts: [] } as unknown,
+    context: {} as unknown,
+    image: undefined as { path: string; root: string } | undefined,
+    transcriptMedia: undefined as { mime: string; base64: string } | undefined,
+    createError: undefined as { code: string; message: string } | undefined,
+    restartError: undefined as { code: string; message: string } | undefined,
+  };
   const rowOf = (id: string, cwd: string, name: string): SessionListItem => ({ id, cwd, state: "running", terminalId: `tui:${id}`, title: name, lastActivity: 0, transcript: false, cli: "claude", cliSessionId: id, capabilities });
   const addRow = (id: string, cwd: string, name: string) => (rows.push(rowOf(id, cwd, name)), rows[rows.length - 1]!);
   let seq = 0;
   const mgr = {
-    create: async ({ cwd, name }: { cwd: string; name: string }) => {
+    create: async ({ cwd, name, resumeSessionId }: { cwd: string; name: string; resumeSessionId?: string }) => {
+      if (fixture.createError) return fixture.createError;
       const row = addRow(`${prefix}-${++seq}`, cwd, name);
-      calls.push(`create:${row.id}:${cwd}:${name}`);
+      calls.push(`create:${row.id}:${cwd}:${name}${resumeSessionId ? `:resume=${resumeSessionId}` : ""}`);
       return { session: row };
     },
     attach: async (sessionId: string, owner: object, l: TuiListener) => {
@@ -70,20 +81,53 @@ function fakeTui(prefix: string) {
     conversationIds: () => new Set(rows.map((r) => r.cliSessionId!).filter(Boolean)),
     dismissedConversationIds: () => new Set<string>(),
     hook: () => "ok",
-    transcript: async () => ({ parts: [] }),
-    prompts: async () => ({ epoch: "", reset: true, prompts: [] }),
-    context: async () => ({}),
-    transcriptMedia: async () => ({ code: "not_found", message: "no image" }),
-    image: () => ({ code: "not_found", message: "no image" }),
-    attachImage: () => undefined,
+    transcript: async (sessionId: string) => (calls.push(`transcript:${sessionId}`), fixture.transcript),
+    prompts: async (sessionId: string) => (calls.push(`prompts:${sessionId}`), fixture.prompts),
+    context: async (sessionId: string) => (calls.push(`context:${sessionId}`), fixture.context),
+    transcriptMedia: async (sessionId: string, partId: string, index: number) => (calls.push(`transcriptMedia:${sessionId}:${partId}:${index}`), fixture.transcriptMedia ?? { code: "not_found", message: "no image" }),
+    image: (sessionId: string, n: number, occurrence?: number) => (calls.push(`image:${sessionId}:${n}${occurrence !== undefined ? `:${occurrence}` : ""}`), fixture.image ?? { code: "not_found", message: "no image" }),
+    attachImage: (sessionId: string, path: string) => {
+      calls.push(`imagePaste:${sessionId}:${path}`);
+      return undefined;
+    },
     hooksReady: () => {},
     sessionCwd: (id: string) => rows.find((r) => r.id === id)?.cwd,
     start: async () => {},
     ready: Promise.resolve(),
-    restart: async (sessionId: string, o?: { fresh?: boolean }) => ({ session: rows.find((r) => r.id === sessionId) ?? rows[0]!, resumed: !o?.fresh }),
-    closeSession: async (sessionId: string) => ({ session: { ...(rows.find((r) => r.id === sessionId) ?? rows[0]!), state: "exited" } as SessionListItem }),
-    rename: () => undefined,
-    delete: async () => undefined,
+    restart: async (sessionId: string, o?: { fresh?: boolean; cwd?: string }) => {
+      calls.push(`restart:${sessionId}${o?.cwd ? `:${o.cwd}` : ""}`);
+      if (fixture.restartError) return fixture.restartError;
+      const row = rows.find((r) => r.id === sessionId);
+      if (!row) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+      if (row.state !== "exited") return { code: "not_exited", message: `TUI session ${sessionId} is running; close it inside the terminal instead` };
+      row.state = "running";
+      if (o?.cwd) row.cwd = o.cwd;
+      return { session: row, resumed: !o?.fresh };
+    },
+    closeSession: async (sessionId: string) => {
+      calls.push(`close:${sessionId}`);
+      const row = rows.find((r) => r.id === sessionId);
+      if (!row) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+      if (row.state !== "running") return { code: "not_running", message: `TUI session ${sessionId} is not running` };
+      row.state = "exited";
+      return { session: row };
+    },
+    rename: (sessionId: string, name: string) => {
+      calls.push(`rename:${sessionId}:${name}`);
+      const row = rows.find((r) => r.id === sessionId);
+      if (!row) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+      const title = name.trim();
+      if (!title || title.length > 200) return { code: "bad_name", message: "name must be 1 to 200 characters" };
+      row.title = title;
+      return undefined;
+    },
+    delete: async (sessionId: string) => {
+      calls.push(`delete:${sessionId}`);
+      const i = rows.findIndex((r) => r.id === sessionId);
+      if (i < 0) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+      rows.splice(i, 1);
+      return undefined;
+    },
     onFifoChunk: () => {},
     close: () => {},
     closeProcess: () => {},
@@ -92,6 +136,7 @@ function fakeTui(prefix: string) {
     mgr: mgr as unknown as TuiManager,
     calls,
     rows,
+    fixture,
     seed: (id: string, cwd: string, name = "Side seeded") => addRow(id, cwd, name),
     emitOutput: (sessionId: string, text: string) => {
       const map = listeners.get(sessionId);
@@ -126,9 +171,9 @@ function inProcessTuiSide(root: string, tui: ReturnType<typeof fakeTui>) {
   const exit = new EventEmitter();
   const frames: string[] = [];
   stdin.on("data", (d) => frames.push(String(d)));
-  runSide({ ready: { schema: [2, 2], version: "1.0.0", startedBy: "attach" }, input: stdin, output: stdout, accept: side.accept, onEnd: () => exit.emit("exit", 0) });
+  const host = runSide({ ready: { schema: [2, 2], version: "1.0.0", startedBy: "attach" }, input: stdin, output: stdout, accept: side.accept, onEnd: () => exit.emit("exit", 0) });
   const proc: SideProcess = { stdin, stdout, stderr: new PassThrough(), kill: () => stdin.end(), on: (e, l) => exit.on(e, l) };
-  return { proc, side, frames };
+  return { proc, side, frames, push: host.push };
 }
 
 /** A Side that speaks the frame protocol by hand: `onMsg` may send any server message frame with `write`. */
@@ -167,8 +212,8 @@ afterEach(() => {
   for (const f of closeAll.splice(0).reverse()) f();
 });
 
-async function startHub(sides: ReturnType<typeof createSides>, localTui = fakeTui("local")) {
-  const hub = createDaemon({ webRoot, token, roots: [dir("hub-roots-")], projects: createProjects(), sides, tui: localTui.mgr });
+async function startHub(sides: ReturnType<typeof createSides>, localTui = fakeTui("local"), extra: Partial<Parameters<typeof createDaemon>[0]> = {}) {
+  const hub = createDaemon({ webRoot, token, roots: [dir("hub-roots-")], projects: createProjects(), sides, tui: localTui.mgr, ...extra });
   await new Promise<void>((r) => hub.listen(0, "127.0.0.1", r));
   const { port } = hub.address() as AddressInfo;
   closeAll.push(() => void hub.close());
@@ -451,7 +496,9 @@ describe("tui.attach.result handling and Side event routing (Hub router seam)", 
     };
     await emit({ type: "terminal.output", terminalId: "tui:s1", data: "eA==" });
     await emit({ type: "terminal.geometry", terminalId: "tui:s1", cols: 100, rows: 40 });
-    await emit({ type: "tui.state", sessionId: "s1", state: "running" });
+    await emit({ type: "tui.state", sessionId: "s1", state: "needs_input", activity: "Bash: ls", hooks: "degraded" });
+    await emit({ type: "permission", sessionId: "s1", card: { cardId: "c1", tool: "Bash", summary: "Bash: ls", requestedAt: 1 } });
+    await emit({ type: "permission.resolved", sessionId: "s1", cardId: "c1", decision: "allow" });
     await emit({ type: "transcript.changed", sessionId: "s1" });
     await emit({ type: "sessions.changed" });
     await emit({ type: "sessions.changed", deleted: "other-s" });
@@ -461,7 +508,9 @@ describe("tui.attach.result handling and Side event routing (Hub router seam)", 
     const events = sent.filter((m) => m.type !== "sessions.changed" || m.side === "wsl:Ubuntu");
     expect(events.filter((m) => m.type === "terminal.output")).toMatchObject([{ type: "terminal.output", terminalId: "tui:s1", side: "wsl:Ubuntu" }]);
     expect(events.find((m) => m.type === "terminal.geometry")).toMatchObject({ side: "wsl:Ubuntu" });
-    expect(events.find((m) => m.type === "tui.state")).toMatchObject({ sessionId: "s1", side: "wsl:Ubuntu" });
+    expect(events.find((m) => m.type === "tui.state" && m.sessionId === "s1")).toMatchObject({ sessionId: "s1", state: "needs_input", activity: "Bash: ls", hooks: "degraded", side: "wsl:Ubuntu" });
+    expect(events.find((m) => m.type === "permission")).toMatchObject({ sessionId: "s1", side: "wsl:Ubuntu" });
+    expect(events.find((m) => m.type === "permission.resolved")).toMatchObject({ sessionId: "s1", cardId: "c1", decision: "allow", side: "wsl:Ubuntu" });
     expect(events.find((m) => m.type === "transcript.changed")).toMatchObject({ sessionId: "s1", side: "wsl:Ubuntu" });
     expect(events.filter((m) => m.type === "sessions.changed" && m.side === "wsl:Ubuntu").length).toBeGreaterThanOrEqual(2);
     // The deleted frame of another Side's session is stripped of `deleted` but still names the forwarding Side.
@@ -520,5 +569,188 @@ describe("tui.attach.result handling and Side event routing (Hub router seam)", 
     expect(side.frames.join("")).not.toContain('"type":"tui.attach"');
     expect(side.frames.join("")).not.toContain('"type":"terminal.input"');
     expect(sent.some((m) => m.type === "error")).toBe(false);
+  });
+});
+
+describe("Side TUI session lifecycle, transcript, media, push and settings (daemon + in-process Side)", () => {
+  async function setup(sideRoot = dir("side-root-"), extraSides: Partial<Parameters<typeof createSides>[0]> = {}, extraHub: Partial<Parameters<typeof createDaemon>[0]> = {}) {
+    const sideTui = fakeTui("side");
+    const side = inProcessTuiSide(sideRoot, sideTui);
+    const sides = createSides({ targets: [wslSide("Ubuntu")], spawn: () => side.proc, posixLocal: true, discoverMs: 0, discover: async () => [], ...extraSides });
+    closeAll.push(() => sides.close());
+    const started = await startHub(sides, fakeTui("local"), extraHub);
+    const c = await client(started.port);
+    expect(await c.request({ type: "side.start", side: "wsl:Ubuntu" })).toMatchObject({ type: "reply" });
+    await c.request({ type: "project.open", cwd: sideRoot, side: "wsl:Ubuntu" });
+    return { sideRoot, sideTui, side, frames: side.frames, push: side.push, sides, ...started, c };
+  }
+  const sideMessages = (frames: string[]) =>
+    frames
+      .join("")
+      .split("\n")
+      .filter(Boolean)
+      .flatMap((line) => {
+        try {
+          const f = JSON.parse(line) as { m?: { type?: string; [k: string]: unknown } };
+          return f.m ? [f.m] : [];
+        } catch {
+          return [];
+        }
+      });
+
+  it("restarts, closes, renames and deletes a Side session, including Missing-cwd resume and clear error codes", async () => {
+    const { sideRoot, sideTui, c } = await setup();
+    const row = sideTui.seed("life-1", sideRoot, "Lifecycle");
+    await c.request({ type: "session.list", side: "wsl:Ubuntu" });
+
+    expect(await c.request({ type: "tui.close", sessionId: row.id })).toMatchObject({ type: "reply", side: "wsl:Ubuntu" });
+    expect(sideTui.calls).toContain("close:life-1");
+    expect(await c.request({ type: "tui.close", sessionId: row.id })).toMatchObject({ type: "error", code: "not_running", side: "wsl:Ubuntu" });
+    expect(await c.request({ type: "tui.rename", sessionId: row.id, name: "Renamed on Side" })).toMatchObject({ type: "reply", side: "wsl:Ubuntu" });
+    expect(await c.request({ type: "tui.rename", sessionId: row.id, name: "   " })).toMatchObject({ type: "error", code: "bad_name", side: "wsl:Ubuntu" });
+    expect(((await c.request({ type: "session.list", side: "wsl:Ubuntu" })) as { result: { sessions: SessionListItem[] } }).result.sessions.find((s) => s.id === row.id)?.title).toBe("Renamed on Side");
+    expect(await c.request({ type: "tui.restart", sessionId: row.id })).toMatchObject({ type: "reply", side: "wsl:Ubuntu" });
+    expect(sideTui.calls).toContain("restart:life-1");
+    expect(await c.request({ type: "tui.restart", sessionId: row.id })).toMatchObject({ type: "error", code: "not_exited", side: "wsl:Ubuntu" });
+
+    // Missing-cwd Session: the Side validates the target directory against its own roots and moves the record there.
+    const gone = join(sideRoot, "gone");
+    const target = join(sideRoot, "moved");
+    mkdirSync(target);
+    const missing = sideTui.seed("missing-1", gone, "Missing");
+    missing.state = "exited";
+    await c.request({ type: "session.list", side: "wsl:Ubuntu" });
+    expect(await c.request({ type: "tui.restart", sessionId: missing.id, cwd: target })).toMatchObject({ type: "reply", side: "wsl:Ubuntu", result: { session: { cwd: target, state: "running" } } });
+    expect(sideTui.calls).toContain(`restart:missing-1:${target}`);
+    const missing2 = sideTui.seed("missing-2", join(sideRoot, "gone-2"), "Missing two");
+    missing2.state = "exited";
+    await c.request({ type: "session.list", side: "wsl:Ubuntu" });
+    expect(await c.request({ type: "tui.restart", sessionId: missing2.id, cwd: "/outside/roots" })).toMatchObject({ type: "error", code: "cwd_not_allowed", side: "wsl:Ubuntu" });
+    expect(await c.request({ type: "tui.delete", sessionId: row.id })).toMatchObject({ type: "reply", side: "wsl:Ubuntu" });
+    expect(sideTui.calls).toContain("delete:life-1");
+    expect(await c.request({ type: "tui.delete", sessionId: row.id })).toMatchObject({ type: "error", code: "session_not_found", side: "wsl:Ubuntu" });
+  });
+
+  it("resumes an External conversation on the Side through tui.create (resumeSessionId) and forwards its error codes", async () => {
+    const { sideRoot, sideTui, c } = await setup();
+    const ext = sideTui.seed("ext-1", sideRoot, "Ext");
+    Object.assign(ext, { external: true, terminalId: undefined, state: "exited", cli: "codex", cliSessionId: "ext-1" });
+    await c.request({ type: "session.list", side: "wsl:Ubuntu" });
+    const created = await c.request({ type: "tui.create", name: "Ext", cwd: sideRoot, cli: "codex", resumeSessionId: "ext-1", side: "wsl:Ubuntu" });
+    expect(created).toMatchObject({ type: "reply", side: "wsl:Ubuntu" });
+    expect(sideTui.calls).toContain(`create:side-1:${sideRoot}:Ext:resume=ext-1`);
+    sideTui.fixture.createError = { code: "no_transcript", message: "no transcript of that conversation in this folder" };
+    expect(await c.request({ type: "tui.create", name: "Ext", cwd: sideRoot, cli: "codex", resumeSessionId: "ext-2", side: "wsl:Ubuntu" })).toMatchObject({ type: "error", code: "no_transcript", side: "wsl:Ubuntu" });
+  });
+
+  it("reads Transcript, TranscriptPrompts and Context on the Side and forwards their results with the source Side", async () => {
+    const { sideRoot, sideTui, c, localTui } = await setup();
+    const row = sideTui.seed("tx-1", sideRoot, "Transcripts");
+    await c.request({ type: "session.list", side: "wsl:Ubuntu" });
+    sideTui.fixture.transcript = { parts: [{ type: "user_text", id: "u1", text: "hello", images: [] }] };
+    sideTui.fixture.prompts = { transcriptId: "t1", epoch: "e1", reset: true, prompts: [{ id: "u1", text: "hello", answer: "hi" }] };
+    sideTui.fixture.context = { contextUsage: { totalTokens: 12, maxTokens: 100, percentage: 12 } };
+    const transcript = await c.request({ type: "tui.transcript", sessionId: row.id, cwd: sideRoot });
+    expect(transcript).toMatchObject({ type: "reply", side: "wsl:Ubuntu", result: { parts: [{ id: "u1", text: "hello" }] } });
+    const prompts = await c.request({ type: "tui.transcriptPrompts", sessionId: row.id, cwd: sideRoot });
+    expect(prompts).toMatchObject({ type: "reply", side: "wsl:Ubuntu", result: { reset: true, prompts: [{ id: "u1" }] } });
+    const context = await c.request({ type: "tui.context", sessionId: row.id, cwd: sideRoot });
+    expect(context).toMatchObject({ type: "reply", side: "wsl:Ubuntu", result: { contextUsage: { totalTokens: 12 } } });
+    expect(sideTui.calls).toEqual(expect.arrayContaining(["transcript:tx-1", "prompts:tx-1", "context:tx-1"]));
+    expect(localTui.calls).toEqual([]);
+    // A Side failure code is forwarded with its Side.
+    sideTui.fixture.transcript = { code: "session_not_found", message: "no TUI session tx-1" };
+    expect(await c.request({ type: "tui.transcript", sessionId: row.id, cwd: sideRoot })).toMatchObject({ type: "error", code: "session_not_found", side: "wsl:Ubuntu" });
+  });
+
+  it("re-signs tui.image and tui.transcriptMedia URLs and proxies their bytes through the Hub /media", async () => {
+    const { sideRoot, sideTui, c, port } = await setup();
+    const assets = join(sideRoot, "assets");
+    mkdirSync(assets);
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 1, 2, 3, 4]);
+    const file = join(assets, "shot.png");
+    writeFileSync(file, png);
+    sideTui.fixture.image = { path: file, root: assets };
+    sideTui.fixture.transcriptMedia = { mime: "image/png", base64: png.toString("base64") };
+    const row = sideTui.seed("media-1", sideRoot, "Media");
+    await c.request({ type: "session.list", side: "wsl:Ubuntu" });
+
+    const image = await c.request({ type: "tui.image", sessionId: row.id, n: 1, occurrence: 0 });
+    expect(image).toMatchObject({ type: "reply", side: "wsl:Ubuntu", result: { mime: "image/png", size: png.length } });
+    const imageUrl = (image as unknown as { result: { url: string } }).result.url;
+    expect(imageUrl).toMatch(/^\/media\/[0-9a-f]{32}\//);
+    const got = await fetch(`http://127.0.0.1:${port}${imageUrl}`);
+    expect(got.status).toBe(200);
+    expect(got.headers.get("content-type")).toBe("image/png");
+    expect(Buffer.from(await got.arrayBuffer())).toEqual(png);
+
+    const media = await c.request({ type: "tui.transcriptMedia", sessionId: row.id, partId: "u1", index: 0 });
+    expect(media).toMatchObject({ type: "reply", side: "wsl:Ubuntu", result: { mime: "image/png", size: png.length } });
+    const mediaUrl = (media as unknown as { result: { url: string } }).result.url;
+    expect(mediaUrl).toMatch(/^\/media\/[0-9a-f]{32}\//);
+    const gotMedia = await fetch(`http://127.0.0.1:${port}${mediaUrl}`);
+    expect(gotMedia.status).toBe(200);
+    expect(Buffer.from(await gotMedia.arrayBuffer())).toEqual(png);
+  });
+
+  it("uploads a Session image on the Side and attaches it with tui.imagePaste using that Side path", async () => {
+    const { sideRoot, sideTui, c } = await setup();
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+    const row = sideTui.seed("11111111-2222-3333-4444-555555555555", sideRoot, "Upload");
+    await c.request({ type: "session.list", side: "wsl:Ubuntu" });
+    const uploaded = await c.request({ type: "fs.upload", sessionId: row.id, name: "shot.png", data: png.toString("base64") });
+    expect(uploaded).toMatchObject({ type: "reply", side: "wsl:Ubuntu" });
+    const path = (uploaded as unknown as { result: { path: string } }).result.path;
+    expect(path).toContain("shot.png");
+    expect(existsSync(path)).toBe(true);
+    expect(await c.request({ type: "tui.imagePaste", sessionId: row.id, path })).toMatchObject({ type: "reply", side: "wsl:Ubuntu" });
+    expect(sideTui.calls).toContain(`imagePaste:${row.id}:${path}`);
+    // A draft upload (new-session tab) routes by its project cwd to the Side that owns it.
+    const draft = await c.request({ type: "fs.upload", draft: "a".repeat(64), cwd: sideRoot, name: "draft.png", data: png.toString("base64") });
+    expect(draft).toMatchObject({ type: "reply", side: "wsl:Ubuntu" });
+    expect(existsSync((draft as unknown as { result: { path: string } }).result.path)).toBe(true);
+  });
+
+  it("forwards a Side push with the source Side and lets a Side push for another Side's session be dropped", async () => {
+    const pushes: PushPayload[] = [];
+    const { push, sides } = await setup(dir("side-root-"), { onPush: (p) => pushes.push(p) });
+    const pid = "push-1";
+    sides.sessionSide.set(pid, "wsl:Ubuntu");
+    push({ sessionId: pid, title: "Side ping", body: "Needs input" });
+    await expect.poll(() => pushes.length).toBe(1);
+    expect(pushes[0]).toEqual({ sessionId: pid, title: "Side ping", body: "Needs input", side: "wsl:Ubuntu" });
+    push({ sessionId: pid, title: "Side ping", body: "Needs input", side: "ssh:other" });
+    await expect.poll(() => pushes.length).toBe(2);
+    expect(pushes[1]?.side).toBe("wsl:Ubuntu");
+    // A push for a session another Side owns is not forwarded.
+    sides.sessionSide.set("other-1", "ssh:box");
+    push({ sessionId: "other-1", title: "Wrong", body: "owner" });
+    await new Promise((r) => setTimeout(r, 40));
+    expect(pushes).toHaveLength(2);
+  });
+
+  it("syncs non-secret settings and the Side's own project overrides (no Hub accounts) and resyncs on settings.project", async () => {
+    const appSettings = createSettings();
+    appSettings.set({
+      claude: { account: "hub-secret-account" },
+      codex: { account: "hub-codex-account" },
+      sessions: { defaultCli: "codex" },
+      notifications: { desktop: false },
+      projects: { overrides: { "wsl:Ubuntu": { "/srv/ubuntu": { cli: "claude", account: "hub-secret-account", history: { enabled: false } } }, local: { "/hub": { cli: "codex" } } } },
+    });
+    const { frames, c } = await setup(dir("side-root-"), {}, { appSettings, secrets: createSecrets() });
+    const patches = () => sideMessages(frames).filter((m) => m.type === "settings.set").map((m) => m.patch as Record<string, unknown>);
+    await expect.poll(() => patches().length).toBeGreaterThan(0);
+    const first = patches().at(-1)!;
+    expect(first).toMatchObject({ sessions: { defaultCli: "codex" }, notifications: { desktop: false }, projects: { overrides: { local: { "/srv/ubuntu": { cli: "claude", history: { enabled: false } } } } } });
+    expect(first).not.toHaveProperty("claude");
+    expect(first).not.toHaveProperty("codex");
+    expect(first).not.toHaveProperty("launcher");
+    expect(first).not.toHaveProperty("editor");
+    expect(JSON.stringify(first)).not.toContain("hub-secret-account");
+    expect(JSON.stringify(first)).not.toContain("hub-codex-account");
+    await c.request({ type: "settings.project", side: "wsl:Ubuntu", cwd: "/srv/ubuntu", overrides: { cli: "codex", history: { enabled: false } } });
+    await expect.poll(() => patches().length).toBeGreaterThan(1);
+    expect((patches().at(-1)!.projects as { overrides: { local: Record<string, unknown> } }).overrides.local["/srv/ubuntu"]).toEqual({ cli: "codex", history: { enabled: false } });
   });
 });

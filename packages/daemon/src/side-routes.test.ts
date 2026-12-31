@@ -34,7 +34,11 @@ describe("Hub routing table", () => {
   it("TUI routes follow their node: create by path, session actions by owner, transcript reads by session or path", { tags: ["contract"] }, () => {
     expect(routeOf("tui.create")).toEqual({ by: "path" });
     for (const t of ["tui.attach", "tui.detach", "tui.restart", "tui.close", "tui.rename", "tui.delete", "tui.imagePaste"]) expect(routeOf(t)).toEqual({ by: "session" });
-    for (const t of ["tui.transcript", "tui.transcriptPrompts", "tui.context", "tui.image", "tui.transcriptMedia"]) expect(routeOf(t)).toEqual({ by: "sessionOrPath" });
+    for (const t of ["tui.transcript", "tui.transcriptPrompts", "tui.context"]) expect(routeOf(t)).toEqual({ by: "sessionOrPath" });
+    // Media URLs are re-signed and proxied by the Hub (ADR-0046): the side resolves the image, the hub streams the bytes.
+    for (const t of ["tui.image", "tui.transcriptMedia"]) expect(routeOf(t)).toEqual({ by: "sessionOrPath", onSide: "media" });
+    // An uploaded session image lives on the node that owns the session (Side image paste only accepts its own uploads).
+    expect(routeOf("fs.upload")).toEqual({ by: "sessionOrPath" });
   });
   it("Settings Side discovery and management stay on the Hub, never forwarded to a Side", () => {
     for (const t of ["side.discover", "side.check", "side.list", "side.remove", "side.start", "side.updateRemote", "side.prefs", "ssh.add"]) expect(routeOf(t)).toEqual({ by: "hub" });

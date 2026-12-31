@@ -58,6 +58,7 @@ function parsePush(v: unknown): PushPayload | undefined {
   if (v.tag !== undefined && typeof v.tag !== "string") return undefined;
   if (v.silent !== undefined && typeof v.silent !== "boolean") return undefined;
   if (v.replace !== undefined && typeof v.replace !== "boolean") return undefined;
+  if (v.side !== undefined && !isText(v.side, 4096)) return undefined;
   return {
     sessionId: v.sessionId,
     title: v.title,
@@ -65,6 +66,7 @@ function parsePush(v: unknown): PushPayload | undefined {
     ...(v.tag !== undefined && { tag: v.tag }),
     ...(v.silent !== undefined && { silent: v.silent }),
     ...(v.replace !== undefined && { replace: v.replace }),
+    ...(v.side !== undefined && { side: v.side }),
   };
 }
 

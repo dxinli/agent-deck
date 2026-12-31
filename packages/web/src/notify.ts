@@ -4,8 +4,8 @@
 import { t as tr } from "./i18n.ts";
 
 export type CardKind = "permission" | "question" | "finished" | "error";
-/** `requestId`: the request a permission or question card shows. `text`: what a finished or error card says. */
-export type Card = { sessionId: string; kind: CardKind; requestId?: string; text?: string; since: number };
+/** `requestId`: the request a permission or question card shows. `text`: what a finished or error card says. `side`: the owning node (ADR-0046). */
+export type Card = { sessionId: string; kind: CardKind; requestId?: string; text?: string; since: number; side?: string };
 
 export type Described = {
   kind: CardKind;

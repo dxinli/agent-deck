@@ -1098,9 +1098,10 @@ export function createSides(opts: {
         } else if (f.kind === "running") {
           if (s.running !== f.running) (s.running = f.running), runningListeners.forEach((l) => l());
         } else if (f.kind === "push") {
-          // A side notifies for its own sessions only (GH-279): not for one another side owns.
+          // A side notifies for its own sessions only (GH-279): not for one another side owns. The Hub stamps the source Side
+          // (ADR-0046) so notification clicks can switch to that Side and session.
           const owner = sessionSide.get(f.push.sessionId);
-          if (!owner || owner === s.id) opts.onPush?.(f.push);
+          if (!owner || owner === s.id) opts.onPush?.({ ...f.push, side: s.id });
         }
         else s.conns.get(f.c)?.(f.m);
       }, opts.maxLineChars ?? MAX_SIDE_LINE_CHARS, () => console.error(`side ${s.id}: dropped a line (too long, more than ${opts.maxLineChars ?? MAX_SIDE_LINE_CHARS} chars)`));
@@ -1641,7 +1642,8 @@ export function createRouter(opts: {
   mediaTimeoutMs?: number;
   /** Longest wait for a side's list in the lookup of an unlisted session ID (default LOOKUP_TIMEOUT_MS); no answer: the side lists nothing. */
   lookupTimeoutMs?: number;
-  media?: (id: string, msg: Extract<ClientMessage, { type: "fs.media" }>, call: (m: ClientMessage) => Promise<ServerMessage>) => Promise<ServerMessage>;
+  /** fs.media of a side's path and Hub re-signing/proxying of tui.image / tui.transcriptMedia (server.ts sideMedia); `call` asks that side. Absent: refused with side_unsupported. */
+  media?: (id: string, msg: Extract<ClientMessage, { type: "fs.media" | "tui.image" | "tui.transcriptMedia" }>, call: (m: ClientMessage) => Promise<ServerMessage>) => Promise<ServerMessage>;
   /** artifact.preview of a side's session: the hub forwards it, issues its own URL for the side's page and streams the bytes (server.ts sidePage); `call` asks that side. Absent: refused with side_unsupported. */
   page?: (id: string, msg: ClientMessage, call: (m: ClientMessage) => Promise<ServerMessage>) => Promise<ServerMessage>;
   /** fs.openExternal / machine.openExternal of an SSH Side for a Host-local browser (ADR 0032): validates the path on the Side and opens it in the Hub machine's editor (Remote-SSH); `call` asks that Side. Absent: refused with side_unsupported. */
@@ -2252,7 +2254,7 @@ export function createRouter(opts: {
             return send({ type: "error", reqId: msg.reqId, code: "side_unsupported", message: `Preview is not available for sessions in ${kindName(id)}` });
           case "media":
             if (!opts.media) return send({ type: "error", reqId: msg.reqId, code: "side_unsupported", message: `Preview is not available for files in ${kindName(id)}` });
-            return send(await opts.media(id, body as Extract<ClientMessage, { type: "fs.media" }>, (m) => sideCall(id, m, opts.mediaTimeoutMs ?? MEDIA_PIECE_TIMEOUT_MS)));
+            return send(await opts.media(id, body as Extract<ClientMessage, { type: "fs.media" | "tui.image" | "tui.transcriptMedia" }>, (m) => sideCall(id, m, opts.mediaTimeoutMs ?? MEDIA_PIECE_TIMEOUT_MS)));
           case "page":
             if (!opts.page) return send({ type: "error", reqId: msg.reqId, code: "side_unsupported", message: `Preview is not available for sessions in ${kindName(id)}` });
             return send(await opts.page(id, body as ClientMessage, (m) => sideCall(id, m, opts.mediaTimeoutMs ?? MEDIA_PIECE_TIMEOUT_MS)));

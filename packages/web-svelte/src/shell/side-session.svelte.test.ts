@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem, SideInfo } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
-import { emitTerminal, replies, renderApp, resetFakeDaemon, resize, sent, settle, tabIds } from "./app-test-utils.svelte.ts";
+import { emitTerminal, replies, renderApp, resetFakeDaemon, resize, sent, sessionsChanged, settle, tabIds, tuiState } from "./app-test-utils.svelte.ts";
 
 const xterm = vi.hoisted(() => ({
   all: [] as { writes: Uint8Array[]; resizes: { cols: number; rows: number }[]; data?: (d: string) => void; resize?: (s: { cols: number; rows: number }) => void }[],
@@ -156,6 +156,11 @@ describe("Side TUI session in the shell", () => {
     emitTerminal({ type: "terminal.geometry", terminalId: `tui:${SIDE}`, cols: 120, rows: 44, side: "wsl:Ubuntu" });
     await settle();
     expect(xterm.all[0]!.resizes.at(-1)).toEqual({ cols: 120, rows: 44 });
+
+    // Side-stamped hooks / Activity state reaches the pane (degraded hook channel warning shown).
+    tuiState({ type: "tui.state", sessionId: SIDE, state: "running", activity: "Bash: ls", hooks: "degraded", side: "wsl:Ubuntu" });
+    await settle();
+    expect(document.querySelector('[data-testid="tui-hooks-degraded"]')).not.toBeNull();
   });
 
   it("a deep-link hash to a Side session switches the sidebar Side selector to that Side and attaches", async () => {
@@ -404,5 +409,249 @@ describe("Side TUI session in the shell", () => {
     expect(JSON.parse(localStorage.getItem("agent-deck.tab-meta") ?? "{}")[SIDE]).toMatchObject({ side: "wsl:Ubuntu", title: "Ubuntu work" });
     expect(asks().some((m) => m.type === "session.list" && m.side === "wsl:Ubuntu")).toBe(false);
     expect(document.querySelector('[data-testid="side-panel"]')).toBeNull();
+  });
+
+  it("runs restart / close / rename / delete, external Resume and Missing-cwd Resume on the Side with explicit side and clear errors", async () => {
+    const EXITED = "99999999-2222-3333-4444-555555555551";
+    const EXT = "99999999-2222-3333-4444-555555555552";
+    const CREATED = "99999999-2222-3333-4444-555555555553";
+    const MISSING = "99999999-2222-3333-4444-555555555554";
+    const mk = (id: string, title: string, extra: Partial<SessionListItem> = {}): SessionListItem => ({ ...TEST_CLI_FIELDS, id, cwd: "/srv/ubuntu", state: "running", terminalId: `tui:${id}`, title, lastActivity: 1, transcript: false, ...extra });
+    const running = mk(SIDE, "Ubuntu work");
+    const exited = mk(EXITED, "Exited side", { state: "exited", terminalId: `tui:${EXITED}` });
+    const external = mk(EXT, "External side", { external: true, cli: "codex", cliSessionId: EXT, state: "exited", transcript: true, terminalId: undefined });
+    const missing = mk(MISSING, "Missing side", { cwd: "/srv/ubuntu/.claude/worktrees/gone", state: "exited" });
+    const sideList = {
+      sessions: [running, exited, external, missing],
+      projects: ["/srv/ubuntu"],
+      worktrees: { "/srv/ubuntu": [{ path: "/srv/ubuntu", main: true, branch: "main" }, { path: "/srv/ubuntu/.claude/worktrees/wt", main: false, branch: "wt" }, { path: "/srv/ubuntu/.claude/worktrees/gone", main: false, missing: true }] },
+    };
+    replies["session.list"] = (m: { side?: string }) => (m.side === "wsl:Ubuntu" ? sideList : { sessions: [], projects: [] });
+    replies["tui.attach"] = (m: { sessionId: string }) => ({ sessionId: m.sessionId, terminalId: `tui:${m.sessionId}`, scrollback: "", cols: 100, rows: 40 });
+    replies["tui.restart"] = (m: { sessionId: string; cwd?: string }) => ({ session: { ...(sideList.sessions.find((x) => x.id === m.sessionId) ?? running), state: "running", ...(m.cwd && { cwd: m.cwd }) }, resumed: true });
+    replies["tui.create"] = (m: { cwd: string; name: string }) => ({ session: { ...running, id: CREATED, cwd: m.cwd, title: m.name, terminalId: `tui:${CREATED}` } });
+    const row = (id: string) => document.querySelector<HTMLElement>(`[data-testid="sidebar"] [data-session-id="${id}"]`);
+    const menuOpen = async (title: string) => {
+      const trigger = document.querySelector<HTMLElement>(`[data-testid="session-menu"][aria-label="Actions for ${title}"]`)!;
+      trigger.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }));
+      await settle(0);
+      await settle(0);
+    };
+    location.hash = "";
+    page = renderApp();
+    await settle();
+    await chooseSide("wsl:Ubuntu");
+    await vi.waitFor(() => expect(row(SIDE)).not.toBeNull(), { timeout: 3000 });
+
+    await menuOpen("Ubuntu work");
+    document.querySelector<HTMLElement>('[data-testid="action-close-session"]')!.click();
+    flushSync();
+    await settle();
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.close", sessionId: SIDE, side: "wsl:Ubuntu" }));
+
+    await menuOpen("Ubuntu work");
+    document.querySelector<HTMLElement>('[data-testid="action-rename"]')!.click();
+    flushSync();
+    await settle(0);
+    const field = document.querySelector<HTMLInputElement>('[data-testid="rename-input"]')!;
+    field.value = "Renamed on Side";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    flushSync();
+    await settle(0);
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.rename", sessionId: SIDE, name: "Renamed on Side", side: "wsl:Ubuntu" }));
+
+    await menuOpen("Renamed on Side");
+    document.querySelector<HTMLElement>('[data-testid="action-delete"]')!.click();
+    flushSync();
+    await settle(0);
+    document.querySelector<HTMLElement>('[data-testid="delete-confirm"]')!.click();
+    flushSync();
+    await settle(0);
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.delete", sessionId: SIDE, side: "wsl:Ubuntu" }));
+
+    // Exited TUI Session restart on its Side.
+    row(EXITED)!.click();
+    flushSync();
+    await settle();
+    await settle();
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.restart", sessionId: EXITED, side: "wsl:Ubuntu" }));
+
+    // External conversation Resume/Continue on its Side.
+    row(EXT)!.click();
+    flushSync();
+    await settle();
+    await settle();
+    expect(asks().filter((m) => m.type === "tui.create")).toEqual([expect.objectContaining({ type: "tui.create", cwd: "/srv/ubuntu", side: "wsl:Ubuntu", cli: "codex", resumeSessionId: EXT })]);
+
+    // Missing-cwd Session: the picker lists the Side's own Projects / worktrees and sends tui.restart with the chosen cwd.
+    document.querySelector<HTMLElement>('[data-testid="sidebar-search-toggle"]')!.click();
+    await settle(0);
+    const search = document.querySelector<HTMLInputElement>('[data-testid="session-search"]')!;
+    search.value = "@status=missing ";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    flushSync();
+    await settle(0);
+    await vi.waitFor(() => expect(row(MISSING)).not.toBeNull(), { timeout: 3000 });
+    row(MISSING)!.click();
+    flushSync();
+    await settle();
+    await settle();
+    expect(document.querySelector('[data-testid="directory-picker"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="directory-picker-option"][data-path="/srv/ubuntu/.claude/worktrees/wt"]')).not.toBeNull();
+    document.querySelector<HTMLElement>('[data-testid="directory-picker-option"][data-path="/srv/ubuntu/.claude/worktrees/wt"]')!.click();
+    flushSync();
+    document.querySelector<HTMLElement>('[data-testid="directory-picker-confirm"]')!.click();
+    flushSync();
+    await settle();
+    await settle();
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.restart", sessionId: MISSING, cwd: "/srv/ubuntu/.claude/worktrees/wt", side: "wsl:Ubuntu" }));
+
+    // A Side error code shows the clear user-facing message.
+    document.querySelector<HTMLElement>('[data-testid="sidebar-search-close"]')?.click();
+    await settle(0);
+    if (sideSelect().value !== "wsl:Ubuntu") await chooseSide("wsl:Ubuntu");
+    replies["tui.restart"] = () => Promise.reject(Object.assign(new Error("raw busy detail"), { code: "session_running" }));
+    await vi.waitFor(() => expect(row(EXITED)).not.toBeNull(), { timeout: 3000 });
+    row(EXITED)!.click();
+    flushSync();
+    await settle();
+    await settle();
+    expect(page.el.textContent).toContain("That conversation is running in a terminal or another CLI; exit it first");
+  });
+
+  it("shows an offline / reconnect overlay for a Side tab with a cached row, offers Retry, and re-fetches and re-attaches when the Side returns", async () => {
+    replies["session.list"] = bySideList;
+    replies["tui.attach"] = (m: { sessionId: string }) => ({ sessionId: m.sessionId, terminalId: `tui:${m.sessionId}`, scrollback: "", cols: 100, rows: 40 });
+    location.hash = `#${SIDE}`;
+    page = renderApp();
+    await frames();
+    await vi.waitFor(() => expect(asks().some((m) => m.type === "tui.attach" && m.sessionId === SIDE)).toBe(true), { timeout: 3000 });
+    expect(document.querySelector('[data-testid="tab-offline"]')).toBeNull();
+
+    // Offline: the cached row is not rendered as an operable session; the tab shows the overlay and asks no Side list.
+    replies["side.list"] = { sides: [localSide, { ...wslSide, state: "reconnecting" }] };
+    sent.length = 0;
+    sessionsChanged({ type: "sessions.changed" });
+    await frames();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="tab-offline"]')).not.toBeNull(), { timeout: 3000 });
+    expect(document.querySelector('[data-testid="tab-offline"]')!.getAttribute("data-side")).toBe("wsl:Ubuntu");
+    expect(document.querySelector('[data-testid="tab-offline"]')!.textContent).toContain("Ubuntu work");
+    expect(document.querySelector('[data-testid="tab-offline"]')!.textContent).toContain("Reconnecting");
+    expect(document.querySelector('[data-testid="tui-session-header"]')).toBeNull();
+    expect(asks().some((m) => m.type === "session.list" && m.side === "wsl:Ubuntu")).toBe(false);
+
+    // An off Side offers Retry (side.start).
+    replies["side.list"] = { sides: [localSide, { ...wslSide, state: "off" }] };
+    sessionsChanged({ type: "sessions.changed" });
+    await frames();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="tab-offline-retry"]')).not.toBeNull(), { timeout: 3000 });
+    sent.length = 0;
+    document.querySelector<HTMLButtonElement>('[data-testid="tab-offline-retry"]')!.click();
+    await settle();
+    expect(sent).toContainEqual(expect.objectContaining({ type: "side.start", side: "wsl:Ubuntu" }));
+
+    // The Side returns: its list is fetched again (new title) and the session attaches again.
+    const updated = { ...sideRow, title: "Ubuntu work v2" };
+    replies["session.list"] = (m: { side?: string }) => (m.side === "wsl:Ubuntu" ? { sessions: [updated], projects: ["/srv/ubuntu"] } : { sessions: [localRow], projects: ["/p/local"] });
+    replies["side.list"] = { sides: [localSide, wslSide] };
+    sent.length = 0;
+    sessionsChanged({ type: "sessions.changed" });
+    await frames();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="tab-offline"]')).toBeNull(), { timeout: 3000 });
+    await vi.waitFor(() => expect(asks().some((m) => m.type === "session.list" && m.side === "wsl:Ubuntu")).toBe(true), { timeout: 3000 });
+    await vi.waitFor(() => expect(asks().some((m) => m.type === "tui.attach" && m.sessionId === SIDE)).toBe(true), { timeout: 3000 });
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="tui-session-name"]')?.textContent).toContain("Ubuntu work v2"), { timeout: 3000 });
+  });
+
+  it("resolves a Side project's CLI override as the new-session default on that Side", async () => {
+    replies["side.list"] = { sides: [localSide, wslSide] };
+    replies["session.list"] = bySideList;
+    replies["settings.get"] = { settings: { sessions: { defaultCli: "claude" }, projects: { overrides: { "wsl:Ubuntu": { "/srv/ubuntu": { cli: "codex" } } } }, labels: { projects: {}, sides: {} } } };
+    replies["tui.create"] = (m: { cwd: string; name: string; side?: string }) => ({ session: { ...sideRow, id: "99999999-2222-3333-4444-555555555559", cwd: m.cwd, title: m.name, terminalId: "tui:99999999-2222-3333-4444-555555555559" } });
+    location.hash = "";
+    page = renderApp();
+    await settle();
+    await chooseSide("wsl:Ubuntu");
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="sidebar"] [data-session-id="' + SIDE + '"]')).not.toBeNull(), { timeout: 3000 });
+    document.querySelector<HTMLElement>('[data-testid="tab-new"]')!.click();
+    flushSync();
+    await settle();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="tui-launch-cli"]')?.textContent).toContain("Codex"), { timeout: 3000 });
+    document.querySelector<HTMLElement>('[data-testid="tui-launch-start"]')!.click();
+    flushSync();
+    await settle();
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.create", cwd: "/srv/ubuntu", side: "wsl:Ubuntu", cli: "codex" }));
+  });
+
+  it("a notification new-window deep link with ?side keeps an offline Side tab identity without requesting that Side", async () => {
+    replies["side.list"] = { sides: [localSide, { ...wslSide, state: "off" }] };
+    replies["session.list"] = (m: { side?: string }) => (m.side === "wsl:Ubuntu" ? { sessions: [sideRow], projects: ["/srv/ubuntu"] } : { sessions: [localRow], projects: ["/p/local"] });
+    history.replaceState(null, "", "/?side=wsl%3AUbuntu#%s".replace("%s", SIDE));
+    sent.length = 0;
+    page = renderApp();
+    await frames();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="tab-offline"]')).not.toBeNull(), { timeout: 3000 });
+    expect(document.querySelector('[data-testid="tab-offline"]')!.getAttribute("data-side")).toBe("wsl:Ubuntu");
+    expect(tabIds(page.el)).toEqual([SIDE]);
+    expect(sideSelect().value).toBe("local");
+    expect(location.search).toBe("");
+    expect(JSON.parse(localStorage.getItem("agent-deck.tab-meta") ?? "{}")[SIDE]).toMatchObject({ side: "wsl:Ubuntu" });
+    expect(asks().some((m) => m.type === "session.list" && m.side === "wsl:Ubuntu")).toBe(false);
+    expect(localStorage.getItem("agent-deck.sidebarSide") ?? "local").toBe("local");
+  });
+
+  it("resumes a Missing-cwd Side session from its active tab while the sidebar selector is local", async () => {
+    const MISSING = "99999999-2222-3333-4444-555555555560";
+    const WT = "/srv/ubuntu/.claude/worktrees/wt";
+    const missing = { ...TEST_CLI_FIELDS, id: MISSING, cwd: "/srv/ubuntu/.claude/worktrees/gone", state: "exited" as const, terminalId: `tui:${MISSING}`, title: "Missing side", lastActivity: 1, transcript: false };
+    replies["side.list"] = { sides: [localSide, wslSide] };
+    replies["session.list"] = (m: { side?: string }) =>
+      m.side === "wsl:Ubuntu"
+        ? { sessions: [missing], projects: ["/srv/ubuntu"], worktrees: { "/srv/ubuntu": [{ path: "/srv/ubuntu", main: true, branch: "main" }, { path: WT, main: false, branch: "wt" }, { path: missing.cwd, main: false, missing: true }] } }
+        : { sessions: [localRow], projects: ["/p/local"] };
+    replies["tui.attach"] = (m: { sessionId: string }) => ({ sessionId: m.sessionId, terminalId: `tui:${m.sessionId}`, scrollback: "" });
+    replies["tui.restart"] = (m: { cwd?: string }) => ({ session: { ...missing, cwd: m.cwd ?? missing.cwd, state: "running" }, resumed: true });
+    location.hash = `#${MISSING}`;
+    page = renderApp();
+    await frames();
+    await vi.waitFor(() => expect(sideSelect().value).toBe("wsl:Ubuntu"), { timeout: 3000 });
+    await chooseSide("local");
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="tui-resume"]')).not.toBeNull(), { timeout: 3000 });
+    document.querySelector<HTMLElement>('[data-testid="tui-resume"]')!.click();
+    flushSync();
+    await settle();
+    await settle();
+    expect(document.querySelector('[data-testid="directory-picker"]')).not.toBeNull();
+    const opt = document.querySelector<HTMLElement>(`[data-testid="directory-picker-option"][data-path="${WT}"]`);
+    expect(opt).not.toBeNull();
+    opt!.click();
+    flushSync();
+    document.querySelector<HTMLElement>('[data-testid="directory-picker-confirm"]')!.click();
+    flushSync();
+    await settle();
+    await settle();
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.restart", sessionId: MISSING, cwd: WT, side: "wsl:Ubuntu" }));
+  });
+
+  it("continues an External Side conversation from its active tab while the sidebar selector is local", async () => {
+    const EXT = "99999999-2222-3333-4444-555555555561";
+    const CREATED = "99999999-2222-3333-4444-555555555562";
+    const external = { ...TEST_CLI_FIELDS, id: EXT, cwd: "/srv/ubuntu", state: "exited" as const, cli: "codex", cliSessionId: EXT, external: true, transcript: true, terminalId: undefined, title: "External side", lastActivity: 1 };
+    replies["side.list"] = { sides: [localSide, wslSide] };
+    replies["session.list"] = (m: { side?: string }) => (m.side === "wsl:Ubuntu" ? { sessions: [external], projects: ["/srv/ubuntu"] } : { sessions: [localRow], projects: ["/p/local"] });
+    replies["tui.attach"] = (m: { sessionId: string }) => ({ sessionId: m.sessionId, terminalId: `tui:${m.sessionId}`, scrollback: "" });
+    replies["tui.create"] = (m: { cwd: string; name: string }) => ({ session: { ...sideRow, id: CREATED, cwd: m.cwd, title: m.name, terminalId: `tui:${CREATED}` } });
+    location.hash = `#${EXT}`;
+    page = renderApp();
+    await frames();
+    await vi.waitFor(() => expect(sideSelect().value).toBe("wsl:Ubuntu"), { timeout: 3000 });
+    await chooseSide("local");
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="tui-continue"]')).not.toBeNull(), { timeout: 3000 });
+    document.querySelector<HTMLElement>('[data-testid="tui-continue"]')!.click();
+    flushSync();
+    await settle();
+    await settle();
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.create", cwd: "/srv/ubuntu", side: "wsl:Ubuntu", cli: "codex", resumeSessionId: EXT }));
   });
 });

@@ -45,11 +45,16 @@ export function createConn(app: App): ConnSlice {
   /** The Side the sidebar shows (ADR-0046): this Hub by default, remembered per browser; only ready Configured Sides are selectable. */
   let selectedSide = $state.raw<string>(loadSidebarSide());
   let sidesLoaded = $state.raw(false);
+  let sidesRefresh = $state.raw(0);
   let sidesKnown = false;
   /** Session ownership (session id -> side id) learned from per-node lists and Side-stamped frames; kept across node switches. */
   let sessionSides = $state.raw<Record<string, string>>({});
   /** The last listed session ids per node: prunes rows a node's later list no longer contains. */
   let nodeRows: Record<string, Set<string>> = {};
+  /** The last list data per node (projects, worktrees, rows): inactive-node tabs and the resume directory picker read it. */
+  let nodeMeta: Record<string, { projects: string[]; recentProjects: RecentProject[]; worktrees: Record<string, Worktree[]>; sessions: SessionListItem[] }> = {};
+  /** Nodes whose cached list must be pulled again (a Side returned / went offline, or sessions.changed on another node). */
+  const staleNodes = new Set<string>();
   const resolving = new Map<string, Promise<string | undefined>>();
   const hydrating = new Map<string, Promise<void>>();
   let listStarted = false;
@@ -119,6 +124,19 @@ export function createConn(app: App): ConnSlice {
     titles = nextTitles;
   }
 
+  function rememberNodeMeta(node: string, reply: Partial<ListResult> | undefined, sessions: SessionListItem[]) {
+    const prev = nodeMeta[node];
+    nodeMeta = {
+      ...nodeMeta,
+      [node]: {
+        projects: Array.isArray(reply?.projects) ? reply.projects : (prev?.projects ?? []),
+        recentProjects: Array.isArray(reply?.recentProjects) ? reply.recentProjects : (prev?.recentProjects ?? []),
+        worktrees: reply?.worktrees ?? prev?.worktrees ?? {},
+        sessions,
+      },
+    };
+  }
+
   function rememberSessionSide(id: string, side: string) {
     if (!id || !side || sessionSides[id] === side) return;
     sessionSides = { ...sessionSides, [id]: side };
@@ -126,14 +144,19 @@ export function createConn(app: App): ConnSlice {
 
   /** Pulls one node's list once (and caches its rows in `infos` / `titles` / `sessionSides`) so inactive-node tabs can render. */
   function hydrateSide(node: string): Promise<void> {
-    if (nodeRows[node] !== undefined) return Promise.resolve();
+    if (!client) return Promise.resolve();
+    // An offline / blocked / removed Side is never asked for its list (its open tabs show the offline overlay).
+    if (node !== LOCAL_SIDE && sidesLoaded && !usableSides(sides).some((s) => s.id === node)) return Promise.resolve();
+    if (nodeRows[node] !== undefined && !staleNodes.has(node)) return Promise.resolve();
     const inflight = hydrating.get(node);
     if (inflight) return inflight;
-    if (!client) return Promise.resolve();
     const p = (async () => {
       try {
         const reply = await client!.request<ListResult>({ type: "session.list", ...(node !== LOCAL_SIDE && { side: node }), since: "" });
-        rememberRows(Array.isArray(reply?.sessions) ? reply.sessions : [], node);
+        const rows = Array.isArray(reply?.sessions) ? reply.sessions : [];
+        rememberRows(rows, node, reply?.cwdSides);
+        rememberNodeMeta(node, reply, rows);
+        staleNodes.delete(node);
       } catch {
         // Offline / not ready / older daemon: keep the tab without a row; reconnect handling is separate.
       }
@@ -232,6 +255,7 @@ export function createConn(app: App): ConnSlice {
   }
 
   async function refreshSides(): Promise<void> {
+    const prevUsable = new Set(usableSides(sides).map((s) => s.id));
     try {
       const r = await client!.request<SideListResult>({ type: "side.list" });
       if (Array.isArray(r?.sides)) sides = r.sides;
@@ -240,6 +264,10 @@ export function createConn(app: App): ConnSlice {
     }
     sidesKnown = true;
     sidesLoaded = true;
+    // A Side that went offline / returned invalidates its cached node list so open tabs re-fetch when it is ready again.
+    const nextUsable = new Set(usableSides(sides).map((s) => s.id));
+    for (const id of new Set([...prevUsable, ...nextUsable])) if (id !== LOCAL_SIDE && prevUsable.has(id) !== nextUsable.has(id)) staleNodes.add(id);
+    sidesRefresh += 1;
     reconcileSide();
   }
 
@@ -268,6 +296,8 @@ export function createConn(app: App): ConnSlice {
       app.ws.closeTabs(new Set(list.filter((s) => !listed.has(s.id) && !listedProjects.includes(projectCwd(s.cwd)) && !(first && s.id === hashId())).map((s) => s.id)));
     }
     rememberRows(sessions, node, listedCwdSides);
+    rememberNodeMeta(node, reply, sessions);
+    staleNodes.delete(node);
     list = sessions.map((s) => ({ ...s, title: cleanTitle(s.title) }));
     // The list row carries the base state: a page load or a daemon restart seeds the header from it; a later broadcast still wins.
     for (const s of sessions) tuiStates[s.id] = { ...tuiStates[s.id], state: s.state };
@@ -380,6 +410,8 @@ export function createConn(app: App): ConnSlice {
     const c = connect({
       onSessionsChanged: (m) => {
         if (m.deleted) forget(m.deleted, true);
+        // Open tabs on other ready Sides refresh their rows/titles too (each hydrate stays cached until needed).
+        for (const s of usableSides(sides) ?? []) if (s.id !== LOCAL_SIDE && s.id !== selectedSide) staleNodes.add(s.id);
         const before = selectedSide;
         void refreshSides().then(() => {
           // A Side switch / offline fallback already started the new node's list.
@@ -409,7 +441,10 @@ export function createConn(app: App): ConnSlice {
           sidesLoaded = false;
           listStarted = false;
           nodeRows = {};
+          nodeMeta = {};
+          staleNodes.clear();
           hydrating.clear();
+          sidesRefresh += 1;
           void refreshSides();
           if (selectedSide === LOCAL_SIDE) {
             listStarted = true;
@@ -540,6 +575,9 @@ export function createConn(app: App): ConnSlice {
     get sidesLoaded() {
       return sidesLoaded;
     },
+    get sidesRefresh() {
+      return sidesRefresh;
+    },
     get sidebarSide() {
       return selectedSide;
     },
@@ -552,6 +590,7 @@ export function createConn(app: App): ConnSlice {
     rememberSessionSide,
     resolveSessionSide,
     hydrateSide,
+    sideData: (node) => nodeMeta[node],
     selectSideIfAvailable,
     get cwdSides() {
       return cwdSides;

@@ -15,7 +15,7 @@ import { gitBlobRead, gitBlobRef } from "./git.ts";
 import { GitRequestError, gitRequest, read as gitRead } from "./git-request.ts";
 import { findInFiles, GREP_LIMITS, GrepError, matcher, parseGlobs } from "./grep.ts";
 import { HistoryError } from "./local-history.ts";
-import { MEDIA_BLOB_CACHE_MAX, MEDIA_BLOB_MAX, MEDIA_CHUNK, mediaType } from "./media.ts";
+import { MEDIA_BLOB_CACHE_MAX, MEDIA_BLOB_MAX, MEDIA_CHUNK, MEDIA_TTL_MS, mediaType } from "./media.ts";
 import { findOnPath, isOpenWith, openTarget } from "./open-external.ts";
 import { replaceInFiles, ReplaceError, undoReplace } from "./replace.ts";
 import { clearSearchCache as clearSearch, searchFiles } from "./search.ts";
@@ -74,8 +74,31 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
     }
   };
   type MediaFail = { code: string; message: string; size?: number };
+  /** One piece of a checked media file: extension check, no-follow open and the same-file/dev check as GET /media. */
+  const readFilePiece = async (file: string, offset: number, length: number, displayPath: string): Promise<MediaReadResult | MediaFail> => {
+    const fileMime = mediaType(file);
+    if (!fileMime) return { code: "unsupported_type", message: `not an image, video or audio file: ${displayPath}` };
+    let fh;
+    try {
+      // Same open as GET /media (no-follow, non-blocking: see the ponytail there).
+      fh = await open(file, OPEN_READ);
+    } catch (err) {
+      return { code: "fs_error", message: String(err) };
+    }
+    try {
+      if (!sameFile(fh.fd, file)) return { code: "path_not_allowed", message: `changed during the request: ${displayPath}` };
+      const st = await fh.stat();
+      if (!st.isFile()) return { code: "not_a_file", message: `not a file: ${displayPath}` };
+      const n = Math.max(0, Math.min(length, st.size - offset));
+      const buf = Buffer.alloc(n);
+      const got = n ? (await fh.read(buf, 0, n, offset)).bytesRead : 0;
+      return { data: buf.subarray(0, got).toString("base64"), size: st.size, mtime: st.mtimeMs, mime: fileMime };
+    } finally {
+      await fh.close();
+    }
+  };
   /** media.read and fs.media {hash}: a piece of a media file or of a file at a commit, with the roots and extension checks. */
-  const readMedia = async (m: { path: unknown; cwd?: unknown; hash?: unknown; exact?: unknown; sessionId?: unknown; offset: number; length: number }): Promise<MediaReadResult | MediaFail> => {
+  const readMedia = async (m: { path?: unknown; cwd?: unknown; hash?: unknown; exact?: unknown; sessionId?: unknown; offset: number; length: number }): Promise<MediaReadResult | MediaFail> => {
     if (typeof m.path !== "string") return { code: "bad_request", message: "path must be a string" };
     const path = m.path;
     const mime = mediaType(path);
@@ -96,26 +119,7 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
     }
     const file = allowed(m.path) ?? sessionMediaFile(m.path, m.sessionId)?.path;
     if (!file) return missingInRoots(m.path) ? { code: "not_found", message: `no such file: ${m.path}` } : { code: "path_not_allowed", message: `outside the allowlisted roots: ${m.path}` };
-    const fileMime = mediaType(file);
-    if (!fileMime) return { code: "unsupported_type", message: `not an image, video or audio file: ${m.path}` };
-    let fh;
-    try {
-      // Same open as GET /media (no-follow, non-blocking: see the ponytail there).
-      fh = await open(file, OPEN_READ);
-    } catch (err) {
-      return { code: "fs_error", message: String(err) };
-    }
-    try {
-      if (!sameFile(fh.fd, file)) return { code: "path_not_allowed", message: `changed during the request: ${m.path}` };
-      const st = await fh.stat();
-      if (!st.isFile()) return { code: "not_a_file", message: `not a file: ${m.path}` };
-      const n = Math.max(0, Math.min(m.length, st.size - m.offset));
-      const buf = Buffer.alloc(n);
-      const got = n ? (await fh.read(buf, 0, n, m.offset)).bytesRead : 0;
-      return { data: buf.subarray(0, got).toString("base64"), size: st.size, mtime: st.mtimeMs, mime: fileMime };
-    } finally {
-      await fh.close();
-    }
+    return readFilePiece(file, m.offset, m.length, String(m.path));
   };
   const isPiece = (o: unknown, l: unknown) => Number.isSafeInteger(o) && (o as number) >= 0 && Number.isSafeInteger(l) && (l as number) >= 0 && (l as number) <= MEDIA_CHUNK;
   /** An fs.read/fs.write failure: a path that changed during the request is refused; a directory is not a file. */
@@ -274,6 +278,24 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
 
   const mediaRead = async (msg: Msg<"media.read">, res: Respond) => {
     if (!isPiece(msg.offset, msg.length)) return res.fail("bad_request", `offset and length must be integers, length at most ${MEDIA_CHUNK}`);
+    if (msg.nonce !== undefined) {
+      // A Hub reading a media URL this connection issued (tui.image / tui.transcriptMedia proxy): never a browser request.
+      if (!conn.fromHub) return res.fail("bad_request", "nonce reads are for the hub only");
+      if (typeof msg.nonce !== "string" || !msg.nonce) return res.fail("bad_request", "nonce must be a non-empty string");
+      const e = media.get(msg.nonce);
+      if (!e || e.ws !== conn.ws || (e.src.kind !== "file" && e.src.kind !== "bytes") || Date.now() - e.used >= MEDIA_TTL_MS) return res.fail("unknown_nonce", "no such media");
+      e.used = Date.now();
+      if (e.src.kind === "bytes") {
+        const piece = await e.src.read(msg.offset, msg.length);
+        return piece ? res.reply(piece) : res.fail("not_found", "no such media");
+      }
+      const path = e.src.path;
+      const root = e.src.root;
+      const ok = allowed(path) === path || !!(root && real(path) === path && within(path, root));
+      if (!ok) return res.fail("not_found", "no such media");
+      const r = await readFilePiece(path, msg.offset, msg.length, path);
+      return "code" in r ? res.fail(r.code, r.message, r.size) : res.reply(r);
+    }
     const r = await readMedia(msg);
     return "code" in r ? res.fail(r.code, r.message, r.size) : res.reply(r);
   };

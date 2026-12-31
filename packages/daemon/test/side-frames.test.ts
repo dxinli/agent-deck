@@ -102,13 +102,21 @@ describe("side frames (GH-278)", { tags: ["regression"] }, () => {
     const t = await setup();
     await t.feed('{"push":{}}\n');
     await t.feed(JSON.stringify({ push: valid }) + "\n");
-    expect(t.shown).toEqual([valid]);
+    expect(t.shown).toEqual([{ ...valid, side: "wsl:Ubuntu" }]);
   });
 
   it("keeps optional push fields", async () => {
     const t = await setup();
     await t.feed(JSON.stringify({ push: { ...valid, tag: "t", silent: true, replace: false } }) + "\n");
-    expect(t.shown).toEqual([{ ...valid, tag: "t", silent: true, replace: false }]);
+    expect(t.shown).toEqual([{ ...valid, tag: "t", silent: true, replace: false, side: "wsl:Ubuntu" }]);
+  });
+
+  it("keeps the optional source side of a push payload and drops a non-string side", async () => {
+    const t = await setup();
+    await t.feed(JSON.stringify({ push: { ...valid, side: "wsl:Ubuntu" } }) + "\n");
+    expect(t.shown).toEqual([{ ...valid, side: "wsl:Ubuntu" }]);
+    await t.feed(JSON.stringify({ push: { ...valid, side: 7 } }) + "\n");
+    expect(t.shown).toHaveLength(1);
   });
 
   it("covers the largest legitimate frame: the cap is at least 128 MiB", () => {
@@ -144,14 +152,14 @@ describe("side frames (GH-278)", { tags: ["regression"] }, () => {
     await t.feed(JSON.stringify({ push: valid }) + "\n"); // the end of the same line
     expect(t.shown).toEqual([]);
     await t.feed(JSON.stringify({ push: valid }) + "\n");
-    expect(t.shown).toEqual([valid]);
+    expect(t.shown).toEqual([{ ...valid, side: "wsl:Ubuntu" }]);
   });
 
   it("does not parse the tail of a dropped long line sent in one chunk with the next line", async () => {
     const t = await setup({ maxLineChars: 1000 });
     await t.feed("z".repeat(2000));
     await t.feed(JSON.stringify({ push: valid }) + "\n" + JSON.stringify({ push: { ...valid, title: "second" } }) + "\n");
-    expect(t.shown).toEqual([{ ...valid, title: "second" }]);
+    expect(t.shown).toEqual([{ ...valid, title: "second", side: "wsl:Ubuntu" }]);
   });
 
   it("logs a dropped line with at most 32 characters of it", async () => {

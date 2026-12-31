@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DEFAULT_PULL_REQUEST_TEMPLATE, PULL_REQUEST_TEMPLATE_MAX } from "@agent-deck/protocol";
 import { describe, expect, it } from "vitest";
 import { DEFAULTS, checkPatch, createSettings, parseSettings, sideSettings } from "../src/settings.ts";
+import { defaultCliFor } from "../src/project-overrides.ts";
 
 const file = (name = "settings.json") => join(mkdtempSync(join(tmpdir(), "settings-")), name);
 
@@ -170,12 +171,23 @@ describe("settings store", () => {
   it("sideSettings: a Side gets only its own overrides as local, without the Claude account; synced sections travel", () => {
     const s = parseSettings({
       notifications: { desktop: false },
+      sessions: { defaultCli: "codex" },
       claude: { account: "work" },
-      projects: { overrides: { "ssh:box": { "/a": { account: "work", history: { enabled: false } } }, local: { "/b": { account: "cli" } } } },
+      codex: { account: "work2" },
+      launcher: { open: true },
+      editor: { name: "ed" },
+      projects: { overrides: { "ssh:box": { "/a": { cli: "claude", account: "work", history: { enabled: false } } }, local: { "/b": { account: "cli" } } } },
     });
     const side = sideSettings(s, "ssh:box");
-    expect(side).toMatchObject({ notifications: { desktop: false }, projects: { overrides: { local: { "/a": { history: { enabled: false } } } } } });
+    expect(side).toMatchObject({ notifications: { desktop: false }, sessions: { defaultCli: "codex" }, projects: { overrides: { local: { "/a": { cli: "claude", history: { enabled: false } } } } } });
     expect(side).not.toHaveProperty("claude");
+    expect(side).not.toHaveProperty("codex");
+    expect(side).not.toHaveProperty("launcher");
+    expect(side).not.toHaveProperty("editor");
     expect(JSON.stringify(side)).not.toContain("account");
+    expect(JSON.stringify(side)).not.toContain("local\":{\"/b\"");
+    // The Side's synced settings resolve its own Project CLI override over the synced global default.
+    expect(defaultCliFor(parseSettings(side), "/a")).toBe("claude");
+    expect(defaultCliFor(parseSettings(side), "/other")).toBe("codex");
   });
 });

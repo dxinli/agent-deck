@@ -29,6 +29,8 @@ const SESSION: Route = { by: "session" };
 /** `artifact.preview`: the side builds the preview, the hub issues its own URL and streams the bytes (`opts.page`). */
 const SESSION_PAGE: Route = { by: "session", onSide: "page" };
 const SESSION_OR_PATH: Route = { by: "sessionOrPath" };
+/** `tui.image` / `tui.transcriptMedia`: the side finds the image and issues its own URL; the hub re-signs a URL and proxies the bytes via `media.read` (opts.media). */
+const SESSION_OR_PATH_MEDIA: Route = { by: "sessionOrPath", onSide: "media" };
 const PATH: Route = { by: "path" };
 /** `fs.htmlPreview`: as `artifact.preview`, the side builds the preview and the hub streams the bytes. */
 const PATH_PAGE: Route = { by: "path", onSide: "page" };
@@ -67,7 +69,9 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "perf.client": HUB,
   "perf.clear": HUB,
   "fs.list": PATH,
-  "fs.upload": HUB,
+  // A session image belongs to its owning node (the Side's `tui.imagePaste` accepts only its own upload folder); a draft
+  // upload routes by its project cwd. This Hub's own uploads stay local as before.
+  "fs.upload": SESSION_OR_PATH,
   "side.start": HUB,
   "side.updateRemote": HUB,
   "side.check": HUB,
@@ -162,9 +166,9 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "tui.transcript": SESSION_OR_PATH,
   "tui.transcriptPrompts": SESSION_OR_PATH,
   "tui.context": SESSION_OR_PATH,
-  "tui.image": SESSION_OR_PATH,
+  "tui.image": SESSION_OR_PATH_MEDIA,
   "tui.imagePaste": SESSION,
-  "tui.transcriptMedia": SESSION_OR_PATH,
+  "tui.transcriptMedia": SESSION_OR_PATH_MEDIA,
   "git.status": PATH,
   "git.refs": PATH,
   "git.repos": PATH,
