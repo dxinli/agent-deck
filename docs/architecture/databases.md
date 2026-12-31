@@ -4,7 +4,7 @@
 
 ## 范围（v1）
 
-- **Machine**：Linux / WSL Hub 本机的宿主服务与 Docker 容器；**Projects**：所有 POSIX Hub 本机已添加的 Project 配置；v1 不转发 Side，不列 Side 上的来源。
+- **Machine**：Linux / WSL Hub 本机的宿主服务与 Docker 容器；**Projects**：所有 POSIX Hub 本机已添加的 Project 配置；v1 不转发 Side，不列 Side 上的来源。Tool view 的 Databases 面板只展示 Machine 区，Project 类来源由工作台 Project Databases Pane 展示。
 - **引擎**：PostgreSQL、MySQL/MariaDB、Redis、MongoDB、RabbitMQ。
 - **客户端**：桌面版 DBX；Android/移动端不做配套。
 - **不做**：内置 SQL 面板、未发布端口容器的隧道、自动读取系统配置密码、应用框架专属配置解析、compose 多文件合并、Git worktree 单独扫描。
@@ -48,7 +48,7 @@
 | 只有配置、没有运行容器的 compose service | `project:<cwd>:<composeRel>:<service>` |
 | Hub 本机宿主服务 | `host:<kind>:<port>` |
 
-运行中的 compose service 与对应容器共享同一个 Data source / endpoint：Machine 区显示实时容器，Projects 区显示配置来源，两边都可用，但不会产生两条不同端口的连接。
+运行中的 compose service 与对应容器共享同一个 Data source / endpoint：Tool view 的 Machine 区显示实时容器，Project Databases Pane 显示当前 Project 的配置来源，两边都可用，但不会产生两条不同端口的连接。
 
 ## Data endpoint
 
@@ -119,11 +119,11 @@ RabbitMQ 的 `vhost` 映射到 `database`，未发现自定义 vhost 时为 `/`�
 
 ## 面板行为
 
-- 工作台另有 **Project Databases** Pane（Bottom panel，见 ADR-0043）：只显示当前 Project 的 Project 类 Data source，与这里 Tool view 的 Databases 面板无关；Tool view 面板保持原样。
-- Databases 是统一 **Tool view**（`/tools`）的右侧面板（旧 `/tools/databases` 重定向到 `/tools` 并展开该面板），固定分 **Machine** 和 **Projects** 两区；不涉及页面级 Side 选择器，只做 Hub 本机；面板默认收起，打开 Tool view 时工作台卸载，返回后恢复。项目菜单的 Databases 跳转与 `databases.open` 命令改为打开工作台的 **Project Databases** Pane，不再跳 `/tools`（ADR-0043）。
+- 工作台另有 **Project Databases** Pane（Bottom panel，见 ADR-0043）：只显示当前 Project 的 Project 类 Data source，不显示 Machine，也不混入其它 Project；按 Project → compose 文件路径 → service 分组，与这里 Tool view 的 Databases 面板无关。
+- Databases 是统一 **Tool view**（`/tools`）的右侧面板（旧 `/tools/databases` 重定向到 `/tools` 并展开该面板），只显示 **Machine** 区（Docker 容器与宿主服务），不显示 **Projects** 区；Project 类来源由工作台的 Project Databases Pane 承载（ADR-0047）。不涉及页面级 Side 选择器，只做 Hub 本机；面板默认收起，打开 Tool view 时工作台卸载，返回后恢复。项目菜单的 Databases 跳转与 `databases.open` 命令改为打开工作台的 **Project Databases** Pane，不再跳 `/tools`（ADR-0043）。
 - 面板正文顶部有 Refresh；首次展开面板时扫描一次，之后靠 Refresh 重新扫描，不做后台常驻监视。
-- Project 区只显示当前浏览器 roots 覆盖的 Project。
-- Machine 区按 Docker 容器 / 宿主服务分组；Projects 区按 Project → compose 文件路径 → service 分组。
+- Project 类来源只对当前浏览器 roots 覆盖的 Project 可见（由 Project Databases Pane 展示；`databases.list` 的 projects 字段仍按此过滤）。
+- Machine 区按 Docker 容器 / 宿主服务分组。
 - 每行显示 kind、运行状态、endpoint 分配状态与地址（`<hub-tailnet-hostname>:<固定端口>`）、Open in DBX、Copy DSN；已分配时显示带确认的 Forget。刷新后仍显示同一端口，不重复分配。
 - 可连接来源（`reachable` 或 `missing_credentials`）在桌面浏览器显示 Open in DBX；未分配时点击会先按需分配 endpoint，并在提示中说明首次使用会分配固定 endpoint。发现密码（`hasPassword`）时额外显示显式 Open in DBX with password 与 Copy DSN with password；只有点击带密码动作才发送 `databases.connection { includePassword: true }`。
 - 浏览器在客户端设备通过隐藏链接跳 `dbx://connection/new?...`，Daemon 不启动 DBX，也不调用 `fs.openExternal` / `machine.openExternal`。Host-local 与 Remote 桌面浏览器都可用；移动端（含 Android/iOS 手机浏览器的 UA）不显示任何 DBX 入口，只保留 Copy DSN（分配 endpoint 时提示会按需分配）。

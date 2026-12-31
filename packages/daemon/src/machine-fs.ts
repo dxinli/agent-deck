@@ -132,7 +132,7 @@ function entryOf(policy: MachinePolicy, dir: string, e: Dirent): MachineEntry | 
     return undefined;
   }
   const kind: MachineEntry["kind"] = st.isDirectory() ? "dir" : st.isSymbolicLink() ? "link" : st.isFile() ? "file" : "special";
-  const entry: MachineEntry = { name: e.name, path: abs, kind, expandable: kind === "dir" };
+  const entry: MachineEntry = { name: e.name, path: abs, kind, expandable: kind === "dir", size: st.size, mtime: Math.round(st.mtimeMs) };
   if (policy.readOnly(abs)) entry.readOnly = true;
   if (kind === "dir" && policy.isMount(abs)) entry.mount = true;
   if (kind === "link") Object.assign(entry, linkInfo(policy, abs));

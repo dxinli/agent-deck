@@ -111,6 +111,11 @@ const crumbTexts = () => crumbs().map((c) => c.textContent!.trim());
 const contentsRow = (path: string) => document.querySelector<HTMLElement>(`[data-testid="machine-fs-row"][data-path="${path}"]`);
 const parentRow = (path: string) => document.querySelector<HTMLElement>(`[data-testid="machine-fs-parent-row"][data-path="${path}"]`);
 const buttonNamed = (root: Element, label: string) => [...root.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.getAttribute("aria-label") === label || b.textContent!.trim() === label);
+const menuItem = (id: string) => document.querySelector<HTMLElement>(`[role="menuitem"][data-testid="${id}"]`);
+const openRowMenu = async (row: Element) => {
+  await act(async () => void row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })));
+  await settle();
+};
 
 it("1. Host-local startup: Contents lists HOME, the left column lists its parent /home, breadcrumbs omit the / root layer, and every request carries the explicit side", async () => {
   const info = machineInfo({ side: "local", home: "/home/tester", roots: ["/srv"], wholeMachine: true, homeUsable: true });
@@ -356,7 +361,7 @@ it("3c. Contents list gives folders a folder icon, not a file icon chosen from t
   expect(contentsRow("/home/tester/main.go")!.querySelector("use")).not.toBeNull();
 });
 
-it("3d. Parent list and contents rows no longer show mount, read-only or protected badges", async () => {
+it("3d. Parent list hides mount, read-only and protected badges while Contents shows them", async () => {
   const info = machineInfo({ home: "/boot", roots: ["/boot"], wholeMachine: true, homeUsable: true });
   const listings = {
     "/": [dirEntry("/boot", { mount: true, readOnly: true }), dirEntry("/home")],
@@ -373,7 +378,39 @@ it("3d. Parent list and contents rows no longer show mount, read-only or protect
   await click(q("machine-fs-up"));
   const crow = contentsRow("/boot")!;
   expect(crow).not.toBeNull();
-  for (const label of [en("app.filesystem.mount"), en("files.readOnly"), en("app.filesystem.protected")]) expect(crow.textContent).not.toContain(label);
+  for (const label of [en("app.filesystem.mount"), en("files.readOnly"), en("app.filesystem.protected")]) expect(crow.textContent).toContain(label);
+});
+
+it("3f. Contents rows show size, modified time and symlink target tooltip, without inline action buttons", async () => {
+  const info = machineInfo({ home: "/home/tester", roots: ["/home/tester"] });
+  const mtime = Date.UTC(2027, 0, 1, 12, 34);
+  const listings = {
+    "/": [dirEntry("/home")],
+    "/home": [dirEntry("/home/tester")],
+    "/home/tester": [
+      fileEntry("/home/tester/notes.txt", { size: 2048, mtime }),
+      dirEntry("/home/tester/sub", { size: 4096, mtime }),
+      dirEntry("/home/tester/link", { kind: "link", expandable: false, target: "/home/tester/notes.txt", mtime }),
+    ],
+  };
+  const { client } = machineFake(serve(() => info, listings));
+  view = render(MachineFsPanel, { side: "local", client, active: true });
+  await settle();
+
+  const file = contentsRow("/home/tester/notes.txt")!;
+  expect(file.querySelector('[data-testid="machine-fs-row-size"]')!.textContent).toBe("2 KB");
+  const mt = file.querySelector<HTMLElement>('[data-testid="machine-fs-row-mtime"]')!;
+  expect(mt.dataset.mtime).toBe(String(mtime));
+  expect(mt.textContent).not.toBe("");
+  expect(file.querySelectorAll("button").length, "only the name button").toBe(1);
+
+  const dir = contentsRow("/home/tester/sub")!;
+  expect(dir.querySelector('[data-testid="machine-fs-row-size"]')!.textContent).toBe("");
+  expect(dir.querySelector<HTMLElement>('[data-testid="machine-fs-row-mtime"]')!.textContent).not.toBe("");
+
+  const link = contentsRow("/home/tester/link")!;
+  expect(link.querySelector("button")!.getAttribute("title")).toContain("/home/tester/notes.txt");
+  expect(link.querySelector('[data-testid="machine-fs-row-size"]')!.textContent).toBe("");
 });
 
 it("3e. The parent list filter narrows the parent folder's entries by name", async () => {
@@ -629,15 +666,27 @@ it("7. Mutations: New file/folder → machine.create, Rename → machine.rename,
   await click(q("machine-fs-name-confirm"));
   expect(callsOf(calls, "machine.create")[1]).toEqual({ type: "machine.create", side: "local", path: "/home/tester/newdir", dir: true });
 
+  // File actions are in the context menu, not inline buttons in the row.
+  const fileRow = contentsRow("/home/tester/a.txt")!;
+  expect(fileRow.querySelector('[data-testid="machine-fs-copy-clip"]'), "no inline copy button").toBeNull();
+  expect(buttonNamed(fileRow, en("files.menu.rename")), "no inline rename button").toBeUndefined();
+  await openRowMenu(fileRow);
+  expect(menuItem("machine-fs-duplicate"), "Duplicate").not.toBeNull();
+  expect(menuItem("machine-fs-copy-clip"), "Copy").not.toBeNull();
+  expect(menuItem("machine-fs-cut-clip"), "Cut").not.toBeNull();
+  expect(menuItem("machine-fs-copy-dest"), "Copy destination").not.toBeNull();
+  expect(menuItem("machine-fs-move-dest"), "Move destination").not.toBeNull();
+
   // Rename
-  await click(buttonNamed(contentsRow("/home/tester/a.txt")!, en("files.menu.rename")));
+  await click(menuItem("machine-fs-rename")!);
   expect(q<HTMLInputElement>("machine-fs-name-input")!.value).toBe("a.txt");
   await typeInto(q<HTMLInputElement>("machine-fs-name-input"), "b.txt");
   await click(q("machine-fs-name-confirm"));
   expect(callsOf(calls, "machine.rename")[0]).toEqual({ type: "machine.rename", side: "local", path: "/home/tester/a.txt", name: "b.txt", dir: "/home/tester" });
 
   // Delete: dry run first, then the shared confirmation dialog, then the real delete.
-  await click(buttonNamed(contentsRow("/home/tester/a.txt")!, en("files.menu.delete")));
+  await openRowMenu(contentsRow("/home/tester/a.txt")!);
+  await click(menuItem("machine-fs-delete")!);
   expect(callsOf(calls, "machine.delete")[0]).toEqual({ type: "machine.delete", side: "local", path: "/home/tester/a.txt", dryRun: true });
   const dialog = q("machine-fs-delete-dialog")!;
   expect(dialog).not.toBeNull();
@@ -808,11 +857,21 @@ it("10. context menu opens a Filesystem entry in an app on the explicit Side: an
   expect(row).not.toBeNull();
   await act(async () => void row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })));
   await settle();
-  const menu = document.querySelector<HTMLElement>('[data-testid="machine-fs-open-app-menu"]')!;
+  const menu = document.querySelector<HTMLElement>('[data-testid="machine-fs-row-menu"]')!;
   expect(menu.className).toContain("bg-popover");
   expect(menu.className).toContain("border");
   const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-  expect(items.map((i) => i.dataset.testid)).toEqual(["machine-fs-open-app-ext-menu-code", "machine-fs-open-app-ext-menu-cursor"]);
+  expect(items.map((i) => i.dataset.testid)).toEqual([
+    "machine-fs-open-app-ext-menu-code",
+    "machine-fs-open-app-ext-menu-cursor",
+    "machine-fs-duplicate",
+    "machine-fs-copy-clip",
+    "machine-fs-cut-clip",
+    "machine-fs-copy-dest",
+    "machine-fs-move-dest",
+    "machine-fs-rename",
+    "machine-fs-delete",
+  ]);
   expect(items[0]!.className).toContain("h-8");
   items[0]!.click();
   await settle();

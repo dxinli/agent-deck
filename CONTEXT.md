@@ -265,7 +265,7 @@ _Avoid_: narrow pane tabs, mobile pane switcher
 _Avoid_: tools tab, tool launcher
 
 **Tool view**:
-整页显示的统一工具页面（`/tools`），从 **Tools** 入口打开；内部同时包含三块区域：Filesystem（主区域，始终显示）、**HOME Terminal**（底部 dock）、Databases（右侧面板）。它不是 tab、不是 **Pane**、也不在 **Main area**；打开时工作台卸载（会话继续在 tmux / Daemon 里跑），返回恢复。Filesystem 与 HOME Terminal 共用一个页面级 **Side** 选择器；Databases 只针对 Hub 本机，与工作台的 **Project Databases** 无关。HOME Terminal dock 与 Databases 面板默认收起、按浏览器记住开合与尺寸；Databases 首次展开时扫描；窄屏（`lg` 以下）由页头开关以整屏面板打开。旧 `/tools/filesystem`、`/tools/home-terminal`、`/tools/databases` 重定向到 `/tools` 并触发对应区域。
+整页显示的统一工具页面（`/tools`），从 **Tools** 入口打开；内部同时包含三块区域：Filesystem（主区域，始终显示）、**HOME Terminal**（底部 dock）、Databases（右侧面板，只列 Hub 本机的 Machine 类 **Data source**（Docker 容器与宿主服务），不列 Projects）。它不是 tab、不是 **Pane**、也不在 **Main area**；打开时工作台卸载（会话继续在 tmux / Daemon 里跑），返回恢复。Filesystem 与 HOME Terminal 共用一个页面级 **Side** 选择器；Databases 只针对 Hub 本机，不读 Side 选择器；Project 类来源归工作台的 **Project Databases** Pane。HOME Terminal dock 与 Databases 面板默认收起、按浏览器记住开合与尺寸；Databases 首次展开时扫描；窄屏（`lg` 以下）由页头开关以整屏面板打开。旧 `/tools/filesystem`、`/tools/home-terminal`、`/tools/databases` 重定向到 `/tools` 并触发对应区域。
 _Avoid_: Filesystem tab, HOME Terminal tab, Databases tab, standalone pane, global page, Tools page
 
 **HOME Terminal**:

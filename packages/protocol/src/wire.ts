@@ -59,6 +59,10 @@ export type MachineEntry = {
   kind: "file" | "dir" | "link" | "special";
   /** Only a real directory can be expanded. */
   expandable: boolean;
+  /** Byte size from lstat; absent on synthetic Roots entries. */
+  size?: number;
+  /** Last modification time in milliseconds since the epoch from lstat; absent on synthetic Roots entries. */
+  mtime?: number;
   target?: string;
   outside?: true;
   loop?: true;
