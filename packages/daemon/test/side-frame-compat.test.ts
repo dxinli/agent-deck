@@ -117,6 +117,33 @@ describe("schema [2, 2] baseline (ADR-0046)", () => {
   });
 });
 
+describe("database relay frames (ADR-0046)", () => {
+  it("pins the Side -> Hub relay frames and rejects malformed ones", () => {
+    for (const [line, expected] of [
+      ['{"db":{"r":1,"ok":true}}', { kind: "db", r: 1, ok: true }],
+      ['{"db":{"r":2,"close":true}}', { kind: "db", r: 2, close: true }],
+      ['{"db":{"r":3,"error":"source unavailable"}}', { kind: "db", r: 3, error: "source unavailable" }],
+      ['{"db":{"r":4,"data":"aGk="}}', { kind: "db", r: 4, data: "aGk=" }],
+    ] as const)
+      expect(parseSideFrame(line), line).toEqual({ frame: expected });
+    expect(parseSideFrame('{"db":{"r":1,"data":"not base64!"}}')).toEqual({ error: "unknown frame" });
+    expect(parseSideFrame('{"db":{"r":1}}')).toEqual({ error: "unknown frame" });
+  });
+
+  it("accepts Hub -> Side relay open/data/close lines and answers an unavailable target with an error frame", async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const out: string[] = [];
+    output.on("data", (b) => out.push(String(b)));
+    runSide({ input, output, accept: () => {}, databaseTarget: async () => undefined });
+    input.write('{"db":{"r":7,"op":"open","sourceKey":"host:postgres:5432"}}\n');
+    await vi.waitFor(() => expect(out.join("")).toContain('{"db":{"r":7,"error":"source unavailable"}}'));
+    input.write('{"db":{"r":8,"data":"bad!"}}\n');
+    await new Promise((r) => setTimeout(r, 10));
+    expect(out.join("")).not.toContain('"r":8');
+  });
+});
+
 const mismatch = (remoteOlder: boolean) => ({ local: "1.2.0", remote: "1.0.0", localSchema: [2, 2] as [number, number], remoteOlder });
 it("mismatchMessage: an older remote is updated there, a newer remote means updating this Hub", () => {
   expect(mismatchMessage("SSH: box", mismatch(true))).toBe("SSH: box runs Agent Deck 1.0.0, this is 1.2.0: they cannot work together. Update it there; it attaches by itself afterwards.");

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { TerminalAttachResult } from "@agent-deck/protocol";
+  import { LOCAL_SIDE, type TerminalAttachResult } from "@agent-deck/protocol";
   import { inputParts } from "@web/terminal-panel-model.ts";
   import type { ConnectionStatus } from "@web/client.ts";
   import type { Client } from "./terminal-panel.types.ts";
@@ -15,18 +15,24 @@
     id: string;
     title: string;
     cwd: string;
+    /** Owning node (ADR-0046): `local` is this Hub; a Side sends its id on every terminal request. */
+    side?: string;
+    /** Bumped when the owning Side reconnects or the user retries: attach again without a Hub socket reconnect. */
+    reattachTick?: number;
     onSend?: (text: string) => void;
     active: boolean;
     viewKey: string;
     focusShell: { current: boolean };
     focusTick: number;
     onInputError: (message: string | undefined) => void;
+    onAttachError?: (message: string) => void;
   }
-  let { client, status, connectionEpoch, id, title, cwd, onSend, active, viewKey, focusShell, focusTick, onInputError }: Props = $props();
+  let { client, status, connectionEpoch, id, title, cwd, side, reattachTick, onSend, active, viewKey, focusShell, focusTick, onInputError, onAttachError }: Props = $props();
+  const wireSide = $derived(side && side !== LOCAL_SIDE ? { side } : {});
 
   const sendInput = (data: string) => {
     for (const part of inputParts(data))
-      client.request({ type: "terminal.input", terminalId: id, data: part }).then(
+      client.request({ type: "terminal.input", terminalId: id, data: part, ...wireSide }).then(
         () => onInputError(undefined),
         (e: Error) => e.message !== "disconnected" && onInputError(e.message),
       );
@@ -34,6 +40,7 @@
   const subscribeOutput = (listener: (data: string) => void) =>
     client.onTerminal((m) => {
       if (m.terminalId !== id || m.type !== "terminal.output") return;
+      if (m.side && m.side !== side) return;
       listener(m.data);
     });
 </script>
@@ -41,6 +48,7 @@
 <TerminalView
   {status}
   {connectionEpoch}
+  {reattachTick}
   {title}
   {cwd}
   {active}
@@ -49,13 +57,17 @@
   {focusTick}
   onSend={onSend}
   attach={() =>
-    client
-      .request<TerminalAttachResult>({ type: "terminal.attach", terminalId: id })
-      .then((r) => ({ scrollback: r.buffer }))
+    client.request<TerminalAttachResult>({ type: "terminal.attach", terminalId: id, ...wireSide }).then(
+      (r) => ({ scrollback: r.buffer }),
+      (e: Error) => {
+        if (e.message !== "disconnected") onAttachError?.(e.message);
+        throw e;
+      },
+    )
   }
   subscribeOutput={subscribeOutput}
   replay={(scrollback) => scrollback}
   input={sendInput}
-  resize={(cols, rows) => status === "connected" && client.request({ type: "terminal.resize", terminalId: id, cols, rows }).catch(() => {})}
-  detach={() => client.request({ type: "terminal.detach", terminalId: id }).catch(() => {})}
+  resize={(cols, rows) => status === "connected" && client.request({ type: "terminal.resize", terminalId: id, cols, rows, ...wireSide }).catch(() => {})}
+  detach={() => client.request({ type: "terminal.detach", terminalId: id, ...wireSide }).catch(() => {})}
 />

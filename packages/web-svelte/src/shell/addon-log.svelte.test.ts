@@ -145,3 +145,35 @@ it("a pane's status and toast calls reach the app, and prompt.submit is refused 
   expect(api.refused).toHaveBeenCalledWith("example", "prompt.submit", expect.any(String));
   expect(api.insert).not.toHaveBeenCalled();
 });
+
+it("init carries the current session's side and cwd; a renderer gets empty strings", async () => {
+  const api: AddonApi = { insert: vi.fn(), status: vi.fn(), toast: vi.fn(), refused: vi.fn(), log: vi.fn() };
+  const el = await mount(
+    hx(WithContext, {
+      setup: () => AddonApiContext.set(api),
+      child: hx(AddonFrame, { addon, entry: "pane.html", role: "pane", view: "v", sessionId: "s1", side: "wsl:Ubuntu", cwd: "/srv/ubuntu" }),
+    }),
+  );
+  const iframe = el.querySelector("iframe")!;
+  const posted: Record<string, unknown>[] = [];
+  Object.defineProperty(iframe, "contentWindow", { configurable: true, value: { postMessage: (m: Record<string, unknown>) => posted.push(m) } });
+  iframe.dispatchEvent(new Event("load"));
+  await settle();
+  expect(posted).toContainEqual(expect.objectContaining({ v: 1, type: "init", addon: "example", view: "v", role: "pane", session: "s1", side: "wsl:Ubuntu", cwd: "/srv/ubuntu" }));
+
+  act(() => root?.unmount());
+  root = undefined;
+  document.body.innerHTML = "";
+  const el2 = await mount(
+    hx(WithContext, {
+      setup: () => AddonApiContext.set(api),
+      child: hx(AddonFrame, { addon, entry: "render.html", role: "render", view: "", sessionId: "" }),
+    }),
+  );
+  const iframe2 = el2.querySelector("iframe")!;
+  const posted2: Record<string, unknown>[] = [];
+  Object.defineProperty(iframe2, "contentWindow", { configurable: true, value: { postMessage: (m: Record<string, unknown>) => posted2.push(m) } });
+  iframe2.dispatchEvent(new Event("load"));
+  await settle();
+  expect(posted2).toContainEqual(expect.objectContaining({ v: 1, type: "init", role: "render", session: "", side: "", cwd: "" }));
+});

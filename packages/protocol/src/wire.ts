@@ -92,7 +92,7 @@ export type DatabaseKind = (typeof DATABASE_KINDS)[number];
 export type DatabaseSourceKind = DatabaseKind | "other";
 /** One discovered Data source. Never carries credentials. */
 export type DatabaseSource = {
-  /** Stable identity key, e.g. `host:postgres:5432`. */
+  /** Stable identity key within its node, e.g. `host:postgres:5432`; the same key can exist on another node (Hub endpoints scope it per Side). */
   key: string;
   kind: DatabaseSourceKind;
   /** The engine name when `kind` is `other`, e.g. `kafka`. */
@@ -128,10 +128,10 @@ export type DatabaseEndpointState =
   | { status: "allocated"; port: number; host: string; address: string; active?: boolean; error?: string }
   | { status: "unavailable"; reason: "tailscale_disabled" | "unreachable" | "unsupported" | "port_exhausted" | "error"; message: string };
 
-/** One Data source's stable endpoint information in `databases.list` (never a password). */
+/** One Data source's stable endpoint information in `databases.list` (never a password); `sourceKey` is the target node's source key. */
 export type DatabaseSourceEndpoint = { sourceKey: string; state: DatabaseEndpointState };
 
-/** Machine/Projects scan state plus the endpoint assignments visible on this Hub. */
+/** Machine/Projects scan state of the target node plus the Data endpoint assignments visible for it on this Hub (`endpoints` and `tailscale` are always the Hub's; a Side never exposes its own endpoints). */
 export type DatabasesListResult = {
   machine: DatabaseScanState;
   projects: DatabaseScanState;
@@ -139,7 +139,7 @@ export type DatabasesListResult = {
   tailscale?: { enabled: boolean; hostname?: string };
 };
 
-/** Structured connection descriptor for `databases.connection`; passwords only when explicitly requested. */
+/** Structured connection descriptor for `databases.connection`; passwords only when explicitly requested. `host`/`port` are the target on the owning node; `endpoint` is always the Hub's Data endpoint (for a Side source the Hub relays bytes through the Side pipe). */
 export type DataSourceDescriptor = {
   sourceKey: string;
   kind: DatabaseSourceKind;
@@ -168,6 +168,7 @@ export type DataEndpointErrorCode =
 /**
  * Every client message carries a `reqId`; the daemon answers with a `reply` or an `error` with the same `reqId`.
  * `side`: the side (SideInfo.id) that handles it, on a daemon with sides; without it the daemon routes by session, terminal or path.
+ * For `databases.*` absent or `"local"` is this Hub and `side: <sideId>` targets that Side's sources while the Hub still owns and listens the Data endpoint.
  * TUI-only (ADR-0011): no SDK session, prompt, permission, question, model, usage, aside, discussion, back, worker or
  * handoff messages exist.
  */
@@ -330,20 +331,21 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "fs.duplicate"; path: string }
   /** Replaces this connection's watched files; each change on disk sends `fs.changed`. */
   | { type: "fs.watch"; paths: string[] }
-  /** Starts the user's shell in a PTY in `cwd` (inside the roots). It runs until closed or its shell exits, across reconnects.
+  /** Starts the user's shell in a PTY in `cwd` (inside the roots of the owning node). It runs until closed or its shell exits, across reconnects.
    *  `login`: `true` (the legacy Claude login, sent by older clients and kept for older daemons) or a CLI id whose
-   *  adapter runs its dedicated login terminal. */
-  | { type: "terminal.create"; cwd: string; cols: number; rows: number; login?: true | CliName }
-  /** The terminals running in `cwd`, oldest first. */
-  | { type: "terminal.list"; cwd: string }
-  /** Replies the scrollback, then streams `terminal.output` to this connection. Attaching again is a no-op for the stream. */
-  | { type: "terminal.attach"; terminalId: string }
-  /** Stops streaming that terminal to this connection; it keeps running. */
-  | { type: "terminal.detach"; terminalId: string }
-  | { type: "terminal.input"; terminalId: string; data: string }
-  | { type: "terminal.resize"; terminalId: string; cols: number; rows: number }
-  /** Kills the shell. */
-  | { type: "terminal.close"; terminalId: string }
+   *  adapter runs its dedicated login terminal. `side`: the explicit owning node (ADR-0046); absent routes by `cwd`'s folder. */
+  | { type: "terminal.create"; cwd: string; cols: number; rows: number; login?: true | CliName; side?: string }
+  /** The terminals running in `cwd` on `side` (absent: routed by folder), oldest first. */
+  | { type: "terminal.list"; cwd: string; side?: string }
+  /** Replies the scrollback, then streams `terminal.output` to this connection. Attaching again is a no-op for the stream.
+   *  `side`: the explicit owning node (ADR-0046); absent routes by the terminal's learned owner. */
+  | { type: "terminal.attach"; terminalId: string; side?: string }
+  /** Stops streaming that terminal to this connection; it keeps running. `side`: the explicit owning node. */
+  | { type: "terminal.detach"; terminalId: string; side?: string }
+  | { type: "terminal.input"; terminalId: string; data: string; side?: string }
+  | { type: "terminal.resize"; terminalId: string; cols: number; rows: number; side?: string }
+  /** Kills the shell. `side`: the explicit owning node. */
+  | { type: "terminal.close"; terminalId: string; side?: string }
   /**
    * Filesystem tab and HOME Terminal (ADR 0015): whole-machine for a Host-local browser, else the Side's roots only.
    * Every `machine.*` message names its Side explicitly (`side`) and never falls back to path routing; the Hub-to-Side
@@ -367,11 +369,11 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "machine.openExternal"; path: string; with: "reveal" | "default" | EditorId | "custom" }
   /** Hub to Side only: resolves `machine.openExternal`'s target under the connection's machine policy. Reply MachineOpenExternalTargetResult; errors as `machine.read`. */
   | { type: "machine.openExternalTarget"; path: string }
-  /** Lists Hub-local Data sources for the Databases page (Machine and Projects). Never returns passwords. */
+  /** Lists Data sources of the target node for the Databases page (Machine and Projects; ADR-0046). Absent or `side: "local"` is this Hub; `side: <sideId>` asks that Side (and fails `unknown_side` / `side_not_ready` when it cannot answer). Never returns passwords; `endpoints` and `tailscale` are always the Hub's. Reply DatabasesListResult. */
   | { type: "databases.list" }
-  /** Describes how to connect to one Data source; allocates a Data endpoint on demand. Never returns a password unless explicitly requested. */
+  /** Describes how to connect to one Data source of the target node and allocates a Hub Data endpoint on demand (for a Side source the Hub relays bytes through the Side pipe). Never returns a password unless explicitly requested. Reply DataSourceDescriptorResult; errors unknown_source, source_unreachable, tailscale_disabled, endpoint_allocation_failed, port_range_exhausted, unknown_side, side_not_ready. */
   | { type: "databases.connection"; sourceKey: string; includePassword?: boolean }
-  /** Removes a Data endpoint mapping and permanently retires its port; never touches the underlying service or Project files. */
+  /** Removes a Hub Data endpoint mapping for the target node's source and permanently retires its port; never touches the underlying service, a Side source or Project files. Reply DatabaseForgetResult; errors unknown_source, endpoint_allocation_failed, unknown_side, side_not_ready. */
   | { type: "databases.forget"; sourceKey: string }
   /** Bounded search inside an explicitly selected directory (never `/`, never across nested mount points or links). */
   | { type: "machine.search"; cwd: string; query: string }
@@ -1073,8 +1075,8 @@ export const CHUNK_BYTES = 1024 * 1024;
 /** Entries below the folder (none for a file or link); `more`: the count stopped at 10 000 entries or 2 s. */
 export type FsDeleteResult = { files: number; folders: number; more?: boolean };
 /** `title`: "Terminal N", the smallest N free in its cwd (a login terminal uses its CLI's title, e.g. "Codex login"). */
-/** `login`: runs a CLI's dedicated login terminal, not a shell; kept by `terminal.list`. */
-export type TerminalInfo = { id: string; title: string; login?: true };
+/** `login`: runs a CLI's dedicated login terminal, not a shell; kept by `terminal.list`. `side`: the Side that owns it (stamped by the Hub on a forwarded Side reply, ADR-0046); absent on the Hub's own. */
+export type TerminalInfo = { id: string; title: string; login?: true; side?: string };
 export type TerminalCreateResult = { terminal: TerminalInfo };
 export type TerminalListResult = { terminals: TerminalInfo[] };
 /** `buffer`: the last output (capped), to replay into a fresh view. */

@@ -110,7 +110,7 @@
       <PaneFallback />
     {:then m}
       {@const ProjectDatabasesPanel = m.default}
-      <ProjectDatabasesPanel {client} projectCwd={pn.projectCwd} visible={pn.inSight("databases")} />
+      <ProjectDatabasesPanel {client} projectCwd={pn.projectCwd} side={tgt.side} visible={pn.inSight("databases")} />
     {/await}
   </div>
 
@@ -120,7 +120,7 @@
     {#if v && sid}
       <div class={pn.shows(id) ? "flex min-h-0 flex-1 flex-col" : "hidden"} data-side={tgt.side} {@attach portal(() => pn.hosts[id])}>
         {#key `${id}:${sid}`}
-          <AddonFrame addon={v.addon} entry={v.view.entry} role="pane" view={v.view.id} sessionId={sid} />
+          <AddonFrame addon={v.addon} entry={v.view.entry} role="pane" view={v.view.id} sessionId={sid} side={tgt.side} cwd={tgt.cwd} />
         {/key}
       </div>
     {/if}
@@ -133,7 +133,7 @@
       <PaneFallback />
     {:then m}
       {@const ProjectDatabasesPanel = m.default}
-      <ProjectDatabasesPanel {client} projectCwd={pn.projectCwd} visible={pn.inSight("databases")} />
+      <ProjectDatabasesPanel {client} projectCwd={pn.projectCwd} side={app.conn.sidebarSide} visible={pn.inSight("databases")} />
     {/await}
   </div>
 {/if}

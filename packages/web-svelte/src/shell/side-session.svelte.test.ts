@@ -9,12 +9,12 @@ import { clearDrafts } from "@web/drafts.ts";
 import { emitTerminal, replies, renderApp, resetFakeDaemon, resize, sent, sessionsChanged, settle, tabIds, tuiState } from "./app-test-utils.svelte.ts";
 
 const xterm = vi.hoisted(() => ({
-  all: [] as { writes: Uint8Array[]; resizes: { cols: number; rows: number }[]; data?: (d: string) => void; resize?: (s: { cols: number; rows: number }) => void }[],
+  all: [] as { writes: (string | Uint8Array)[]; resizes: { cols: number; rows: number }[]; data?: (d: string) => void; resize?: (s: { cols: number; rows: number }) => void }[],
 }));
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
     t = {
-      writes: [] as Uint8Array[],
+      writes: [] as (string | Uint8Array)[],
       resizes: [] as { cols: number; rows: number }[],
       data: undefined as ((d: string) => void) | undefined,
       resize: undefined as ((s: { cols: number; rows: number }) => void) | undefined,
@@ -70,6 +70,14 @@ vi.mock("@xterm/xterm", () => ({
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
 
+const ADDON = {
+  name: "example",
+  source: { kind: "local", path: "/x" },
+  approved: ["ui.pane"],
+  state: "enabled",
+  base: "/addon/n/example/",
+  manifest: { name: "example", version: "1", description: "", capabilities: ["ui.pane"], themes: [], views: [{ id: "stats", title: "Stats", entry: "pane.html", kind: "pane" }], commands: [], renderers: [] },
+};
 const LOCAL = "44444444-2222-3333-4444-555555555555";
 const SIDE = "88888888-2222-3333-4444-555555555555";
 const localSide: SideInfo = { id: "local", label: "Linux", state: "ready", hostname: "hubbox" };
@@ -224,7 +232,16 @@ describe("Side TUI session in the shell", () => {
     replies["fs.list"] = { entries: [] };
     replies["git.repos"] = { repos: [] };
     replies["terminal.list"] = { terminals: [] };
-    replies["databases.list"] = { machine: { status: "ok", platform: "linux", sources: [] }, projects: { status: "ok", sources: [] } };
+    replies["databases.list"] = (m: { side?: string }) => ({
+      machine: { status: "ok", platform: "linux", sources: [] },
+      projects: {
+        status: "ok",
+        sources:
+          m.side === "wsl:Ubuntu"
+            ? [{ key: "project:/srv/ubuntu:docker-compose.yml:db", kind: "postgres", status: "not_running", host: "127.0.0.1", port: 5432, address: "127.0.0.1:5432", projectCwd: "/srv/ubuntu", composeRel: "docker-compose.yml", service: "db" }]
+            : [],
+      },
+    });
     await import("@/files/files-panel.svelte");
     location.hash = `#${LOCAL}`;
     page = renderApp();
@@ -246,10 +263,12 @@ describe("Side TUI session in the shell", () => {
     await settle();
     expect(document.querySelector<HTMLElement>('[data-testid="side-panel"]')?.dataset.side).toBe("wsl:Ubuntu");
     await vi.waitFor(() => expect(asks().some((m) => m.type === "fs.list" && m.path === "/srv/ubuntu" && m.side === "wsl:Ubuntu")).toBe(true), { timeout: 3000 });
-    // The Bottom panel (Project Databases) is also scoped to the active tab's Side.
+    // The Bottom panel (Project Databases) is also scoped to the active tab's Side and scans that Side's Project sources.
     document.querySelector<HTMLElement>('[data-testid="side-databases-toggle"]')!.click();
     await settle();
     expect(document.querySelector<HTMLElement>('[data-testid="bottom-panel"]')?.dataset.side).toBe("wsl:Ubuntu");
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="project-databases-source"]')?.getAttribute('data-source-key')).toBe("project:/srv/ubuntu:docker-compose.yml:db"), { timeout: 3000 });
+    expect.soft(asks().some((m) => m.type === "databases.list" && m.side === "wsl:Ubuntu"), "Project Databases scans the active Side").toBe(true);
 
     // Tool view also follows the active tab's Side while the sidebar selector stays on this Hub.
     document.querySelector<HTMLElement>('[data-testid="tools-toggle"]')!.click();
@@ -266,8 +285,9 @@ describe("Side TUI session in the shell", () => {
     await settle();
     expect(sideSelect().value).toBe("wsl:Ubuntu");
     await vi.waitFor(() => expect(document.querySelector<HTMLElement>('[data-testid="side-panel"]')?.dataset.side).toBe("local"), { timeout: 3000 });
-    expect(document.querySelector<HTMLElement>('[data-testid="bottom-panel"]')?.dataset.side).toBe("local");
+    expect.soft(document.querySelector<HTMLElement>('[data-testid="bottom-panel"]')?.dataset.side, "bottom panel follows the local tab").toBe("local");
     await vi.waitFor(() => expect(asks().some((m) => m.type === "fs.list" && m.path === "/p/local" && !("side" in m))).toBe(true), { timeout: 3000 });
+    await vi.waitFor(() => expect(asks().some((m) => m.type === "databases.list" && !("side" in m))).toBe(true), { timeout: 3000 });
 
     // Tool view follows the active tab's side (local here despite the Side selector).
     document.querySelector<HTMLElement>('[data-testid="tools-toggle"]')!.click();
@@ -360,6 +380,164 @@ describe("Side TUI session in the shell", () => {
     await settle();
     await vi.waitFor(() => expect(document.querySelector<HTMLElement>('[data-testid="side-panel"]')?.dataset.side).toBe("wsl:Ubuntu"), { timeout: 3000 });
     expect(sideSelect().value).toBe("local");
+  });
+
+  it("Side session's Bottom panel Shell Terminal creates, attaches, inputs, resizes, streams, closes and detaches on the owning Side", async () => {
+    replies["session.list"] = bySideList;
+    let sideCreated = false;
+    replies["terminal.list"] = (m: { side?: string }) => (m.side === "wsl:Ubuntu" && sideCreated ? { terminals: [{ id: "st1", title: "Terminal 1", side: "wsl:Ubuntu" }] } : { terminals: [] });
+    replies["terminal.create"] = (m: { side?: string; cwd: string }) => {
+      if (m.side === "wsl:Ubuntu") {
+        sideCreated = true;
+        return { terminal: { id: "st1", title: "Terminal 1", side: "wsl:Ubuntu" } };
+      }
+      return { terminal: { id: "lt1", title: "Local 1" } };
+    };
+    replies["terminal.attach"] = { buffer: "" };
+    location.hash = `#${SIDE}`;
+    page = renderApp();
+    await frames();
+    await vi.waitFor(() => expect(sideSelect()?.value).toBe("wsl:Ubuntu"), { timeout: 3000 });
+    // Open the Side panel header's Terminal toggle to mount the Shell Terminal in the Bottom panel.
+    document.querySelector<HTMLElement>('[data-testid="panel-toggle"]')!.click();
+    await settle();
+    document.querySelector<HTMLElement>('[data-testid="side-terminal-toggle"]')!.click();
+    await settle();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="terminal-panel"]')).not.toBeNull(), { timeout: 5000 });
+    expect(document.querySelector<HTMLElement>('[data-testid="terminal-panel"]')!.dataset.side).toBe("wsl:Ubuntu");
+    await vi.waitFor(() => expect(asks()).toContainEqual(expect.objectContaining({ type: "terminal.create", cwd: "/srv/ubuntu", side: "wsl:Ubuntu" })), { timeout: 5000 });
+    await vi.waitFor(() => expect(asks()).toContainEqual(expect.objectContaining({ type: "terminal.attach", terminalId: "st1", side: "wsl:Ubuntu" })), { timeout: 5000 });
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="terminal-tab"]')?.textContent).toBe("Terminal 1"), { timeout: 5000 });
+    const terminalRequests = () => asks().filter((m) => m.type.startsWith("terminal.") && m.type !== "terminal.detach");
+    expect(terminalRequests().length).toBeGreaterThan(0);
+    expect(terminalRequests().every((m) => m.side === "wsl:Ubuntu")).toBe(true);
+    expect(asks().some((m) => m.type === "terminal.create" && !("side" in m))).toBe(false);
+
+    // Streaming output from the Side reaches the shell xterm (not the TUI terminal); output for another Side is ignored.
+    emitTerminal({ type: "terminal.output", terminalId: "st1", data: "wrong side\n", side: "wsl:Debian" });
+    emitTerminal({ type: "terminal.output", terminalId: "st1", data: "remote shell\n", side: "wsl:Ubuntu" });
+    await settle();
+    await vi.waitFor(() => expect(xterm.all.some((t) => t.writes.some((w) => String(w).includes("remote shell")))).toBe(true), { timeout: 3000 });
+    const shell = xterm.all.find((t) => t.writes.some((w) => String(w).includes("remote shell")))!;
+    expect(shell.writes.some((w) => String(w).includes("wrong side"))).toBe(false);
+    shell.data!("echo hi\r");
+    await settle();
+    expect(asks()).toContainEqual({ type: "terminal.input", terminalId: "st1", data: "echo hi\r", side: "wsl:Ubuntu" });
+    shell.resize?.({ cols: 100, rows: 30 });
+    await new Promise((r) => setTimeout(r, 80));
+    await settle();
+    expect(asks().filter((m) => m.type === "terminal.resize").at(-1)).toMatchObject({ terminalId: "st1", cols: 100, rows: 30, side: "wsl:Ubuntu" });
+
+    const close = [...document.querySelector('[data-testid="terminal"]')!.querySelectorAll<HTMLElement>("button")].find((b) => b.getAttribute("aria-label") === "Close Terminal 1")!;
+    close.click();
+    await vi.waitFor(() => expect(asks()).toContainEqual(expect.objectContaining({ type: "terminal.close", terminalId: "st1", side: "wsl:Ubuntu" })), { timeout: 3000 });
+    await vi.waitFor(() => expect(asks()).toContainEqual(expect.objectContaining({ type: "terminal.detach", terminalId: "st1", side: "wsl:Ubuntu" })), { timeout: 3000 });
+  });
+
+  it("the Bottom panel Shell Terminal follows the active tab's side: a Side terminal stays on its Side and a Hub terminal stays local", async () => {
+    replies["session.list"] = bySideList;
+    replies["terminal.list"] = (m: { cwd?: string; side?: string }) => {
+      if (m.side === "wsl:Ubuntu") return { terminals: [{ id: "st1", title: "Side Terminal", side: "wsl:Ubuntu" }] };
+      return { terminals: m.cwd === "/p/local" ? [{ id: "lt1", title: "Local Terminal" }] : [] };
+    };
+    replies["terminal.attach"] = { buffer: "" };
+    location.hash = `#${LOCAL}`;
+    page = renderApp();
+    await frames();
+    await chooseSide("wsl:Ubuntu");
+    await vi.waitFor(() => expect(document.querySelector(`[data-testid="sidebar"] [data-session-id="${SIDE}"]`)).not.toBeNull(), { timeout: 3000 });
+    document.querySelector<HTMLElement>(`[data-testid="sidebar"] [data-session-id="${SIDE}"]`)!.click();
+    await frames();
+    expect(tabIds(page.el)).toEqual([LOCAL, SIDE]);
+
+    document.querySelector<HTMLElement>('[data-testid="panel-toggle"]')!.click();
+    await settle();
+    document.querySelector<HTMLElement>('[data-testid="side-terminal-toggle"]')!.click();
+    await settle();
+    await vi.waitFor(() => expect(document.querySelector<HTMLElement>('[data-testid="terminal-panel"]')?.dataset.side).toBe("wsl:Ubuntu"), { timeout: 5000 });
+    await vi.waitFor(() => expect(asks().some((m) => m.type === "terminal.list" && m.cwd === "/srv/ubuntu" && m.side === "wsl:Ubuntu")).toBe(true), { timeout: 3000 });
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="terminal-tab"]')?.textContent).toBe("Side Terminal"), { timeout: 3000 });
+
+    // Switching to the Hub tab makes the same mounted Shell Terminal re-list the Hub folder without a side.
+    document.querySelector<HTMLElement>(`[data-tab-id="${LOCAL}"] [role="tab"]`)!.click();
+    await settle();
+    await frames();
+    await vi.waitFor(() => expect(document.querySelector<HTMLElement>('[data-testid="terminal-panel"]')?.dataset.side).toBe("local"), { timeout: 3000 });
+    await vi.waitFor(() => expect(asks().some((m) => m.type === "terminal.list" && m.cwd === "/p/local" && !("side" in m))).toBe(true), { timeout: 3000 });
+    expect(asks().filter((m) => m.type === "terminal.list" && m.cwd === "/p/local").every((m) => !("side" in m))).toBe(true);
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="terminal-tab"]')?.textContent).toBe("Local Terminal"), { timeout: 3000 });
+
+    // Back to the Side tab: the Side's terminal and side requests again.
+    document.querySelector<HTMLElement>(`[data-tab-id="${SIDE}"] [role="tab"]`)!.click();
+    await settle();
+    await frames();
+    await vi.waitFor(() => expect(document.querySelector<HTMLElement>('[data-testid="terminal-panel"]')?.dataset.side).toBe("wsl:Ubuntu"), { timeout: 3000 });
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="terminal-tab"]')?.textContent).toBe("Side Terminal"), { timeout: 3000 });
+  });
+
+  it("shows a clear error for an offline Side Shell Terminal, never falls back to the Hub, and re-lists and re-attaches after reconnect", async () => {
+    replies["session.list"] = bySideList;
+    let offline = false;
+    replies["terminal.list"] = (m: { side?: string }) => {
+      if (m.side === "wsl:Ubuntu") {
+        if (offline) throw Object.assign(new Error("wsl:Ubuntu is not running. Open it in the project picker to start it."), { code: "side_not_ready" });
+        return { terminals: [{ id: "st1", title: "Terminal 1", side: "wsl:Ubuntu" }] };
+      }
+      return { terminals: [] };
+    };
+    replies["terminal.attach"] = { buffer: "" };
+    location.hash = `#${SIDE}`;
+    page = renderApp();
+    await frames();
+    await vi.waitFor(() => expect(sideSelect()?.value).toBe("wsl:Ubuntu"), { timeout: 3000 });
+    document.querySelector<HTMLElement>('[data-testid="panel-toggle"]')!.click();
+    await settle();
+    document.querySelector<HTMLElement>('[data-testid="side-terminal-toggle"]')!.click();
+    await settle();
+    await vi.waitFor(() => expect(asks().filter((m) => m.type === "terminal.attach" && m.side === "wsl:Ubuntu").length).toBeGreaterThan(0), { timeout: 5000 });
+    const attachesBefore = asks().filter((m) => m.type === "terminal.attach" && m.side === "wsl:Ubuntu").length;
+    const panel = () => document.querySelector<HTMLElement>('[data-testid="terminal-panel"]');
+
+    // The Side goes offline (side.list refreshes on sessions.changed): the Shell Terminal asks that Side and shows its clear error.
+    offline = true;
+    replies["side.list"] = { sides: [localSide, { ...wslSide, state: "off" }] };
+    sessionsChanged({});
+    await frames();
+    await vi.waitFor(() => expect(panel()?.querySelector("[role=alert]")?.textContent).toBe("wsl:Ubuntu is not running. Open it in the project picker to start it."), { timeout: 3000 });
+    expect(asks().filter((m) => m.type === "terminal.list" && m.cwd === "/srv/ubuntu").every((m) => m.side === "wsl:Ubuntu")).toBe(true);
+    expect(asks().some((m) => m.type === "terminal.create" && !("side" in m))).toBe(false);
+
+    // The Side reconnects: the Shell Terminal re-lists and re-attaches on that Side.
+    offline = false;
+    replies["side.list"] = { sides: [localSide, wslSide] };
+    sessionsChanged({});
+    await frames();
+    await vi.waitFor(() => expect(panel()?.querySelector("[role=alert]")).toBeNull(), { timeout: 3000 });
+    await vi.waitFor(() => expect(asks().filter((m) => m.type === "terminal.attach" && m.side === "wsl:Ubuntu").length).toBeGreaterThan(attachesBefore), { timeout: 3000 });
+    expect(asks().filter((m) => m.type === "terminal.list" && m.cwd === "/srv/ubuntu").every((m) => m.side === "wsl:Ubuntu")).toBe(true);
+  });
+
+  it("an addon pane in a Side session gets that session's side and cwd in its init context while addons stay Hub-level", async () => {
+    replies["session.list"] = bySideList;
+    replies["addons.list"] = { addons: [ADDON], picks: {} };
+    location.hash = `#${SIDE}`;
+    page = renderApp();
+    await frames();
+    await vi.waitFor(() => expect(sideSelect()?.value).toBe("wsl:Ubuntu"), { timeout: 3000 });
+    document.querySelector<HTMLElement>('[data-testid="panel-toggle"]')!.click();
+    await settle();
+    const tab = () => document.querySelector<HTMLElement>('[data-testid="pane-addon:example:stats"]');
+    await vi.waitFor(() => expect(tab()).not.toBeNull(), { timeout: 3000 });
+    tab()!.click();
+    await settle();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="addon-frame-example-pane"]')).not.toBeNull(), { timeout: 3000 });
+    expect(asks().filter((m) => m.type === "addons.list").every((m) => !("side" in m))).toBe(true);
+    const iframe = document.querySelector<HTMLIFrameElement>('[data-testid="addon-frame-example-pane"]')!;
+    const posted: Record<string, unknown>[] = [];
+    Object.defineProperty(iframe, "contentWindow", { configurable: true, value: { postMessage: (m: Record<string, unknown>) => posted.push(m) } });
+    iframe.dispatchEvent(new Event("load"));
+    await settle();
+    expect(posted).toContainEqual(expect.objectContaining({ v: 1, type: "init", addon: "example", role: "pane", view: "stats", session: SIDE, side: "wsl:Ubuntu", cwd: "/srv/ubuntu" }));
   });
 
   it("keeps a removed Side's tab with its snapshot without switching nodes or requesting the removed Side", async () => {

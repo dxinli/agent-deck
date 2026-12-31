@@ -12,8 +12,8 @@ import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type DatabasesListResult, type Serv
 import { createDaemon } from "../src/server.ts";
 import { createSettings } from "../src/settings.ts";
 import { createProjects } from "../src/projects.ts";
-import { createSides, wslSide, type SideProcess } from "../src/sides.ts";
-import { defaultHostProbe, parseProcNetTcp } from "../src/databases.ts";
+import { createSides, runSide, wslSide, type SideProcess } from "../src/sides.ts";
+import { defaultHostProbe, parseProcNetTcp, type RelayTarget } from "../src/databases.ts";
 
 const token = "t0ken-for-tests_abcdefghijklmnopqrstuvwxyz0";
 const dir = mkdtempSync(join(tmpdir(), "databases-"));
@@ -71,6 +71,38 @@ function fakeDocker(containers: DockerContainerFixture[]) {
     throw new Error(`unexpected docker args: ${args.join(" ")}`);
   };
   return { exec };
+}
+
+/** A real Side daemon in this process wired like the attach server: its databases requests use its own env and target resolver. */
+function inProcessDatabaseSide(databases: Parameters<typeof createDaemon>[0]["databases"], opts: { roots?: string[]; projects?: ReturnType<typeof createProjects> } = {}) {
+  const side = createDaemon({
+    webRoot: dir,
+    token: "",
+    roots: opts.roots ?? [dir],
+    projects: opts.projects,
+    appSettings: createSettings({ file: join(dir, `side-s-${Math.random()}.json`) }),
+    databases: {
+      endpointFile: join(dir, `side-ep-${Math.random()}.json`),
+      hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }),
+      dockerExec: async () => ({ stdout: "" }),
+      ...databases,
+    },
+  });
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const exit = new EventEmitter();
+  const frames: string[] = [];
+  stdin.on("data", (d) => frames.push(String(d)));
+  runSide({
+    ready: { schema: [2, 2], version: "1.0.0", startedBy: "attach" },
+    input: stdin,
+    output: stdout,
+    accept: side.accept,
+    databaseTarget: side.databaseTarget,
+    onEnd: () => exit.emit("exit", 0),
+  });
+  const proc: SideProcess = { stdin, stdout, stderr: new PassThrough(), kill: () => stdin.end(), on: (event, listener) => exit.on(event, listener) };
+  return { side, proc, frames };
 }
 
 async function client(d: ReturnType<typeof createDaemon>, opts: { host?: string } = {}) {
@@ -1207,8 +1239,8 @@ describe("databases.connection and databases.forget", () => {
   }
 
   function fakeRelay() {
-    const started: { port: number; closed: boolean; target: () => Promise<{ host: string; port: number } | undefined> }[] = [];
-    const relay = async (port: number, target: () => Promise<{ host: string; port: number } | undefined>) => {
+    const started: { port: number; closed: boolean; target: () => Promise<RelayTarget | undefined> }[] = [];
+    const relay = async (port: number, target: () => Promise<RelayTarget | undefined>) => {
       const entry = { port, closed: false, target };
       started.push(entry);
       return {
@@ -1689,47 +1721,23 @@ describe("Remote browser Databases handoff", () => {
     await d.close();
   });
 
-  it("answers databases.* on the Hub when a ready Side exists and never forwards a side field; v1 does not list Side sources", async () => {
+  it("routes databases.* for a Side to that Side's own sources; Hub-local sources stay separate (ADR-0046)", async () => {
     const sideRoot = projectDir({ "docker-compose.yml": "services:\n  side_db:\n    image: redis:7\n    ports: [\"6379:6379\"]\n" });
-    const sideFrames: { type: string }[] = [];
-    const spawn = (): SideProcess => {
-      const stdin = new PassThrough();
-      const stdout = new PassThrough();
-      const exit = new EventEmitter();
-      let buf = "";
-      stdin.on("data", (d) => {
-        buf += d;
-        const parts = buf.split("\n");
-        buf = parts.pop()!;
-        for (const line of parts) {
-          const f = JSON.parse(line) as { c: number; m?: { type: string; reqId: string } };
-          if (f.m) {
-            sideFrames.push(f.m);
-            stdout.write(JSON.stringify({ c: f.c, m: { type: "reply", reqId: f.m.reqId, result: {} } }) + "\n");
-          }
-        }
-      });
-      stdout.write(JSON.stringify({ ready: true, schema: [2, 2], version: "1.0.0" }) + "\n");
-      return { stdin, stdout, stderr: new PassThrough(), kill: () => {}, on: (event, listener) => exit.on(event, listener) };
-    };
-    const side = createSides({ targets: [wslSide("Ubuntu")], spawn, discoverMs: 0, discover: async () => [], posixLocal: true });
+    const sideProjects = createProjects();
+    sideProjects.open(sideRoot);
+    const side = inProcessDatabaseSide({}, { roots: [sideRoot], projects: sideProjects });
+    const sideSides = createSides({ targets: [wslSide("Ubuntu")], spawn: () => side.proc, discoverMs: 0, discover: async () => [], posixLocal: true });
     const d = createDaemon({
       webRoot: dir,
       roots: [dir],
       token,
       appSettings: createSettings({ file: join(dir, `s${Math.random()}.json`) }),
-      sides: side,
+      sides: sideSides,
       databases: {
         tailscaleEnabled: true,
         tailscaleHostname: "hub.example.ts.net",
         endpointFile: join(dir, `side-${Math.random()}.json`),
-        dockerExec: fakeDocker([
-          {
-            name: "hub-pg",
-            image: "postgres:16",
-            ports: { "5432/tcp": [{ HostIp: "127.0.0.1", HostPort: "15432" }] },
-          },
-        ]).exec,
+        dockerExec: fakeDocker([{ name: "hub-pg", image: "postgres:16", ports: { "5432/tcp": [{ HostIp: "127.0.0.1", HostPort: "15432" }] } }]).exec,
         tailscaleTcp: () => ({ stop: async () => {} }),
         relay: async () => ({ close: async () => {} }),
         hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }),
@@ -1738,17 +1746,29 @@ describe("Remote browser Databases handoff", () => {
     try {
       const req = await client(d);
       expect(await req({ type: "side.start", side: "wsl:Ubuntu" })).toMatchObject({ type: "reply" });
+      const sideKey = `project:${sideRoot}:docker-compose.yml:side_db`;
       const list = await req({ type: "databases.list", side: "wsl:Ubuntu" });
       if (list.type !== "reply") throw new Error("expected a reply");
       const result = list.result as DatabasesListResult;
-      expect(result.machine.sources.map((s) => s.key)).toContain("docker:hub-pg");
-      expect(JSON.stringify(result)).not.toContain(sideRoot);
-      expect(await req({ type: "databases.connection", side: "wsl:Ubuntu", sourceKey: "docker:hub-pg" })).toMatchObject({ type: "reply" });
-      expect(await req({ type: "databases.connection", side: "wsl:Ubuntu", sourceKey: `project:${sideRoot}:docker-compose.yml:side_db` })).toMatchObject({ type: "error", code: "unknown_source" });
-      expect(await req({ type: "databases.forget", side: "wsl:Ubuntu", sourceKey: "docker:hub-pg" })).toMatchObject({ type: "reply", result: { sourceKey: "docker:hub-pg" } });
-      expect(sideFrames.filter((f) => f.type.startsWith("databases."))).toEqual([]);
+      expect(result.projects.sources.map((s) => s.key)).toContain(sideKey);
+      expect(result.machine.sources.map((s) => s.key)).not.toContain("docker:hub-pg");
+      expect(await req({ type: "databases.connection", side: "wsl:Ubuntu", sourceKey: "docker:hub-pg" })).toMatchObject({ type: "error", code: "unknown_source" });
+      expect(await req({ type: "databases.connection", side: "wsl:Ubuntu", sourceKey: sideKey })).toMatchObject({ type: "error", code: "source_unreachable" });
+      expect(await req({ type: "databases.forget", side: "wsl:Ubuntu", sourceKey: "docker:hub-pg" })).toMatchObject({ type: "error", code: "unknown_source" });
+      const forwarded = side.frames.flatMap((line) => {
+        try {
+          const f = JSON.parse(line) as { m?: { type?: string } };
+          return f.m ? [f.m] : [];
+        } catch {
+          return [];
+        }
+      });
+      expect(forwarded.some((m) => m.type === "databases.list")).toBe(true);
+      expect(forwarded.some((m) => m.type === "databases.list" && "side" in m)).toBe(false);
     } finally {
-      side.close();
+      side.proc.kill();
+      await side.side.stopAll().catch(() => {});
+      sideSides.close();
       await d.stopAll();
       await d.close();
     }
@@ -2149,5 +2169,377 @@ describe("databases.connection host and Docker details", () => {
       code: "source_unreachable",
     });
     await d.close();
+  });
+});
+
+describe("Side Databases (ADR-0046)", () => {
+  function tcpEcho(prefix: string): Promise<{ port: number; close: () => Promise<void> }> {
+    return new Promise((resolve, reject) => {
+      const sockets = new Set<Socket>();
+      const srv = createServer((sock) => {
+        sockets.add(sock);
+        sock.on("close", () => sockets.delete(sock));
+        sock.on("error", () => {});
+        sock.write(prefix);
+        sock.on("data", (chunk) => sock.write(Buffer.concat([Buffer.from("echo:"), Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)])));
+      });
+      srv.once("error", reject);
+      srv.listen(0, "127.0.0.1", () => {
+        const address = srv.address() as AddressInfo;
+        resolve({
+          port: address.port,
+          close: () =>
+            new Promise<void>((done) => {
+              for (const s of sockets) s.destroy();
+              srv.close(() => done());
+            }),
+        });
+      });
+    });
+  }
+  function dial(port: number): Promise<Socket> {
+    return new Promise((resolve, reject) => {
+      const sock = createConnection({ host: "127.0.0.1", port });
+      sock.once("connect", () => resolve(sock));
+      sock.once("error", reject);
+    });
+  }
+  function readUntil(sock: Socket, needle: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+      let buf = "";
+      const onData = (chunk: Buffer) => {
+        buf += chunk.toString("utf8");
+        if (buf.includes(needle)) {
+          sock.off("data", onData);
+          resolve(buf);
+        }
+      };
+      sock.on("data", onData);
+      sock.once("error", reject);
+      setTimeout(() => reject(new Error(`timed out waiting for ${needle}; got ${buf}`)), 3000).unref();
+    });
+  }
+  function makeHub(sideProc: SideProcess, databases: Parameters<typeof createDaemon>[0]["databases"], opts: { hostnames?: string[] } = {}) {
+    const sides = createSides({ targets: [wslSide("Ubuntu")], spawn: () => sideProc, discover: async () => [], discoverMs: 0, posixLocal: true });
+    const d = createDaemon({
+      webRoot: dir,
+      roots: [dir],
+      token,
+      ...(opts.hostnames ? { hostnames: opts.hostnames } : {}),
+      appSettings: createSettings({ file: join(dir, `hub-s-${Math.random()}.json`) }),
+      sides,
+      databases: {
+        hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }),
+        dockerExec: async () => ({ stdout: "" }),
+        ...databases,
+      },
+    });
+    return { d, sides };
+  }
+
+  it("serves a Side's sources, allocates a Hub endpoint per node/source key and relays bytes through the Side pipe to the Side target on every connection", async () => {
+    const first = await tcpEcho("side1:");
+    const second = await tcpEcho("side2:");
+    const sideEndpointFile = join(dir, `side-data-endpoints-${Math.random()}.json`);
+    const hubEndpointFile = join(dir, `hub-data-endpoints-${Math.random()}.json`);
+    let sidePort = first.port;
+    let sideRunning = true;
+    const sideDocker = (args: string[]) =>
+      fakeDocker(
+        sideRunning
+          ? [
+              {
+                name: "app-pg",
+                image: "postgres:16",
+                ports: { "5432/tcp": [{ HostIp: "127.0.0.1", HostPort: String(sidePort) }] },
+                env: ["POSTGRES_USER=sideuser", "POSTGRES_PASSWORD=side-secret", "POSTGRES_DB=sidedb"],
+              },
+            ]
+          : [],
+      ).exec(args);
+    const side = inProcessDatabaseSide({
+      tailscaleEnabled: false,
+      endpointFile: sideEndpointFile,
+      dockerExec: sideDocker,
+      hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }),
+    });
+    const hubDocker = fakeDocker([
+      {
+        name: "app-pg",
+        image: "postgres:16",
+        ports: { "5432/tcp": [{ HostIp: "127.0.0.1", HostPort: "15432" }] },
+        env: ["POSTGRES_USER=hubuser", "POSTGRES_PASSWORD=hub-secret", "POSTGRES_DB=hubdb"],
+      },
+    ]);
+    const { d, sides } = makeHub(side.proc, {
+      tailscaleEnabled: true,
+      tailscaleHostname: "hub.example.ts.net",
+      endpointFile: hubEndpointFile,
+      dockerExec: hubDocker.exec,
+      tailscaleTcp: () => ({ stop: async () => {} }),
+    }, { hostnames: ["box.tail1234.ts.net"] });
+    try {
+      const req = await client(d);
+      expect(await req({ type: "side.start", side: "wsl:Ubuntu" })).toMatchObject({ type: "reply" });
+
+      // Per-node list and sources: the same source key exists on both nodes, each list shows only its node.
+      const sideList = await req({ type: "databases.list", side: "wsl:Ubuntu" });
+      if (sideList.type !== "reply") throw new Error("expected a reply");
+      expect(sideList).toMatchObject({
+        result: {
+          machine: { status: "ok", sources: [expect.objectContaining({ key: "docker:app-pg", port: first.port, status: "reachable" })] },
+          endpoints: [{ sourceKey: "docker:app-pg", state: { status: "unallocated" } }],
+          tailscale: { enabled: true, hostname: "hub.example.ts.net" },
+        },
+      });
+      expect(JSON.stringify(sideList)).not.toContain("side-secret");
+      const localList = await req({ type: "databases.list" });
+      expect(localList).toMatchObject({ type: "reply", result: { machine: { sources: [expect.objectContaining({ key: "docker:app-pg", address: "127.0.0.1:15432" })] } } });
+
+      const sideConn = await req({ type: "databases.connection", side: "wsl:Ubuntu", sourceKey: "docker:app-pg" });
+      expect(sideConn).toMatchObject({
+        type: "reply",
+        result: {
+          descriptor: {
+            sourceKey: "docker:app-pg",
+            kind: "postgres",
+            host: "127.0.0.1",
+            port: first.port,
+            user: "sideuser",
+            database: "sidedb",
+            endpoint: { host: "hub.example.ts.net", port: 15432, address: "hub.example.ts.net:15432" },
+          },
+        },
+      });
+      expect(JSON.stringify(sideConn)).not.toContain("side-secret");
+      expect(JSON.parse(readFileSync(hubEndpointFile, "utf8"))).toEqual({
+        version: 1,
+        nextPort: 15433,
+        endpoints: { "side:wsl%3AUbuntu:docker:app-pg": { port: 15432 } },
+        retired: [],
+      });
+      expect(existsSync(sideEndpointFile)).toBe(false);
+
+      // Hub-local allocation keeps its bare source key and never collides with the Side's endpoint mapping.
+      const localConn = await req({ type: "databases.connection", sourceKey: "docker:app-pg" });
+      expect(localConn).toMatchObject({ type: "reply", result: { descriptor: { user: "hubuser", database: "hubdb", endpoint: { host: "hub.example.ts.net", port: 15433 } } } });
+      expect(JSON.parse(readFileSync(hubEndpointFile, "utf8")).endpoints).toEqual({
+        "side:wsl%3AUbuntu:docker:app-pg": { port: 15432 },
+        "docker:app-pg": { port: 15433 },
+      });
+      expect(await req({ type: "databases.list" })).toMatchObject({
+        type: "reply",
+        result: { endpoints: [{ sourceKey: "docker:app-pg", state: expect.objectContaining({ status: "allocated", port: 15433 }) }] },
+      });
+      expect(await req({ type: "databases.list", side: "wsl:Ubuntu" })).toMatchObject({
+        type: "reply",
+        result: { endpoints: [{ sourceKey: "docker:app-pg", state: expect.objectContaining({ status: "allocated", port: 15432 }) }] },
+      });
+      const withPassword = await req({ type: "databases.connection", side: "wsl:Ubuntu", sourceKey: "docker:app-pg", includePassword: true });
+      expect(withPassword).toMatchObject({ type: "reply", result: { descriptor: { password: "side-secret", endpoint: { port: 15432 } } } });
+      expect(JSON.stringify(await req({ type: "databases.connection", side: "wsl:Ubuntu", sourceKey: "docker:app-pg" }))).not.toContain("side-secret");
+
+      // A browser TCP connection to the Hub endpoint is relayed through the Side pipe to the Side's current target.
+      const a = await dial(15432);
+      expect(await readUntil(a, "side1:")).toContain("side1:");
+      a.write("ping");
+      expect(await readUntil(a, "echo:ping")).toContain("echo:ping");
+      a.destroy();
+
+      // The Side resolves the source target on every new connection: a changed Docker published port is followed.
+      sidePort = second.port;
+      const b = await dial(15432);
+      expect(await readUntil(b, "side2:")).toContain("side2:");
+      b.write("pong");
+      expect(await readUntil(b, "echo:pong")).toContain("echo:pong");
+      b.destroy();
+
+      // A Remote browser lists/connects to the Side through the same Hub endpoint address (no Side-exposed port or Tailscale).
+      const remote = await client(d, { host: "box.tail1234.ts.net" });
+      expect(await remote({ type: "databases.list", side: "wsl:Ubuntu" })).toMatchObject({
+        type: "reply",
+        result: { machine: { sources: [expect.objectContaining({ key: "docker:app-pg" })] }, tailscale: { enabled: true } },
+      });
+      expect(await remote({ type: "databases.connection", side: "wsl:Ubuntu", sourceKey: "docker:app-pg" })).toMatchObject({
+        type: "reply",
+        result: { descriptor: { endpoint: { host: "hub.example.ts.net", port: 15432 } } },
+      });
+      expect(JSON.stringify(await remote({ type: "databases.connection", side: "wsl:Ubuntu", sourceKey: "docker:app-pg" }))).not.toContain("side-secret");
+
+      // Forget clears only the Hub mapping/relay and retires the port; the Side source and the Hub-local mapping stay.
+      expect(await req({ type: "databases.forget", side: "wsl:Ubuntu", sourceKey: "docker:app-pg" })).toMatchObject({ type: "reply", result: { sourceKey: "docker:app-pg", retiredPort: 15432 } });
+      const storeAfterForget = JSON.parse(readFileSync(hubEndpointFile, "utf8"));
+      expect(storeAfterForget.endpoints).toEqual({ "docker:app-pg": { port: 15433 } });
+      expect(storeAfterForget.retired).toEqual([15432]);
+      const sideListAfter = await req({ type: "databases.list", side: "wsl:Ubuntu" });
+      expect(sideListAfter).toMatchObject({ type: "reply", result: { machine: { sources: [expect.objectContaining({ key: "docker:app-pg" })] }, endpoints: [{ sourceKey: "docker:app-pg", state: { status: "unallocated" } }] } });
+      expect(await req({ type: "databases.list" })).toMatchObject({ type: "reply", result: { endpoints: [{ sourceKey: "docker:app-pg", state: { status: "allocated", port: 15433 } }] } });
+      // The retired port is never handed out again.
+      expect(await req({ type: "databases.connection", side: "wsl:Ubuntu", sourceKey: "docker:app-pg" })).toMatchObject({ type: "reply", result: { descriptor: { endpoint: { port: 15434 } } } });
+
+      // A connection to an allocated endpoint whose Side source disappeared closes without data.
+      sideRunning = false;
+      const gone = await dial(15434);
+      const closed = new Promise<void>((resolve) => {
+        if (gone.destroyed) return resolve();
+        gone.once("close", () => resolve());
+        gone.once("end", () => resolve());
+        gone.once("error", () => resolve());
+        gone.resume();
+      });
+      await Promise.race([closed, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("endpoint stayed open")), 3000))]);
+
+      const frames = side.frames.join("");
+      expect(frames).toContain('"type":"databases.list"');
+      expect(frames).toContain('"op":"open"');
+    } finally {
+      side.proc.kill();
+      await side.side.stopAll().catch(() => {});
+      sides.close();
+      await d.stopAll();
+      await d.close();
+      await first.close();
+      await second.close();
+    }
+  });
+
+  it("filters Side Project sources and saved Side mappings by the Side's roots for Host-local and Remote browsers; Forget keeps out-of-roots mappings", async () => {
+    const sideRoot = realpathSync(mkdtempSync(join(tmpdir(), "side-roots-")));
+    const shop = join(sideRoot, "shop");
+    mkdirSync(shop, { recursive: true });
+    writeFileSync(join(shop, "docker-compose.yml"), "services:\n  db:\n    image: postgres:16\n    ports: [\"5432:5432\"]\n");
+    const outside = projectDir({ "docker-compose.yml": "services:\n  bad:\n    image: redis:7\n    ports: [\"6379:6379\"]\n" });
+    const sideProjects = createProjects();
+    sideProjects.open(shop);
+    sideProjects.open(outside);
+    const side = inProcessDatabaseSide({}, { roots: [sideRoot], projects: sideProjects });
+    const allowedKey = `project:${shop}:docker-compose.yml:db`;
+    const outsideKey = `project:${outside}:docker-compose.yml:bad`;
+    const endpointFile = join(dir, `side-roots-endpoints-${Math.random()}.json`);
+    const storeKey = (key: string) => `side:wsl%3AUbuntu:${key}`;
+    writeFileSync(
+      endpointFile,
+      JSON.stringify({ version: 1, nextPort: 15436, endpoints: { [storeKey(allowedKey)]: { port: 15434 }, [storeKey(outsideKey)]: { port: 15435 } }, retired: [] }),
+    );
+    const { d, sides } = makeHub(side.proc, {
+      tailscaleEnabled: true,
+      tailscaleHostname: "hub.example.ts.net",
+      endpointFile,
+      tailscaleTcp: () => ({ stop: async () => {} }),
+      relay: async () => ({ close: async () => {} }),
+    }, { hostnames: ["box.tail1234.ts.net"] });
+    try {
+      const req = await client(d, { host: "box.tail1234.ts.net" });
+      expect(await req({ type: "side.start", side: "wsl:Ubuntu" })).toMatchObject({ type: "reply" });
+      const list = await req({ type: "databases.list", side: "wsl:Ubuntu" });
+      if (list.type !== "reply") throw new Error("expected a reply");
+      const result = list.result as DatabasesListResult;
+      expect(result.projects.sources.map((s) => s.key)).toEqual([allowedKey]);
+      expect(result.endpoints).toEqual([{ sourceKey: allowedKey, state: expect.objectContaining({ status: "allocated", port: 15434 }) }]);
+      expect(result.endpoints?.some((e) => e.sourceKey === outsideKey)).toBe(false);
+      expect(JSON.stringify(result)).not.toContain(outside);
+      expect(await req({ type: "databases.connection", side: "wsl:Ubuntu", sourceKey: allowedKey })).toMatchObject({ type: "error", code: "source_unreachable" });
+      expect(await req({ type: "databases.connection", side: "wsl:Ubuntu", sourceKey: outsideKey })).toMatchObject({ type: "error", code: "unknown_source" });
+      expect(await req({ type: "databases.connection", side: "wsl:Ubuntu", sourceKey: outsideKey, includePassword: true })).toMatchObject({ type: "error", code: "unknown_source" });
+      expect(await req({ type: "databases.forget", side: "wsl:Ubuntu", sourceKey: outsideKey })).toMatchObject({ type: "error", code: "unknown_source" });
+      expect(JSON.parse(readFileSync(endpointFile, "utf8"))).toMatchObject({ endpoints: { [storeKey(allowedKey)]: { port: 15434 }, [storeKey(outsideKey)]: { port: 15435 } } });
+      expect(await req({ type: "databases.forget", side: "wsl:Ubuntu", sourceKey: allowedKey })).toMatchObject({ type: "reply", result: { sourceKey: allowedKey, retiredPort: 15434 } });
+      const stored = JSON.parse(readFileSync(endpointFile, "utf8"));
+      expect(stored.endpoints).toEqual({ [storeKey(outsideKey)]: { port: 15435 } });
+      expect(stored.retired).toEqual([15434]);
+      const after = await req({ type: "databases.list", side: "wsl:Ubuntu" });
+      expect(after).toMatchObject({ type: "reply", result: { projects: { sources: [expect.objectContaining({ key: allowedKey })] }, endpoints: [{ sourceKey: allowedKey, state: { status: "unavailable", reason: "unreachable" } }] } });
+      expect(JSON.stringify(after)).not.toContain(outside);
+    } finally {
+      side.proc.kill();
+      await side.side.stopAll().catch(() => {});
+      sides.close();
+      await d.stopAll();
+      await d.close();
+    }
+  });
+
+  it("reports side_not_ready, unknown_side and bad_side_reply without affecting Hub-local databases", async () => {
+    const scripted = (): SideProcess => {
+      const stdin = new PassThrough();
+      const stdout = new PassThrough();
+      const exit = new EventEmitter();
+      let buf = "";
+      stdin.on("data", (d) => {
+        buf += d;
+        const parts = buf.split("\n");
+        buf = parts.pop()!;
+        for (const line of parts) {
+          const f = JSON.parse(line) as { c?: number; m?: { reqId?: string } };
+          if (f.m?.reqId) stdout.write(JSON.stringify({ c: f.c, m: { type: "reply", reqId: f.m.reqId, result: {} } }) + "\n");
+        }
+      });
+      stdout.write(JSON.stringify({ ready: true, schema: [2, 2], version: "1.0.0" }) + "\n");
+      return { stdin, stdout, stderr: new PassThrough(), kill: () => {}, on: (event, listener) => exit.on(event, listener) };
+    };
+    const { d, sides } = makeHub(scripted(), {
+      tailscaleEnabled: true,
+      tailscaleHostname: "hub.example.ts.net",
+      endpointFile: join(dir, `bad-side-${Math.random()}.json`),
+      dockerExec: fakeDocker([{ name: "hub-pg", image: "postgres:16", ports: { "5432/tcp": [{ HostIp: "127.0.0.1", HostPort: "5432" }] } }]).exec,
+      tailscaleTcp: () => ({ stop: async () => {} }),
+      relay: async () => ({ close: async () => {} }),
+    });
+    try {
+      const req = await client(d);
+      expect(await req({ type: "databases.list", side: "wsl:Ubuntu" })).toMatchObject({ type: "error", code: "side_not_ready" });
+      expect(await req({ type: "databases.list", side: "wsl:Nope" })).toMatchObject({ type: "error", code: "unknown_side" });
+      expect(await req({ type: "databases.list" })).toMatchObject({ type: "reply", result: { machine: { sources: [expect.objectContaining({ key: "docker:hub-pg" })] } } });
+      expect(await req({ type: "databases.list", side: "local" })).toMatchObject({ type: "reply", result: { machine: { sources: [expect.objectContaining({ key: "docker:hub-pg" })] } } });
+      expect(await req({ type: "side.start", side: "wsl:Ubuntu" })).toMatchObject({ type: "reply" });
+      expect(await req({ type: "databases.list", side: "wsl:Ubuntu" })).toMatchObject({ type: "error", code: "bad_side_reply" });
+      expect(await req({ type: "databases.connection", side: "wsl:Ubuntu", sourceKey: "docker:hub-pg" })).toMatchObject({ type: "error", code: "bad_side_reply" });
+      expect(await req({ type: "databases.forget", side: "wsl:Ubuntu", sourceKey: "docker:hub-pg" })).toMatchObject({ type: "error", code: "bad_side_reply" });
+      expect(await req({ type: "databases.list" })).toMatchObject({ type: "reply", result: { machine: { sources: [expect.objectContaining({ key: "docker:hub-pg" })] } } });
+    } finally {
+      sides.close();
+      await d.stopAll();
+      await d.close();
+    }
+  });
+
+  it("rebuilds a saved Side endpoint relay at startup and resolves the Side target when a browser connects", async () => {
+    const echo = await tcpEcho("saved:");
+    const side = inProcessDatabaseSide({
+      tailscaleEnabled: false,
+      dockerExec: fakeDocker([
+        { name: "app-pg", image: "postgres:16", ports: { "5432/tcp": [{ HostIp: "127.0.0.1", HostPort: String(echo.port) }] }, env: ["POSTGRES_USER=alice", "POSTGRES_PASSWORD=secret", "POSTGRES_DB=db"] },
+      ]).exec,
+    });
+    const endpointFile = join(dir, `saved-side-endpoints-${Math.random()}.json`);
+    writeFileSync(endpointFile, JSON.stringify({ version: 1, nextPort: 15433, endpoints: { "side:wsl%3AUbuntu:docker:app-pg": { port: 15432 } }, retired: [] }));
+    const watchers: number[] = [];
+    const { d, sides } = makeHub(side.proc, {
+      tailscaleEnabled: true,
+      tailscaleHostname: "hub.example.ts.net",
+      endpointFile,
+      tailscaleTcp: (port: number) => (watchers.push(port), { stop: async () => {} }),
+    });
+    try {
+      await vi.waitFor(() => expect(watchers).toEqual([15432]));
+      const req = await client(d);
+      expect(await req({ type: "side.start", side: "wsl:Ubuntu" })).toMatchObject({ type: "reply" });
+      expect(await req({ type: "databases.list", side: "wsl:Ubuntu" })).toMatchObject({
+        type: "reply",
+        result: { endpoints: [{ sourceKey: "docker:app-pg", state: expect.objectContaining({ status: "allocated", port: 15432 }) }] },
+      });
+      const sock = await dial(15432);
+      expect(await readUntil(sock, "saved:")).toContain("saved:");
+      sock.write("ok");
+      expect(await readUntil(sock, "echo:ok")).toContain("echo:ok");
+      sock.destroy();
+    } finally {
+      side.proc.kill();
+      await side.side.stopAll().catch(() => {});
+      sides.close();
+      await d.stopAll();
+      await d.close();
+      await echo.close();
+    }
   });
 });

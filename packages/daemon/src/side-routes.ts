@@ -140,9 +140,11 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "machine.duplicate": EXPLICIT,
   "machine.openExternal": EXPLICIT,
   "machine.openExternalTarget": HUB,
-  "databases.list": HUB,
-  "databases.connection": HUB,
-  "databases.forget": HUB,
+  // Databases follow the target node (ADR-0046): absent / "local" is this Hub's own sources; `side` asks that Side's sources while
+  // the Hub still allocates/listens the Data endpoint and relays bytes through the Side pipe.
+  "databases.list": NAMED,
+  "databases.connection": NAMED,
+  "databases.forget": NAMED,
   "machine.search": EXPLICIT,
   "machine.grep": EXPLICIT,
   "machine.replace": EXPLICIT,

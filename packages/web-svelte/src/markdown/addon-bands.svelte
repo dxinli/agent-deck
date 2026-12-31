@@ -6,7 +6,7 @@
   import { phone } from "@/lib/runes/narrow.svelte";
   import AddonFrame from "./addon-frame.svelte";
 
-  let { sessionId, session }: { sessionId: string; session?: SessionView } = $props();
+  let { sessionId, side, cwd, session }: { sessionId: string; side?: string; cwd?: string; session?: SessionView } = $props();
   const addons = AddonsContext.get();
   const isPhone = phone();
   const BAND_DEFAULT = 32;
@@ -18,5 +18,5 @@
 
 {#each bandsOf(enabledAddons(addons.current.addons), isPhone.current) as { addon, view } (`${addon.name}:${view.id}`)}
   {@const key = `${addon.name}:${view.id}`}
-  <AddonFrame {addon} entry={view.entry} role="band" view={view.id} {sessionId} {session} onHeight={(px) => heights[key] !== bandHeight(px) && (heights[key] = bandHeight(px))} class="w-full shrink-0 rounded-md border" style={`height: ${heights[key] ?? BAND_DEFAULT}px`} />
+  <AddonFrame {addon} entry={view.entry} role="band" view={view.id} {sessionId} {side} {cwd} {session} onHeight={(px) => heights[key] !== bandHeight(px) && (heights[key] = bandHeight(px))} class="w-full shrink-0 rounded-md border" style={`height: ${heights[key] ?? BAND_DEFAULT}px`} />
 {/each}
