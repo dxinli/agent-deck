@@ -883,7 +883,7 @@ export default {
   "app.filesystem.protected": "Protected",
   "app.filesystem.mount": "Mount point",
   "app.filesystem.size": "Size",
-  "app.filesystem.modified": "Modified",
+  "app.filesystem.modifiedAt": "Modified {time}",
   "app.filesystem.special": "Special file",
   "app.filesystem.linkTarget": "Target: {target}",
   "app.filesystem.linkOutside": "Outside the allowed view",
