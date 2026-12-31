@@ -20,6 +20,7 @@ function setup(files: Record<string, string> = { "/p/a.ts": "a\nb\nc", "/p/b.ts"
     }
     if (m.type === "fs.write" || m.type === "machine.write") return { mtime: 2 };
     if (m.type === "fs.create" || m.type === "machine.create") return { path: m.path };
+    if (m.type === "fs.media") return { url: `/media/x/${m.path!.split("/").pop()}?v=1`, mime: "image/png", size: 3, mtime: 1 };
     return {};
   });
   const client = { request } as unknown as Client;
@@ -243,4 +244,20 @@ it("same absolute path on two Sides has independent tabs and drafts", async () =
   expect(store.get().tabs[K("/p/a", "local")]!.draft).toBe("same file");
   expect(store.get().tabs[K("/p/a", "wsl:Ubuntu")]!.draft).toBe("other");
   expect(request.mock.calls.filter(([m]) => m.type === "fs.read")).toHaveLength(2);
+});
+
+it("fs requests of a Side tab carry the Side explicitly; Hub-local tabs stay unchanged", async () => {
+  const { store, request } = setup();
+  const key = K("/p/a.ts", "wsl:Ubuntu");
+  await store.open("/p/a.ts", { cwd: "/p", side: "wsl:Ubuntu", preview: false });
+  expect(request).toHaveBeenCalledWith({ type: "fs.read", path: "/p/a.ts", side: "wsl:Ubuntu" });
+  store.update(key, (t) => ({ ...t, draft: "side draft" }));
+  await store.save(key);
+  expect(request).toHaveBeenCalledWith({ type: "fs.write", path: "/p/a.ts", content: "side draft", baseMtime: 1, side: "wsl:Ubuntu" });
+  request.mockClear();
+  await store.refresh(key);
+  expect(request).toHaveBeenCalledWith({ type: "fs.read", path: "/p/a.ts", side: "wsl:Ubuntu" });
+  request.mockClear();
+  await store.open("/p/pic.png", { cwd: "/p", side: "wsl:Ubuntu", preview: false });
+  expect(request).toHaveBeenCalledWith({ type: "fs.media", path: "/p/pic.png", side: "wsl:Ubuntu" });
 });

@@ -1,6 +1,8 @@
 <script lang="ts">
   // Split Fetch button of the Graph tab (Graph tab): the left part fetches all remotes; the chevron opens
   // the actions of the current branch (same BranchActions as the chip's context menu), with no branch picker.
+  import { LOCAL_SIDE } from "@agent-deck/protocol";
+  import { withSide } from "@web/side-client.ts";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import { name, ofRepo } from "@web/git-branch-model.ts";
@@ -17,8 +19,9 @@
   import PopItem from "./git-branch-popup-pop-item.svelte";
   import PopSep from "./git-branch-popup-pop-sep.svelte";
 
-  type Props = { client: Client; cwd: string; exact?: boolean; repoName?: string; busy: boolean; notGit?: boolean; onRun: OnRun; branches: string[]; head?: string };
-  let { client, cwd, exact = false, repoName, busy, notGit = false, onRun, branches, head }: Props = $props();
+  type Props = { client: Client; cwd: string; /** The Side of the pane (ADR 0046). */ side?: string; exact?: boolean; repoName?: string; busy: boolean; notGit?: boolean; onRun: OnRun; branches: string[]; head?: string };
+  let { client: rawClient, cwd, side = LOCAL_SIDE, exact = false, repoName, busy, notGit = false, onRun, branches, head }: Props = $props();
+  const client = $derived(withSide(rawClient, side));
 
   const host = branchHost(() => ({ client, cwd, exact, repoName, busy, onRun }));
   const of = (text: string) => ofRepo(text, repoName);

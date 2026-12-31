@@ -1,5 +1,5 @@
 // Commands slice: the command list, palette, shortcuts, prefix key, quick open, find in files and config dialogs (TUI-only, ADR-0011).
-import type { FsGrepResult, FsReplaceResult, McpListResult, SlashCommand } from "@agent-deck/protocol";
+import { LOCAL_SIDE, type FsGrepResult, type FsReplaceResult, type McpListResult, type SlashCommand } from "@agent-deck/protocol";
 import { appCommands, shortcutFor } from "@web/app-commands.ts";
 import { gapReason } from "@web/cli-capabilities.ts";
 import { askCommitBox } from "@web/commit-ask.ts";
@@ -72,9 +72,10 @@ export function createCmds(app: App): CmdsSlice {
   });
 
   const connectedOr = <T,>(run: () => Promise<T>) => (status() === "connected" ? run() : Promise.reject(new Error(`the daemon is ${status()}`)));
-  const grep = (cwd: string) => (q: FindQuery) => connectedOr(() => client().request<FsGrepResult>({ type: "fs.grep", cwd, ...q }, { timeoutMs: 15_000 }));
-  const replaceFiles = (cwd: string) => (r: FindReplace) => connectedOr(() => client().request<FsReplaceResult>({ type: "fs.replace", cwd, ...r }, { timeoutMs: 30_000 }));
-  const undoReplace = (cwd: string) => (id: string, unsaved: string[]) => connectedOr(() => client().request<FsReplaceResult>({ type: "fs.replaceUndo", cwd, id, unsaved }, { timeoutMs: 30_000 }));
+  const sideOf = (side?: string) => (side && side !== LOCAL_SIDE ? { side } : {});
+  const grep = (cwd: string, side?: string) => (q: FindQuery) => connectedOr(() => client().request<FsGrepResult>({ type: "fs.grep", cwd, ...sideOf(side), ...q }, { timeoutMs: 15_000 }));
+  const replaceFiles = (cwd: string, side?: string) => (r: FindReplace) => connectedOr(() => client().request<FsReplaceResult>({ type: "fs.replace", cwd, ...sideOf(side), ...r }, { timeoutMs: 30_000 }));
+  const undoReplace = (cwd: string, side?: string) => (id: string, unsaved: string[]) => connectedOr(() => client().request<FsReplaceResult>({ type: "fs.replaceUndo", cwd, ...sideOf(side), id, unsaved }, { timeoutMs: 30_000 }));
   function showFind(withReplace = false) {
     if (!findOpen) {
       findOpener = document.activeElement;

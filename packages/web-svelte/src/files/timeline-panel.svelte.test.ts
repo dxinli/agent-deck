@@ -17,7 +17,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-function setup(over: { dirty?: boolean; open?: boolean } = {}) {
+function setup(over: { dirty?: boolean; open?: boolean; side?: string } = {}) {
   localStorage.setItem("agent-deck.timeline.open", over.open === false ? "0" : "1");
   const calls: { type: string; [k: string]: unknown }[] = [];
   const request = vi.fn(async (msg: { type: string; [k: string]: unknown }) => {
@@ -39,7 +39,7 @@ function setup(over: { dirty?: boolean; open?: boolean } = {}) {
   document.body.append(el);
   const root = createRoot(el);
   mounted.push(root);
-  act(() => root.render(TimelinePanel, { client: { request } as unknown as ReturnType<typeof connect>, cwd: "/p", path: FILE, repos: { list: [main], projectKey: "/p" }, stamp: "1", dirty: !!over.dirty, mtime: 7 }));
+  act(() => root.render(TimelinePanel, { client: { request } as unknown as ReturnType<typeof connect>, cwd: "/p", side: over.side, path: FILE, repos: { list: [main], projectKey: "/p" }, stamp: "1", dirty: !!over.dirty, mtime: 7 }));
   return { calls, request, q: (s: string) => document.querySelector(s) as HTMLElement, all: (s: string) => [...document.querySelectorAll(s)] as HTMLElement[] };
 }
 const flush = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
@@ -92,4 +92,18 @@ it("the filter hides git rows and is kept in the browser", async () => {
   q('[data-testid="timeline-filter-git"]').click(); await settle();
   expect(all('[data-testid="timeline-row"]').map((r) => r.dataset.source)).toEqual(["history", "history"]);
   expect(JSON.parse(localStorage.getItem("agent-deck.timeline.filter")!)).toEqual({ history: true, git: false });
+});
+
+it("a Side timeline sends git.log, history.* and fs.read with the Side explicitly", async () => {
+  const { all, q, calls } = setup({ side: "wsl:Ubuntu" });
+  await flush();
+  expect(calls.find((c) => c.type === "git.log")).toMatchObject({ cwd: "/p", exact: true, path: "src/a.txt", side: "wsl:Ubuntu" });
+  expect(calls.find((c) => c.type === "history.list")).toMatchObject({ path: FILE, side: "wsl:Ubuntu" });
+  all('[data-testid="timeline-row"] button')[0]!.click(); await settle();
+  await flush();
+  expect(calls.find((c) => c.type === "history.read")).toMatchObject({ id: "e2", side: "wsl:Ubuntu" });
+  expect(calls.find((c) => c.type === "fs.read")).toMatchObject({ path: FILE, side: "wsl:Ubuntu" });
+  all('[data-testid="timeline-row-menu"]')[1]!.click(); await settle();
+  q('[data-testid="timeline-restore"]').click(); await settle();
+  expect(calls.find((c) => c.type === "history.restore")).toMatchObject({ path: FILE, id: "e1", side: "wsl:Ubuntu" });
 });

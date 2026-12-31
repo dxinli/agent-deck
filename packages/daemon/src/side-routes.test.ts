@@ -40,6 +40,24 @@ describe("Hub routing table", () => {
     // An uploaded session image lives on the node that owns the session (Side image paste only accepts its own uploads).
     expect(routeOf("fs.upload")).toEqual({ by: "sessionOrPath" });
   });
+  it("workbench Files / Git / Work requests route by path (explicit side first), media and preview by their Side hooks", { tags: ["contract"] }, () => {
+    for (const t of [
+      "fs.list", "fs.search", "fs.grep", "fs.replace", "fs.replaceUndo", "fs.read", "fs.write", "fs.create", "fs.rename", "fs.delete", "fs.walk",
+      "fs.readChunk", "fs.writeChunk", "fs.duplicate",
+      "history.list", "history.read", "history.restore", "history.rename", "history.delete", "history.create",
+      "git.status", "git.refs", "git.repos", "git.log", "git.commit", "git.fileAt", "git.blame", "git.diff", "git.fetch", "git.branch", "git.push",
+      "git.commitFiles", "git.rollbackPreview", "git.rollback", "git.rollbackHunk", "git.merge", "git.rebase", "git.continue", "git.abort",
+      "git.branchCreate", "git.checkout", "git.stashList", "git.stashPush", "git.stashApply", "git.stashPop", "git.stashDrop", "git.commitMessage",
+      "git.commitMessageCancel", "git.pull",
+      "worktree.create", "worktree.branches", "worktree.pr", "worktree.status", "worktree.cached", "worktree.cancel", "worktree.remove",
+      "work.list", "spec.list", "spec.read", "tickets.list", "tickets.read", "tickets.update", "artifact.list",
+    ]) expect(routeOf(t), t).toEqual({ by: "path" });
+    expect(routeOf("fs.copy")).toEqual({ by: "named" });
+    expect(routeOf("fs.watch")).toEqual({ by: "fanOut" });
+    expect(routeOf("fs.media")).toEqual({ by: "path", onSide: "media" });
+    expect(routeOf("fs.htmlPreview")).toEqual({ by: "path", onSide: "page" });
+    expect(routeOf("fs.openExternal")).toEqual({ by: "path", onSide: "openApp" });
+  });
   it("terminal routes follow their node: create/list by folder, terminal actions by ownership (explicit side first)", { tags: ["contract"] }, () => {
     expect(routeOf("terminal.create")).toEqual({ by: "path" });
     expect(routeOf("terminal.list")).toEqual({ by: "path" });

@@ -41,6 +41,7 @@
   load={() => import("@/git/cleanup-dialog.svelte")}
   props={{
     scope: act.cleanup,
+    side: app.conn.sidebarSide,
     list: app.conn.list,
     worktrees: app.conn.worktrees,
     state: (s: Parameters<typeof act.listState>[0]) => act.listState(s),

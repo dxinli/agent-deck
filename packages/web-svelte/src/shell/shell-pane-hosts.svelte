@@ -70,6 +70,7 @@
         <GitPane
           {client}
           cwd={tgt.cwd}
+          side={tgt.side}
           hidden={!pn.shows("git")}
           repos={pn.repoList}
           ignoreSubmodules={app.conn.ignoreSubmodules}
@@ -100,7 +101,7 @@
         <PaneFallback />
       {:then m}
         {@const WorkPanel = m.default}
-        <WorkPanel {client} cwd={tgt.cwd} sessionView={sid ? app.ws.viewOf(sid) : undefined} visible={pn.inSight("work")} />
+        <WorkPanel {client} cwd={tgt.cwd} side={tgt.side} sessionView={sid ? app.ws.viewOf(sid) : undefined} visible={pn.inSight("work")} />
       {/await}
   </div>
 

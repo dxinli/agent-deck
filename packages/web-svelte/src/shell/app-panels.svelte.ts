@@ -195,7 +195,7 @@ export function createPanels(app: App): PanelsSlice {
   const reposRune = reposOf(
     () => app.conn.client,
     () => panelCwd,
-    () => ({ connected: app.conn.status === "connected", openFiles, seq: app.conn.reposSeq, fresh: reposFresh }),
+    () => ({ connected: app.conn.status === "connected", openFiles, seq: app.conn.reposSeq, fresh: reposFresh, side: panelTarget?.side ?? LOCAL_SIDE }),
   );
   const reposNow = $derived(reposRune.repos);
   const repo = $derived(reposNow ? defaultRepo(reposNow) : undefined);
@@ -209,15 +209,17 @@ export function createPanels(app: App): PanelsSlice {
   );
   const reloadRepos = () => void reposFresh++;
   const fallback = $derived(reposNow === null);
+  const panelCwdSide = $derived(panelCwd ? sideForCwd(panelCwd) : LOCAL_SIDE);
   watch(
-    () => [panelCwd, app.conn.status, knownGit, fallback],
+    () => [panelCwd, panelCwdSide, app.conn.status, knownGit, fallback],
     () => {
       const cwd = panelCwd;
       if (!cwd) return;
       if (knownGit) return void ((gitProbe = true), (gitChecked = cwd));
       if (app.conn.status !== "connected" || !fallback) return;
+      const side = panelCwdSide;
       let live = true;
-      app.conn.client!.request<GitStatusResult>({ type: "git.status", cwd }).then(
+      app.conn.client!.request<GitStatusResult>({ type: "git.status", cwd, ...(side !== LOCAL_SIDE && { side }) }).then(
         (r) => live && (noteRefs(cwd, r.status?.refs), (gitProbe = !!r.status), (gitChecked = cwd)),
         () => live && ((gitProbe = false), (gitChecked = cwd)),
       );
@@ -332,7 +334,8 @@ export function createPanels(app: App): PanelsSlice {
     if (!cwd) return popFile(path, line);
     // A file link opens the file dialog.
     const open = (p: string) => openInFiles(p, line);
-    resolveBareName(path, cwd, (query) => app.conn.client!.request<FsSearchResult>({ type: "fs.search", cwd, query }, { timeoutMs: 10_000 }).then((r) => r.paths)).then(
+    const side = sideForCwd(cwd);
+    resolveBareName(path, cwd, (query) => app.conn.client!.request<FsSearchResult>({ type: "fs.search", cwd, query, ...(side !== LOCAL_SIDE && { side }) }, { timeoutMs: 10_000 }).then((r) => r.paths)).then(
       (r) => {
         if (!r) open(path);
         else if ("open" in r) open(r.open);
@@ -394,7 +397,10 @@ export function createPanels(app: App): PanelsSlice {
       canOpen: (cwd) => canOpenSide(sideForCwd(cwd)) && (app.conn.sides?.find((s) => s.id === sideForCwd(cwd))?.state ?? "ready") === "ready",
       isLocal: (cwd) => sideForCwd(cwd) === LOCAL_SIDE,
       isRemote: (cwd) => isSshSide(sideForCwd(cwd)),
-      run: (path, how, cwd) => void app.conn.client?.request({ type: "fs.openExternal", path, cwd, with: how }).catch((e: { code?: string; message: string }) => onError(how, e)),
+      run: (path, how, cwd) => {
+        const side = sideForCwd(cwd);
+        void app.conn.client?.request({ type: "fs.openExternal", path, cwd, with: how, ...(side !== LOCAL_SIDE && { side }) }).catch((e: { code?: string; message: string }) => onError(how, e));
+      },
       runOnSide: (side, path, how) => void app.conn.client?.request({ type: "machine.openExternal", side, path, with: how }).catch((e: { code?: string; message: string }) => onError(how, e)),
     };
   });

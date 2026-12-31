@@ -25,7 +25,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-async function mount(o: { jira?: boolean; fetchError?: string; createError?: string } = {}) {
+async function mount(o: { jira?: boolean; fetchError?: string; createError?: string; side?: string } = {}) {
   const calls: Request[] = [];
   const request = vi.fn(async (m: Request) => {
     calls.push(m);
@@ -43,7 +43,7 @@ async function mount(o: { jira?: boolean; fetchError?: string; createError?: str
   const onClose = vi.fn();
   const onJiraSettings = vi.fn();
   view?.unmount();
-  view = render(CreateWorktreeDialog, { project: R, request, onClose, onCreated, onJiraSettings });
+  view = render(CreateWorktreeDialog, { project: R, ...(o.side && { side: o.side }), request, onClose, onCreated, onJiraSettings });
   await settle();
   return { calls, onCreated, onClose, onJiraSettings };
 }
@@ -134,4 +134,13 @@ it("Base picker lists local and remote branches with the default first; the choi
   await typeInto(q<HTMLInputElement>("create-worktree-name"), "x");
   await click(confirm());
   expect(calls.find((c) => c.type === "worktree.create")).toMatchObject({ branch: "x", base: "refs/remotes/origin/feat/remote" });
+});
+
+it("a Side project sends worktree.branches and worktree.create with its explicit Side; settings.get stays Hub-local", async () => {
+  const { calls } = await mount({ side: "wsl:Ubuntu" });
+  expect(calls.filter((m) => m.type === "worktree.branches").every((m) => (m as { side?: string }).side === "wsl:Ubuntu")).toBe(true);
+  expect(calls.find((m) => m.type === "settings.get")).not.toHaveProperty("side");
+  await typeInto(q<HTMLInputElement>("create-worktree-name"), "feat/side");
+  await click(confirm());
+  expect(calls.find((m) => m.type === "worktree.create")).toMatchObject({ side: "wsl:Ubuntu", cwd: R, branch: "feat/side" });
 });

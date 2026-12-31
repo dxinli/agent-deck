@@ -28,7 +28,7 @@ const defer = () => {
   return { promise, resolve, reject };
 };
 
-async function setup(opts: { checked?: string[]; base?: string; reply?: unknown; reject?: Error; generate?: (m: Record<string, unknown>) => Promise<unknown>; generateGap?: string } = {}) {
+async function setup(opts: { checked?: string[]; base?: string; reply?: unknown; reject?: Error; generate?: (m: Record<string, unknown>) => Promise<unknown>; generateGap?: string; side?: string } = {}) {
   const sent: Record<string, unknown>[] = [];
   const client = {
     request: vi.fn((m: Record<string, unknown>) => {
@@ -43,7 +43,7 @@ async function setup(opts: { checked?: string[]; base?: string; reply?: unknown;
   const onChecked = vi.fn();
   const onCommitted = vi.fn();
   view?.unmount();
-  view = render(CommitBox, { client, cwd: "/p", rows, checked: new Set(opts.checked ?? []), onChecked, project: "/proj", base: opts.base ?? "b".repeat(40), onCommitted, ...(opts.generateGap !== undefined && { generateGap: opts.generateGap }) });
+  view = render(CommitBox, { client, cwd: "/p", rows, checked: new Set(opts.checked ?? []), onChecked, project: "/proj", base: opts.base ?? "b".repeat(40), onCommitted, ...(opts.side && { side: opts.side }), ...(opts.generateGap !== undefined && { generateGap: opts.generateGap }) });
   await settle();
   return { sent, onChecked, onCommitted, check: async (paths: string[]) => ((view!.props as { checked: Set<string> }).checked = new Set(paths), await settle()) };
 }
@@ -205,4 +205,13 @@ it("the app's Commit key focuses the message; Push opens the push dialog of HEAD
   await settle();
   expect(m.sent.slice(-2)).toEqual([{ type: "git.log", cwd: "/p", limit: 1 }, { type: "git.branch", cwd: "/p", ref: "refs/heads/main" }]);
   expect(q("git-command")!.textContent).toContain("push origin refs/heads/main:refs/heads/main");
+});
+
+it("a Side commit sends git.commitFiles and git.commitMessage with its explicit Side", async () => {
+  const m = await setup({ checked: ["/p/a.txt"], side: "wsl:Ubuntu", generate: async () => ({ message: "feat: side" }) });
+  await click(q("commit-button"));
+  await new Promise((r) => setTimeout(r, 0));
+  await settle();
+  expect(m.sent.filter((x) => x.type === "git.commitMessage").every((x) => x.side === "wsl:Ubuntu")).toBe(true);
+  expect(m.sent.at(-1)).toMatchObject({ type: "git.commitFiles", cwd: "/p", paths: ["a.txt"], message: "feat: side", side: "wsl:Ubuntu" });
 });
