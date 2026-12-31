@@ -3,7 +3,6 @@
   // the actions of the current branch (same BranchActions as the chip's context menu), with no branch picker.
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
-  import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import { name, ofRepo } from "@web/git-branch-model.ts";
   import { cn } from "@web/lib/utils";
   import { POPUP } from "@web/session-action.ts";
@@ -53,7 +52,7 @@
     aria-busy={busy}
     data-testid="graph-fetch"
   >
-    {#if busy}<LoaderCircleIcon class="animate-spin motion-reduce:animate-none" />{:else}<RefreshCwIcon />{/if}
+    {#if busy}<LoaderCircleIcon class="animate-spin motion-reduce:animate-none" />{/if}
     <span>{t("files.graph.fetch")}</span>
   </Button>
   <ButtonGroupSeparator />

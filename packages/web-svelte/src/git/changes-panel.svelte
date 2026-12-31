@@ -16,7 +16,6 @@
   import Maximize2Icon from "@lucide/svelte/icons/maximize-2";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import Rows2Icon from "@lucide/svelte/icons/rows-2";
-  import SearchIcon from "@lucide/svelte/icons/search";
   import type { FsMediaResult, FsReadResult, GitDiff, GitDiffResult, GitLogResult, GitOperation, GitOperationResult, GitStatusResult } from "@agent-deck/protocol";
   import { untrack, type Snippet } from "svelte";
   import { fileStats, sessionChanges, type Stats } from "@web/changes.ts";
@@ -62,6 +61,7 @@
   import type { RowMenuItem } from "./rollback-dialog.types.ts";
   import CommitBox from "./commit-box.svelte";
   import ConflictBanner from "./conflict-banner.svelte";
+  import ChangesFilter from "./changes-filter.svelte";
   import ChangesSummary from "./changes-summary.svelte";
   import GitOpResult from "./git-op-result.svelte";
   import RepoIcon from "./repo-selector-repo-icon.svelte";
@@ -1015,18 +1015,16 @@
             {@render modeSelect(false)}
             {@render counts()}
             {@render hiddenNote()}
-            <label class="relative flex min-w-20 flex-1 items-center">
-              <SearchIcon class="pointer-events-none absolute left-2 size-4 text-faint" aria-hidden="true" />
-              <input
-                type="search"
+            <div class="ml-auto flex min-w-0 flex-1 items-center justify-end gap-1" data-testid="changes-actions">
+              <ChangesFilter
                 bind:value={filter}
-                placeholder={t("files.changes.filter")}
-                aria-label={t("files.changes.filter")}
-                class="h-9 w-full rounded-md bg-secondary/60 pr-2 pl-8 text-sm outline-none placeholder:text-muted-foreground hover:bg-secondary focus-visible:bg-secondary focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
-                data-testid="changes-filter"
+                label={t("files.changes.filter")}
+                testId="changes-filter"
+                toggleTestId="changes-filter-toggle"
+                wrapperClass="min-w-20 flex-1"
+                buttonClass="size-9 max-md:size-11"
+                inputClass="h-9 w-full max-md:h-11"
               />
-            </label>
-            <div class="ml-auto flex shrink-0 items-center gap-1" data-testid="changes-actions">
               {#if onPopOut}
                 <Button size="icon-sm" variant="ghost" class="size-9 max-md:size-11" onclick={onPopOut} title={t("files.changes.popup")} aria-label={t("files.changes.popupLong")} data-testid="changes-popout">
                   <Maximize2Icon />
@@ -1136,16 +1134,18 @@
       <!-- OpenCode's review file sidebar (240px, 200px in a narrow panel, resizable): filter and folder tree beside the diff. -->
       <div class="@container flex min-h-0 flex-1">
         <div bind:this={listEl} class={cn("flex shrink-0 flex-col border-r", !listWidth && "w-50 @2xl:w-60")} style={listWidth ? `width: min(${listWidth}px, calc(100% - 240px))` : undefined}>
-          <label class="relative flex items-center px-2 pt-2 pb-1">
-            <SearchIcon class="pointer-events-none absolute left-4 size-4 text-faint" aria-hidden="true" />
-            <input
-              type="search"
-              bind:value={filter}
-              placeholder={t("files.changes.filter")}
-              aria-label={t("files.changes.filter")}
-              class="h-8 w-full rounded-md bg-secondary/60 pr-2 pl-8 text-sm outline-none placeholder:text-muted-foreground hover:bg-secondary focus-visible:bg-secondary focus-visible:ring-2 focus-visible:ring-ring"
-              data-testid="changes-filter"
-            />
+          <div class="flex items-center gap-1 px-2 pt-2 pb-1">
+            <div class="flex min-w-0 flex-1 items-center">
+              <ChangesFilter
+                bind:value={filter}
+                label={t("files.changes.filter")}
+                testId="changes-filter"
+                toggleTestId="changes-filter-toggle"
+                wrapperClass="min-w-0 flex-1"
+                buttonClass="size-8"
+                inputClass="h-8 w-full"
+              />
+            </div>
             <Button
               size="icon-sm"
               variant="ghost"
@@ -1162,7 +1162,7 @@
             >
               {#if listView === "list"}<ListTreeIcon />{:else}<ListIcon />{/if}
             </Button>
-          </label>
+          </div>
           {#if !gitMode}
             <div class="flex items-center gap-2 px-2 pb-1">
               {@render scopeGroup()}

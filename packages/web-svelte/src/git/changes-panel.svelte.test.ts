@@ -6,7 +6,7 @@ import { forgetRemoteOps } from "@web/git-remote-ops.ts";
 import { applyEvent, emptySession, type SessionView } from "@web/store.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import ChangesPanel from "./changes-panel.svelte";
-import { q, render, settle } from "./dialogs-test-utils.svelte";
+import { q, render, settle, typeInto } from "./dialogs-test-utils.svelte";
 
 let narrow = false;
 beforeEach(() => {
@@ -125,6 +125,7 @@ it("below md: an accordion of the files, each diff unified under its row; Expand
   expect(buttons().map((b) => b.querySelector("svg[data-icon]")?.getAttribute("data-icon"))).toEqual(["Readme", "Javascript"]);
   expect(q("file-diff")).toBeNull();
   expect(q("changes-filter")).toBeNull();
+  expect(q("changes-filter-toggle")).toBeNull();
   await click(buttons()[1]);
   expect(buttons().map((b) => b.getAttribute("aria-expanded"))).toEqual(["false", "true"]);
   expect(document.querySelectorAll("[data-testid=file-diff]")).toHaveLength(1);
@@ -180,12 +181,41 @@ it("previous/next buttons and the arrow keys cycle the selected file, not while 
   document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
   await settle();
   expect(q("file-position")!.textContent).toBe("2/2");
+  await click(q("changes-filter-toggle"));
   const filter = q<HTMLInputElement>("changes-filter")!;
   filter.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
   await settle();
   expect(q("file-position")!.textContent).toBe("2/2");
   await click(document.querySelector("button[aria-label='Previous file']"));
   expect(q("file-position")!.textContent).toBe("1/2");
+});
+
+it("filter is a search icon by default; clicking reveals and focuses the input; Escape clears and collapses it", async () => {
+  const client = fakeClient({ "/p/a.ts": "a = 2\n", "/p/b.ts": "b = 2\n" });
+  await show(client, [edit("e1", "/p/a.ts", "a = 1", "a = 2"), edit("e2", "/p/b.ts", "b = 1", "b = 2")]);
+  expect(q("changes-filter")).toBeNull();
+  const toggle = q("changes-filter-toggle")!;
+  expect(toggle.querySelector("svg")).not.toBeNull();
+  await click(toggle);
+  const input = q<HTMLInputElement>("changes-filter")!;
+  expect(document.activeElement).toBe(input);
+  await typeInto(input, "b");
+  expect(rows()).toEqual(["Modified b.ts, +1 -1"]);
+  // A non-empty filter stays visible when it loses focus.
+  input.blur();
+  await settle();
+  expect(q("changes-filter")).not.toBeNull();
+  // Escape clears the filter and collapses back to the search icon.
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  await settle();
+  expect(q("changes-filter")).toBeNull();
+  expect(q("changes-filter-toggle")).not.toBeNull();
+  expect(rows()).toHaveLength(2);
+  // Blurring an empty input collapses it too.
+  await click(q("changes-filter-toggle"));
+  q<HTMLInputElement>("changes-filter")!.blur();
+  await settle();
+  expect(q("changes-filter")).toBeNull();
 });
 
 it("shows an empty state without changes", async () => {

@@ -377,6 +377,9 @@ it("filters the file list by path, like OpenCode's Filter files", async () => {
   const parts = [edit("e1", "/p/src/a.ts", "a = 1", "a = 2"), edit("e2", "/p/b.ts", "x = 1", "x = 9")];
   root.render(ChangesPanel, { client: client, view: view(parts), cwd: "/p", onOpen: () => {} }); await settle();
   await flush();
+  await act(async () => {
+    el.querySelector<HTMLElement>("[data-testid='changes-filter-toggle']")!.click();
+  });
   const input = el.querySelector<HTMLInputElement>("input[data-testid='changes-filter']")!;
   const type = (v: string) =>
     act(async () => {

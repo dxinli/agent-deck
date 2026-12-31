@@ -34,6 +34,14 @@ function mount(head: string | undefined) {
   return { request };
 }
 
+it("Fetch has no refresh icon in front of its label", async () => {
+  mount("refs/heads/main");
+  await settle();
+  const button = q("graph-fetch")!;
+  expect(button.textContent!.trim()).toBe("Fetch");
+  expect(button.querySelector("svg")).toBeNull();
+});
+
 it("Fetch actions dropdown has no branch picker: it lists the current branch's actions directly", async () => {
   mount("refs/heads/main");
   await settle();
