@@ -1,7 +1,7 @@
 // Area: Matt Pocock skills artifacts for a Project (CONTEXT.md "Spec", "Ticket", "Artifact").
 // Specs and local Tickets come from `.scratch` in the Project's checkout; Tickets use the recognized issue tracker
 // (`docs/agents/issue-tracker.md`) when available and fall back to `.scratch`. No CLI transcript is parsed.
-import { workListKey, type TicketDetail, type TicketUpdateAction, type WorkFilter, type WorkListResult, type WorkSpecSummary, type WorkTicketSummary } from "@agent-deck/protocol";
+import { workListKey, type TicketDetail, type TicketUpdateAction, type WorkFilter, type WorkListResult } from "@agent-deck/protocol";
 import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Msg, Respond } from "./dispatch.ts";
 import { listScratchArtifacts } from "./work-artifacts.ts";
@@ -13,7 +13,6 @@ import {
   editGithubTicket,
   listGithubSpecs,
   listGithubTickets,
-  listGithubWork,
   originRepo,
   readGithubSpec,
   readGithubTicket,
@@ -21,9 +20,10 @@ import {
   trackerState,
   type OriginResolver,
 } from "./work-tracker.ts";
+import { createWorkReader } from "./work-list.ts";
+import type { WorkflowService } from "./workflow.ts";
 import {
   listSpecs,
-  listSpecsWithStatus,
   readSpec,
   scratchRootOf,
   scratchTicketDetail,
@@ -32,7 +32,7 @@ import {
   setTicketStatus,
   writeScratchFile,
 } from "./work-scratch.ts";
-import { WORK_CACHE_TTL_MS, WorkCache, setLru, trackerSignature, workCache, workSignature } from "./work-cache.ts";
+import { WorkCache, workCache, workSignature } from "./work-cache.ts";
 
 export type WorkTypes =
   | "spec.list"
@@ -41,7 +41,8 @@ export type WorkTypes =
   | "tickets.read"
   | "tickets.update"
   | "artifact.list"
-  | "work.list";
+  | "work.list"
+  | "workflow.action";
 
 export type WorkAreaContext = Pick<DaemonContext, "allowed" | "missingInRoots" | "ghRunner"> & {
   /** Test seam: resolves the GitHub `origin` without starting a git process. */
@@ -50,6 +51,8 @@ export type WorkAreaContext = Pick<DaemonContext, "allowed" | "missingInRoots" |
   cache?: WorkCache;
   /** Test seam: clock for the Work list cache TTL. */
   now?: () => number;
+  /** ADR-0046: the Workflow run service (actions, locks, run summaries and the active-run monitor). */
+  workflow?: WorkflowService;
 };
 
 const str = (v: unknown, max = 4096) => typeof v === "string" && v !== "" && v.length <= max && !v.includes("\0");
@@ -59,17 +62,8 @@ export function createWorkArea(ctx: WorkAreaContext): Area<WorkTypes> {
   const resolveOrigin = ctx.originRepo ?? originRepo;
   const cache = ctx.cache ?? workCache;
   const now = ctx.now ?? Date.now;
-  // Resolved tracker and origin per Project, reused while the tracker config and TTL are unchanged.
-  const resolutions = new Map<string, { sig: string; at: number; tracker: "github" | "local" | "none"; repo?: string }>();
-  const resolveWork = async (cwd: string, sig: string) => {
-    const hit = resolutions.get(cwd);
-    if (hit && hit.sig === sig && now() - hit.at < WORK_CACHE_TTL_MS) return hit;
-    const tracker = detectTracker(cwd);
-    const repo = tracker === "github" ? await resolveOrigin(cwd) : undefined;
-    const next = { sig, at: now(), tracker, ...(repo && { repo }) };
-    setLru(resolutions, cwd, next, 64);
-    return next;
-  };
+  // Resolved tracker and origin per Project, reused while the tracker config is unchanged within the TTL.
+  const reader = createWorkReader({ ghRunner, originRepo: resolveOrigin, now });
 
   const projectCwd = (cwd: unknown): string | undefined => (str(cwd) ? allowed(cwd) : undefined);
   const failCwd = (r: Respond, cwd: unknown) =>
@@ -184,6 +178,7 @@ export function createWorkArea(ctx: WorkAreaContext): Area<WorkTypes> {
       } else return r.fail("bad_request", "unknown ticket action");
       if (!writeScratchFile(root, detail.path, next)) return r.fail("fs_error", "the ticket file could not be written");
       cache.invalidateCwd(cwd);
+      ctx.workflow?.onFileChanged(detail.path);
       const updated = scratchTicketDetail(root, msg.id);
       if (!updated) return r.fail("fs_error", "the ticket vanished after writing");
       return r.reply({ ticket: updated });
@@ -234,65 +229,21 @@ export function createWorkArea(ctx: WorkAreaContext): Area<WorkTypes> {
     const sig = workSignature(cwd);
     if (!msg.fresh) {
       const hit = cache.get<WorkListResult>(key, now(), sig);
-      if (hit) return r.reply(hit);
+      if (hit) return r.reply(await withRuns(cwd, hit));
     }
-    const result = await computeWorkList(cwd, filter);
+    const result = await reader.read(cwd, filter);
     cache.set(key, result, now(), { sig, cwd, filter });
-    return r.reply(result);
+    return r.reply(await withRuns(cwd, result));
   };
 
-  const localWorkResult = (
-    specs: WorkSpecSummary[],
-    tickets: WorkTicketSummary[],
-    artifacts: WorkListResult["artifacts"],
-    tracker: WorkListResult["tracker"],
-    source: WorkListResult["source"],
-    fallback: boolean,
-  ): WorkListResult => ({ specs, tickets, artifacts, tracker, source, fallback });
+  /** Attaches the Project's fresh Workflow run summaries (outside the list cache, so status changes stay current). */
+  const withRuns = async (cwd: string, result: WorkListResult): Promise<WorkListResult> =>
+    ctx.workflow ? { ...result, runs: await ctx.workflow.runs(cwd, result) } : { ...result, runs: [] };
 
-  const computeWorkList = async (cwd: string, filter: WorkFilter): Promise<WorkListResult> => {
-    const root = scratchRootOf(cwd);
-    const scratchSpecsAll = root ? listSpecsWithStatus(root) : [];
-    const scratchTicketsAll = root ? scratchTicketSummaries(root) : [];
-    const artifacts = listScratchArtifacts(cwd);
-    const matches = (closed: boolean) => (filter === "all" ? true : filter === "closed" ? closed : !closed);
-    // Child progress counts every `.scratch` ticket of the feature, including closed ones hidden by the Open filter.
-    const progressByFeature = new Map<string, { done: number; total: number }>();
-    for (const ticket of scratchTicketsAll) {
-      if (!ticket.feature) continue;
-      const p = progressByFeature.get(ticket.feature) ?? { done: 0, total: 0 };
-      p.total += 1;
-      if (ticket.completed) p.done += 1;
-      progressByFeature.set(ticket.feature, p);
-    }
-    const scratchSpecs: WorkSpecSummary[] = scratchSpecsAll
-      .filter((s) => matches(s.status === "closed"))
-      .map((s) => ({
-        source: "scratch",
-        slug: s.slug,
-        title: s.title,
-        path: s.path,
-        ...(s.mtime !== undefined && { mtime: s.mtime }),
-        status: s.status,
-        progress: progressByFeature.get(s.slug) ?? { done: 0, total: 0 },
-      }));
-    const specKeys = new Set(scratchSpecs.map((s) => (s.source === "scratch" ? `scratch:${s.slug}` : `github:${s.id}`)));
-    const scratchTickets: WorkTicketSummary[] = scratchTicketsAll.filter((t) => matches(t.completed)).map((t) => {
-      const key = t.feature ? `scratch:${t.feature}` : undefined;
-      return key && specKeys.has(key) ? { ...t, parentKey: key } : t;
-    });
-    const resolved = await resolveWork(cwd, trackerSignature(cwd));
-    if (resolved.tracker !== "github") {
-      return localWorkResult(scratchSpecs, scratchTickets, artifacts, trackerState(resolved.tracker), "scratch", false);
-    }
-    if (!resolved.repo) {
-      return localWorkResult(scratchSpecs, scratchTickets, artifacts, trackerState("github", undefined, "this Project has no origin remote"), "scratch", true);
-    }
-    const github = await listGithubWork(cwd, filter, ghRunner, resolveOrigin, resolved.repo);
-    if (!github.ok) {
-      return localWorkResult(scratchSpecs, scratchTickets, artifacts, trackerState("github", github.repo, github.reason), "scratch", true);
-    }
-    return localWorkResult([...github.specs, ...scratchSpecs], github.tickets, artifacts, trackerState("github", github.repo), "github", false);
+  const workflowAction = async (msg: Msg<"workflow.action">, r: Respond) => {
+    if (!ctx.workflow) return r.fail("unknown_type", "workflow actions are not available");
+    const res = await ctx.workflow.action({ cwd: msg.cwd, action: msg.action, ...(msg.target !== undefined && { target: msg.target }), ...(msg.topic !== undefined && { topic: msg.topic }) });
+    return res.ok ? r.reply(res.result) : r.fail(res.code, res.message);
   };
 
   const artifactList = async (msg: Msg<"artifact.list">, r: Respond) => {
@@ -310,6 +261,7 @@ export function createWorkArea(ctx: WorkAreaContext): Area<WorkTypes> {
       "tickets.update": ticketUpdate,
       "artifact.list": artifactList,
       "work.list": workList,
+      "workflow.action": workflowAction,
     },
   };
 }

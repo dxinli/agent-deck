@@ -104,6 +104,8 @@ const fake = () => {
       if (sessionId !== "tui-session-1") return { code: "session_not_found", message: `no TUI session ${sessionId}` };
       if (!name.trim()) return { code: "bad_name", message: "name must be 1 to 200 characters" };
     },
+    setWorkflow: () => false,
+    workflowRuns: () => [],
     delete: async (sessionId) => {
       calls.push(`delete:${sessionId}`);
       if (sessionId !== "tui-session-1") return { code: "session_not_found", message: `no TUI session ${sessionId}` };

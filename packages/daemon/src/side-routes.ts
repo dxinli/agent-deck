@@ -93,6 +93,8 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "tickets.update": PATH,
   "artifact.list": PATH,
   "work.list": PATH,
+  // Workflow actions create/reuse Hub TUI Sessions and live on the Hub's tmux (ADR-0046, ADR-0002); Side projects are out of scope.
+  "workflow.action": HUB,
   "media.read": PATH,
   "preview.read": HUB,
   "fs.write": PATH,

@@ -32,9 +32,11 @@
     banner?: Snippet;
     preview?: Snippet;
     edit?: Snippet;
+    /** Extra controls pinned to the bottom of the dialog (Workflow actions). */
+    footer?: Snippet;
   }
 
-  let { open, title, opener, editable = false, mode = "preview", onModeChange, dirty = false, canSave = false, saving = false, onSave, onClose, headerActions, banner, preview, edit }: Props = $props();
+  let { open, title, opener, editable = false, mode = "preview", onModeChange, dirty = false, canSave = false, saving = false, onSave, onClose, headerActions, banner, preview, edit, footer }: Props = $props();
 
   let confirm = $state(false);
   let lastOpener: HTMLElement | null | undefined;
@@ -152,6 +154,7 @@
           <div class="min-h-0 flex-1 overflow-auto" data-testid="work-preview">{@render preview?.()}</div>
         {/if}
       </div>
+      {@render footer?.()}
     </DialogPopup>
   </DialogPortal>
 </Dialog>
