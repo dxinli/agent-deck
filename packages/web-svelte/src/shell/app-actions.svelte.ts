@@ -38,11 +38,15 @@ export function createActions(app: App): ActionsSlice {
   let removedWt: string | undefined;
   let askToken: object | undefined;
   const wtStatus = new Map<string, WorktreeStatusResult>();
-  let warmed = { project: "", path: "", at: 0, scan: "" };
+  let warmed = { project: "", path: "", side: LOCAL_SIDE, at: 0, scan: "" };
 
   const client = () => app.conn.client!;
   const setError = (m: string | undefined) => (app.conn.error = m);
   const setToast = app.ui.setToast;
+  /** The Side owning a Project on the current node (ADR 0046): worktree requests carry it explicitly. */
+  const sideOfProject = (cwd: string) => app.conn.cwdSides[cwd] ?? app.conn.sidebarSide;
+  const sideArg = (side: string) => (side !== LOCAL_SIDE ? { side } : {});
+  const wtKey = (side: string, path: string) => `${side}\0${path}`;
 
   $effect(() => {
     if (openingProject) void app.conn.refreshList();
@@ -51,11 +55,13 @@ export function createActions(app: App): ActionsSlice {
   async function newWorktree(project: string, branch?: string): Promise<string | undefined> {
     if (worktreeJob && !worktreeJob.error) return;
     setError(undefined);
+    const side = sideOfProject(project);
+    const extra = sideArg(side);
     worktreeJob = { project };
-    app.send.newSession(project);
+    app.send.newSession(project, side);
     try {
-      const target = branch ? quickWorktreeTarget((await client().request<WorktreeBranchesResult>({ type: "worktree.branches", cwd: project })).branches, branch) : {};
-      const { path } = await client().request<WorktreeCreateResult>({ type: "worktree.create", cwd: project, ...target });
+      const target = branch ? quickWorktreeTarget((await client().request<WorktreeBranchesResult>({ type: "worktree.branches", cwd: project, ...extra })).branches, branch) : {};
+      const { path } = await client().request<WorktreeCreateResult>({ type: "worktree.create", cwd: project, ...extra, ...target });
       await app.conn.refreshList();
       if (app.send.draftCwd === project) app.send.draftCwd = path;
       worktreeJob = undefined;
@@ -65,15 +71,20 @@ export function createActions(app: App): ActionsSlice {
     }
   }
 
-  async function openInWorktree(project: string, path: string) {
+  async function openInWorktree(project: string, path: string, side?: string) {
     creatingWt = undefined;
     setError(undefined);
-    app.send.newSession(project);
+    app.send.newSession(project, side ?? sideOfProject(project));
     await app.conn.refreshList();
     if (app.send.draftCwd === project) app.send.draftCwd = path;
   }
 
-  const cleanupRequest = <T>(m: Request) => client().request<T>(m);
+  const cleanupRequest = <T,>(m: Request) => {
+    const type = m.type as string;
+    const cwd = (m as { cwd?: string }).cwd;
+    const side = cwd ? sideOfProject(cwd) : app.conn.sidebarSide;
+    return client().request<T>(side !== LOCAL_SIDE && (type.startsWith("worktree.") || type === "git.fetch") ? ({ ...m, side } as Request) : m);
+  };
   const setResuming = (id: string, on: boolean) => {
     const next = new Set(resuming);
     if (on) next.add(id);
@@ -133,28 +144,30 @@ export function createActions(app: App): ActionsSlice {
 
   function warmWorktree(project: string, path: string) {
     const w = warmed;
-    if (w.path === path && Date.now() - w.at < 10_000) return;
-    if (w.scan) void app.conn.client?.request({ type: "worktree.cancel", cwd: w.project, scan: w.scan }).catch(() => {});
+    const side = sideOfProject(project);
+    if (w.path === path && w.side === side && Date.now() - w.at < 10_000) return;
+    if (w.scan) void app.conn.client?.request({ type: "worktree.cancel", cwd: w.project, scan: w.scan, ...sideArg(w.side) }).catch(() => {});
     const scan = crypto.randomUUID();
-    warmed = { project, path, at: Date.now(), scan };
-    app.conn.client?.request<WorktreeStatusResult>({ type: "worktree.status", cwd: project, path, scan }).then(
-      (st) => wtStatus.set(path, st),
+    warmed = { project, path, side, at: Date.now(), scan };
+    app.conn.client?.request<WorktreeStatusResult>({ type: "worktree.status", cwd: project, path, scan, ...sideArg(side) }).then(
+      (st) => wtStatus.set(wtKey(side, path), st),
       () => {},
     );
   }
 
   async function askRemoveWorktree(project: string, path: string) {
     setError(undefined);
+    const side = sideOfProject(project);
     const branch = app.conn.worktrees[project]?.find((w) => w.path === path)?.branch ?? lastSegment(path);
     const tok = {};
     askToken = tok;
-    removingWt = { project, path, branch, cached: wtStatus.get(path), checking: true };
+    removingWt = { project, path, branch, cached: wtStatus.get(wtKey(side, path)), checking: true, side };
     try {
-      const st = await client().request<WorktreeStatusResult>({ type: "worktree.status", cwd: project, path });
+      const st = await client().request<WorktreeStatusResult>({ type: "worktree.status", cwd: project, path, ...sideArg(side) });
       if (askToken !== tok) return;
-      wtStatus.set(path, st);
+      wtStatus.set(wtKey(side, path), st);
       const c = removingWt;
-      if (c?.path === path) removingWt = { ...c, branch: st.branch, status: st, checking: false };
+      if (c?.path === path) removingWt = { ...c, branch: st.branch, status: st, checking: false, side };
     } catch (e) {
       if (askToken !== tok) return;
       const c = removingWt;
@@ -169,11 +182,12 @@ export function createActions(app: App): ActionsSlice {
     removingPaths = n;
   }
 
-  async function removeWorktree(w: { project: string; path: string; branch?: string; status?: WorktreeStatusResult }) {
+  async function removeWorktree(w: { project: string; path: string; branch?: string; status?: WorktreeStatusResult; side?: string }) {
     markRemoving(w.path, true);
     try {
       const st = w.status;
-      const r = await client().request<WorktreeRemoveResult>({ type: "worktree.remove", cwd: w.project, path: w.path, ...(st && { expectSafe: st.safety === "safe", expect: { uncommitted: st.uncommitted, ahead: st.ahead } }) });
+      const side = w.side ?? sideOfProject(w.project);
+      const r = await client().request<WorktreeRemoveResult>({ type: "worktree.remove", cwd: w.project, path: w.path, ...sideArg(side), ...(st && { expectSafe: st.safety === "safe", expect: { uncommitted: st.uncommitted, ahead: st.ahead } }) });
       if (r?.ignoredDeleted) setToast(t("app.main.removedIgnored", { name: w.branch ?? lastSegment(w.path), ignored: ignoredText(r.ignoredDeleted) }));
       if (app.send.draftCwd === w.path) app.send.draftCwd = w.project;
       await app.conn.refreshList();

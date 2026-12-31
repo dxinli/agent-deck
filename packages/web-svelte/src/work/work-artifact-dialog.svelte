@@ -1,7 +1,8 @@
 <script lang="ts">
   // Artifact detail dialog of the Work pane: sandboxed HTML preview, edit/save for `.scratch` pages, read-only Session artifacts.
   import type { EditorView } from "@codemirror/view";
-  import type { FsReadResult, FsWriteResult, HtmlPreviewResult, ScratchArtifact } from "@agent-deck/protocol";
+  import { withSide } from "@web/side-client.ts";
+  import { LOCAL_SIDE, type FsReadResult, type FsWriteResult, type HtmlPreviewResult, type ScratchArtifact } from "@agent-deck/protocol";
   import { sessionArtifacts } from "@web/artifacts.ts";
   import type { RequestError } from "@web/client.ts";
   import { baseName } from "@web/paths.ts";
@@ -19,6 +20,8 @@
   interface Props {
     client: Client;
     cwd: string;
+    /** The Side of the pane (ADR 0046): requests name it explicitly. */
+    side?: string;
     view?: SessionView;
     /** The open Artifact; undefined closes the dialog. */
     selection?: ArtifactSelection;
@@ -30,7 +33,8 @@
     onChanged?: () => void;
   }
 
-  let { client, cwd, view, selection, artifact, opener, refreshSeq = 0, onClose, onChanged }: Props = $props();
+  let { client: rawClient, cwd, side = LOCAL_SIDE, view, selection, artifact, opener, refreshSeq = 0, onClose, onChanged }: Props = $props();
+  const client = $derived(withSide(rawClient, side));
 
   let mode = $state<"preview" | "edit">("preview");
   let frame = $state<HtmlPreviewResult>();

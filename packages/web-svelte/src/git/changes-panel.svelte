@@ -16,7 +16,7 @@
   import Maximize2Icon from "@lucide/svelte/icons/maximize-2";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import Rows2Icon from "@lucide/svelte/icons/rows-2";
-  import type { FsMediaResult, FsReadResult, GitDiff, GitDiffResult, GitLogResult, GitOperation, GitOperationResult, GitStatusResult } from "@agent-deck/protocol";
+  import { LOCAL_SIDE, type FsMediaResult, type FsReadResult, type GitDiff, type GitDiffResult, type GitLogResult, type GitOperation, type GitOperationResult, type GitStatusResult } from "@agent-deck/protocol";
   import { untrack, type Snippet } from "svelte";
   import { fileStats, sessionChanges, type Stats } from "@web/changes.ts";
   import { setChangesSelected } from "@web/changes-focus.ts";
@@ -37,6 +37,7 @@
   import { offer, streak, tipOpenInFileManager } from "@web/recommendations.ts";
   import { repoDir } from "@web/repos.ts";
   import { repoLabel, selectorVisible, type RepoList } from "@web/repo-choice.ts";
+  import { withSide } from "@web/side-client.ts";
   import type { SessionView } from "@web/store.ts";
   import { filePath } from "@web/tools.ts";
   import FileIcon from "@/components/app/file-icon.svelte";
@@ -80,6 +81,8 @@
     client: Client;
     view: SessionView;
     cwd: string;
+    /** The Side of the pane (ADR 0046): every Git / file / media request names it explicitly. */
+    side?: string;
     onOpen: (path: string) => void;
     /** GH-612: Copy path and Copy relative path in a row's menu. */
     onCopy?: (text: string, what: string) => void;
@@ -126,7 +129,8 @@
     commitBoxSeq?: number;
   }
 
-  let { client, view, cwd, onOpen, onCopy, hidden, onCount, onSelectChanges, sessionId, initialChoice, onPopOut, reveal, emptyText, repos, ignoreSubmodules, onReload, onGitWrite, onResolve, project, onSend, generateGap, embedded, stacked, refreshSeq, commitBoxSeq }: Props = $props();
+  let { client: rawClient, view, cwd, side = LOCAL_SIDE, onOpen, onCopy, hidden, onCount, onSelectChanges, sessionId, initialChoice, onPopOut, reveal, emptyText, repos, ignoreSubmodules, onReload, onGitWrite, onResolve, project, onSend, generateGap, embedded, stacked, refreshSeq, commitBoxSeq }: Props = $props();
+  const client = $derived(withSide(rawClient, side));
 
   const narrowNow = narrowRune();
   const narrow = $derived(narrowNow.current);

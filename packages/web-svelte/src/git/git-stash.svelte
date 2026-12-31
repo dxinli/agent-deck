@@ -2,8 +2,9 @@
   import { focusOnMount } from "@/lib/focus-on-mount";
   // The Graph tab's stash section (Graph tab; wire `git.stashList` and the writes): list, push dialog, apply, pop, drop with a confirm.
   import { untrack } from "svelte";
-  import type { GitStash, GitStashListResult } from "@agent-deck/protocol";
+  import { LOCAL_SIDE, type GitStash, type GitStashListResult } from "@agent-deck/protocol";
   import type { connect, RequestError } from "@web/client.ts";
+  import { withSide } from "@web/side-client.ts";
   import { ofRepo } from "@web/git-branch-menu-text.ts";
   import type { OpReply, StashRequest } from "@web/git-remote-ops.ts";
   import { dateFormat } from "@web/i18n.ts";
@@ -26,6 +27,8 @@
 
   type Props = {
     client: Client;
+    /** The Side of the pane (ADR 0046): requests name it explicitly. */
+    side?: string;
     cwd: string;
     exact?: boolean;
     repoName?: string;
@@ -36,7 +39,8 @@
     /** Counts the palette's Stash asks: each opens the message dialog. */
     pushAsk?: number;
   };
-  let { client, cwd, exact, repoName, version, busy, onRun, open, pushAsk = 0 }: Props = $props();
+  let { client: rawClient, cwd, side = LOCAL_SIDE, exact, repoName, version, busy, onRun, open, pushAsk = 0 }: Props = $props();
+  const client = $derived(withSide(rawClient, side));
 
   const of = (x: string) => ofRepo(x, repoName);
   const ex = $derived(exact ? { exact: true as const } : {});

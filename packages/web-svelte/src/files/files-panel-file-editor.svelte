@@ -14,6 +14,7 @@
   import { editorKey } from "@web/pane-ref.ts";
   import { baseName, dirName, relPath, repoDir } from "@web/paths.ts";
   import type { RepoList } from "@web/repo-choice.ts";
+  import { withSide } from "@web/side-client.ts";
   import FileIcon from "@/components/app/file-icon.svelte";
   import { Badge } from "@/components/ui/badge";
   import { Button } from "@/components/ui/button";
@@ -53,7 +54,8 @@
     viewReadOnly?: boolean;
   }
 
-  let { store, path, cwd, side = LOCAL_SIDE, client, viewRef, onSend, onFolder, onLink, repos, onOpenCommit, viewReadOnly }: Props = $props();
+  let { store, path, cwd, side = LOCAL_SIDE, client: rawClient, viewRef, onSend, onFolder, onLink, repos, onOpenCommit, viewReadOnly }: Props = $props();
+  const client = $derived(withSide(rawClient, side));
 
   const snap = editorStore(() => store);
   const tabs = $derived(snap.current.tabs);

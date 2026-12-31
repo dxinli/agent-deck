@@ -418,3 +418,28 @@ const fetchAndReload = async (c: ReturnType<typeof fake>) => {
   expect(c.sent.some((m) => m.type === "git.fetch")).toBe(true);
   expect(logs(c).at(-1)).toMatchObject({ fresh: true });
 };
+
+it("a Side Git pane sends git.log/status/diff/stashList/commit with its explicit Side", async () => {
+  const c = fake();
+  await mount(c, { side: "wsl:Ubuntu" });
+  expect(logs(c).length).toBeGreaterThan(0);
+  expect(logs(c).every((m) => m.side === "wsl:Ubuntu")).toBe(true);
+  const diffs = c.sent.filter((m) => m.type === "git.diff");
+  expect(diffs.length).toBeGreaterThan(0);
+  expect(diffs.every((m) => m.side === "wsl:Ubuntu")).toBe(true);
+  q("git-stashes")!.click();
+  await flush();
+  const stash = c.sent.filter((m) => m.type === "git.stashList");
+  expect(stash.length).toBeGreaterThan(0);
+  expect(stash.every((m) => m.side === "wsl:Ubuntu")).toBe(true);
+  // A stash write goes through the pane's Side-wrapped client as well.
+  await click(q("stash-push")!);
+  await click(q("git-stash-push-confirm")!);
+  await flush();
+  await vi.waitFor(() => expect(c.sent.some((m) => m.type === "git.stashPush")).toBe(true));
+  expect(c.sent.filter((m) => m.type === "git.stashPush").every((m) => m.side === "wsl:Ubuntu")).toBe(true);
+  rowEls()[0]!.click();
+  await flush();
+  await vi.waitFor(() => expect(c.sent.some((m) => m.type === "git.commit")).toBe(true));
+  expect(c.sent.filter((m) => m.type === "git.commit").every((m) => m.side === "wsl:Ubuntu")).toBe(true);
+});

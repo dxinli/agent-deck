@@ -96,7 +96,10 @@ export function createSend(app: App): SendSlice {
     const data = (await readDataUrl(file)).replace(/^data:[^,]*,/, "");
     return uploadWithRetry(async (o) => (await client().request<UploadResult>({ type: "fs.upload", name: file.name, data, ...o, ...(uploadCwd && { cwd: uploadCwd }) })).path, owner, rotate);
   };
-  const search = (cwd: string) => (query: string) => (status() === "connected" ? client().request<FsSearchResult>({ type: "fs.search", cwd, query }, { timeoutMs: 10_000 }).then((r) => r.paths) : Promise.reject(new Error(`the daemon is ${status()}`)));
+  const search = (cwd: string, side?: string) => (query: string) =>
+    status() === "connected"
+      ? client().request<FsSearchResult>({ type: "fs.search", cwd, query, ...(side && side !== LOCAL_SIDE && { side }) }, { timeoutMs: 10_000 }).then((r) => r.paths)
+      : Promise.reject(new Error(`the daemon is ${status()}`));
 
   return {
     newSession,

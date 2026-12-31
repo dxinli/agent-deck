@@ -10,11 +10,12 @@
   import ImagesIcon from "@lucide/svelte/icons/images";
   import NetworkIcon from "@lucide/svelte/icons/network";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
-  import { workListKey, workListKeyCwd, type ArtifactListResult, type ScratchArtifact, type WorkFilter, type WorkListResult, type WorkSpecSummary, type WorkTicketSummary } from "@agent-deck/protocol";
+  import { LOCAL_SIDE, workListKey, workListKeyCwd, type ArtifactListResult, type ScratchArtifact, type WorkFilter, type WorkListResult, type WorkSpecSummary, type WorkTicketSummary } from "@agent-deck/protocol";
   import { sessionArtifacts } from "@web/artifacts.ts";
   import type { RequestError } from "@web/client.ts";
   import type { SessionView } from "@web/store.ts";
   import type { WorkGraphNode } from "@web/work-graph.ts";
+  import { withSide } from "@web/side-client.ts";
   import { loadWorkFilter, loadWorkView, saveWorkFilter, saveWorkView, type WorkView } from "@web/work-state.ts";
   import { Button } from "@/components/ui/button";
   import type { Client } from "@/files/files-panel.types.ts";
@@ -27,7 +28,9 @@
   import { cacheDropCwd, cacheGet, cacheSet } from "./work-list-cache.ts";
   import { isScratchPath, ticketBadge, trackerText, workErrorText, workSpecKey } from "./work-display.ts";
 
-  let { client, cwd, sessionView, visible = true }: { client: Client; cwd: string; sessionView?: SessionView; visible?: boolean } = $props();
+  let { client: rawClient, cwd, side = LOCAL_SIDE, sessionView, visible = true }: { client: Client; cwd: string; side?: string; sessionView?: SessionView; visible?: boolean } = $props();
+  /** Every Work request names its Side explicitly (ADR 0046); the Hub-local pane keeps the plain client. */
+  const client = $derived(withSide(rawClient, side));
 
   let filter = $state<WorkFilter>(loadWorkFilter());
   let viewMode = $state<WorkView>(loadWorkView());
@@ -152,11 +155,27 @@
     );
   }
 
+  let lastWorkClient: Client | undefined;
   watch(
     () => [client, cwd, visible, filter],
     () => {
       const c = client;
       const cwdAt = cwd;
+      if (lastWorkClient !== c) {
+        lastWorkClient = c;
+        loadedKey = undefined;
+        revalidatedKey = undefined;
+        result = undefined;
+        artifacts = undefined;
+        loading = false;
+        listError = "";
+        expanded = {};
+        activeSpecKey = undefined;
+        activeTicketId = undefined;
+        activeSelection = undefined;
+        reqSeq += 1;
+        artSeq += 1;
+      }
       if (!cwdAt || !visible) return;
       const key = workListKey(cwdAt, filter);
       if (loadedKey !== key) {

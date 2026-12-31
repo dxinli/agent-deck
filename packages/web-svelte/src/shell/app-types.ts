@@ -159,7 +159,7 @@ export interface SendSlice {
   readonly project: string | undefined;
   upload(owner: () => UploadOwner, cwd?: string, rotate?: () => void): (file: File) => Promise<string>;
   readonly uploadDraft: (file: File) => Promise<string>;
-  search(cwd: string): (query: string) => Promise<string[]>;
+  search(cwd: string, side?: string): (query: string) => Promise<string[]>;
 }
 
 export interface TabsSlice {
@@ -185,9 +185,9 @@ export interface ActionsSlice {
   createProject(a: { parent: string; name: string; gitInit: boolean; side?: string }): Promise<void>;
   cloneRepo(a: { parent: string; url: string; name: string; id: string; side?: string }, onProgress: (p: CloneProgress) => void): Promise<void>;
   worktreeJob: { project: string; error?: string } | undefined; newWorktree(project: string, branch?: string): Promise<string | undefined>;
-  creatingWt: string | undefined; openInWorktree(project: string, path: string): Promise<void>;
+  creatingWt: string | undefined; openInWorktree(project: string, path: string, side?: string): Promise<void>;
   removingWt: import("@web/app-shell.ts").RemovingWt | undefined; askRemoveWorktree(project: string, path: string): Promise<void>;
-  removeWorktree(w: { project: string; path: string; branch?: string; status?: WorktreeStatusResult }): Promise<void>; warmWorktree(project: string, path: string): void;
+  removeWorktree(w: { project: string; path: string; branch?: string; status?: WorktreeStatusResult; side?: string }): Promise<void>; warmWorktree(project: string, path: string): void;
   removingPath(path: string): boolean; markRemoving(path: string, on: boolean): void;
   cleanup: CleanupScope | undefined; cleanupRequest<T>(m: Request): Promise<T>; labeling: string | undefined;
   projectSettings: { open: boolean; cwd: string; side?: string } | undefined;
@@ -285,7 +285,7 @@ export interface CmdsSlice {
   palette: { start?: string } | undefined; paletteOpener: Element | null; readonly prefixOn: boolean;
   quickOpen: boolean; quickOpenQuery: string; readonly canQuickOpen: boolean; showQuickOpen(): void; hideQuickOpen(restoreFocus: boolean): void;
   findOpen: boolean; readonly findQuery: string | undefined; readonly findReplace: boolean; showFind(withReplace?: boolean): void; hideFind(restoreFocus: boolean): void;
-  grep(cwd: string): (q: import("@/files/find-in-files.types.ts").FindQuery) => Promise<import("@agent-deck/protocol").FsGrepResult>; replaceFiles(cwd: string): (r: import("@/files/find-in-files.types.ts").FindReplace) => Promise<import("@agent-deck/protocol").FsReplaceResult>; undoReplace(cwd: string): (id: string, unsaved: string[]) => Promise<import("@agent-deck/protocol").FsReplaceResult>;
+  grep(cwd: string, side?: string): (q: import("@/files/find-in-files.types.ts").FindQuery) => Promise<import("@agent-deck/protocol").FsGrepResult>; replaceFiles(cwd: string, side?: string): (r: import("@/files/find-in-files.types.ts").FindReplace) => Promise<import("@agent-deck/protocol").FsReplaceResult>; undoReplace(cwd: string, side?: string): (id: string, unsaved: string[]) => Promise<import("@agent-deck/protocol").FsReplaceResult>;
   shortcutsOpen: boolean; shortcutsEdit: string | undefined; closeShortcuts(): void;
   mcp: DialogOf<{ cwd: string }>; skillsDialog: DialogOf<{ cwd: string }>;
   shellsDialog: DialogOf<{ sessionId?: string }>; plugins: DialogOf<{ cwd: string }>;

@@ -17,7 +17,7 @@ export type OnSide = "forward" | "unsupported" | "media" | "page" | "openApp";
  *   refused and never inferred from a path.
  * - `request`: the Side that raised `requestId`, else the Hub.
  * - `fanOut`: the router splits the message over the Hub and every ready Side (`push.focus`, `fs.watch`).
- * The forwardable classes (`session` … `explicit`) honour an explicit `side` first; `hub`, `request` and `fanOut` never do.
+ * The forwardable classes (`session` … `explicit`) honour an explicit `side` first (unknown/offline side = error, never a fallback); `hub`, `request` and `fanOut` never do, except `fs.watch` whose explicit `side` sends its paths to that node only.
  */
 export type Route = { readonly by: "hub" | "request" | "fanOut" | "explicit" } | { readonly by: "session" | "sessionOrPath" | "path" | "terminal" | "named"; readonly onSide?: OnSide };
 export type RouteClass = Route["by"];
