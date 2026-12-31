@@ -15,7 +15,7 @@ Databases 不新增设置段：Data endpoint 映射是 Hub 本地运行态，存
 | `codex` | Codex 账户 |
 | `history` | Local history 开关与上限 |
 | `jira` | Jira 站点与凭据引用（凭据本体在 `secrets.json`） |
-| `git` | 仓库扫描（含自动检测、子目录深度）、commit message 格式/指令与模型、submodules |
+| `git` | 仓库扫描（含自动检测、子目录深度）、commit message 格式/指令与模型、默认 PR 模板、submodules |
 | `sessions.defaultCli` | 默认 CLI：`claude` / `codex` / `pi` |
 | `launcher` | `port`、`roots`、`tailscale`、`lan`、`updateCheck`、`osNotify`、`open` |
 | `labels` | Project 与 Side 的名字、图标（Label） |
@@ -39,6 +39,11 @@ Databases 不新增设置段：Data endpoint 映射是 Hub 本地运行态，存
 - 开启 `conventional` 时，生成器提示词追加格式要求；Git Pane 的 Current changes 提交框在消息为空时点 Commit 先用模型生成（`git.commitMessage`），再校验并提交；手动输入和 Amend 同样校验；daemon 的 `git.commitFiles` 会再次校验，不能绕过。
 - `git.commitMessageInstruction` 与项目级 `commitMessageInstructions` 只是模型生成提示，不校验手动提交的格式。
 
+## Pull request
+
+- Create pull request…（GitLab 为 Create merge request…）优先读取项目里的 `.github/pull_request_template.md`（也兼容 GitHub 的单模板位置：`.github/PULL_REQUEST_TEMPLATE.md`、根目录 `pull_request_template.md` / `PULL_REQUEST_TEMPLATE.md`、`docs/` 下同名文件），把内容编码为托管平台创建页的 PR / MR 描述；符号链接和仓库外文件不读。
+- 项目没有模板时使用 `git.pullRequestTemplate`；设置中默认是常见的 `Summary / Changes / Testing` 模板，留空也回退到这个内置默认。模板最长 4000 字符（`PULL_REQUEST_TEMPLATE_MAX`）。
+
 ## Open in app
 
 - `Settings › Files & Git › Open in app`：Hub 本地的自定义编辑器命令与菜单名（`editor` 段）；只有 Host-local browser 能修改，Remote browser 只读。Host-local browser 的 Reveal、默认应用、自定义命令和探测到的编辑器由 Daemon 在它所在机器（以及 WSL Side 宿主 Windows）执行；SSH Side 只允许 Hub 机器的 VS Code / Cursor / OpenIDEA / Winc 经 SSH 打开。
@@ -50,7 +55,7 @@ TUI-only 化之后删掉的段留在 `packages/daemon/src/settings.ts` 的 `REMO
 
 ## 浏览器侧状态
 
-- 工作台布局（每个浏览器各自一份）：`agent-deck.tabs`（只含 Session id 与 New session tab）、`agent-deck.split`（只含 Session）、`agent-deck.closed-tabs`、`agent-deck.paneTabs`（固定 Side / Bottom panel 与 Pane sheet 的选中项，只使用 `files`、`git`、`work`、`terminal`、`databases`）、`agent-deck.sidePanelOpen` / `agent-deck.terminalOpen`（默认收起，记住上次开关）、`agent-deck.terminalHeight`、`agent-deck.sidebarWidth`、`agent-deck.sidebarView`、`agent-deck.collapsed`、`agent-deck.tabAutoClose`、`agent-deck.diffMode` / `agent-deck.diffScope` 等；Git 历史区域高度、Work 子视图（Artifacts 开关）与筛选（`Open | Closed`，旧值 `all` 按 `open` 处理）也按浏览器记住。
+- 工作台布局（每个浏览器各自一份）：`agent-deck.tabs`（只含 Session id 与 New session tab）、`agent-deck.split`（只含 Session）、`agent-deck.closed-tabs`、`agent-deck.paneTabs`（固定 Side / Bottom panel 与 Pane sheet 的选中项，只使用 `files`、`git`、`work`、`terminal`、`databases`）、`agent-deck.bottomTabs`（Bottom panel 打开的 Pane tab 集合，只使用 `terminal`、`databases`）、`agent-deck.sidePanelOpen` / `agent-deck.terminalOpen`（默认收起，记住上次开关）、`agent-deck.terminalHeight`、`agent-deck.sidebarWidth`、`agent-deck.sidebarView`、`agent-deck.collapsed`、`agent-deck.tabAutoClose`、`agent-deck.diffMode` / `agent-deck.diffScope` 等；Git 历史区域高度、Work 子视图（Artifacts 开关）与筛选（`Open | Closed`，旧值 `all` 按 `open` 处理）也按浏览器记住。
 - 其他：`agent-deck.token`、`agent-deck.theme`、`agent-deck.colorTheme`、`agent-deck.theme-options`、`agent-deck.locale`、`agent-deck.side` / `agent-deck.side.<kind>`、`agent-deck.editorTabs` / `agent-deck.editorDrafts`、`agent-deck.drafts`、`agent-deck.keybindings`、`agent-deck.key-tips`、`agent-deck.guide`、`agent-deck.recommendations`、`agent-deck.seen` / `agent-deck.shown-activity`、`agent-deck.lastWorkspaceUrl` 等。
 - 旧布局键在加载时清理或忽略：`agent-deck.layout`、`agent-deck.terminalDock`、`agent-deck.dockedSessions`、`agent-deck.pinned-tabs`、`agent-deck.tabGrouping`、`agent-deck.tabCompact`、`agent-deck.tab-groups-collapsed*`、`agent-deck.standalone-active`；旧 `agent-deck.sidePanelHidden` 迁移到 `agent-deck.sidePanelOpen` 后移除。`agent-deck.tabs`、`agent-deck.closed-tabs`、`agent-deck.split` 中的旧 Pane / addon / item / standalone / Databases 记录会被过滤或降级；旧 `#plan:` / `#file:` / `#artifact:` hash 退到 owner Session，旧 `#databases` / `#filesystem` / `#home-terminal` / `#file:@...` hash 回到 workspace，不出现坏 tab 或空 panel。`agent-deck.paneTabs` 中的旧 Pane id（`changes` / `graph` / `plan` / `tickets` / `artifacts`）当缓存直接忽略、不做迁移，回退到 `files`；旧 `pane.changes`、`pane.graph`、`pane.plan`、`pane.tickets`、`pane.artifacts` 命令已删除，不设别名。
 - Tool view 单一路由（`/tools`）及其 Terminal dock / Databases 面板的开合与尺寸按浏览器记忆（`agent-deck.toolTerminalOpen`、`agent-deck.toolTerminalHeight`、`agent-deck.toolDatabasesOpen`、`agent-deck.toolDatabasesWidth`），不属于工作台布局存储；同一时刻只显示一个 Side，页面级 Side 选择器作用于 Filesystem 与 HOME Terminal（Databases 只做 Hub 本机）。旧 Tool view 路径（`/tools/filesystem`、`/tools/home-terminal`、`/tools/databases`）重定向到 `/tools` 并触发对应区域。

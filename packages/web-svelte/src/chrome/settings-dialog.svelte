@@ -220,7 +220,7 @@
     {@const marked = overriddenIn.has(`${r.sec}.${r.key}`)}
     {@const described = `${id}-hint${marked ? ` ${id}-overridden-text` : ""}`}
     {#if r.kind === "text"}
-      <InstructionSetting {id} {label} {hint} value={value as string} placeholder={DEFAULT_COMMIT_INSTRUCTION} onSave={(next) => void save(patch(next))} />
+      <InstructionSetting {id} {label} {hint} value={value as string} placeholder={r.placeholder ?? DEFAULT_COMMIT_INSTRUCTION} max={r.max} onSave={(next) => void save(patch(next))} />
     {:else if r.kind === "list"}
       <ListSetting {id} {label} {hint} value={value as string[]} {saving} onSave={(next) => save(patch(next), undefined, true)} />
     {:else}
@@ -416,6 +416,7 @@
         {@render loading()}
         {@render daemonSection(SECTIONS.repositories)}
         {@render daemonSection(SECTIONS.commitMessage, projectInstruction)}
+        {@render daemonSection(SECTIONS.pullRequest)}
         {@render daemonSection(SECTIONS.history)}
         {#if !isAndroidBrowser()}
           {#if !onDaemonMachine()}

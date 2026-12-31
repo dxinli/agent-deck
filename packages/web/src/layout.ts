@@ -124,6 +124,47 @@ export function rememberPane(p: PaneId | "session") {
   savePaneTabs(n);
 }
 
+/** The open Bottom panel tabs, in fixed order, remembered per browser. Absent before independent tabs (legacy: the open flag showed both). */
+export const BOTTOM_TABS_KEY = "agent-deck.bottomTabs";
+
+/** Never throws: bad input reads as no open tabs; unknown panes drop and the fixed Bottom order wins. */
+export function parseBottomTabs(raw: string | null): PaneId[] {
+  try {
+    const v = raw === null ? undefined : JSON.parse(raw);
+    if (!Array.isArray(v)) return [];
+    return BOTTOM_PANES.filter((p) => v.includes(p));
+  } catch {
+    return [];
+  }
+}
+
+// Storage blocked: the open tabs last while the page is open.
+let bottomTabsMemory: PaneId[] | undefined;
+
+/** The stored open Bottom panel tabs; `undefined` when no choice is stored yet (or storage is blocked and none was seen). */
+export function loadBottomTabs(): PaneId[] | undefined {
+  let raw: string | null;
+  try {
+    raw = localStorage.getItem(BOTTOM_TABS_KEY);
+  } catch {
+    return bottomTabsMemory;
+  }
+  if (raw === null) return undefined;
+  const tabs = parseBottomTabs(raw);
+  bottomTabsMemory = tabs;
+  return tabs;
+}
+
+export function saveBottomTabs(tabs: readonly PaneId[]) {
+  const list = BOTTOM_PANES.filter((p) => tabs.includes(p));
+  bottomTabsMemory = list;
+  try {
+    localStorage.setItem(BOTTOM_TABS_KEY, JSON.stringify(list));
+  } catch {
+    // See `bottomTabsMemory`.
+  }
+}
+
 const LEGACY_LAYOUT_KEYS = ["agent-deck.layout", "agent-deck.terminalDock", "agent-deck.dockedSessions"];
 
 /** Drops the stored layout settings of removed features (moved panes, side flip, old terminal dock, docked sessions); blocked storage is ignored. */

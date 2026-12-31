@@ -8,7 +8,7 @@ import type { Area, Msg, Respond } from "./dispatch.ts";
 import { GitRequestError, NOT_TOP, answer, gitRequest, read as gitRead, write as gitWrite } from "./git-request.ts";
 import { WorktreeError, gitBlame, gitDiff, gitFileAt, gitLog, gitOperationOf, gitRefs, gitShow, isHash } from "./git.ts";
 import { gitBranch, gitFetch, gitPull, gitPush, gitTagDelete, gitTagRemote } from "./git-remote.ts";
-import { commitMessageFormatRule } from "@agent-deck/protocol";
+import { DEFAULT_PULL_REQUEST_TEMPLATE, commitMessageFormatRule } from "@agent-deck/protocol";
 import { DEFAULT_COMMIT_MODEL, generateCodexCommitMessage, generateCommitMessage, generatePiCommitMessage, instructionFor, promptFor } from "./commit-message.ts";
 import { commitMessageFormatFor, commitMessageModelFor, defaultCliFor } from "./project-overrides.ts";
 import { gitAbort, gitBranchCreate, gitCheckout, gitCommitAction, gitCommitDiff, gitCommitFiles, gitCommitMenu, gitContinue, gitMergeRebase, gitReword, gitRollback, gitRollbackHunk, gitRollbackPreview, gitStash, gitStashList, gitStashPush, gitTag, gitTagCreate, gitTagSigning } from "./git-write.ts";
@@ -191,7 +191,7 @@ export function createGitArea(ctx: GitAreaContext): Area<GitTypes> {
     }
   };
   const branch = async (msg: Msg<"git.branch">, r: Respond) =>
-    answer(r, await gitRequest(git, msg, gitRead(async (cwd, inside) => ({ branch: await gitBranch(cwd, msg.ref, { allowed: inside }) }))));
+    answer(r, await gitRequest(git, msg, gitRead(async (cwd, inside) => ({ branch: await gitBranch(cwd, msg.ref, { allowed: inside, pullRequestTemplate: appSettings.get().git.pullRequestTemplate || DEFAULT_PULL_REQUEST_TEMPLATE }) }))));
   const pushPull = async (msg: Msg<"git.push" | "git.pull">, r: Respond) =>
     answer(r, await gitRequest(git, msg, gitWrite(async (cwd, inside) => {
       if (typeof msg.ref !== "string" || !isHash(msg.local) || !Array.isArray(msg.argv) || !msg.argv.every((a) => typeof a === "string") || (msg.type === "git.push" && msg.lease !== undefined && !isHash(msg.lease))) throw new GitRequestError("bad_request", "ref, local, lease and argv must be a branch, full commit hashes and the shown command");

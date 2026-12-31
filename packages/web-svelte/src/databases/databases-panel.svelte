@@ -16,7 +16,6 @@
     type DataSourceDescriptorResult,
   } from "@agent-deck/protocol";
   import { baseName } from "@web/paths.ts";
-  import { onDaemonMachine } from "@web/open-external-menu.ts";
   import { projectName } from "@web/tabs.ts";
   import type { Key } from "@web/i18n.ts";
   import ConfirmDialog from "@/components/app/session-actions-confirm-dialog.svelte";
@@ -133,11 +132,6 @@
     return (navigator as Navigator & { userAgentData?: { mobile?: boolean } }).userAgentData?.mobile === true;
   };
   const mobileBrowser = isMobileBrowser();
-  const remoteBrowser = !onDaemonMachine();
-  const browserContext = $derived(mobileBrowser ? "mobile" : remoteBrowser ? "remote" : "host-local");
-  const browserContextKey = $derived(
-    browserContext === "mobile" ? "app.databases.context.mobile" : browserContext === "remote" ? "app.databases.context.remote" : "app.databases.context.hostLocal",
-  );
 
   const connectionDescriptor = async (sourceKey: string, includePassword: boolean): Promise<DataSourceDescriptor> => {
     const result = await client.request<DataSourceDescriptorResult>(
@@ -490,8 +484,7 @@
 {/snippet}
 
 <section class="flex min-h-0 flex-1 flex-col overflow-auto p-4" data-testid="databases" aria-label={t("app.databases.title")}>
-  <div class="mb-3 flex items-center gap-2">
-    <p class="min-w-0 flex-1 text-muted-foreground text-xs" data-testid="databases-context" data-browser-context={browserContext}>{t(browserContextKey)}</p>
+  <div class="mb-3 flex items-center justify-end gap-2">
     <IconButton class="shrink-0" label={t("app.databases.refresh")} onClick={() => void scan()} testId="databases-refresh" disabled={phase === "loading"}>
       <RefreshCwIcon class={phase === "loading" ? "animate-spin motion-reduce:animate-none" : undefined} />
     </IconButton>

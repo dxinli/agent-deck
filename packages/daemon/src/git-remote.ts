@@ -1,8 +1,9 @@
 // Remote operations of the Graph tab (Graph tab; wire `git.fetch`, later `git.push`/`git.pull`):
 // started by a click, so the repository's hooks run like in a terminal; they never prompt for credentials.
-import { isAbsolute, normalize, resolve } from "node:path";
+import { lstat, readFile, realpath } from "node:fs/promises";
+import { isAbsolute, join, normalize, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HARDEN, pullRequestPageOf, tagDeleteArgv, tagDeleteRemoteArgv, wslHostPath, wslPathOf } from "@agent-deck/protocol";
+import { DEFAULT_PULL_REQUEST_TEMPLATE, HARDEN, PULL_REQUEST_TEMPLATE_MAX, PULL_REQUEST_TEMPLATE_PATHS, pullRequestPageOf, tagDeleteArgv, tagDeleteRemoteArgv, wslHostPath, wslPathOf } from "@agent-deck/protocol";
 import type { GitBranchInfo, GitBranchResult } from "@agent-deck/protocol";
 import { ceilingEnv, gitDirsOf, gitOperation, gitRefs, isHash, real, topIn, WorktreeError } from "./git.ts";
 import { BATCH_SSH, runGit } from "./git-runner.ts";
@@ -204,8 +205,34 @@ export function checkedOutOf(worktree: string, top: string): string | undefined 
   return sameDir(p, top) ? "here" : normalize(p);
 }
 
+/** The repository's own PR template: the first regular, non-empty, in-repo file among GitHub's default paths, or undefined. */
+async function projectPullRequestTemplate(top: string): Promise<string | undefined> {
+  let root: string;
+  try {
+    root = await realpath(top);
+  } catch {
+    return undefined;
+  }
+  for (const rel of PULL_REQUEST_TEMPLATE_PATHS) {
+    try {
+      const file = join(top, rel);
+      const st = await lstat(file);
+      if (!st.isFile()) continue;
+      const realFile = await realpath(file);
+      const inside = relative(root, realFile);
+      if (!inside || inside.startsWith("..") || isAbsolute(inside)) continue;
+      if (st.size > PULL_REQUEST_TEMPLATE_MAX * 4) continue;
+      const text = (await readFile(realFile, "utf8")).replace(/^\uFEFF/, "").trim();
+      if (text && text.length <= PULL_REQUEST_TEMPLATE_MAX) return text;
+    } catch {
+      // Missing, unreadable, or not a regular file: try the next location.
+    }
+  }
+  return undefined;
+}
+
 /** Everything the menu shows and the exact argv of each action, re-read from git. */
-export async function branchInfo(top: string, ref: string, env: NodeJS.ProcessEnv, remotes: Set<string>, urls?: Map<string, string>): Promise<GitBranchInfo> {
+export async function branchInfo(top: string, ref: string, env: NodeJS.ProcessEnv, remotes: Set<string>, urls?: Map<string, string>, pullRequestTemplate?: string): Promise<GitBranchInfo> {
   const f = (...fields: string[]) => `--format=${fields.join(`%1f`)}%1e`;
   const rows = (out: string) => out.split(RS).map((r) => r.replace(/^\n/, "")).filter(Boolean).map((r) => r.split(US));
   const own = rows((await local(top, ["for-each-ref", f("%(refname)", "%(objectname)", "%(upstream)", "%(upstream:remotename)", "%(upstream:remoteref)", "%(push:remotename)", "%(worktreepath)"), "--", ref], env)).out).find((r) => r[0] === ref);
@@ -267,7 +294,7 @@ export async function branchInfo(top: string, ref: string, env: NodeJS.ProcessEn
     else info.pull = [...HARDEN, "fetch", "--no-recurse-submodules", upRemote, `${upRef}:${ref}`];
     // Pull request entry: browser page of the host, for a local branch pushed to its remote and not the remote's default branch.
     const remoteUrl = info.remote ? urls?.get(info.remote) : undefined;
-    const page = remoteUrl ? pullRequestPageOf(remoteUrl, headBranch, defaultBranch) : undefined;
+    const page = remoteUrl ? pullRequestPageOf(remoteUrl, headBranch, defaultBranch, pullRequestTemplate) : undefined;
     let prWhy: string | undefined;
     if (!info.remote) prWhy = "No remote";
     else if (!page) prWhy = "Unsupported host";
@@ -297,13 +324,14 @@ export async function branchInfo(top: string, ref: string, env: NodeJS.ProcessEn
   return info;
 }
 
-/** Menu data of a local or remote-tracking branch; null outside a work tree. */
-export async function gitBranch(cwd: string, ref: string, o: RemoteOptions): Promise<GitBranchResult["branch"]> {
+/** Menu data of a local or remote-tracking branch; null outside a work tree. `pullRequestTemplate`: the Settings default when the repository has no template. */
+export async function gitBranch(cwd: string, ref: string, o: RemoteOptions & { pullRequestTemplate?: string }): Promise<GitBranchResult["branch"]> {
   const r = mergeRef(ref);
   const top = await topIn(cwd, o.allowed);
   if (!top) return null;
   const { names, urls } = await remoteConfigOf(top);
-  return branchInfo(top, r, { ...process.env, ...(await ceilingEnv(top)), GIT_TERMINAL_PROMPT: "0" }, names, urls);
+  const template = (await projectPullRequestTemplate(top)) ?? (o.pullRequestTemplate?.trim() || DEFAULT_PULL_REQUEST_TEMPLATE);
+  return branchInfo(top, r, { ...process.env, ...(await ceilingEnv(top)), GIT_TERMINAL_PROMPT: "0" }, names, urls, template);
 }
 
 /** `argv`: the command the dialog showed; the daemon runs only what it computes again to the same words. */

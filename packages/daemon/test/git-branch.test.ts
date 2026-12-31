@@ -1,8 +1,9 @@
 // @module-tag user-visible
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DEFAULT_PULL_REQUEST_TEMPLATE } from "@agent-deck/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setGitRunner, threadRunner } from "../src/git-runner.ts";
 import { gitBranch, gitFetch, gitPull, gitPush } from "../src/git-remote.ts";
@@ -120,12 +121,28 @@ describe("gitBranch", () => {
     const main = (await gitBranch(a, MAIN, { allowed: inside }))!;
     expect(main.pullRequest).toEqual({ kind: "pull", why: "This is the default branch" });
     const feat = (await gitBranch(a, "refs/heads/feat", { allowed: inside }))!;
-    expect(feat.pullRequest).toEqual({ kind: "pull", url: "https://github.com/acme/web/compare/main...feat?expand=1" });
+    const body = encodeURIComponent(DEFAULT_PULL_REQUEST_TEMPLATE);
+    expect(feat.pullRequest).toEqual({ kind: "pull", url: `https://github.com/acme/web/compare/main...feat?expand=1&body=${body}` });
     run(a, "remote", "set-url", "origin", "git@gitlab.com:grp/app.git");
     expect((await gitBranch(a, "refs/heads/feat", { allowed: inside }))!.pullRequest).toEqual({
       kind: "merge",
-      url: "https://gitlab.com/grp/app/-/merge_requests/new?merge_request%5Bsource_branch%5D=feat&merge_request%5Btarget_branch%5D=main",
+      url: `https://gitlab.com/grp/app/-/merge_requests/new?merge_request%5Bsource_branch%5D=feat&merge_request%5Btarget_branch%5D=main&merge_request%5Bdescription%5D=${body}`,
     });
+  });
+
+  it("pull request entry: uses the repository template, then the setting, then the built-in default", async () => {
+    const { a, inside } = repos();
+    run(a, "checkout", "-q", "-b", "feat");
+    commit(a, "f1");
+    run(a, "push", "-q", "-u", "origin", "feat");
+    run(a, "remote", "set-url", "origin", "https://github.com/acme/web.git");
+    mkdirSync(join(a, ".github"), { recursive: true });
+    writeFileSync(join(a, ".github/pull_request_template.md"), "## Project\n\n- [ ] Checked\n");
+    const bodyOf = async (o: { pullRequestTemplate?: string } = {}) => new URL((await gitBranch(a, "refs/heads/feat", { allowed: inside, ...o }))!.pullRequest!.url!).searchParams.get("body");
+    expect(await bodyOf({ pullRequestTemplate: "## Fallback" })).toBe("## Project\n\n- [ ] Checked");
+    rmSync(join(a, ".github/pull_request_template.md"));
+    expect(await bodyOf({ pullRequestTemplate: "## Fallback\n\nDefault" })).toBe("## Fallback\n\nDefault");
+    expect(await bodyOf()).toBe(DEFAULT_PULL_REQUEST_TEMPLATE);
   });
 
   it("pull request entry: Push first without a tracking branch, the count when ahead, and unsupported or missing remotes", async () => {

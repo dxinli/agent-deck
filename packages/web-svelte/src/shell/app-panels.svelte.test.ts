@@ -195,7 +195,7 @@ describe("fixed panels", () => {
     expect(page.el.querySelector<HTMLElement>('[data-testid="work-area"]')!.style.getPropertyValue("--terminal-h")).toBe("320px");
   });
 
-  it("the Terminal and Database icons open, switch and collapse the two bottom panes one at a time", async () => {
+  it("the Terminal and Database icons attach, switch and close independent bottom tabs", async () => {
     replies["terminal.list"] = { terminals: [{ id: "t1", title: "Terminal 1" }] };
     replies["terminal.attach"] = { buffer: "" };
     replies["databases.list"] = {
@@ -214,6 +214,8 @@ describe("fixed panels", () => {
     db().click();
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="project-databases"]')).not.toBeNull());
     expect([term().getAttribute("aria-pressed"), db().getAttribute("aria-pressed")]).toEqual(["false", "true"]);
+    const bottomTabs = () => [...bottomPanel()!.querySelectorAll<HTMLElement>("[data-pane-tab]")].map((t) => t.dataset.paneTab);
+    expect(bottomTabs()).toEqual(["terminal", "databases"]);
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="project-databases-source"]')?.textContent).toContain("PostgreSQL"));
     expect(page.el.querySelector('[data-testid="project-databases"]')?.textContent).not.toContain("Redis");
 
@@ -222,15 +224,38 @@ describe("fixed panels", () => {
     expect([term().getAttribute("aria-pressed"), db().getAttribute("aria-pressed")]).toEqual(["true", "false"]);
     expect(page.el.querySelector('[data-testid="terminal-panel"]')?.getAttribute("data-dock")).toBe("bottom");
 
+    // Closing the visible Terminal tab leaves the Databases tab open and switches to it.
+    term().click();
+    await settle();
+    expect(bottomPanel()).not.toBeNull();
+    expect(bottomTabs()).toEqual(["databases"]);
+    expect([term().getAttribute("aria-pressed"), db().getAttribute("aria-pressed")]).toEqual(["false", "true"]);
+    expect(page.el.querySelector('[data-testid="project-databases-source"]')?.textContent).toContain("PostgreSQL");
+
+    // Re-attaching Terminal to the existing dock appends its tab and shows it.
+    term().click();
+    await settle();
+    expect(bottomTabs()).toEqual(["terminal", "databases"]);
+    expect([term().getAttribute("aria-pressed"), db().getAttribute("aria-pressed")]).toEqual(["true", "false"]);
+
     db().click();
     await settle();
     expect(db().getAttribute("aria-pressed")).toBe("true");
+    // Closing the visible Databases tab leaves the Terminal tab open in the dock.
     db().click();
+    await settle();
+    expect(bottomPanel()).not.toBeNull();
+    expect(bottomTabs()).toEqual(["terminal"]);
+    expect([term().getAttribute("aria-pressed"), db().getAttribute("aria-pressed")]).toEqual(["true", "false"]);
+    expect(page.el.querySelector('[data-testid="terminal-panel"]')?.getAttribute("data-dock")).toBe("bottom");
+
+    // Closing the last tab closes the dock.
+    term().click();
     await settle();
     expect(bottomPanel()).toBeNull();
     expect([term().getAttribute("aria-pressed"), db().getAttribute("aria-pressed")]).toEqual(["false", "false"]);
 
-    // The open state and the last bottom pane survive a reload.
+    // The open state, attached tabs and the last bottom pane survive a reload.
     term().click();
     await settle();
     db().click();
@@ -239,6 +264,7 @@ describe("fixed panels", () => {
     await openSide();
     expect(sidePanel().querySelector('[data-testid="side-databases-toggle"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(page.el.querySelector('[data-testid="project-databases"]')).not.toBeNull();
+    expect(bottomTabs()).toEqual(["terminal", "databases"]);
   });
 
   it("the Database icon is disabled with a tooltip and no action when no project is open", async () => {

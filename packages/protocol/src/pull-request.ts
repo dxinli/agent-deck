@@ -80,6 +80,30 @@ export function isRemoteOf(link: PullRequestLink, remote: string): boolean {
   return !!r && r.host === link.host && (r.path === link.repo || r.path.endsWith(`/${link.repo}`));
 }
 
+/** Repository locations of a single pull request template, in preference order (GitHub's standard discovery). */
+export const PULL_REQUEST_TEMPLATE_PATHS = [
+  ".github/pull_request_template.md",
+  ".github/PULL_REQUEST_TEMPLATE.md",
+  "pull_request_template.md",
+  "PULL_REQUEST_TEMPLATE.md",
+  "docs/pull_request_template.md",
+  "docs/PULL_REQUEST_TEMPLATE.md",
+] as const;
+/** Longer PR templates are ignored/refused: the description travels in the create-page URL. */
+export const PULL_REQUEST_TEMPLATE_MAX = 4000;
+/** Built-in fallback when a repository has no PR template and the setting is empty: the common Summary / Changes / Testing structure. */
+export const DEFAULT_PULL_REQUEST_TEMPLATE = `## Summary
+
+<!-- What changed and why. -->
+
+## Changes
+
+<!-- Key changes, grouped when useful. -->
+
+## Testing
+
+<!-- How was this verified. -->`;
+
 /** The host's create page of a pull request (or merge request on GitLab) for a branch, and its head branch. */
 export type PullRequestPage = { kind: "pull" | "merge"; url: string };
 
@@ -125,28 +149,32 @@ function remoteUrlParts(remote: string): { scheme: string; host: string; hostnam
 }
 
 /**
- * The hosted repository's create page for `head` (and `base`, when known) from a remote URL:
- * GitHub, GitLab, Bitbucket Cloud, Bitbucket Server / Data Center; undefined for any other remote or host.
+ * The hosted repository's create page for `head` (and `base`, when known) from a remote URL, with `body` prefilled as the
+ * description when given (GitHub `body`, GitLab/Bitbucket `description`); GitHub, GitLab, Bitbucket Cloud, Bitbucket
+ * Server / Data Center; undefined for any other remote or host.
  */
-export function pullRequestPageOf(remote: string, head: string, base?: string): PullRequestPage | undefined {
+export function pullRequestPageOf(remote: string, head: string, base?: string, body?: string): PullRequestPage | undefined {
   if (!head) return undefined;
   const p = remoteUrlParts(remote);
   if (!p) return undefined;
   const { hostname, segs } = p;
   const enc = encodeURIComponent;
+  const b = body?.trim();
+  const encodedBody = b ? enc(b) : undefined;
   if (hostname === "github.com" && segs.length >= 2) {
     const repo = segs.slice(0, 2).map(enc).join("/");
     const range = base ? `${refPath(base)}...${refPath(head)}` : refPath(head);
-    return { kind: "pull", url: `https://github.com/${repo}/compare/${range}?expand=1` };
+    const q = encodedBody ? `expand=1&body=${encodedBody}` : "expand=1";
+    return { kind: "pull", url: `https://github.com/${repo}/compare/${range}?${q}` };
   }
   if (hostname === "gitlab.com" && segs.length >= 2) {
     const repo = segs.map(enc).join("/");
-    const q = `merge_request%5Bsource_branch%5D=${enc(head)}${base ? `&merge_request%5Btarget_branch%5D=${enc(base)}` : ""}`;
+    const q = `merge_request%5Bsource_branch%5D=${enc(head)}${base ? `&merge_request%5Btarget_branch%5D=${enc(base)}` : ""}${encodedBody ? `&merge_request%5Bdescription%5D=${encodedBody}` : ""}`;
     return { kind: "merge", url: `https://gitlab.com/${repo}/-/merge_requests/new?${q}` };
   }
   if (hostname === "bitbucket.org" && segs.length >= 2) {
     const repo = segs.slice(0, 2).map(enc).join("/");
-    const q = `source=${enc(head)}${base ? `&dest=${enc(base)}` : ""}`;
+    const q = `source=${enc(head)}${base ? `&dest=${enc(base)}` : ""}${encodedBody ? `&description=${encodedBody}` : ""}`;
     return { kind: "pull", url: `https://bitbucket.org/${repo}/pull-requests/new?${q}` };
   }
   // Bitbucket Server / Data Center: `/scm/<project>/<repo>` or an ssh URL on the default port 7999.
@@ -165,7 +193,7 @@ export function pullRequestPageOf(remote: string, head: string, base?: string): 
   } else return undefined;
   const origin = `${p.scheme}://${p.host}`;
   const where = project.startsWith("~") ? `users/${enc(project.slice(1))}/repos/${enc(repo)}` : `projects/${enc(project)}/repos/${enc(repo)}`;
-  const q = `create&sourceBranch=${enc(`refs/heads/${head}`)}${base ? `&targetBranch=${enc(`refs/heads/${base}`)}` : ""}`;
+  const q = `create&sourceBranch=${enc(`refs/heads/${head}`)}${base ? `&targetBranch=${enc(`refs/heads/${base}`)}` : ""}${encodedBody ? `&description=${encodedBody}` : ""}`;
   return { kind: "pull", url: `${origin}${context}/${where}/pull-requests?${q}` };
 }
 

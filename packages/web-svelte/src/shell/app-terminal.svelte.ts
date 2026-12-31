@@ -109,8 +109,7 @@ export function createTerm(app: App): TermSlice {
       return;
     }
     if (!pn.inSight("terminal")) return (askTerminal(), pn.shows("terminal") && termFocusReq++, pn.reveal("terminal"));
-    pn.openArea("bottom", false);
-    app.ws.focusShownPrompt();
+    if (pn.closeBottomPane("terminal")) app.ws.focusShownPrompt();
   };
   const newTerminal = () => {
     const pn = app.panels;

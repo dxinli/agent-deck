@@ -2,9 +2,9 @@
 // A new setting = a field in `Settings`, `DEFAULTS` and `CHECKS`; the store, the wire messages and the dialog's patch need no change.
 import { isAbsolute } from "node:path";
 import { createJsonFile } from "./json-file.ts";
-import { parseEditorCommand, PROJECT_OVERRIDES_SIDES_MAX, APP_ICON_MAX, COMMIT_INSTRUCTION_MAX, AUTO_REPOSITORY_DETECTION, DEFAULT_BRANCH_TEMPLATE, jiraUrlProblem, LABEL_EMOJI_MAX, LABEL_ENTRIES_MAX, LABEL_ICON_MAX, LABEL_NAME_MAX, CLI_NAMES, isCliName, isCommitMessageFormat, type ProjectOverrides, type Settings, type SettingsPatch } from "@agent-deck/protocol";
+import { parseEditorCommand, PROJECT_OVERRIDES_SIDES_MAX, APP_ICON_MAX, COMMIT_INSTRUCTION_MAX, AUTO_REPOSITORY_DETECTION, DEFAULT_BRANCH_TEMPLATE, DEFAULT_PULL_REQUEST_TEMPLATE, PULL_REQUEST_TEMPLATE_MAX, jiraUrlProblem, LABEL_EMOJI_MAX, LABEL_ENTRIES_MAX, LABEL_ICON_MAX, LABEL_NAME_MAX, CLI_NAMES, isCliName, isCommitMessageFormat, type ProjectOverrides, type Settings, type SettingsPatch } from "@agent-deck/protocol";
 
-export const DEFAULTS: Settings = { notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, claude: { account: "" }, codex: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: DEFAULT_BRANCH_TEMPLATE, jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageModel: "haiku", commitMessageFormat: "off" }, sessions: { defaultCli: "claude" }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, projects: { overrides: {} }, editor: { command: "", name: "" }, app: { icon: "", name: "" } };
+export const DEFAULTS: Settings = { notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, claude: { account: "" }, codex: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: DEFAULT_BRANCH_TEMPLATE, jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageModel: "haiku", commitMessageFormat: "off", pullRequestTemplate: DEFAULT_PULL_REQUEST_TEMPLATE }, sessions: { defaultCli: "claude" }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, projects: { overrides: {} }, editor: { command: "", name: "" }, app: { icon: "", name: "" } };
 
 /**
  * `patch`: a stricter rule for a new value only; a stored value that fails it is kept (and refused at use), never emptied.
@@ -180,6 +180,7 @@ const CHECKS: { [S in keyof Settings]: { [K in keyof Settings[S]]: Check } } = {
     commitMessageInstructions: instructions("Commit message instructions per project"),
     commitMessageModel: { valid: (v) => typeof v === "string" && v.length >= 1 && v.length <= 200 && !/[\0-\x1f\x7f]/.test(v), label: "Commit message generator model", rule: "1 to 200 characters" },
     commitMessageFormat: { valid: isCommitMessageFormat, label: "Commit message format", rule: "off or conventional" },
+    pullRequestTemplate: { valid: (v) => typeof v === "string" && v.length <= PULL_REQUEST_TEMPLATE_MAX && !v.includes("\0"), label: "Pull request template", rule: `at most ${PULL_REQUEST_TEMPLATE_MAX} characters` },
   },
   launcher: {
     port: intIn("Port", 1, 65535),

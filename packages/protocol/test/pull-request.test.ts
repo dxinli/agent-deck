@@ -71,6 +71,22 @@ describe("pullRequestPageOf", () => {
   it("unsupported hosts, local remotes and missing repository parts are undefined", () => {
     for (const remote of ["/srv/git/o.git", "https://git.example.com/o/r.git", "https://github.com/onlyone", "file:///tmp/r.git"]) expect(pullRequestPageOf(remote, "feat", "main")).toBeUndefined();
   });
+  it("a template body becomes the create page description (GitHub body; GitLab/Bitbucket description; blank adds none)", () => {
+    const body = "## Summary\n\n- [ ] Tested";
+    const gh = new URL(pullRequestPageOf("git@github.com:acme/web.git", "feat", "main", body)!.url);
+    expect(gh.searchParams.get("expand")).toBe("1");
+    expect(gh.searchParams.get("body")).toBe(body);
+    const gl = new URL(pullRequestPageOf("git@gitlab.com:grp/app.git", "feat", "main", body)!.url);
+    expect(gl.searchParams.get("merge_request[source_branch]")).toBe("feat");
+    expect(gl.searchParams.get("merge_request[target_branch]")).toBe("main");
+    expect(gl.searchParams.get("merge_request[description]")).toBe(body);
+    const bb = new URL(pullRequestPageOf("https://bitbucket.org/ws/app.git", "feat", "main", body)!.url);
+    expect(bb.searchParams.get("source")).toBe("feat");
+    expect(bb.searchParams.get("description")).toBe(body);
+    const server = new URL(pullRequestPageOf("https://bitbucket.example.com/scm/TEAM/core-lib.git", "feat", "main", body)!.url);
+    expect(server.searchParams.get("description")).toBe(body);
+    expect(pullRequestPageOf("https://github.com/acme/web", "feat", "main", "  ")?.url).toBe("https://github.com/acme/web/compare/main...feat?expand=1");
+  });
 });
 
 it("jiraKeyInBranch: a whole-word key, upper case", () => {

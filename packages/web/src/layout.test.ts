@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { DEFAULT_LAYOUT, PANE_IDS, SIDE_PANES, BOTTOM_PANES, activePane, areaOf, withPanes, loadPaneTabs, parsePaneTabs, rememberPane, clearLegacyLayoutKeys, savePaneTabs, withPane } from "./layout.ts";
+import { DEFAULT_LAYOUT, PANE_IDS, SIDE_PANES, BOTTOM_PANES, activePane, areaOf, withPanes, loadPaneTabs, parsePaneTabs, rememberPane, clearLegacyLayoutKeys, savePaneTabs, withPane, parseBottomTabs, loadBottomTabs, saveBottomTabs } from "./layout.ts";
 import { paneCommand } from "./app-layout.ts";
 
 afterEach(() => (vi.restoreAllMocks(), localStorage.clear()));
@@ -110,6 +110,18 @@ it("saving and loading pane tabs survives a reload and ignores old misplaced ent
   expect(loadPaneTabs()).toEqual({ side: "files", bottom: "terminal", narrow: "files" });
   localStorage.setItem("agent-deck.paneTabs", JSON.stringify({ side: "terminal", bottom: "files", narrow: "terminal" }));
   expect(loadPaneTabs()).toEqual({ narrow: "terminal" });
+});
+
+it("bottom tabs parse, save and load in fixed order; absent storage means no stored choice", () => {
+  expect(parseBottomTabs(null)).toEqual([]);
+  for (const raw of ["{x", "{}", '"terminal"']) expect(parseBottomTabs(raw)).toEqual([]);
+  expect(parseBottomTabs('["databases","terminal","files","addon:example:stats"]')).toEqual(["terminal", "databases"]);
+  expect(loadBottomTabs()).toBeUndefined();
+  saveBottomTabs(["databases", "terminal"]);
+  expect(JSON.parse(localStorage.getItem("agent-deck.bottomTabs")!)).toEqual(["terminal", "databases"]);
+  expect(loadBottomTabs()).toEqual(["terminal", "databases"]);
+  saveBottomTabs([]);
+  expect(loadBottomTabs()).toEqual([]);
 });
 
 it("old layout keys are removed safely and blocked storage does not throw", () => {
