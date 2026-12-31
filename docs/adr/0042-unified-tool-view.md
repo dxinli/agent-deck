@@ -3,6 +3,7 @@
 - 状态：accepted（2026-12-30）；已实现
 - 关联：修订 [ADR-0041](0041-session-only-main-area.md) 第 4 条（独立路由、头部与“不做三工具切换器”）与第 7 条的入口部分；修订 [ADR-0036](0036-database-discovery-and-data-endpoints.md) 的 Databases 承载方式；沿用 [ADR-0015](0015-whole-machine-filesystem-trust.md)、[ADR-0033](0033-filesystem-parent-column.md) 的 Filesystem / HOME Terminal 权限与界面；[CONTEXT.md](../../CONTEXT.md)
 - 修订：[ADR-0043](0043-merge-side-panes-and-project-databases.md) 把工作台左侧栏的 Databases 按钮改为 Bottom panel 里的 **Project Databases** Pane，与这里 `/tools` 的 Databases 面板无关；本 ADR 的 `/tools` 页面、路由、协议与整机 Databases 面板保持不变
+- 修订：[ADR-0047](0047-tool-view-databases-machine-only.md) 把 `/tools` 的 Databases 右侧面板改为只显示 Machine 区（Hub 本机 Docker 容器与宿主服务），不再显示 Projects 区或滚到 Project 区块；本 ADR 第 1 条 Databases 区域“沿用现有 Machine / Projects 两区”与第 2、5 条的项目区块定位以此为准，`databases.list` 协议与 Project Databases Pane 不变
 
 ## 背景
 

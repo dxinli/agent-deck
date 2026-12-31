@@ -37,7 +37,6 @@
   let dbSheet = $state(false);
   let dbMounted = $state(false);
   let dbScanKey = $state(0);
-  let dbProject = $state.raw<{ cwd: string; seq: number }>();
   const dbVisible = $derived(wide ? dbOpen : dbSheet);
 
   // Terminal dock: open state and height live in browser storage separate from the workbench bottom panel (default collapsed).
@@ -179,13 +178,12 @@
   $effect(() => {
     if (tool && dbVisible) dbMounted = true;
   });
-  // Consume the route-level Databases trigger (legacy redirect / project deep link): expand, rescan and target the Project block.
+  // Consume the route-level Databases trigger (legacy redirect / project deep link): expand and rescan.
   $effect(() => {
     const trig = app.route.trigger;
     if (!tool || !trig || trig.region !== "databases") return;
     openDatabases();
     dbScanKey = trig.seq;
-    dbProject = trig.project ? { cwd: trig.project, seq: trig.seq } : undefined;
     app.route.clearTrigger();
   });
   closeSheetOnEscape(() => dbSheet, closeDatabasesSheet);
@@ -335,7 +333,7 @@
                 <PaneFallback />
               {:then m}
                 {@const DatabasesPanel = m.default}
-                <DatabasesPanel {client} active={true} projectTarget={dbProject} />
+                <DatabasesPanel {client} active={true} />
               {/await}
             {/key}
           </section>

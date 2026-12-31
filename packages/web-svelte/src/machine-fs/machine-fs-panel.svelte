@@ -18,7 +18,8 @@
   import { LOCAL_SIDE, type FsDeleteResult, type FsPathResult, type MachineEntry, type MachineInfoResult, type MachineListResult, type SideInfo } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
   import { createEditorStore, type EditorStore } from "@web/editor-store.ts";
-  import { isDirty, tabsForSide } from "@web/files.ts";
+  import { fileSize, isDirty, tabsForSide } from "@web/files.ts";
+  import { dateFormat } from "@web/i18n.ts";
   import { isInsideMachineView, isMachineReadOnlyPath, isSearchAllowed, machineHomeAvailability, machinePathAccess, machineView, normalizeMachinePath, isPathInside } from "@web/machine-fs-model.ts";
   import { editorKey } from "@web/pane-ref.ts";
   import { baseName, dirName, inDir, joinPath } from "@web/paths.ts";
@@ -30,10 +31,10 @@
   import FileIcon from "@/components/app/file-icon.svelte";
   import { Badge } from "@/components/ui/badge";
   import { Button } from "@/components/ui/button";
-  import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
+  import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
   import { OpenExternalContext } from "@/lib/context";
   import { editorStore } from "@/lib/runes/editor-store.svelte";
-  import { t } from "@/lib/runes/i18n.svelte";
+  import { locale, t } from "@/lib/runes/i18n.svelte";
   import FileEditor from "@/files/files-panel-file-editor.svelte";
   import { machineTerminalConnectionEpoch } from "@/home-terminal/machine-terminal-events.svelte.ts";
   import { ft } from "./i18n";
@@ -163,6 +164,17 @@
   const sideInfo = $derived(sides?.find((s) => s.id === side));
   const sideName = $derived(sideLabel ?? (sideInfo ? sideInfo.label : side));
   const sideReady = $derived(!sides || !sideInfo || sideInfo.state === "ready");
+  const lang = locale();
+  const rowTime = (ms: number) => {
+    void lang.locale;
+    return dateFormat({ year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(new Date(ms));
+  };
+  const rowTitle = (entry: MachineEntry) =>
+    entry.kind === "special"
+      ? ft("app.filesystem.special")
+      : entry.kind === "link" && entry.target && !entry.outside
+        ? `${entry.name} · ${ft("app.filesystem.linkTarget", { target: entry.target })}`
+        : entry.name;
   /** "Open in <app>" entries of a Filesystem tab entry (whole machine for a Host-local browser, else the Side's roots); only while the Side is ready. */
   const appsOf = (entry: MachineEntry) => {
     const ext = openExt;
@@ -849,6 +861,7 @@
               <div class="mb-1 px-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{ft("app.filesystem.contents")}</div>
               {#each entries as entry (entry.path)}
                 {@const apps = appsOf(entry)}
+                {@const hasOps = !protectedSet.has(entry.path) || entry.kind === "file" || entry.kind === "link"}
                 <ContextMenu>
                   <ContextMenuTrigger>
                     {#snippet child({ props })}
@@ -875,7 +888,7 @@
                   data-testid="machine-fs-row"
                   data-path={entry.path}
                 >
-                  <button type="button" class="flex min-w-0 flex-1 items-center gap-2 truncate text-left disabled:opacity-60" disabled={entry.kind === "special" || !!entry.outside || !!entry.loop} onclick={() => void openEntry(entry)}>
+                  <button type="button" class="flex min-w-0 flex-1 items-center gap-2 truncate text-left disabled:opacity-60" title={rowTitle(entry)} disabled={entry.kind === "special" || !!entry.outside || !!entry.loop} onclick={() => void openEntry(entry)}>
                     {#if entry.kind === "file"}
                       <FileIcon path={entry.path} class="size-4 shrink-0" />
                     {:else if entry.kind === "dir"}
@@ -887,44 +900,36 @@
                     {/if}
                     <span class="truncate">{entry.name}</span>
                   </button>
-                  {#if entry.outside}<Badge variant="destructive" class="text-[10px]">{ft("app.filesystem.linkOutside")}</Badge>{/if}
-                  {#if entry.loop}<Badge variant="destructive" class="text-[10px]">{ft("app.filesystem.linkLoop")}</Badge>{/if}
-                  {#if entry.kind === "special"}<Badge variant="secondary" class="text-[10px]">{ft("app.filesystem.special")}</Badge>{/if}
-                  {#if entry.kind === "file" || entry.kind === "link"}
-                    <Button size="xs" variant="ghost" disabled={denied} onclick={() => void duplicate(entry)} title={t("files.menu.duplicate")} aria-label={t("files.menu.duplicate")}>
-                      {t("files.menu.duplicate")}
-                    </Button>
-                  {/if}
-                  {#if !protectedSet.has(entry.path)}
-                    <Button size="xs" variant="ghost" disabled={denied} onclick={() => startClip(entry, "copy")} title={t("files.menu.copy")} aria-label={t("files.menu.copy")} data-testid="machine-fs-copy-clip">
-                      {t("files.menu.copy")}
-                    </Button>
-                    <Button size="xs" variant="ghost" disabled={denied} onclick={() => startClip(entry, "cut")} title={t("files.menu.cut")} aria-label={t("files.menu.cut")} data-testid="machine-fs-cut-clip">
-                      {t("files.menu.cut")}
-                    </Button>
-                    <Button size="xs" variant="ghost" disabled={denied} onclick={() => void openDestination("copy", entry)} title={ft("app.filesystem.copy")} aria-label={ft("app.filesystem.copy")}>
-                      {ft("app.filesystem.copy")}
-                    </Button>
-                    <Button size="xs" variant="ghost" disabled={denied} onclick={() => void openDestination("move", entry)} title={ft("app.filesystem.move")} aria-label={ft("app.filesystem.move")}>
-                      {ft("app.filesystem.move")}
-                    </Button>
-                    <Button size="xs" variant="ghost" disabled={denied} onclick={() => startName("rename", entry)} title={t("files.menu.rename")} aria-label={t("files.menu.rename")}>
-                      {t("files.menu.rename")}
-                    </Button>
-                  {/if}
-                  {#if !protectedSet.has(entry.path)}
-                    <Button size="xs" variant="ghost" disabled={denied} onclick={() => void askDelete(entry)} title={t("files.menu.delete")} aria-label={t("files.menu.delete")}>
-                      {t("files.menu.delete")}
-                    </Button>
-                  {/if}
+                  {#if entry.mount}<Badge variant="outline" class="hidden shrink-0 text-[10px] sm:inline-flex">{ft("app.filesystem.mount")}</Badge>{/if}
+                  {#if entry.readOnly}<Badge variant="outline" class="hidden shrink-0 text-[10px] sm:inline-flex">{t("files.readOnly")}</Badge>{/if}
+                  {#if protectedSet.has(entry.path)}<Badge variant="secondary" class="hidden shrink-0 text-[10px] sm:inline-flex">{ft("app.filesystem.protected")}</Badge>{/if}
+                  {#if entry.outside}<Badge variant="destructive" class="shrink-0 text-[10px]">{ft("app.filesystem.linkOutside")}</Badge>{/if}
+                  {#if entry.loop}<Badge variant="destructive" class="shrink-0 text-[10px]">{ft("app.filesystem.linkLoop")}</Badge>{/if}
+                  {#if entry.kind === "special"}<Badge variant="secondary" class="shrink-0 text-[10px]">{ft("app.filesystem.special")}</Badge>{/if}
+                  <div class="ml-auto flex shrink-0 items-center gap-3 text-xs text-muted-foreground tabular-nums" data-testid="machine-fs-row-meta">
+                    <span class="w-14 text-right" data-testid="machine-fs-row-size" title={t("app.filesystem.size")}>{entry.kind === "file" && entry.size !== undefined ? fileSize(entry.size) : ""}</span>
+                    <span class="hidden w-28 text-right sm:inline-block" data-testid="machine-fs-row-mtime" data-mtime={entry.mtime} title={entry.mtime !== undefined ? rowTime(entry.mtime) : t("app.filesystem.modified")}>{entry.mtime !== undefined ? rowTime(entry.mtime) : ""}</span>
+                  </div>
                 </div>
                     {/snippet}
                   </ContextMenuTrigger>
-                  {#if apps.length}
-                    <ContextMenuContent positionerClass="z-50" class={cn(POPUP, "max-w-[calc(100vw-2rem)]")} data-testid="machine-fs-open-app-menu">
+                  {#if apps.length || hasOps}
+                    <ContextMenuContent positionerClass="z-50" class={cn(POPUP, "max-w-[calc(100vw-2rem)]")} data-testid="machine-fs-row-menu">
                       {#each apps as x (x.id)}
                         <ContextMenuItem class={ITEM} disabled={x.disabled} title={x.title} data-testid={`machine-fs-open-app-${x.testId}`} onclick={() => openExt?.runOnSide(side, entry.path, x.how, { isDir: entry.kind === "dir" })}>{x.label}</ContextMenuItem>
                       {/each}
+                      {#if apps.length && hasOps}<ContextMenuSeparator />{/if}
+                      {#if entry.kind === "file" || entry.kind === "link"}
+                        <ContextMenuItem class={ITEM} disabled={denied} data-testid="machine-fs-duplicate" onclick={() => void duplicate(entry)}>{t("files.menu.duplicate")}</ContextMenuItem>
+                      {/if}
+                      {#if !protectedSet.has(entry.path)}
+                        <ContextMenuItem class={ITEM} disabled={denied} data-testid="machine-fs-copy-clip" onclick={() => startClip(entry, "copy")}>{t("files.menu.copy")}</ContextMenuItem>
+                        <ContextMenuItem class={ITEM} disabled={denied} data-testid="machine-fs-cut-clip" onclick={() => startClip(entry, "cut")}>{t("files.menu.cut")}</ContextMenuItem>
+                        <ContextMenuItem class={ITEM} disabled={denied} data-testid="machine-fs-copy-dest" onclick={() => void openDestination("copy", entry)}>{ft("app.filesystem.copy")}</ContextMenuItem>
+                        <ContextMenuItem class={ITEM} disabled={denied} data-testid="machine-fs-move-dest" onclick={() => void openDestination("move", entry)}>{ft("app.filesystem.move")}</ContextMenuItem>
+                        <ContextMenuItem class={ITEM} disabled={denied} data-testid="machine-fs-rename" onclick={() => startName("rename", entry)}>{t("files.menu.rename")}</ContextMenuItem>
+                        <ContextMenuItem class={cn(ITEM, "text-destructive")} disabled={denied} data-testid="machine-fs-delete" onclick={() => void askDelete(entry)}>{t("files.menu.delete")}</ContextMenuItem>
+                      {/if}
                     </ContextMenuContent>
                   {/if}
                 </ContextMenu>
