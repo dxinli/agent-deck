@@ -1,7 +1,7 @@
 <script lang="ts">
   // Git pane (Side panel): merged Current changes (working tree) and commit history, with one shared Git toolbar.
-  // History column: fixed Current changes row + commit list, default height Current changes + 6 commits, draggable/remembered,
-  // lazy-loads 20 commits per batch. Detail area: unified file list + diff layout for Current changes and selected commits.
+  // History column: commit list, default height 6 commits, draggable/remembered, lazy-loads 20 commits per batch.
+  // Detail area: unified file list + diff layout for Current changes and selected commits.
   // Every time the pane opens it lands on Current changes.
   import ArchiveIcon from "@lucide/svelte/icons/archive";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
@@ -21,6 +21,7 @@
   import { untrack } from "svelte";
   import { Button } from "@/components/ui/button";
   import ChangesPanel from "./changes-panel.svelte";
+  import ChangesSummary from "./changes-summary.svelte";
   import CommitDetail from "./git-commit-detail.svelte";
   import CommitRows from "./git-graph-panel-commit-rows.svelte";
   import BranchMenu from "./git-branch-menu.svelte";
@@ -47,6 +48,7 @@
   type Selection = { kind: "changes" } | { kind: "commit"; hash: string };
   type CommitReveal = { hash: string; seq: number; repoPath?: string };
   type PopOutTarget = { kind: "changes" } | { kind: "commit"; hash: string; repoCwd: string; exact: boolean };
+  type ChangesSummaryData = { count: number; added: number; removed: number; hasStats: boolean };
 
   interface Props {
     client: Client;
@@ -256,7 +258,8 @@
   // --- selection: Current changes by default; every time the pane opens again it returns to it ---
   let selection = $state<Selection>({ kind: "changes" });
   let wanted = $state<string>();
-  let changeCount = $state(0);
+  let summary = $state.raw<ChangesSummaryData>({ count: 0, added: 0, removed: 0, hasStats: false });
+  const selectChanges = () => (selection = { kind: "changes" });
   let changesRefresh = $state(0);
   const refreshAll = () => {
     freshNext = true;
@@ -411,21 +414,8 @@
   {/if}
 
   <div class="flex min-h-0 flex-1 flex-col">
-    <!-- History column: fixed Current changes row, then the commit list; height is draggable and remembered. -->
+    <!-- History column: the commit list; height is draggable and remembered. -->
     <div bind:this={historyEl} class="flex max-h-[60%] shrink-0 flex-col overflow-hidden border-b" style="height: {historyHeight}px" data-testid="git-history">
-      <button
-        id="git-current-changes"
-        type="button"
-        aria-pressed={selection.kind === "changes"}
-        aria-current={selection.kind === "changes" ? "true" : undefined}
-        onclick={() => (selection = { kind: "changes" })}
-        class={cn("flex w-full shrink-0 cursor-pointer items-center gap-2 border-b px-2 text-left text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none", selection.kind === "changes" && "bg-secondary")}
-        style="height: {rowH}px"
-        data-testid="current-changes-row"
-      >
-        <span class="min-w-0 flex-1 truncate font-medium">{t("files.git.currentChanges")}</span>
-        {#if changeCount > 0}<span class="shrink-0 rounded-full bg-secondary px-1.5 text-muted-foreground text-xs tabular-nums" data-testid="current-changes-count">{changeCount}</span>{/if}
-      </button>
       <div class="relative flex min-h-0 flex-1 flex-col">
         {#if error}
           <div role="alert" class="flex items-center gap-2 p-2 text-destructive text-sm" data-testid="git-history-error">
@@ -445,7 +435,7 @@
                 role="listbox"
                 aria-label={t("files.graph.commits")}
                 tabindex="0"
-                aria-activedescendant={selection.kind === "changes" ? "git-current-changes" : selectedHash && index >= 0 ? `commit-${selectedHash}` : undefined}
+                aria-activedescendant={selectedHash && index >= 0 ? `commit-${selectedHash}` : undefined}
                 onkeydown={(e) => {
                   onHistoryKey(e);
                   props.onkeydown?.(e);
@@ -505,10 +495,9 @@
             stacked={stackedNow}
             onOpen={onOpen}
             {onCopy}
-            onCount={(n: number) => {
-              changeCount = n;
-              onCount?.(n);
-            }}
+            onCount={onCount}
+            onSummary={(s) => (summary = s)}
+            onSelectChanges={selectChanges}
             onPopOut={() => onPopOut?.({ kind: "changes" })}
             reveal={reveal}
             refreshSeq={changesRefresh}
@@ -526,6 +515,9 @@
         {/key}
       </div>
       {#if selectedHash}
+        <div class="flex min-h-9 shrink-0 items-center border-b px-3 py-1" data-testid="commit-changes-bar">
+          <ChangesSummary count={summary.count} stats={summary.hasStats ? { added: summary.added, removed: summary.removed } : undefined} onclick={selectChanges} title={t("files.changes.showCurrent")} />
+        </div>
         <div class="flex min-h-0 min-w-0 flex-1 flex-col">
           {#key selectedHash}
             <CommitDetail

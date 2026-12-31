@@ -7,7 +7,7 @@ import type { connect } from "@web/client.ts";
 import { createEditorStore } from "@web/editor-store.ts";
 import { editorKey } from "@web/pane-ref.ts";
 import FilesPanel from "./files-panel.svelte";
-import Host from "./files-panel-test-host.svelte";
+import FileEditorHost from "./file-editor-pane-test-host.svelte";
 
 it("editor keys: Ctrl+L selects the line and stays with the editor; Ctrl+S saves; Ctrl+Shift+S (also as a lowercase key) is left to the app", async () => {
   const { EditorState, EditorSelection } = await import("@codemirror/state");
@@ -45,7 +45,7 @@ it("an open clean tab whose file turns binary shows the notice instead of the st
   const client = { request, onFsChanged: (f: typeof changed) => ((changed = f), () => {}) } as unknown as ReturnType<typeof connect>;
   const el = document.createElement("div");
   const root = createRoot(el);
-  root.render(FilesPanel, { client: client, status: "connected", cwd: "/p", onSend: () => {}, showTree: true, onToggleTree: () => {}, openPath: "/p/main.ts" }); await settle();
+  root.render(FileEditorHost, { client: client, cwd: "/p", onSend: () => {}, openPath: "/p/main.ts" }); await settle();
   expect(el.querySelector("[data-testid=code-editor]")).not.toBeNull();
   binary = true;
   await changed({ path: "/p/main.ts" }); await settle();
@@ -72,7 +72,7 @@ it("a dirty tab whose file turns binary keeps the editor and its draft, with the
   const client = { request, onFsChanged: (f: typeof changed) => ((changed = f), () => {}) } as unknown as ReturnType<typeof connect>;
   const el = document.createElement("div");
   const root = createRoot(el);
-  root.render(FilesPanel, { client: client, status: "connected", cwd: "/p", onSend: () => {}, showTree: true, onToggleTree: () => {}, openPath: "/p/main.ts" }); await settle();
+  root.render(FileEditorHost, { client: client, cwd: "/p", onSend: () => {}, openPath: "/p/main.ts" }); await settle();
   const { EditorView } = await import("@codemirror/view");
   const view = EditorView.findFromDOM(el.querySelector<HTMLElement>("[data-testid=code-editor] .cm-editor")!)!;
   await view.dispatch({ changes: { from: 3, insert: "!" } }); await settle();
@@ -89,7 +89,7 @@ it("the editor follows the app theme: dark chrome while `.dark` is on <html>, sw
   const client = { request, onFsChanged: () => () => {} } as unknown as ReturnType<typeof connect>;
   const el = document.createElement("div");
   const root = createRoot(el);
-  root.render(FilesPanel, { client: client, status: "connected", cwd: "/p", onSend: () => {}, showTree: true, onToggleTree: () => {}, openPath: "/p/app.py" }); await settle();
+  root.render(FileEditorHost, { client: client, cwd: "/p", onSend: () => {}, openPath: "/p/app.py" }); await settle();
   const { EditorView } = await import("@codemirror/view");
   const { highlightingFor } = await import("@codemirror/language");
   const { tags } = await import("@lezer/highlight");
@@ -114,8 +114,22 @@ it("touch (pointer: coarse, the repo's pointer-coarse rule): autocomplete rows, 
   expect(JSON.stringify({ ...chromeTheme, "@media (pointer: coarse)": undefined })).not.toContain("44px");
 });
 
+/** The Files tab's list panel over /p with a.ts. */
+function listPanel() {
+  const request = vi.fn(async (m: { type: string; path?: string }) =>
+    m.type === "fs.list" ? { entries: m.path === "/p" ? [{ name: "a.ts", path: "/p/a.ts", isDir: false }] : [] } : {},
+  );
+  const client = { request, onFsChanged: () => () => {} } as unknown as ReturnType<typeof connect>;
+  const el = document.createElement("div");
+  document.body.append(el);
+  const root = createRoot(el);
+  const show = (props: Partial<ComponentProps<typeof FilesPanel>> = {}) =>
+    act(async () => root.render(FilesPanel, { client, cwd: "/p", onSend: () => {}, onOpenFile: () => {}, showTree: true, onToggleTree: () => {}, ...props }));
+  return { el, root, show };
+}
+
 it("the tree follows showTree; the Files button asks to toggle it", async () => {
-  const { el, root, show: render } = treePanel();
+  const { el, root, show: render } = listPanel();
   const onToggleTree = vi.fn();
   const show = (showTree: boolean) => render({ showTree, onToggleTree });
   await show(false);
@@ -125,19 +139,18 @@ it("the tree follows showTree; the Files button asks to toggle it", async () => 
   expect(btn().getAttribute("aria-controls")).toBe("file-tree");
   (btn() as HTMLElement).click(); await settle();
   expect(onToggleTree).toHaveBeenCalledOnce();
-  // No file open: the hidden tree leaves the hint; a shown tree fills the panel instead of the hint.
+  // The hidden tree leaves the hint; a shown tree fills the panel instead.
   expect(el.querySelector('[data-testid="files-empty"]')).not.toBeNull();
   await show(true);
   expect(el.querySelector("nav#file-tree")).not.toBeNull();
   expect(el.querySelector("nav#file-tree")!.className).toContain("flex-1");
-  expect(el.querySelector("nav#file-tree")!.className).not.toContain("max-h-[40%]");
   expect(el.querySelector('[data-testid="files-empty"]')).toBeNull();
   expect(btn().getAttribute("aria-expanded")).toBe("true");
   root.render(null); await settle();
 });
 
 it("the header shows Collapse all and Reveal buttons only while the tree shows; Reveal needs an open file", async () => {
-  const { el, root, show: render } = treePanel();
+  const { el, root, show: render } = listPanel();
   const show = (showTree: boolean) => render({ showTree });
   await show(false);
   expect(el.querySelector("[aria-label='Collapse all folders']")).toBeNull();
@@ -165,7 +178,7 @@ function mediaPanel(opts: { media?: (path: string) => unknown; read?: string } =
   const client = { request, onFsChanged: (f: typeof changed) => ((changed = f), () => {}) } as unknown as ReturnType<typeof connect>;
   const el = document.createElement("div");
   const root = createRoot(el);
-  const show = (openPath: string) => act(async () => root.render(FilesPanel, { client: client, status: "connected", cwd: "/p", onSend: () => {}, showTree: true, onToggleTree: () => {}, openPath: openPath }));
+  const show = (openPath: string) => act(async () => root.render(FileEditorHost, { client: client, cwd: "/p", onSend: () => {}, openPath }));
   const q = <T extends Element = HTMLElement>(sel: string) => el.querySelector<T>(`[data-testid=${sel}]`);
   const button = (text: string) => [...el.querySelectorAll("button")].find((b) => b.textContent?.trim() === text)!;
   return { request, el, root, show, q, button, change: (path: string) => act(async () => changed({ path })) };
@@ -242,7 +255,7 @@ const rangeProto = Range.prototype as { getClientRects?: () => unknown; getBound
 rangeProto.getClientRects ??= () => Object.assign([], { item: () => null });
 rangeProto.getBoundingClientRect ??= () => new DOMRect();
 
-/** A panel over /p with a.ts, b.ts and src/c.ts; fs.read answers a 5-line text, fs.write is recorded. */
+/** An editor pane over /p with a.ts, b.ts and src/c.ts; fs.read answers a 5-line text, fs.write is recorded. */
 function treePanel(opts: { read?: (path: string) => Promise<unknown> | unknown } = {}) {
   const request = vi.fn(async (m: { type: string; path?: string }) => {
     if (m.type === "fs.list")
@@ -254,45 +267,42 @@ function treePanel(opts: { read?: (path: string) => Promise<unknown> | unknown }
     return {};
   });
   const client = { request, onFsChanged: () => () => {} } as unknown as ReturnType<typeof connect>;
+  const store = createEditorStore(() => client);
   const el = document.createElement("div");
   document.body.append(el);
   const root = createRoot(el);
-  const show = (props: Partial<ComponentProps<typeof FilesPanel>> = {}) =>
-    act(async () => root.render(FilesPanel, { client: client, status: "connected", cwd: "/p", onSend: () => {}, showTree: true, onToggleTree: () => {}, ...props }));
-  const row = (path: string) => [...el.querySelectorAll<HTMLElement>("[role=treeitem]")].find((r) => r.dataset.path === path)!;
+  const show = (props: Partial<ComponentProps<typeof FileEditorHost>> = {}) =>
+    act(async () => root.render(FileEditorHost, { client, cwd: "/p", editors: store, onSend: () => {}, ...props }));
   const tabs = () => [...el.querySelectorAll<HTMLElement>("[data-testid=editor-tab]")];
   const tabButton = (name: string) => tabs().map((t) => t.querySelector("button")!).find((b) => collapse(b.textContent).startsWith(name))!;
   const view = async () => {
     const { EditorView } = await import("@codemirror/view");
     return EditorView.findFromDOM(el.querySelector<HTMLElement>("[data-testid=code-editor] .cm-editor")!)!;
   };
-  return { request, el, root, show, row, tabs, tabButton, view, click: (e: HTMLElement) => act(async () => e.click()), dbl: (e: HTMLElement) => act(async () => void e.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))) };
+  return { request, el, root, store, show, tabs, tabButton, view, click: (e: HTMLElement) => act(async () => e.click()), dbl: (e: HTMLElement) => act(async () => void e.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))) };
 }
 
-it("a single click on a tree file opens an italic preview tab; another single click replaces it; a double click pins; editing pins", async () => {
+it("preview tabs are italic and replaced by the next preview open; a double click or an edit pins the tab", async () => {
   const t = treePanel();
   await t.show();
-  await t.click(t.row("/p/a.ts"));
+  await t.store.open("/p/a.ts", { cwd: "/p", preview: true }); await settle();
   expect(t.tabs()).toHaveLength(1);
   expect(t.tabs()[0]!.querySelector("button")!.className).toContain("italic");
   expect(t.tabs()[0]!.querySelector("button")!.getAttribute("aria-label")).toBe("a.ts, preview");
-  await t.click(t.row("/p/b.ts"));
+  await t.store.open("/p/b.ts", { cwd: "/p", preview: true }); await settle();
   expect(t.tabs().map((x) => collapse(x.textContent).replace(" ×", "×"))).toEqual(["b.ts×"]);
-  await t.dbl(t.row("/p/b.ts"));
+  await t.dbl(t.tabButton("b.ts"));
   expect(t.tabButton("b.ts").className).not.toContain("italic");
-  await t.click(t.row("/p/a.ts"));
+  await t.store.open("/p/a.ts", { cwd: "/p", preview: true }); await settle();
   expect(t.tabs()).toHaveLength(2);
   expect(t.tabButton("a.ts").className).toContain("italic");
-  // Editing the preview tab pins it, so the next single click opens a third tab.
+  // Editing the preview tab pins it, so the next preview open adds a third tab.
   const v = await t.view();
   await v.dispatch({ changes: { from: 0, insert: "x" } }); await settle();
   expect(t.tabButton("a.ts").className).not.toContain("italic");
-  await t.click(t.row("/p/src"));
-  await t.click(t.row("/p/src/c.ts"));
+  await t.store.open("/p/src/c.ts", { cwd: "/p", preview: true }); await settle();
   expect(t.tabs()).toHaveLength(3);
-  // Double click on the tab pins it; middle click closes it.
-  await t.dbl(t.tabButton("c.ts"));
-  expect(t.tabButton("c.ts").className).not.toContain("italic");
+  // Middle click closes it.
   t.tabButton("c.ts").dispatchEvent(new MouseEvent("auxclick", { bubbles: true, button: 1, cancelable: true })); await settle();
   expect(t.tabs()).toHaveLength(2);
   t.root.render(null); await settle();
@@ -311,25 +321,13 @@ it("dirty marker: editing a tab shows ● (aria-label unsaved); saving removes i
   t.root.render(null); await settle();
 });
 
-it("breadcrumb: the folders of the path below cwd, the file last with aria-current=page; a folder click shows the tree and reveals it", async () => {
+it("breadcrumb: the file dialog shows the full path as plain text (no folder buttons without the tree)", async () => {
   const t = treePanel();
-  const onToggleTree = vi.fn();
-  await t.show({ openPath: "/p/src/c.ts", showTree: false, onToggleTree });
+  await t.show({ openPath: "/p/src/c.ts" });
   const nav = t.el.querySelector("nav[aria-label=Breadcrumb]")!;
-  expect([...nav.querySelectorAll("li")].map((l) => collapse(l.textContent))).toEqual(["src", "c.ts"]);
-  expect(collapse(nav.querySelector("[aria-current=page]")!.textContent)).toBe("c.ts");
-  nav.querySelector("button")!.click(); await settle();
-  expect(onToggleTree).toHaveBeenCalledOnce();
-  await t.show({ showTree: true });
-  // The reveal takes more than one frame when the machine is busy: wait for the result, not for one rAF.
-  await vi.waitFor(
-    async () => {
-      await ((await new Promise((r) => requestAnimationFrame(r)))); await settle();
-      expect(t.row("/p/src").getAttribute("aria-expanded")).toBe("true");
-      expect(document.activeElement).toBe(t.row("/p/src"));
-    },
-    { timeout: 10_000, interval: 20 },
-  );
+  expect(collapse(nav.textContent)).toBe("/p/src/c.ts");
+  expect(nav.getAttribute("title")).toBe("/p/src/c.ts");
+  expect(nav.querySelector("button")).toBeNull();
   t.root.render(null); await settle();
 });
 
@@ -477,7 +475,7 @@ it("a relative image in the markdown preview loads through fs.media from the fil
   const el = document.createElement("div");
   const root = createRoot(el);
   localStorage.setItem("agent-deck.markdown-view", "preview");
-  root.render(FilesPanel, { client: client, status: "connected", cwd: "/p", onSend: () => {}, showTree: true, onToggleTree: () => {}, openPath: "/p/docs/guide.md" }); await settle();
+  root.render(FileEditorHost, { client: client, cwd: "/p", onSend: () => {}, openPath: "/p/docs/guide.md" }); await settle();
   await ((await new Promise((r) => setTimeout(r, 80)))); await settle();
   const pane = el.querySelector("[data-testid=md-preview]")!;
   expect([...pane.querySelectorAll("img")].map((i) => [i.getAttribute("src"), i.alt])).toEqual([["/media/k/p/docs/img/pic.png?v=1", "pic"], ["/media/k/p/up.png?v=1", "up"]]);
@@ -490,28 +488,12 @@ it("a relative image in the markdown preview loads through fs.media from the fil
   localStorage.clear();
 });
 
-it("the breadcrumb keeps the file name when the pane is narrow: folders shrink first, middle folders collapse to … below md", async () => {
-  const original = window.matchMedia;
-  window.matchMedia = ((query: string) => ({ matches: true, media: query, addEventListener() {}, removeEventListener() {} })) as never;
-  const t = treePanel();
-  await t.show({ openPath: "/p/a/b/c/d/long-file-name.ts" });
-  const nav = t.el.querySelector("nav[aria-label=Breadcrumb]")!;
-  expect([...nav.querySelectorAll("li")].map((l) => collapse(l.textContent))).toEqual(["a", "…", "d", "long-file-name.ts"]);
-  const lis = [...nav.querySelectorAll("li")];
-  expect(lis.at(-1)!.className).toContain("shrink");
-  expect(lis.at(-1)!.className).not.toContain("shrink-[1000]");
-  expect(lis[0]!.className).toContain("shrink-[1000]");
-  expect(lis[0]!.className).toContain("min-w-0");
-  window.matchMedia = original;
-  t.root.render(null); await settle();
-});
-
 it("a slow open keeps the active editor mounted (undo history, draft) and shows Loading file… as a line", async () => {
   const t = treePanel({ read: (path) => (path === "/p/b.ts" ? new Promise((r) => setTimeout(() => r({ content: "bee", mtime: 1 }), 400)) : { content: "one\ntwo", mtime: 1 }) });
   await t.show({ openPath: "/p/a.ts" });
   const v = await t.view();
   await v.dispatch({ changes: { from: 0, insert: "x" } }); await settle();
-  await t.click(t.row("/p/b.ts"));
+  void t.store.open("/p/b.ts", { cwd: "/p", preview: true });
   await ((await new Promise((r) => setTimeout(r, 250)))); await settle();
   expect(t.el.querySelector("[data-testid=file-loading]")!.textContent).toBe("Loading file…");
   expect(await t.view()).toBe(v);
@@ -525,8 +507,8 @@ it("a slow open keeps the active editor mounted (undo history, draft) and shows 
 it("two quick single clicks: an older, slower answer does not take the preview tab or the focus", async () => {
   const t = treePanel({ read: (path) => (path === "/p/a.ts" ? new Promise((r) => setTimeout(() => r({ content: "aaa", mtime: 1 }), 300)) : { content: "bbb", mtime: 1 }) });
   await t.show();
-  await t.click(t.row("/p/a.ts"));
-  await t.click(t.row("/p/b.ts"));
+  void t.store.open("/p/a.ts", { cwd: "/p", preview: true });
+  void t.store.open("/p/b.ts", { cwd: "/p", preview: true });
   await ((await new Promise((r) => setTimeout(r, 450)))); await settle();
   expect(t.tabs().map((x) => collapse(x.textContent).replace(" ×", "×"))).toEqual(["b.ts×"]);
   expect((await t.view()).state.doc.toString()).toBe("bbb");
@@ -555,15 +537,17 @@ it("GH-360 renaming an open file moves its tab; deleting an open clean file clos
     return {};
   });
   const client = { request, onFsChanged: () => () => {} } as unknown as ReturnType<typeof connect>;
+  const store = createEditorStore(() => client);
+  await store.open("/p/a.ts", { cwd: "/p", preview: false });
+  await store.open("/p/b.ts", { cwd: "/p", preview: false });
   const el = document.createElement("div");
   document.body.append(el);
   const root = createRoot(el);
-  const show = (openPath?: string) => act(async () => root.render(FilesPanel, { client: client, status: "connected", cwd: "/p", onSend: () => {}, showTree: true, onToggleTree: () => {}, openPath: openPath }));
-  await show("/p/a.ts");
-  await show("/p/b.ts");
-  const titles = () => [...el.querySelectorAll("[data-testid=editor-tab]")].map((t) => t.textContent);
-  expect(titles().join()).toContain("b.ts");
+  root.render(FilesPanel, { client, cwd: "/p", onSend: () => {}, onOpenFile: () => {}, showTree: true, onToggleTree: () => {}, editors: store }); await settle();
+  const paths = () => Object.values(store.get().tabs).map((t) => t.path);
+  expect(paths()).toContain("/p/b.ts");
   const row = (p: string) => el.querySelector<HTMLElement>(`[data-testid=tree-entry][data-path="${p}"]`)!;
+  await vi.waitFor(() => expect(row("/p/b.ts")).not.toBeNull());
   const type = (v: string) => {
     const input = document.querySelector<HTMLInputElement>('[data-testid="tree-name-input"]')!;
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, v);
@@ -576,14 +560,15 @@ it("GH-360 renaming an open file moves its tab; deleting an open clean file clos
   await act(async () => {});
   await act(async () => {});
   expect(request.mock.calls.some(([m]) => m.type === "fs.rename")).toBe(true);
-  expect(titles().join()).toContain("c.ts");
-  expect(titles().join()).not.toContain("b.ts");
+  expect(paths()).toContain("/p/c.ts");
+  expect(paths()).not.toContain("/p/b.ts");
+  await vi.waitFor(() => expect(row("/p/c.ts")).not.toBeNull());
   row("/p/c.ts").dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true })); await settle();
   await act(async () => {});
   document.querySelector<HTMLElement>('[data-testid="tree-delete-confirm"]')!.click(); await settle();
   await act(async () => {});
   await act(async () => {});
-  expect(titles().join()).not.toContain("c.ts");
+  expect(paths()).not.toContain("/p/c.ts");
   root.render(null); await settle();
 });
 
@@ -597,7 +582,7 @@ it("GH-392 FilesPanel passes repos to the tree: one git.diff per repository with
     { path: "/p", rel: "", kind: "main" as const },
     { path: "/p/in", rel: "in", kind: "nested" as const, parent: "/p" },
   ];
-  root.render(FilesPanel, { client: client, status: "connected", cwd: "/p", onSend: () => {}, showTree: true, onToggleTree: () => {}, gitStamp: "s", repos: { list, projectKey: "proj" } }); await settle();
+  root.render(FilesPanel, { client: client, cwd: "/p", onSend: () => {}, onOpenFile: () => {}, showTree: true, onToggleTree: () => {}, gitStamp: "s", repos: { list, projectKey: "proj" } }); await settle();
   await ((await new Promise((r) => setTimeout(r, 350)))); await settle();
   const diffs = request.mock.calls.map(([m]) => m).filter((m) => m.type === "git.diff");
   expect(diffs).toEqual([
@@ -607,36 +592,37 @@ it("GH-392 FilesPanel passes repos to the tree: one git.diff per repository with
   root.render(null); await settle();
 });
 
-it("GH-396 with sync false the panel sends no fs.watch; EditorSync sends one for every open tab", async () => {
+it("GH-396 with no editor sync no fs.watch is sent; the editor sync sends one for every open tab", async () => {
   const request = vi.fn(async (m: { type: string }) => (m.type === "fs.list" ? { entries: [] } : m.type === "fs.read" ? { content: "x", mtime: 1 } : {}));
   const client = { request, onFsChanged: () => () => {} } as unknown as ReturnType<typeof connect>;
   const store = createEditorStore(() => client);
   const el = document.createElement("div");
   const root = createRoot(el);
-  root.render(FilesPanel, { client: client, status: "connected", cwd: "/p", onSend: () => {}, showTree: true, onToggleTree: () => {}, editors: store, sync: false, openPath: "/p/a.ts" }); await settle();
+  root.render(FileEditorHost, { client, cwd: "/p", editors: store, sync: false, openPath: "/p/a.ts" }); await settle();
   expect(request.mock.calls.filter(([m]) => m.type === "fs.watch")).toEqual([]);
-  root.render(Host, { kind: "sync", client, store }); await settle();
+  root.render(FileEditorHost, { client, cwd: "/q", editors: store, sync: true, openPath: "/q/b.ts" }); await settle();
   const watches = request.mock.calls.map(([m]) => m).filter((m) => m.type === "fs.watch");
   expect(watches.at(-1)).toMatchObject({ type: "fs.watch", paths: expect.arrayContaining(["/p/a.ts", "/q/b.ts"]) });
   root.render(null); await settle();
 });
 
-it("GH-396 two panels on one editor store keep their own shown file; becoming visible makes its file the store's active path", async () => {
-  const request = vi.fn(async (m: { type: string }) => (m.type === "fs.list" ? { entries: [] } : m.type === "fs.read" ? { content: "x", mtime: 1 } : {}));
+it("GH-396 the editor pane shows only tabs inside its cwd, preferring the store's active tab", async () => {
+  const request = vi.fn(async (m: { type: string; path?: string }) => (m.type === "fs.list" ? { entries: [] } : m.type === "fs.read" ? { content: m.path!.split("/").pop()!, mtime: 1 } : {}));
   const client = { request, onFsChanged: () => () => {} } as unknown as ReturnType<typeof connect>;
   const store = createEditorStore(() => client);
+  await store.open("/p/a.ts", { cwd: "/p", preview: false });
+  await store.open("/q/b.ts", { cwd: "/q", preview: false });
   const el = document.createElement("div");
   document.body.append(el);
   const root = createRoot(el);
-  const view = (p: string, q: string, openP?: string, openQ?: string) => h(Host, { kind: "two", client, store, p: p === "on", q: q === "on", openP, openQ });
-  root.render(view("on", "off", "/p/a.ts")); await settle();
-  root.render(view("off", "on", undefined, "/q/b.ts")); await settle();
-  expect(store.get().activePath).toBe(editorKey("local", "/q/b.ts"));
-  const crumb = (cwd: string) => el.querySelector(`[data-cwd="${cwd}"]`)!.textContent ?? "";
-  expect(crumb("/p")).toContain("a.ts");
-  expect(crumb("/p")).not.toContain("b.ts");
-  root.render(view("on", "off")); await settle();
-  expect(store.get().activePath).toBe(editorKey("local", "/p/a.ts"));
+  root.render(FileEditorHost, { client, cwd: "/p", editors: store }); await settle();
+  const selected = () => el.querySelector("[data-testid=editor-tab][aria-selected=true]")?.getAttribute("title");
+  const titles = () => [...el.querySelectorAll("[data-testid=editor-tab]")].map((t) => t.getAttribute("title"));
+  expect(titles()).toEqual(["/p/a.ts"]);
+  expect(selected()).toBe("/p/a.ts");
+  root.render(FileEditorHost, { client, cwd: "/q", editors: store }); await settle();
+  expect(titles()).toEqual(["/q/b.ts"]);
+  expect(selected()).toBe("/q/b.ts");
   root.render(null); await settle();
   el.remove();
 });
@@ -652,7 +638,7 @@ function restored(saved: Partial<import("@web/editor-persist.ts").Saved>, disk: 
   const store = createEditorStore(() => client, { load: () => ({ tabs: [], recent: [], drafts: {}, ...saved }), write: () => {} });
   const el = document.createElement("div");
   const root = createRoot(el);
-  const draw = (cwd: string) => act(async () => root.render(FilesPanel, { client: client, status: "connected", cwd: cwd, editors: store, sync: false, onSend: () => {}, showTree: true, onToggleTree: () => {} }));
+  const draw = (cwd: string) => act(async () => root.render(FileEditorHost, { client: client, cwd, editors: store, sync: false, onSend: () => {} }));
   return { store, el, draw, root };
 }
 

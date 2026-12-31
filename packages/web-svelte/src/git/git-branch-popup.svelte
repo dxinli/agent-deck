@@ -21,7 +21,7 @@
   import BranchDialogs from "./git-branch-menu-dialogs.svelte";
   import { branchHost } from "./git-branch-menu-host.svelte";
 
-  type Row = { id: string; kind: "all" | "head" | "local" | "remote" | "remotes" | "title"; value: string; label: string };
+  type Row = { id: string; kind: "all" | "head" | "local" | "remote" | "localGroup" | "remoteGroup" | "title"; value: string; label: string };
   /** GH-722: a branch pick started by a palette command; "new" has no pick (it opens the New branch dialog at once). */
   type Pick = Exclude<BranchAskAction, "new">;
   const PICK_TEXT = { checkout: "app.cmd.pickCheckout", checkoutSmart: "app.cmd.pickCheckoutSmart", merge: "app.cmd.pickMerge", rebase: "app.cmd.pickRebase" } as const;
@@ -35,6 +35,7 @@
   let open = $state(false);
   let q = $state("");
   let active = $state(0);
+  let localOpen = $state(true);
   let remotesOpen = $state(false);
   // GH-722: a pick (palette Checkout, Smart checkout, Merge, Rebase) lists the branches to pick.
   let pick = $state<Pick>();
@@ -44,23 +45,21 @@
   const rows = $derived.by<Row[]>(() => {
     const ok = (l: string) => !needle || l.toLowerCase().includes(needle.toLowerCase());
     const out: Row[] = [];
-    if (pick) {
-      // The current branch is not offered; Merge and Rebase take a local branch (the menu offers them for local branches only).
-      const pickable = (b: string) => b !== head && ok(short(b));
-      const local = branches.filter((b) => b.startsWith("refs/heads/") && pickable(b));
-      if (local.length) out.push({ id: "t-local", kind: "title", value: "", label: t("files.graph.local") }, ...local.map((b) => ({ id: b, kind: "local" as const, value: b, label: short(b) })));
-      const remote = pick === "checkout" || pick === "checkoutSmart" ? branches.filter((b) => b.startsWith("refs/remotes/") && !b.endsWith("/HEAD") && pickable(b)) : [];
-      if (remote.length) out.push({ id: "t-remote", kind: "title", value: "", label: t("files.graph.remote") }, ...remote.map((b) => ({ id: b, kind: "remote" as const, value: b, label: short(b) })));
-      return out;
+    // A pick (palette Checkout, Smart checkout, Merge, Rebase) lists the branches to pick; the current branch is not offered.
+    const pickable = (b: string) => !pick || b !== head;
+    if (!pick) {
+      if (ok(allLabel)) out.push({ id: "all", kind: "all", value: "all", label: allLabel });
+      if (ok(headLabel)) out.push({ id: "HEAD", kind: "head", value: "HEAD", label: headLabel });
     }
-    if (ok(allLabel)) out.push({ id: "all", kind: "all", value: "all", label: allLabel });
-    if (ok(headLabel)) out.push({ id: "HEAD", kind: "head", value: "HEAD", label: headLabel });
-    const local = branches.filter((b) => b.startsWith("refs/heads/") && ok(short(b)));
-    if (local.length) out.push({ id: "t-local", kind: "title", value: "", label: t("files.graph.local") }, ...local.map((b) => ({ id: b, kind: "local" as const, value: b, label: short(b) })));
-    const remote = branches.filter((b) => b.startsWith("refs/remotes/") && !b.endsWith("/HEAD") && ok(short(b)));
+    const local = branches.filter((b) => b.startsWith("refs/heads/") && pickable(b) && ok(short(b)));
+    if (local.length) {
+      // A search expands both groups; without one each group toggles on its header.
+      out.push(needle ? { id: "t-local", kind: "title", value: "", label: t("files.graph.local") } : { id: "localGroup", kind: "localGroup", value: "", label: t("files.graph.local") });
+      if (needle || localOpen) out.push(...local.map((b) => ({ id: b, kind: "local" as const, value: b, label: short(b) })));
+    }
+    const remote = branches.filter((b) => b.startsWith("refs/remotes/") && !b.endsWith("/HEAD") && pickable(b) && ok(short(b)));
     if (remote.length) {
-      // A search expands the group; without one it stays collapsed.
-      out.push({ id: "remotes", kind: needle ? "title" : "remotes", value: "", label: t("files.graph.remote") });
+      out.push(needle ? { id: "t-remote", kind: "title", value: "", label: t("files.graph.remote") } : { id: "remoteGroup", kind: "remoteGroup", value: "", label: t("files.graph.remote") });
       if (needle || remotesOpen) out.push(...remote.map((b) => ({ id: b, kind: "remote" as const, value: b, label: short(b) })));
     }
     return out;
@@ -81,6 +80,8 @@
     q = "";
     pick = undefined;
     pickNote = undefined;
+    localOpen = true;
+    remotesOpen = false;
   };
   // Picked branch: Checkout runs at once; Merge and Rebase read the branch first (their command and the reason one is blocked).
   const pickBranch = (ref: string) => {
@@ -132,8 +133,9 @@
     host.checkout(ref);
   };
   const choose = (r: Row) => {
+    if (r.kind === "localGroup") return void (localOpen = !localOpen);
+    if (r.kind === "remoteGroup") return void (remotesOpen = !remotesOpen);
     if (pick && (r.kind === "local" || r.kind === "remote")) return pickBranch(r.value);
-    if (r.kind === "remotes") return void (remotesOpen = !remotesOpen);
     if (r.kind === "local" || r.kind === "remote") return checkoutBranch(r);
     onChange(r.value);
     close();
@@ -157,9 +159,18 @@
     } else if (e.key === "Enter" && cur) {
       e.preventDefault();
       choose(cur);
-    } else if (e.key === "ArrowRight" && cur && atEnd && cur.kind === "remotes") {
+    } else if (e.key === "ArrowRight" && cur && atEnd && (cur.kind === "localGroup" || cur.kind === "remoteGroup")) {
       e.preventDefault();
-      remotesOpen = true;
+      if (cur.kind === "localGroup") localOpen = true;
+      else remotesOpen = true;
+    } else if (e.key === "ArrowLeft" && cur && e.currentTarget.selectionStart === 0) {
+      if (cur.kind === "localGroup" && localOpen) {
+        e.preventDefault();
+        localOpen = false;
+      } else if (cur.kind === "remoteGroup" && remotesOpen) {
+        e.preventDefault();
+        remotesOpen = false;
+      }
     }
   };
   // IntelliJ speed search: a printable key anywhere in the popup goes to the box.
@@ -218,15 +229,16 @@
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_to_interactive_role -->
           <div
             id={`bp-${r.id}`}
-            role={r.kind === "remotes" ? "button" : "option"}
-            aria-selected={r.kind === "remotes" ? undefined : r.value === value}
-            aria-expanded={r.kind === "remotes" ? needle !== "" || remotesOpen : undefined}
+            role={r.kind === "localGroup" || r.kind === "remoteGroup" ? "button" : "option"}
+            aria-selected={r.kind === "localGroup" || r.kind === "remoteGroup" ? undefined : r.value === value}
+            aria-expanded={r.kind === "localGroup" ? localOpen : r.kind === "remoteGroup" ? remotesOpen : undefined}
             onclick={() => choose(r)}
-            class={cn("flex h-8 cursor-pointer select-none items-center gap-1 rounded-md pr-0.5 pl-2 hover:bg-secondary max-md:min-h-11", r === cur && "bg-secondary", r.kind === "remotes" && "font-medium text-muted-foreground text-xs")}
+            class={cn("flex h-8 cursor-pointer select-none items-center gap-1 rounded-md pr-0.5 pl-2 hover:bg-secondary max-md:min-h-11", r === cur && "bg-secondary", (r.kind === "localGroup" || r.kind === "remoteGroup") && "font-medium text-muted-foreground text-xs")}
             data-testid="branch-popup-row"
+            data-kind={r.kind}
           >
-            {#if r.kind === "remotes"}
-              <ChevronRightIcon class={cn("size-3.5 shrink-0 transition-transform motion-reduce:transition-none", (needle || remotesOpen) && "rotate-90")} aria-hidden="true" />
+            {#if r.kind === "localGroup" || r.kind === "remoteGroup"}
+              <ChevronRightIcon class={cn("size-3.5 shrink-0 transition-transform motion-reduce:transition-none", (r.kind === "localGroup" ? localOpen : remotesOpen) && "rotate-90")} aria-hidden="true" />
             {/if}
             <span class="min-w-0 flex-1 truncate">{@render highlight(r.label)}</span>
             {#if r.kind === "local" && r.value === head}

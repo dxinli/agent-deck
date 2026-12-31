@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Test-only: the Files tab and the file dialog on one editor store, as App wires them.
+  // Test-only: the Files tab list and the file dialog on one editor store, as App wires them.
   import { untrack } from "svelte";
   import type { connect } from "@web/client.ts";
   import type { createEditorStore } from "@web/editor-store.ts";
@@ -10,13 +10,11 @@
     client,
     store,
     onSend,
-    onOpenInFiles,
     startOpen,
   }: {
     client: ReturnType<typeof connect>;
     store: ReturnType<typeof createEditorStore>;
     onSend?: (m: string) => void;
-    onOpenInFiles?: () => void;
     startOpen?: boolean;
   } = $props();
   let open = $state(untrack(() => !!startOpen));
@@ -26,33 +24,27 @@
 <div data-testid="side">
   <FilesPanel
     {client}
-    status="connected"
     cwd="/p"
     onSend={onSend ?? (() => {})}
-    showTree={false}
-    onToggleTree={() => {}}
-    editors={store}
-    suspended={open}
-    onPopOut={() => {
+    onOpenFile={(path, o) => {
       opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      void store.open(path, { cwd: "/p", preview: o?.pinned ? false : true, focusEditor: o?.focusEditor });
       open = true;
     }}
+    showTree
+    onToggleTree={() => {}}
+    editors={store}
   />
 </div>
 <FileDialog
   {open}
   {opener}
   {client}
-  status="connected"
   cwd="/p"
   {store}
   onClose={() => (open = false)}
   onSend={(m) => {
     open = false;
     onSend?.(m);
-  }}
-  onOpenInFiles={() => {
-    open = false;
-    onOpenInFiles?.();
   }}
 />

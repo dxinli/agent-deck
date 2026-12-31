@@ -1,4 +1,4 @@
-// Per-browser Work pane choices: the Specs & Tickets | Artifacts view and the Open | Closed | All filter.
+// Per-browser Work pane choices: the Specs & Tickets / Artifacts view and the Open | Closed filter.
 import type { WorkFilter } from "@agent-deck/protocol";
 
 export type WorkView = "specs" | "artifacts";
@@ -9,7 +9,8 @@ export const WORK_VIEW_KEY = "agent-deck.workView";
 let filterMemory: WorkFilter | undefined;
 let viewMemory: WorkView | undefined;
 
-export const parseWorkFilter = (raw: string | null): WorkFilter => (raw === "closed" || raw === "all" ? raw : "open");
+// A stored "all" from before the All option was removed falls back to Open.
+export const parseWorkFilter = (raw: string | null): WorkFilter => (raw === "closed" ? "closed" : "open");
 export const parseWorkView = (raw: string | null): WorkView => (raw === "artifacts" ? "artifacts" : "specs");
 
 export function loadWorkFilter(): WorkFilter {

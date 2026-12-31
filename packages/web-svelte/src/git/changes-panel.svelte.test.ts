@@ -67,7 +67,7 @@ it("lists changed files with whole-file +N -N and opens the selected one in the 
   const client = fakeClient({ "/p/src/a.ts": "a = 2\nb\n", "/p/b.ts": "x = 9\n" });
   const onOpen = vi.fn();
   await show(client, [edit("e1", "/p/src/a.ts", "a = 1", "a = 2"), edit("e2", "/p/b.ts", "x = 1", "x = 9")], { onOpen });
-  expect(document.body.textContent).toContain("2 Changed files");
+  expect(document.body.textContent).toContain("2 files");
   expect(rows()).toEqual(["Modified src/a.ts, +1 -1", "Modified b.ts, +1 -1"]);
   expect(document.querySelector("[data-testid=changed-file]")!.getAttribute("aria-current")).toBe("true");
   await click(document.querySelectorAll("[data-testid=changed-file]")[1]);

@@ -109,7 +109,6 @@ export function createPanels(app: App): PanelsSlice {
   const hostsOfAddons = paneHosts();
   const hosts = $derived(hostsOfAddons(addonPanes));
 
-  let openFile = $state.raw<PanelsSlice["openFile"]>();
   let treeReveal = $state.raw<PanelsSlice["treeReveal"]>();
   let changesReveal = $state.raw<PanelsSlice["changesReveal"]>();
   let viewer = $state.raw<ViewerState>();
@@ -226,7 +225,6 @@ export function createPanels(app: App): PanelsSlice {
   const inSight = (p: PaneId) => shows(p) && !(bottomMax && lgOf() && areaOf(p) === "side");
   const sideEmpty = $derived(lgOf() && areaPanes("side").length === 0);
   watch(() => bottomShown, () => void (!bottomShown && (bottomMax = false)));
-  watch(() => openFile, () => void (openFile && (bottomMax = false)));
   const openArea = (a: DockArea, v = true) => (a === "side" ? (panel = v) : (bottomOpen = v));
   function reveal(p: PanelPane) {
     setPane(p);
@@ -274,17 +272,19 @@ export function createPanels(app: App): PanelsSlice {
     if (!lgOf()) silentClose();
   };
   function openInFiles(path: string, line?: number) {
-    openFile = { path, line, focus: true };
+    treeReveal = { path, seq: (treeReveal?.seq ?? 0) + 1 };
     reveal("files");
+    popFile(path, line);
   }
   function openInPanel(p: string, line?: number) {
     const cwd = app.ws.shown?.cwd;
     if (!cwd) return;
     openInFiles(joinPath(cwd, p), line);
   }
-  function popFile(path?: string, line?: number, opener?: HTMLElement | null) {
+  function popFile(path?: string, line?: number, opener?: HTMLElement | null, opts: { preview?: boolean; focusEditor?: boolean } = {}) {
     const cwd = panelTarget?.cwd;
-    if (path && cwd) void editors.open(path, { cwd, line, outside: !inDir(path, cwd), side: app.conn.sideOf.sideOf(cwd), transport: "fs" });
+    if (path && cwd)
+      void editors.open(path, { cwd, line, outside: !inDir(path, cwd), side: app.conn.sideOf.sideOf(cwd), transport: "fs", preview: opts.preview ?? true, focusEditor: opts.focusEditor });
     fileDialog = { opener: opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null) };
   }
   const openViewer = openViewerRune(
@@ -294,7 +294,7 @@ export function createPanels(app: App): PanelsSlice {
   function openFileLink(path: string, line?: number) {
     const cwd = panelTarget?.cwd;
     if (!cwd) return popFile(path, line);
-    // A file link opens in the fixed Files pane editor.
+    // A file link opens the file dialog.
     const open = (p: string) => openInFiles(p, line);
     resolveBareName(path, cwd, (query) => app.conn.client!.request<FsSearchResult>({ type: "fs.search", cwd, query }, { timeoutMs: 10_000 }).then((r) => r.paths)).then(
       (r) => {
@@ -506,12 +506,6 @@ export function createPanels(app: App): PanelsSlice {
     get openFiles() {
       return openFiles;
     },
-    get openFile() {
-      return openFile;
-    },
-    set openFile(v) {
-      openFile = v;
-    },
     get treeReveal() {
       return treeReveal;
     },
@@ -540,6 +534,7 @@ export function createPanels(app: App): PanelsSlice {
     openFileLink,
     openViewer,
     openInPanel,
+    openInFiles,
     openCommit,
     showGitChanges,
     get gitCommitReveal() {

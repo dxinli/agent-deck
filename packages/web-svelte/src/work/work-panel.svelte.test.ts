@@ -273,7 +273,8 @@ it("lists grouped Specs and Tickets by default with Open filter, progress, statu
   await mount(c.client);
   expect.soft(c.calls.filter((m) => m.type === "work.list"), "c.calls.filter((m) => m.type === \"work.list\")").toEqual([expect.objectContaining({ cwd: "/p", filter: "open" })]);
   expect.soft(q("work-panel"), "q(\"work-panel\")").not.toBeNull();
-  expect.soft(q("work-tracker")!.textContent, "q(\"work-tracker\")!.textContent").toContain("Local tracker");
+  // A healthy tracker adds no header row.
+  expect.soft(q("work-tracker"), "healthy tracker row is hidden").toBeNull();
   expect.soft(all("spec-row").map((r) => r.dataset.specKey), "all(\"spec-row\").map((r) => r.dataset.specKey)").toEqual(["scratch:login"]);
   expect.soft(q("work-spec-group")!.getAttribute("data-spec-status"), "q(\"work-spec-group\")!.getAttribute(\"data-spec-status\")").toBe("open");
   expect.soft(q("work-spec-toggle")!.getAttribute("aria-expanded"), "q(\"work-spec-toggle\")!.getAttribute(\"aria-expanded\")").toBe("true");
@@ -297,26 +298,19 @@ it("lists grouped Specs and Tickets by default with Open filter, progress, statu
   expect.soft(loose.querySelector('[data-testid="work-ticket-status"]')!.textContent, "loose.querySelector('[data-testid=\"work-ticket-status\"]')!.textContent").toBe("Blocked");
 });
 
-it("switches Open | Closed | All with server-side filter requests and remembers the choice per browser", async () => {
+it("switches Open | Closed with server-side filter requests, remembers the choice per browser, and has no All option", async () => {
   const c = fake();
   await mount(c.client);
-  q("work-filter-all")!.click();
-  await vi.waitFor(() => expect(c.calls.some((m) => m.type === "work.list" && m.filter === "all")).toBe(true));
-  await settle();
-  expect.soft(q("work-filter-all")!.getAttribute("aria-pressed"), "q(\"work-filter-all\")!.getAttribute(\"aria-pressed\")").toBe("true");
-  expect.soft(all("spec-row").map((r) => r.dataset.specKey), "all(\"spec-row\").map((r) => r.dataset.specKey)").toEqual(["scratch:login", "github:9"]);
-  expect.soft(q("work-spec-progress")!.textContent, "q(\"work-spec-progress\")!.textContent").toBe("1/3");
-  // Closed spec group is collapsed by default; open stays expanded.
-  const groups = all("work-spec-group");
-  expect.soft(groups[0]!.querySelector('[data-testid="work-spec-toggle"]')!.getAttribute("aria-expanded"), "groups[0]!.querySelector('[data-testid=\"work-spec-toggle\"]')!.getAttribute(\"aria-expanded\")").toBe("true");
-  expect.soft(groups[1]!.querySelector('[data-testid="work-spec-toggle"]')!.getAttribute("aria-expanded"), "groups[1]!.querySelector('[data-testid=\"work-spec-toggle\"]')!.getAttribute(\"aria-expanded\")").toBe("false");
-  expect.soft(groups[1]!.querySelector('[data-testid="ticket-row"]'), "groups[1]!.querySelector('[data-testid=\"ticket-row\"]')").toBeNull();
-
+  expect.soft(q("work-filter-all"), "All filter option is removed").toBeNull();
   q("work-filter-closed")!.click();
   await vi.waitFor(() => expect(c.calls.some((m) => m.type === "work.list" && m.filter === "closed")).toBe(true));
   await settle();
+  expect.soft(q("work-filter-closed")!.getAttribute("aria-pressed"), "q(\"work-filter-closed\")!.getAttribute(\"aria-pressed\")").toBe("true");
   expect.soft(localStorage.getItem("agent-deck.workFilter"), "localStorage.getItem(\"agent-deck.workFilter\")").toBe("closed");
   expect.soft(all("spec-row").map((r) => r.dataset.specKey), "all(\"spec-row\").map((r) => r.dataset.specKey)").toEqual(["github:9"]);
+  // Closed spec group is collapsed by default.
+  expect.soft(q("work-spec-toggle")!.getAttribute("aria-expanded"), "q(\"work-spec-toggle\")!.getAttribute(\"aria-expanded\")").toBe("false");
+  expect.soft(q("ticket-row"), "q(\"ticket-row\")").toBeNull();
 
   // Remembered on the next mount.
   const callsBefore = c.calls.length;
@@ -326,15 +320,25 @@ it("switches Open | Closed | All with server-side filter requests and remembers 
   expect.soft(q("work-filter-closed")!.getAttribute("aria-pressed"), "q(\"work-filter-closed\")!.getAttribute(\"aria-pressed\")").toBe("true");
 });
 
+it("treats a stored All filter as Open now that All is removed", async () => {
+  localStorage.setItem("agent-deck.workFilter", "all");
+  const c = fake();
+  await mount(c.client);
+  await vi.waitFor(() => expect(c.calls.some((m) => m.type === "work.list" && m.filter === "open")).toBe(true));
+  expect.soft(q("work-filter-open")!.getAttribute("aria-pressed"), "q(\"work-filter-open\")!.getAttribute(\"aria-pressed\")").toBe("true");
+});
+
 it("switches to the Artifacts view, groups pages by feature, remembers the view and opens the preview dialog", async () => {
   const c = fake();
-  await mount(c.client, { sessionView: sessionView() });
+  const first = await mount(c.client, { sessionView: sessionView() });
   const listsBeforeView = c.calls.filter((m) => m.type === "work.list").length;
+  expect.soft(q("work-view-artifacts")!.getAttribute("aria-pressed"), "artifacts toggle starts unpressed").toBe("false");
   q("work-view-artifacts")!.click();
   await settle();
   expect.soft(q("work-artifact-list"), "q(\"work-artifact-list\")").not.toBeNull();
   expect.soft(q("work-spec-list"), "q(\"work-spec-list\")").toBeNull();
   expect.soft(q("work-filter"), "q(\"work-filter\")").toBeNull();
+  expect.soft(q("work-view-artifacts")!.getAttribute("aria-pressed"), "q(\"work-view-artifacts\")!.getAttribute(\"aria-pressed\")").toBe("true");
   expect.soft(c.calls.filter((m) => m.type === "work.list"), "c.calls.filter((m) => m.type === \"work.list\")").toHaveLength(listsBeforeView);
   expect.soft(localStorage.getItem("agent-deck.workView"), "localStorage.getItem(\"agent-deck.workView\")").toBe("artifacts");
   expect.soft(q("work-artifact-feature")!.textContent, "q(\"work-artifact-feature\")!.textContent").toBe("login");
@@ -356,9 +360,18 @@ it("switches to the Artifacts view, groups pages by feature, remembers the view 
   await vi.waitFor(() => expect(q("work-detail-dialog")).toBeNull());
 
   // View choice survives a remount, showing the cached list while revalidating.
+  act(() => first.root.unmount());
   await mount(c.client, { sessionView: sessionView() });
   expect.soft(q("work-artifact-list"), "q(\"work-artifact-list\")").not.toBeNull();
   expect.soft(q("work-view-artifacts")!.getAttribute("aria-pressed"), "q(\"work-view-artifacts\")!.getAttribute(\"aria-pressed\")").toBe("true");
+
+  // The same toggle switches back to Specs & Tickets.
+  q("work-view-artifacts")!.click();
+  await settle();
+  expect.soft(q("work-spec-list"), "q(\"work-spec-list\")").not.toBeNull();
+  expect.soft(q("work-artifact-list"), "q(\"work-artifact-list\")").toBeNull();
+  expect.soft(q("work-view-artifacts")!.getAttribute("aria-pressed"), "q(\"work-view-artifacts\")!.getAttribute(\"aria-pressed\")").toBe("false");
+  expect.soft(localStorage.getItem("agent-deck.workView"), "localStorage.getItem(\"agent-deck.workView\")").toBe("specs");
 });
 
 it("clicking a Spec opens the existing detail dialog, reads its body and saves a scratch spec through fs.write", async () => {
@@ -509,10 +522,10 @@ it("shows empty, error and tracker fallback states", async () => {
 });
 
 it("supports GitHub Spec rows read-only in the detail dialog", async () => {
-  const c = fake({ result: () => resultFor("all", trackerGithub) });
+  const c = fake({ result: (f) => resultFor(f as "open" | "closed" | "all", trackerGithub) });
   await mount(c.client);
-  q("work-filter-all")!.click();
-  await vi.waitFor(() => expect(all("spec-row")).toHaveLength(2));
+  q("work-filter-closed")!.click();
+  await vi.waitFor(() => expect(all("spec-row")).toHaveLength(1));
   all("spec-row").find((r) => r.dataset.specKey === "github:9")!.click();
   await vi.waitFor(() => expect(q("spec-preview")).not.toBeNull());
   await vi.waitFor(() => expect(q("spec-preview")!.textContent).toContain("Body for #9"));
@@ -720,17 +733,19 @@ describe("Work relation graph", () => {
     const firstNode = graphNodes()[0]!;
     expect.soft(svg.compareDocumentPosition(firstNode) & Node.DOCUMENT_POSITION_FOLLOWING, "svg.compareDocumentPosition(firstNode) & Node.DOCUMENT_POSITION_FOLLOWING").toBeTruthy();
 
-    // Switch to All from the modal: shared filter updates, a work.list request is sent, and closed items/styles appear.
-    q("work-graph-filter-all")!.click();
-    await waitList(c, "all");
+    // Distinct visual styles for the four statuses across the Open and Closed filters.
+    const classes = new Map(["open", "claimed", "blocked"].map((s) => [s, graphNodes().find((n) => n.dataset.status === s)!.className]));
+    // Switch to Closed from the modal: shared filter updates, a work.list request is sent, and closed items appear.
+    q("work-graph-filter-closed")!.click();
+    await waitList(c, "closed");
     await vi.waitFor(() => expect(graphNode("github:9")).toBeTruthy());
-    expect.soft(q("work-filter-all")!.getAttribute("aria-pressed"), "q(\"work-filter-all\")!.getAttribute(\"aria-pressed\")").toBe("true");
-    expect.soft(localStorage.getItem("agent-deck.workFilter"), "localStorage.getItem(\"agent-deck.workFilter\")").toBe("all");
+    expect.soft(q("work-filter-closed")!.getAttribute("aria-pressed"), "q(\"work-filter-closed\")!.getAttribute(\"aria-pressed\")").toBe("true");
+    expect.soft(q("work-graph-filter-closed")!.getAttribute("aria-pressed"), "q(\"work-graph-filter-closed\")!.getAttribute(\"aria-pressed\")").toBe("true");
+    expect.soft(q("work-graph-filter-all"), "All filter option is removed").toBeNull();
+    expect.soft(localStorage.getItem("agent-deck.workFilter"), "localStorage.getItem(\"agent-deck.workFilter\")").toBe("closed");
     expect.soft(graphNode("github:9").dataset.status, "graphNode(\"github:9\").dataset.status").toBe("closed");
     expect.soft(graphNode("ticket:login/03").dataset.status, "graphNode(\"ticket:login/03\").dataset.status").toBe("closed");
-    expect.soft(edgeRows("parent").map((e) => e.dataset.to), "edgeRows(\"parent\").map((e) => e.dataset.to)").toContain("ticket:login/03");
-    // Distinct visual styles for the four statuses.
-    const classes = new Map(["open", "claimed", "blocked", "closed"].map((s) => [s, graphNodes().find((n) => n.dataset.status === s)!.className]));
+    classes.set("closed", graphNode("github:9").className);
     expect.soft(new Set(classes.values()).size, "new Set(classes.values()).size").toBe(4);
     expect.soft(classes.get("blocked"), "classes.get(\"blocked\")").not.toBe(classes.get("open"));
     expect.soft(classes.get("claimed"), "classes.get(\"claimed\")").not.toBe(classes.get("blocked"));
@@ -752,7 +767,7 @@ describe("Work relation graph", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(opener));
   });
 
-  it("shares the Open | Closed | All filter with the page, re-requests and updates nodes and edges, and remembers it", async () => {
+  it("shares the Open | Closed filter with the page, re-requests and updates nodes and edges, and remembers it", async () => {
     const c = fake();
     await mount(c.client);
     await openGraph();
@@ -765,28 +780,21 @@ describe("Work relation graph", () => {
     expect.soft(graphNodes().map((n) => n.dataset.nodeKey), "graphNodes().map((n) => n.dataset.nodeKey)").toEqual(["github:9", "ticket:login/03"]);
     expect.soft(edgeRows("parent"), "edgeRows(\"parent\")").toHaveLength(0);
 
-    q("work-graph-filter-all")!.click();
-    await waitList(c, "all");
-    await vi.waitFor(() => expect(graphNode("scratch:login")).toBeTruthy());
-    expect.soft(q("work-filter-all")!.getAttribute("aria-pressed"), "q(\"work-filter-all\")!.getAttribute(\"aria-pressed\")").toBe("true");
-    expect.soft(q("work-graph-filter-all")!.getAttribute("aria-pressed"), "q(\"work-graph-filter-all\")!.getAttribute(\"aria-pressed\")").toBe("true");
-    expect.soft(edgeRows("parent").map((e) => e.dataset.to), "edgeRows(\"parent\").map((e) => e.dataset.to)").toEqual(["ticket:login/01", "ticket:login/02", "ticket:login/03"]);
-    expect.soft(edgeRows("blocker"), "edgeRows(\"blocker\")").toHaveLength(1);
     q("work-graph-close")!.click();
     await vi.waitFor(() => expect(q("work-graph-dialog")).toBeNull());
     // The page list follows the shared filter and its requests.
-    expect.soft(all("spec-row").map((r) => r.dataset.specKey), "The page list follows the shared filter and its requests.").toEqual(["scratch:login", "github:9"]);
+    await vi.waitFor(() => expect(all("spec-row").map((r) => r.dataset.specKey)).toEqual(["github:9"]));
 
     // Reopening remembers the filter and shows it pressed.
     await openGraph();
-    expect.soft(q("work-graph-filter-all")!.getAttribute("aria-pressed"), "q(\"work-graph-filter-all\")!.getAttribute(\"aria-pressed\")").toBe("true");
+    expect.soft(q("work-graph-filter-closed")!.getAttribute("aria-pressed"), "q(\"work-graph-filter-closed\")!.getAttribute(\"aria-pressed\")").toBe("true");
 
     // Back to the default Open filter through the modal: shared state and node set follow.
     q("work-graph-filter-open")!.click();
     await waitList(c, "open");
     await vi.waitFor(() => expect(graphNodes().map((n) => n.dataset.nodeKey)).toEqual(["scratch:login", "ticket:login/01", "ticket:login/02", "ticket:12"]));
     // Result sets request each filter once (the same work.list request as the page).
-    expect.soft(c.calls.filter((m) => m.type === "work.list").map((m) => m.filter), "Result sets request each filter once (the same work.list request as the page).").toEqual(expect.arrayContaining(["open", "closed", "all"]));
+    expect.soft(c.calls.filter((m) => m.type === "work.list").map((m) => m.filter), "Result sets request each filter once (the same work.list request as the page).").toEqual(expect.arrayContaining(["open", "closed"]));
   });
 
   it("clicking a Spec or Ticket node closes the graph and opens the existing detail dialog, returning focus to the graph button", async () => {

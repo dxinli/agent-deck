@@ -115,7 +115,6 @@ const mount = async (c: ReturnType<typeof fake>, over: Record<string, unknown> =
 };
 const rowEls = () => [...document.querySelectorAll<HTMLElement>("[data-testid=commit-row]")];
 const logs = (c: ReturnType<typeof fake>) => c.sent.filter((m) => m.type === "git.log");
-const currentRow = () => q("current-changes-row")!;
 const scrollBottom = async () => {
   const el = q("commit-list")!;
   const inner = el.firstElementChild as HTMLElement | null;
@@ -125,7 +124,7 @@ const scrollBottom = async () => {
   await flush();
 };
 
-it("opens on Current changes with the shared Git toolbar, changed count, lane commits and the default Current changes + 6 commits height", async () => {
+it("opens on Current changes with the shared Git toolbar, changed summary, lane commits and the default 6 commits height", async () => {
   const c = fake();
   const onPopOut = vi.fn();
   await mount(c, { onPopOut });
@@ -138,26 +137,31 @@ it("opens on Current changes with the shared Git toolbar, changed count, lane co
   expect(q("graph-fetch")).not.toBeNull();
   expect(q("git-refresh")).not.toBeNull();
   expect(q("git-stashes")).not.toBeNull();
-  // Current changes is the default selection and shows the changed file count.
-  expect(currentRow().getAttribute("aria-pressed")).toBe("true");
-  expect(currentRow().textContent).toContain("Current changes");
-  expect(q("current-changes-count")!.textContent).toBe("2");
-  // Default history height: Current changes + latest 6 commits (7 * 28px at desktop).
-  expect(q("git-history")!.style.height).toBe("196px");
-  expect(q("git-history-resizer")!.getAttribute("aria-valuenow")).toBe("196");
+  // The history list has no separate Current changes row; the summary text is the clickable switch.
+  expect(q("current-changes-row")).toBeNull();
+  expect(q("changes-panel")!.hasAttribute("hidden")).toBe(false);
+  const summary = q("changes-summary")!;
+  expect(summary.textContent).toContain("2 files");
+  expect(summary.textContent).toContain("+3");
+  expect(summary.tagName).toBe("BUTTON");
+  // Default history height: latest 6 commits (6 * 28px at desktop).
+  expect(q("git-history")!.style.height).toBe("168px");
+  expect(q("git-history-resizer")!.getAttribute("aria-valuenow")).toBe("168");
   // Commit list keeps lane graph, ref chips, metadata; first page is 20 commits.
   expect(logs(c)[0]).toMatchObject({ cwd: "/p", skip: 0, limit: 20, ref: "HEAD" });
   expect(rowEls().length).toBeGreaterThan(0);
-  // Virtualizer overscan mounts a few extra rows; the column height still shows Current changes + 6 rows.
+  // Virtualizer overscan mounts a few extra rows; the column height still shows 6 rows.
   expect(rowEls().length).toBeLessThan(20);
   expect(rowEls()[0]!.textContent).toContain("commit 45");
   expect(rowEls()[0]!.querySelector("[data-testid=commit-graph]")).not.toBeNull();
   expect(rowEls()[0]!.querySelectorAll("[data-testid=commit-ref]").length).toBeGreaterThan(0);
-  // Current changes keeps the workspace view: file checkboxes, CommitBox, Maximize2.
+  // Current changes keeps the workspace view: file checkboxes, CommitBox at the bottom, Maximize2.
   expect(q("changes-panel")).not.toBeNull();
   expect(q("changes-panel")!.hasAttribute("hidden")).toBe(false);
   expect(document.querySelectorAll("[data-testid=commit-check]")).toHaveLength(2);
   expect(q("commit-button")).not.toBeNull();
+  // The changed files sit above the commit box, which is the last block of the panel.
+  expect(q("changes-panel")!.querySelector("[data-testid=changed-file]")!.compareDocumentPosition(q("commit-box")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   await click(q("changes-popout"));
   expect(onPopOut).toHaveBeenCalledWith({ kind: "changes" });
 });
@@ -168,16 +172,16 @@ it("drags the history bottom edge with arrow keys, remembers it per browser and 
   const resizer = () => q("git-history-resizer")!;
   resizer().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
   await flush();
-  expect(q("git-history")!.style.height).toBe("228px");
-  expect(localStorage.getItem(HISTORY_HEIGHT_KEY)).toBe("228");
-  expect(loadHistoryHeight()).toBe(228);
+  expect(q("git-history")!.style.height).toBe("200px");
+  expect(localStorage.getItem(HISTORY_HEIGHT_KEY)).toBe("200");
+  expect(loadHistoryHeight()).toBe(200);
   view!.unmount();
   await mount(c);
-  expect(q("git-history")!.style.height).toBe("228px");
-  expect(resizer().getAttribute("aria-valuenow")).toBe("228");
+  expect(q("git-history")!.style.height).toBe("200px");
+  expect(resizer().getAttribute("aria-valuenow")).toBe("200");
   resizer().dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
   await flush();
-  expect(q("git-history")!.style.height).toBe("196px");
+  expect(q("git-history")!.style.height).toBe("168px");
   expect(localStorage.getItem(HISTORY_HEIGHT_KEY)).toBeNull();
 });
 
@@ -250,8 +254,8 @@ it("shows a read-only commit in the same file list + diff layout with metadata a
   const onOpen = vi.fn();
   await mount(c, { onPopOut, onOpen });
   await click(rowEls().find((r) => r.dataset.hash === hash(45)));
-  expect(currentRow().getAttribute("aria-pressed")).toBe("false");
   expect(q("changes-panel")!.hasAttribute("hidden")).toBe(true);
+  expect(q("commit-changes-bar")!.querySelector("[data-testid=changes-summary]")!.textContent).toContain("2 files");
   const d = q("commit-detail")!;
   expect(d.textContent).toContain("commit 45");
   expect(d.textContent).toContain("body text");
@@ -270,10 +274,10 @@ it("shows a read-only commit in the same file list + diff layout with metadata a
   expect(onOpen).toHaveBeenCalledWith("/p/src/m.ts");
   await click(q("commit-maximize"));
   expect(onPopOut).toHaveBeenCalledWith({ kind: "commit", hash: hash(45), repoCwd: "/p", exact: true });
-  // Current changes row returns to the workspace view.
-  await click(currentRow());
-  expect(currentRow().getAttribute("aria-pressed")).toBe("true");
+  // The changed summary text in the commit header returns to the workspace view.
+  await click(q("commit-changes-bar")!.querySelector("[data-testid=changes-summary]"));
   expect(q("commit-detail")).toBeNull();
+  expect(q("commit-changes-bar")).toBeNull();
   expect(q("changes-panel")!.hasAttribute("hidden")).toBe(false);
   expect(document.querySelectorAll("[data-testid=commit-check]")).toHaveLength(2);
 });
@@ -287,7 +291,6 @@ it("every time the Git pane opens it defaults back to Current changes, not the l
   await flush();
   (view!.props as { hidden?: boolean }).hidden = false;
   await flush();
-  expect(currentRow().getAttribute("aria-pressed")).toBe("true");
   expect(q("commit-detail")).toBeNull();
   expect(q("changes-panel")!.hasAttribute("hidden")).toBe(false);
 });
@@ -297,7 +300,7 @@ it("routes Show changes to Current changes with the file selected, and commit ju
   await mount(c);
   (view!.props as { reveal?: unknown }).reveal = { path: "/p/a.ts", seq: 1 };
   await flush();
-  expect(currentRow().getAttribute("aria-pressed")).toBe("true");
+  expect(q("changes-panel")!.hasAttribute("hidden")).toBe(false);
   await vi.waitFor(() => expect(document.querySelector('[data-testid=changed-file][data-path="/p/a.ts"]')?.getAttribute("aria-current")).toBe("true"));
   // A commit jump filters by hash, loads it and selects it.
   await click(rowEls().find((r) => r.dataset.hash === hash(45)));
@@ -311,7 +314,7 @@ it("routes Show changes to Current changes with the file selected, and commit ju
   (view!.props as { reveal?: unknown }).reveal = { path: "/p/a.ts", seq: 2 };
   await flush();
   expect(q("commit-detail")).toBeNull();
-  expect(currentRow().getAttribute("aria-pressed")).toBe("true");
+  expect(q("changes-panel")!.hasAttribute("hidden")).toBe(false);
 });
 
 it("the Git toolbar Refresh re-reads status/diffs fresh, commit history fresh and the repository list", async () => {
@@ -329,23 +332,23 @@ it("the Git toolbar Refresh re-reads status/diffs fresh, commit history fresh an
   expect(commits).toBe(0);
 });
 
-it("stacked (narrow container / Pane sheet): file list and diff stack, with filter, diff style toggle and prev/next", async () => {
+it("stacked (narrow container / Pane sheet): file list and diff stack; the inline header keeps mode, summary and filter on one row and leaves the popout controls out", async () => {
   const c = fake();
   await mount(c, { stacked: true });
   const panel = q("changes-panel")!;
-  expect(panel.querySelector("[data-testid=changes-filter]")).not.toBeNull();
-  expect(panel.querySelector("[data-testid=diff-unified]")).not.toBeNull();
-  expect(panel.querySelector("[data-testid=diff-split]")).not.toBeNull();
-  expect(panel.querySelector("[data-testid=file-position]")).not.toBeNull();
+  const header = panel.querySelector("[data-testid=changes-header]")!;
+  expect(header.querySelector("[data-testid=diff-mode]")).not.toBeNull();
+  expect(header.querySelector("[data-testid=changes-summary]")).not.toBeNull();
+  expect(header.querySelector("[data-testid=changes-filter]")).not.toBeNull();
+  expect(panel.querySelector("[data-testid=diff-unified]")).toBeNull();
+  expect(panel.querySelector("[data-testid=diff-split]")).toBeNull();
+  expect(panel.querySelector("[data-testid=file-position]")).toBeNull();
+  expect(panel.querySelector("[data-testid=expand-all]")).toBeNull();
   expect(panel.querySelector("[data-testid=file-diff]")).toBeNull();
   const row = document.querySelector<HTMLElement>('[data-testid=changed-file][data-path="/p/a.ts"]')!;
   await click(row);
   expect(panel.querySelector("[data-testid=file-diff]")).not.toBeNull();
   expect(panel.querySelector("[data-testid=file-diff]")!.getAttribute("data-diff-style")).toBe("split");
-  await click(panel.querySelector("[data-testid=diff-unified]"));
-  expect(panel.querySelector("[data-testid=file-diff]")!.getAttribute("data-diff-style")).toBe("unified");
-  await click(panel.querySelector('[aria-label="Next file"]'));
-  expect(panel.querySelector("[data-testid=file-position]")!.textContent).toBe("2/2");
   // Filter narrows the list.
   await typeInto(panel.querySelector<HTMLInputElement>("[data-testid=changes-filter]"), "b.ts");
   expect([...panel.querySelectorAll<HTMLElement>("[data-testid=changed-file]")].map((r) => r.dataset.path)).toEqual(["/p/b.ts"]);

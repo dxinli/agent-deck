@@ -57,7 +57,7 @@ agent-deck open --print         # 非交互/--json 场景在另一终端打印�
 - **TUI Session**：一个会话 = 一个 CLI 在一个目录里的真实终端。会话在 tmux 里，关掉浏览器或重启 daemon 都还在；Daemon 重启后自动认领。
 - **会话列表与标签**：按 Project 分组；支持多个 CLI（Claude Code / Codex / Pi），默认 CLI 可在 Settings 和 Project settings 改。终端里自己开的 CLI 会话也会以只读的 External terminal conversation 出现，可以 "Continue in TUI" 收编。
 - **语义旁路**：只读 Transcript 面板（对话、工具卡、subagent run）、Permission Card、标题与状态（running / needs input / idle / exited）；hooks 尽力而为，不阻塞 TUI。
-- **文件与 Git**：Files 树 + 编辑器（CodeMirror）+ 图片/媒体查看、find/replace、Local history 与 Timeline；Git Pane（Current changes 的 diff、commit、rollback、冲突条 + 提交历史）、分支切换与 worktree（Created branch 会随 worktree 一起删）、pull request 入口。
+- **文件与 Git**：Files 列表 + 文件弹窗编辑器（CodeMirror）+ 图片/媒体查看、find/replace、Local history 与 Timeline；Git Pane（Current changes 的 diff、commit、rollback、冲突条 + 提交历史）、分支切换与 worktree（Created branch 会随 worktree 一起删）、pull request 入口。
 - **Tool view（Filesystem / Terminal / Databases）**：Host-local browser 可以看整机文件和 Side 的 HOME 终端，并查看 Databases；Remote browser 只看允许的根。
 - **多机（Hub + Side）**：把 WSL 发行版、Docker 容器、SSH 主机当 Side 挂上来；Hub 把会话、终端和路径请求路由过去，SSH Side 的会话在管道断开后仍然活着。
 - **Work（Spec / Tickets / Artifacts）**：`.scratch/<slug>/spec.md`、`issues/NN-slug.md` 或 GitHub Issues（按 Project 的 issue tracker）、`.scratch/**/*.html` 预览，合并在一个 Pane 里按父子关系浏览。

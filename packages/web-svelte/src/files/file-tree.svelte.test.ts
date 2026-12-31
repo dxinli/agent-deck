@@ -50,7 +50,7 @@ async function setup(props: Record<string, unknown> = {}, replies: Record<string
   // Props are a `$state` proxy copy: read the handle through it.
   const handle = { get current() { return (view!.props.handleRef as { current: FileTreeHandle | undefined }).current; } };
   const onOpen = vi.fn();
-  view = render(FileTree, { client, cwd: "/p", onOpen, onViewer: () => {}, handleRef: { current: undefined }, ...props });
+  view = render(FileTree, { client, cwd: "/p", onOpen, handleRef: { current: undefined }, ...props });
   await settle();
   const rows = () => [...document.querySelectorAll<HTMLElement>("[role=treeitem]")];
   return {
@@ -235,7 +235,7 @@ it("right click opens the menu of the row under it: file, folder, empty space; c
   const onMention = vi.fn();
   const t = await setup({ onCopy, onMention });
   await ctxMenu(t.row("/p/README.md"));
-  expect(menuIds()).toEqual(["open", "viewer", "cut", "copy", "mention", "copyPath", "copyRel", "rename", "duplicate", "delete"]);
+  expect(menuIds()).toEqual(["open", "cut", "copy", "mention", "copyPath", "copyRel", "rename", "duplicate", "delete"]);
   expect(menuItem("rename").getAttribute("aria-keyshortcuts")).toBe("F2");
   menuItem("mention").click();
   await settle();
@@ -247,12 +247,6 @@ it("right click opens the menu of the row under it: file, folder, empty space; c
   expect(onCopy).toHaveBeenLastCalledWith("src", "relative path");
   await ctxMenu(document.querySelector('[data-testid="tree-empty-space"]')!);
   expect(menuIds()).toEqual(["newFile", "newFolder", "paste", "refresh"]);
-});
-
-it("the file dialog's own tree (no onViewer) has no Open in file dialog item", async () => {
-  const t = await setup({ onViewer: undefined });
-  await ctxMenu(t.row("/p/README.md"));
-  expect(menuIds()).not.toContain("viewer");
 });
 
 it("New file: the input is the folder's first child; Enter sends fs.create and opens the file pinned; Escape sends nothing; an invalid or taken name shows an alert", async () => {

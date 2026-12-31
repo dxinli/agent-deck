@@ -5,6 +5,9 @@
   import BanIcon from "@lucide/svelte/icons/ban";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
+  import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
+  import CircleDotIcon from "@lucide/svelte/icons/circle-dot";
+  import ImagesIcon from "@lucide/svelte/icons/images";
   import NetworkIcon from "@lucide/svelte/icons/network";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import { workListKey, workListKeyCwd, type ArtifactListResult, type ScratchArtifact, type WorkFilter, type WorkListResult, type WorkSpecSummary, type WorkTicketSummary } from "@agent-deck/protocol";
@@ -109,6 +112,7 @@
     return [...map.entries()].map(([feature, rows]) => ({ feature, rows }));
   });
   const sessionRows = $derived(sessionView ? sessionArtifacts(sessionView) : []);
+  const trackerNotice = $derived(result ? trackerText(result.tracker) : undefined);
 
   const expandedOf = (key: string, openByDefault: boolean) => (key in expanded ? expanded[key]! : openByDefault);
   function toggleGroup(key: string, openByDefault: boolean) {
@@ -320,65 +324,59 @@
 </script>
 
 <div class="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="work-panel">
-  <div class="flex shrink-0 flex-col gap-1 border-b px-2 py-1" data-testid="work-header">
-    <div class="flex items-center gap-1">
-      <div class="flex rounded-md bg-secondary p-0.5" role="group" aria-label={t("app.work.view.label")}>
+  <div class="flex shrink-0 items-center gap-1 border-b px-2 py-1" data-testid="work-header">
+    {#if viewMode === "specs"}
+      <div class="flex items-center gap-0.5 rounded-md bg-secondary p-0.5" role="group" aria-label={t("app.work.filter.label")} data-testid="work-filter">
         {#each [
-          ["specs", t("app.work.view.specs")],
-          ["artifacts", t("app.work.view.artifacts")],
-        ] as const as [v, label] (v)}
+          ["open", CircleDotIcon, t("app.work.filter.open")],
+          ["closed", CircleCheckIcon, t("app.work.filter.closed")],
+        ] as const as [f, Icon, label] (f)}
           <button
             type="button"
-            aria-pressed={viewMode === v}
-            class={`h-6 rounded px-2 text-xs ${viewMode === v ? "bg-card shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
-            onclick={() => setView(v)}
-            data-testid={`work-view-${v}`}
-          >{label}</button>
+            aria-pressed={filter === f}
+            aria-label={label}
+            title={label}
+            class={`flex size-6 items-center justify-center rounded transition-colors ${filter === f ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
+            onclick={() => setFilter(f)}
+            data-testid={`work-filter-${f}`}
+          ><Icon class="size-3.5" /></button>
         {/each}
       </div>
-      <span class="flex-1"></span>
-      <Button size="icon-sm" variant="ghost" onclick={refreshNow} title={t("app.dock.refresh")} aria-label={t("app.dock.refresh")} data-testid="work-refresh">
-        <RefreshCwIcon />
-      </Button>
-    </div>
-    {#if viewMode === "specs"}
-      <div class="flex items-center gap-1">
-        <div class="flex items-center gap-0.5" role="group" aria-label={t("app.work.filter.label")} data-testid="work-filter">
-          {#each [
-            ["open", t("app.work.filter.open")],
-            ["closed", t("app.work.filter.closed")],
-            ["all", t("app.work.filter.all")],
-          ] as const as [f, label] (f)}
-            <button
-              type="button"
-              aria-pressed={filter === f}
-              class={`h-5 rounded px-1.5 text-[11px] ${filter === f ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:bg-muted/50"}`}
-              onclick={() => setFilter(f)}
-              data-testid={`work-filter-${f}`}
-            >{label}</button>
-          {/each}
-        </div>
-        <span class="flex-1"></span>
-        <Button
-          size="xs"
-          variant="outline"
-          class="h-5 gap-1 px-1.5 text-[11px]"
-          bind:ref={graphOpener}
-          onclick={openGraph}
-          aria-label={t("app.work.graph.open")}
-          title={t("app.work.graph.open")}
-          data-testid="work-graph-open"
-        >
-          <NetworkIcon class="size-3" />
-          {t("app.work.graph.button")}
-        </Button>
-      </div>
     {/if}
+    <span class="flex-1"></span>
+    <Button
+      size="icon-sm"
+      variant="ghost"
+      aria-pressed={viewMode === "artifacts"}
+      aria-label={t("app.work.view.artifacts")}
+      title={t("app.work.view.artifacts")}
+      class={viewMode === "artifacts" ? "bg-muted text-foreground" : ""}
+      onclick={() => setView(viewMode === "artifacts" ? "specs" : "artifacts")}
+      data-testid="work-view-artifacts"
+    >
+      <ImagesIcon />
+    </Button>
+    {#if viewMode === "specs"}
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        bind:ref={graphOpener}
+        onclick={openGraph}
+        aria-label={t("app.work.graph.open")}
+        title={t("app.work.graph.open")}
+        data-testid="work-graph-open"
+      >
+        <NetworkIcon />
+      </Button>
+    {/if}
+    <Button size="icon-sm" variant="ghost" onclick={refreshNow} title={t("app.dock.refresh")} aria-label={t("app.dock.refresh")} data-testid="work-refresh">
+      <RefreshCwIcon />
+    </Button>
   </div>
 
-  {#if result?.tracker}
+  {#if result && (trackerNotice || result.fallback)}
     <div class="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-1.5 text-muted-foreground text-xs" data-testid="work-tracker">
-      <span>{trackerText(result.tracker)}</span>
+      {#if trackerNotice}<span>{trackerNotice}</span>{/if}
       {#if result.fallback}<span role="status">{t("app.work.fallback")}</span>{/if}
     </div>
   {/if}

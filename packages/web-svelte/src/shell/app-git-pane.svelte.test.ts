@@ -48,7 +48,8 @@ const remount = async () => {
   page = renderApp();
   await settle();
 };
-const currentRow = () => page.el.querySelector<HTMLElement>('[data-testid="current-changes-row"]');
+const changesPanel = () => page.el.querySelector<HTMLElement>('[data-testid="changes-panel"]');
+const changesShown = () => !!changesPanel() && !changesPanel()!.hasAttribute("hidden");
 const commitRows = () => [...page.el.querySelectorAll<HTMLElement>('[data-testid="commit-row"]')];
 const logs = () => sent.filter((m) => m.type === "git.log");
 
@@ -108,9 +109,10 @@ describe("Git pane in the workbench shell", () => {
     await settle(80);
     expect.soft(sidePanel().querySelector<HTMLElement>('[data-testid="pane-git"]')?.getAttribute("aria-selected"), "sidePanel().querySelector<HTMLElement>('[data-testid=\"pane-git\"]')?.getAttribute(\"aria-selected\"").toBe("true");
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="git-pane"]')).not.toBeNull(), { timeout: 5000 });
-    expect.soft(currentRow()?.getAttribute("aria-pressed"), "currentRow()?.getAttribute(\"aria-pressed\")").toBe("true");
-    expect.soft(currentRow()?.textContent, "currentRow()?.textContent").toContain("Current changes");
-    expect.soft(page.el.querySelector('[data-testid="current-changes-count"]')?.textContent, "page.el.querySelector('[data-testid=\"current-changes-count\"]')?.textContent").toBe("2");
+    expect.soft(changesShown(), "starts on Current changes").toBe(true);
+    expect.soft(page.el.querySelector('[data-testid="changes-summary"]')?.textContent, "summary").toContain("2 files");
+    expect.soft(page.el.querySelector('[data-testid="current-changes-row"]'), "no separate Current changes row").toBeNull();
+    expect.soft(page.el.querySelector('[data-testid="pane-git"]')?.textContent?.trim(), "pane tab has no count").toBe("git");
     // mod+shift+h (the old Git graph shortcut) is gone.
     const before = logs().length;
     await press({ key: "h", code: "KeyH", ctrlKey: true, shiftKey: true });
@@ -140,19 +142,19 @@ describe("Git pane in the workbench shell", () => {
     }
   });
 
-  it("Git pane workspace: default Current changes + 6 commits height, remembered drag, lazy 20, CommitBox and read-only commit; reopening returns to Current changes", async () => {
+  it("Git pane workspace: default 6 commits height, remembered drag, lazy 20, CommitBox and read-only commit; reopening returns to Current changes", async () => {
     await press({ key: "g", code: "KeyG", ctrlKey: true, shiftKey: true });
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="git-pane"]')).not.toBeNull(), { timeout: 5000 });
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="commit-button"]')).not.toBeNull(), { timeout: 5000 });
-    expect.soft(page.el.querySelector<HTMLElement>('[data-testid="git-history"]')!.style.height, "page.el.querySelector<HTMLElement>('[data-testid=\"git-history\"]')!.style.height").toBe("196px");
+    expect.soft(page.el.querySelector<HTMLElement>('[data-testid="git-history"]')!.style.height, "height").toBe("168px");
     expect.soft(page.el.querySelectorAll('[data-testid="commit-check"]'), "page.el.querySelectorAll('[data-testid=\"commit-check\"]')").toHaveLength(2);
     expect.soft(logs()[0], "logs()[0]").toMatchObject({ cwd: "/p/demo", skip: 0, limit: 20, ref: "HEAD" });
     // History height drag keystroke is remembered in this browser.
     const resizer = page.el.querySelector<HTMLElement>('[data-testid="git-history-resizer"]')!;
     resizer.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
     await settle();
-    expect.soft(page.el.querySelector<HTMLElement>('[data-testid="git-history"]')!.style.height, "page.el.querySelector<HTMLElement>('[data-testid=\"git-history\"]')!.style.height").toBe("228px");
-    expect.soft(localStorage.getItem(HISTORY_HEIGHT_KEY), "localStorage.getItem(HISTORY_HEIGHT_KEY)").toBe("228");
+    expect.soft(page.el.querySelector<HTMLElement>('[data-testid="git-history"]')!.style.height, "height").toBe("200px");
+    expect.soft(localStorage.getItem(HISTORY_HEIGHT_KEY), "localStorage.getItem(HISTORY_HEIGHT_KEY)").toBe("200");
     // Lazy load the next 20 commits at the bottom of the list.
     const list = page.el.querySelector<HTMLElement>('[data-testid="commit-list"]')!;
     const inner = list.firstElementChild as HTMLElement;
@@ -178,9 +180,8 @@ describe("Git pane in the workbench shell", () => {
     sidePanel().querySelector<HTMLElement>('[data-testid="pane-files"]')!.click();
     await settle();
     sidePanel().querySelector<HTMLElement>('[data-testid="pane-git"]')!.click();
-    await vi.waitFor(() => expect(currentRow()?.getAttribute("aria-pressed")).toBe("true"), { timeout: 5000 });
-    expect.soft(page.el.querySelector('[data-testid="commit-detail"]'), "page.el.querySelector('[data-testid=\"commit-detail\"]')").toBeNull();
-    expect.soft(page.el.querySelector('[data-testid="changes-panel"]')?.hasAttribute("hidden"), "page.el.querySelector('[data-testid=\"changes-panel\"]')?.hasAttribute(\"hidden\")").toBe(false);
+    await vi.waitFor(() => expect(changesShown()).toBe(true), { timeout: 5000 });
+    expect.soft(page.el.querySelector('[data-testid="commit-detail"]'), "commit detail closed").toBeNull();
   });
 
   it("Maximize2 opens the full viewer popup for Current changes and for a selected commit, and the dragged height survives reload", async () => {
@@ -213,14 +214,20 @@ describe("Git pane in the workbench shell", () => {
   it("pane.git, mod+shift+g and the palette Show git reset the Git pane to Current changes even when a commit is selected", async () => {
     await press({ key: "g", code: "KeyG", ctrlKey: true, shiftKey: true });
     await vi.waitFor(() => expect(commitRows().length).toBeGreaterThan(0), { timeout: 5000 });
-    expect.soft(currentRow()?.getAttribute("aria-pressed"), "starts on Current changes").toBe("true");
+    expect.soft(changesShown(), "starts on Current changes").toBe(true);
     commitRows()[0]!.click();
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="commit-detail"]')).not.toBeNull(), { timeout: 5000 });
-    expect.soft(currentRow()?.getAttribute("aria-pressed"), "commit selected").toBe("false");
+    expect.soft(changesShown(), "commit selected").toBe(false);
+
+    // The changed summary text in the commit header returns to Current changes.
+    page.el.querySelector<HTMLElement>('[data-testid="commit-changes-bar"] [data-testid="changes-summary"]')!.click();
+    await vi.waitFor(() => expect(changesShown()).toBe(true), { timeout: 5000 });
+    commitRows()[0]!.click();
+    await vi.waitFor(() => expect(page.el.querySelector('[data-testid="commit-detail"]')).not.toBeNull(), { timeout: 5000 });
 
     // mod+shift+g while the Git pane is already visible on a commit lands back on Current changes.
     await press({ key: "g", code: "KeyG", ctrlKey: true, shiftKey: true });
-    await vi.waitFor(() => expect(currentRow()?.getAttribute("aria-pressed")).toBe("true"), { timeout: 5000 });
+    await vi.waitFor(() => expect(changesShown()).toBe(true), { timeout: 5000 });
     expect.soft(page.el.querySelector('[data-testid="commit-detail"]'), "mod+shift+g closes the commit detail").toBeNull();
 
     // The palette command Show git has the same reset behavior.
@@ -230,7 +237,7 @@ describe("Git pane in the workbench shell", () => {
     const item = document.querySelector<HTMLElement>('[data-id="pane.git"]');
     expect.soft(item, "palette lists pane.git").not.toBeNull();
     item?.click();
-    await vi.waitFor(() => expect(currentRow()?.getAttribute("aria-pressed")).toBe("true"), { timeout: 5000 });
+    await vi.waitFor(() => expect(changesShown()).toBe(true), { timeout: 5000 });
     expect.soft(page.el.querySelector('[data-testid="commit-detail"]'), "palette Show git closes the commit detail").toBeNull();
   });
 
@@ -258,7 +265,7 @@ describe("Git pane in the workbench shell", () => {
     commitCmd.click();
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="pane-git"]')?.getAttribute("aria-selected")).toBe("true"), { timeout: 5000 });
     await vi.waitFor(() => expect(document.activeElement).toBe(page.el.querySelector('[data-testid="commit-message"]')), { timeout: 5000 });
-    expect.soft(currentRow()?.getAttribute("aria-pressed"), "currentRow()?.getAttribute(\"aria-pressed\")").toBe("true");
+    expect.soft(changesShown(), "opens on Current changes").toBe(true);
     // File tree Show changes -> Git pane Current changes with the file selected.
     await import("@/files/files-panel.svelte");
     sidePanel().querySelector<HTMLElement>('[data-testid="pane-files"]')!.click();
@@ -276,6 +283,6 @@ describe("Git pane in the workbench shell", () => {
     await vi.waitFor(() => expect(document.querySelector('[data-testid="tree-menu-repoGraph"]')).not.toBeNull(), { timeout: 3000 });
     document.querySelector<HTMLElement>('[data-testid="tree-menu-repoGraph"]')!.click();
     await vi.waitFor(() => expect(sidePanel().querySelector<HTMLElement>('[data-testid="pane-git"]')?.getAttribute("aria-selected")).toBe("true"), { timeout: 5000 });
-    expect.soft(currentRow()?.getAttribute("aria-pressed"), "currentRow()?.getAttribute(\"aria-pressed\")").toBe("true");
+    expect.soft(changesShown(), "opens on Current changes").toBe(true);
   });
 });

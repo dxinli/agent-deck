@@ -1,10 +1,11 @@
 // @module-tag user-visible
-// Files pane editor tabs; standalone / machine top-level file tabs are removed (ADR-0041).
+// Files pane editor tabs (now in the file dialog); the Files tab itself is a list only.
 import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import type { connect } from "@web/client.ts";
 import { createEditorStore } from "@web/editor-store.ts";
 import { editorKey } from "@web/pane-ref.ts";
+import FileEditorHost from "./file-editor-pane-test-host.svelte";
 import FilesPanel from "./files-panel.svelte";
 
 // CodeMirror measures text on an animation frame; jsdom has no Range geometry.
@@ -35,15 +36,30 @@ function setup() {
 const q = (el: Element, id: string) => el.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 // Tabs are keyed by editor key (`editorKey(side, path)`); these fixtures are on the local Side.
 const k = (path: string) => editorKey("local", path);
-const drawPanel = async (el: HTMLElement, client: ReturnType<typeof setup>["client"], store: ReturnType<typeof setup>["store"], extra: Record<string, unknown> = {}) => {
-  await act(async () => root!.render(FilesPanel, { client, status: "connected", cwd: "/p", editors: store, onSend: () => {}, showTree: true, onToggleTree: () => {}, sync: false, ...extra }));
+const drawEditor = async (client: ReturnType<typeof setup>["client"], store: ReturnType<typeof setup>["store"], extra: Record<string, unknown> = {}) => {
+  await act(async () => root!.render(FileEditorHost, { client, cwd: "/p", editors: store, onSend: () => {}, sync: false, ...extra }));
+  await settle();
+};
+const drawList = async (client: ReturnType<typeof setup>["client"], store: ReturnType<typeof setup>["store"], extra: Record<string, unknown> = {}) => {
+  await act(async () =>
+    root!.render(FilesPanel, {
+      client,
+      cwd: "/p",
+      onSend: () => {},
+      onOpenFile: () => {},
+      showTree: true,
+      onToggleTree: () => {},
+      editors: store,
+      ...extra,
+    }),
+  );
   await settle();
 };
 
-it("the panel header has no Open in tab button and opening a file keeps it in Files", async () => {
+it("the editor tab strip shows the open file and has no Open in tab", async () => {
   const { client, store, el } = setup();
   await store.open("/p/a.ts", { cwd: "/p", preview: false });
-  await drawPanel(el, client, store);
+  await drawEditor(client, store);
   expect(q(el, "open-in-tab")).toBeNull();
   expect([...el.querySelectorAll("[data-testid=editor-tab]")].map((t) => t.getAttribute("title"))).toEqual(["/p/a.ts"]);
 });
@@ -52,7 +68,7 @@ it("the editor tab's context menu: Close, Copy path, Copy relative path; no Open
   const { client, store, el } = setup();
   await store.open("/p/a.ts", { cwd: "/p", preview: false });
   const onCopy = vi.fn();
-  await drawPanel(el, client, store, { onCopy });
+  await drawEditor(client, store, { onCopy });
   const open = async () => {
     const tab = q(el, "editor-tab")!;
     tab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })); await settle();
@@ -70,22 +86,24 @@ it("the editor tab's context menu: Close, Copy path, Copy relative path; no Open
   expect(q(el, "editor-tab")).toBeNull();
 });
 
-it("the tree's file menu has no Open in tab and a middle click on a file row creates no tab", async () => {
+it("the tree's file menu has no Open in tab or Open in file dialog; a middle click on a file row creates no tab", async () => {
   const { client, store, el } = setup();
-  await drawPanel(el, client, store);
+  await drawList(client, store);
   const row = () => el.querySelector<HTMLElement>('[data-testid="tree-entry"][data-path="/p/a.ts"]')!;
+  await vi.waitFor(() => expect(row()).not.toBeNull());
   row().dispatchEvent(new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 })); await settle();
   expect(store.get().tabs).toEqual({});
   row().dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })); await settle();
   const ids = [...document.querySelectorAll<HTMLElement>('[data-testid^="tree-menu-"]')].map((i) => i.dataset.testid);
   expect(ids).toContain("tree-menu-open");
   expect(ids).not.toContain("tree-menu-openTab");
+  expect(ids).not.toContain("tree-menu-viewer");
 });
 
 it("revealPath reveals once and tells the app (onRevealed) so a later mount does not reveal it again", async () => {
   const { client, store } = setup();
   const onRevealed = vi.fn();
-  const draw = (seq: number) => act(async () => root!.render(FilesPanel, { client: client, status: "connected", cwd: "/p", editors: store, revealPath: { path: "/p/a.ts", seq }, onRevealed: onRevealed, onSend: () => {}, showTree: true, onToggleTree: () => {} }));
+  const draw = (seq: number) => drawList(client, store, { revealPath: { path: "/p/a.ts", seq }, onRevealed });
   await draw(1);
   expect(onRevealed).toHaveBeenCalledTimes(1);
   await draw(1);
@@ -97,7 +115,7 @@ it("an HTML file tab has Source and Preview (Source by default); only .html/.htm
   await store.open("/p/a.ts", { cwd: "/p", preview: false });
   await store.open("/p/a.html", { cwd: "/p", preview: false });
   await store.open("/p/b.htm", { cwd: "/p", preview: false });
-  await drawPanel(el, client, store, { openPath: "/p/a.ts", onOpened: () => {} });
+  await drawEditor(client, store, { openPath: "/p/a.ts", onOpened: () => {} });
   request.mockClear();
   const pressed = (id: string) => q(el, id)!.getAttribute("aria-pressed");
   expect(q(el, "html-view-preview")).toBeNull();
@@ -122,7 +140,7 @@ it("an HTML file tab has Source and Preview (Source by default); only .html/.htm
 it("the HTML preview shows the saved file: an unsaved edit is said so (GH-1020)", async () => {
   const { client, store, el } = setup();
   await store.open("/p/a.html", { cwd: "/p", preview: false });
-  await drawPanel(el, client, store, { openPath: "/p/a.html", onOpened: () => {} });
+  await drawEditor(client, store, { openPath: "/p/a.html", onOpened: () => {} });
   store.setHtmlView(k("/p/a.html"), "preview");
   await settle();
   expect(el.textContent).not.toContain("Preview shows the saved file");
@@ -135,7 +153,7 @@ it("a restored draft shows the draft, dirty, and does not re-read the file clean
   const store = createEditorStore(() => client, { load: () => ({ tabs: [{ path: "/p/a.ts", side: "local" }], recent: [], drafts: { [k("/p/a.ts")]: { draft: "mine", mtime: 1 } } }), write: () => {} });
   await store.restore();
   request.mockClear();
-  await drawPanel(el, client, store, { openPath: "/p/a.ts", onOpened: () => {} });
+  await drawEditor(client, store, { openPath: "/p/a.ts", onOpened: () => {} });
   await settle();
   expect(store.get().tabs[k("/p/a.ts")]).toMatchObject({ disk: "a", draft: "mine" });
   expect(el.textContent).toContain("mine");
@@ -145,7 +163,7 @@ it("a restored draft shows the draft, dirty, and does not re-read the file clean
 it("a read-only tab (permission failure) shows the read-only badge and Save instead of writing", async () => {
   const { client, store, el } = setup();
   await store.open("/o/x.ts", { cwd: "/o", preview: false, readOnly: true });
-  await act(async () => root!.render(FilesPanel, { client, status: "connected", cwd: "/o", editors: store, onSend: () => {}, showTree: true, onToggleTree: () => {} }));
+  await drawEditor(client, store, { cwd: "/o" });
   await settle();
   expect(q(el, "editor-read-only")?.textContent).toBe("Read-only");
   expect(q(el, "editor-save")).toBeNull();

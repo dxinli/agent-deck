@@ -5,11 +5,11 @@ import { clampHistoryHeight, defaultHistoryHeight, historyHeightAt, HISTORY_HEIG
 
 afterEach(() => (vi.restoreAllMocks(), localStorage.clear()));
 
-it("the history column defaults to Current changes plus the latest 6 commits and loads 20 commits per batch", () => {
+it("the history column defaults to the latest 6 commits and loads 20 commits per batch", () => {
   expect(HISTORY_ROWS).toBe(6);
   expect(HISTORY_PAGE).toBe(20);
-  expect(defaultHistoryHeight(28)).toBe(7 * 28);
-  expect(defaultHistoryHeight(44)).toBe(7 * 44);
+  expect(defaultHistoryHeight(28)).toBe(6 * 28);
+  expect(defaultHistoryHeight(44)).toBe(6 * 44);
 });
 
 it("clamps history height between two rows and 60% of the viewport, and maps a pointer y to a height", () => {

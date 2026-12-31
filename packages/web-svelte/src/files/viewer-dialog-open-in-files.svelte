@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Header button: the file in the Files tab (editable, with the tree), at `line` when the viewer shows one.
+  // Header button: the file in the file dialog (editable), at `line` when the viewer shows one.
   import SquareArrowOutUpRightIcon from "@lucide/svelte/icons/square-arrow-out-up-right";
   import { Button } from "@/components/ui/button";
   import { t } from "@/lib/runes/i18n.svelte";

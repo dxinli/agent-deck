@@ -6,14 +6,12 @@ import { t } from "@/lib/runes/i18n.svelte";
 
 export { workSpecKey } from "@web/work-keys.ts";
 
-/** Tracker status line shared by the Spec and Tickets panes. */
-export function trackerText(state: TrackerState): string {
-  if (state.kind === "github") {
-    if (!state.available && state.reason) return t("app.work.tracker.unavailable", { reason: state.reason });
-    return state.repo ? t("app.work.tracker.github", { repo: state.repo }) : t("app.work.tracker.githubGeneric");
+/** Warning for a tracker that needs attention; healthy trackers stay out of the Work pane header. */
+export function trackerText(state: TrackerState): string | undefined {
+  if (state.kind === "github" && !state.available) {
+    return state.reason ? t("app.work.tracker.unavailable", { reason: state.reason }) : t("app.work.error.trackerUnavailable");
   }
-  if (state.kind === "local") return t("app.work.tracker.local");
-  return t("app.work.tracker.none");
+  return undefined;
 }
 
 /** One status badge for a Ticket row: Closed, Blocked, Claimed, Frontier, Open, else the raw status. */

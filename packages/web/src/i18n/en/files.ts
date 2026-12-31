@@ -193,7 +193,7 @@ export default {
   // viewer-dialog.tsx
   "files.viewer.plan": "Plan",
   "files.viewer.changes": "Changes",
-  "files.viewer.openInFiles": "Open in Files tab",
+  "files.viewer.openInFiles": "Open in file dialog",
   "files.viewer.view": "View",
   "files.viewer.diff": "Diff",
   "files.viewer.file": "File",
@@ -280,7 +280,9 @@ export default {
   "files.changes.filesShown": "Files shown",
   "files.changes.project": "Project",
   "files.changes.all": "All",
-  "files.changes.count": { one: "{count} Changed file", other: "{count} Changed files" },
+  "files.changes.count": { one: "{count} file", other: "{count} files" },
+  "files.changes.filter": "Filter",
+  "files.changes.showCurrent": "Show current changes",
   "files.changes.notGit": "Not a git repository: showing session changes.",
   "files.changes.outsideHidden": "{count} outside the project hidden",
   "files.changes.collapseAll": "Collapse all",
@@ -312,7 +314,6 @@ export default {
   "files.changes.noAgainstBefore": "No changes against the file before this session.",
   "files.changes.beforeUnknown": "The file before this session is unknown: each edit is shown.",
   // git-pane.svelte
-  "files.git.currentChanges": "Current changes",
   "files.git.resizeHistory": "Resize history",
   // git-graph-panel.tsx
   "files.graph.textOrHash": "Text or hash",
@@ -330,9 +331,6 @@ export default {
   "files.graph.fetchAll": "Fetch all remotes",
   "files.graph.fetch": "Fetch",
   "files.graph.fetchMenu": "Branch actions",
-  "files.graph.fetchBranch": "Branch: {branch}",
-  "files.graph.chooseBranch": "Choose a branch",
-  "files.graph.noBranchSelected": "No branch selected. Choose a branch to see its actions.",
   "files.graph.fetchDetached": "Detached HEAD — check out a branch first",
   // git-stash.tsx
   "files.graph.stashes": "Stashes",

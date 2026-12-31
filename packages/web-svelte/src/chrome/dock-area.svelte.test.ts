@@ -33,7 +33,7 @@ describe("DockHeader", () => {
     const fns = header("side");
     expect(document.querySelector('[role="tablist"]')!.getAttribute("aria-label")).toBe("Side panel");
     const tabs = [...document.querySelectorAll<HTMLElement>('[role="tab"]')];
-    expect(tabs.map((t) => t.textContent!.replace(/\s+/g, ""))).toEqual(["git3", "files", "work"]);
+    expect(tabs.map((t) => t.textContent!.replace(/\s+/g, ""))).toEqual(["git", "files", "work"]);
     expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual(["false", "true", "false"]);
     tabs[0]!.click();
     expect(fns.onSelect).toHaveBeenCalledWith("git");

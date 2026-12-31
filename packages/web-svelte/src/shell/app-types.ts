@@ -176,7 +176,6 @@ export interface PanelsSlice {
   readonly sideShown: boolean; readonly bottomShown: boolean; readonly sideEmpty: boolean;
   shows(p: PaneId): boolean; inSight(p: PaneId): boolean; toggleDatabases(): void; openArea(a: DockArea, v?: boolean): void; showSession(): void;
   readonly editors: EditorStore; readonly editorTabs: ReturnType<EditorStore["get"]>["tabs"]; readonly openFiles: string[];
-  openFile: { path: string; line?: number; focus?: boolean } | undefined;
   treeReveal: { path: string; seq: number; dir?: boolean } | undefined; changesReveal: { path: string; seq: number } | undefined;
   /** File tree commit / timeline jump: the Git pane selects this commit. */
   gitCommitReveal: { hash: string; seq: number; repoPath?: string } | undefined;
@@ -184,8 +183,8 @@ export interface PanelsSlice {
   readonly gitChangesSeq: number;
   showGitChanges(): void;
   viewer: ViewerState | undefined; fileDialog: { opener: HTMLElement | null } | undefined;
-  popFile(path?: string, line?: number, opener?: HTMLElement | null): void;
-  openFileLink(path: string, line?: number): void; readonly openViewer: OpenViewer; openInPanel(p: string, line?: number): void;
+  popFile(path?: string, line?: number, opener?: HTMLElement | null, opts?: { preview?: boolean; focusEditor?: boolean }): void;
+  openFileLink(path: string, line?: number): void; readonly openViewer: OpenViewer; openInPanel(p: string, line?: number): void; openInFiles(path: string, line?: number): void;
   openCommit(repo: GitRepo, hash: string): void;
   toggleFileTree(): void;
   readonly openExternal: OpenExternal | undefined;

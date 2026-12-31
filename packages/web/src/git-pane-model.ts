@@ -1,13 +1,13 @@
-// Pure parts of the Git pane's history column: batch size, default height (Current changes + 6 commits), drag bounds and the remembered height.
+// Pure parts of the Git pane's history column: batch size, default height (6 commits), drag bounds and the remembered height.
 export const HISTORY_PAGE = 20;
-/** Commit rows shown by default below the fixed Current changes row. */
+/** Commit rows shown by default. */
 export const HISTORY_ROWS = 6;
-/** Per-browser history column height in pixels; unset: resolves to Current changes + 6 commits. */
+/** Per-browser history column height in pixels; unset: resolves to 6 commits. */
 export const HISTORY_HEIGHT_KEY = "agent-deck.gitHistoryHeight";
 
-export const defaultHistoryHeight = (rowHeight: number) => rowHeight * (HISTORY_ROWS + 1);
+export const defaultHistoryHeight = (rowHeight: number) => rowHeight * HISTORY_ROWS;
 
-/** At least Current changes + one commit; at most 60% of the viewport. */
+/** At least two commits; at most 60% of the viewport. */
 export const clampHistoryHeight = (h: number, rowHeight: number, viewport: number) => Math.round(Math.max(rowHeight * 2, Math.min(h, Math.max(rowHeight * 2, viewport * 0.6))));
 
 /** Height at a pointer y: from the history column's top to the pointer. */
