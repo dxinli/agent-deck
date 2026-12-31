@@ -12,7 +12,7 @@ import { homedir, hostname as osHostname } from "node:os";
 import { join, posix } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { perf, type PerfSpanHandle } from "./perf.ts";
-import { CHUNK_BYTES, CLI_NAMES, LOCAL_SIDE, NODE_MIN, NODE_MIN_MAJOR, TRANSFER_MAX_BYTES, TRANSFER_MAX_ENTRIES, type CliName, type ClientMessage, type FsChunkResult, type FsWalkResult, type MachineInfo, type PushPayload, type ServerMessage, type SettingsResult, type Settings, type SideCheck, type SideCheckFacts, type SideCheckReason, type SideDiscoveryResult, type SshAddResult, type DockerState, type SideInfo, type SideListResult, type SidePhase, type SideSetup } from "@agent-deck/protocol";
+import { CHUNK_BYTES, CLI_NAMES, LOCAL_SIDE, NODE_MIN, NODE_MIN_MAJOR, TRANSFER_MAX_BYTES, TRANSFER_MAX_ENTRIES, tuiSessionOf, tuiTerminalId, type CliName, type ClientMessage, type FsChunkResult, type FsWalkResult, type MachineInfo, type PushPayload, type ServerMessage, type SettingsResult, type Settings, type SideCheck, type SideCheckFacts, type SideCheckReason, type SideDiscoveryResult, type SshAddResult, type DockerState, type SideInfo, type SideListResult, type SidePhase, type SideSetup } from "@agent-deck/protocol";
 import type { BundleSource, Exec } from "./docker-side.ts";
 import type { GitRunOptions, GitRunOutput, GitRunner } from "./git-runner.ts";
 import { SideGone } from "./wsl-git.ts";
@@ -1655,7 +1655,7 @@ export function createRouter(opts: {
   const pending = new Map<string, { id: string; settle: (m: ServerMessage) => void; type: string }>();
   let nextReq = 1;
   /** Requests forwarded to each side, by the browser's reqId: only a reply or error to one of these is accepted from that side (GH-279). */
-  const forwarded = new Map<string, Map<string, string>>();
+  const forwarded = new Map<string, Map<string, { type: string; sessionId?: string }>>();
   const { noteRequest, requestSide, forgetRequest } = sides;
   /**
    * A side owns a session ID only when it was told so by a reply to a request it was sent (or by its own /clear heir): never an
@@ -1685,8 +1685,74 @@ export function createRouter(opts: {
   };
   const sideConflict = (reqId: string): ServerMessage => ({ type: "error", reqId, code: "side_conflict", message: "more than one side has this session" });
   const conflict = (m: ServerMessage & { reqId?: string }): ServerMessage => ({ type: "error", reqId: m.reqId, code: "side_conflict", message: "the side named a session it does not own" });
+  /** Stamps the source Side on the event frames a Side forwards to the browser (ADR 0046). */
+  const withSide = (id: string, m: ServerMessage): ServerMessage => {
+    switch (m.type) {
+      case "reply":
+      case "error":
+      case "fs.changed":
+      case "sessions.changed":
+      case "sessions.search.result":
+      case "project.clone.progress":
+      case "terminal.output":
+      case "terminal.exit":
+      case "terminal.geometry":
+      case "tui.attach.result":
+      case "tui.state":
+      case "permission":
+      case "permission.resolved":
+      case "transcript.changed":
+      case "config.changed":
+      case "settings_changed":
+        return { ...m, side: id };
+      default:
+        return m;
+    }
+  };
+  /** The session a Side event belongs to (tui:<sessionId> for terminal frames), else undefined. */
+  const eventSessionId = (m: ServerMessage): string | undefined => {
+    switch (m.type) {
+      case "tui.state":
+      case "permission":
+      case "permission.resolved":
+      case "transcript.changed":
+        return m.sessionId;
+      case "terminal.output":
+      case "terminal.exit":
+      case "terminal.geometry":
+        return tuiSessionOf(m.terminalId);
+      default:
+        return undefined;
+    }
+  };
+  /** `tui.attach.result` is the special reply of a forwarded `tui.attach` (ADR 0046): validate it, clear the pending request, claim the session and stamp its Side. */
+  async function handleAttachResult(id: string, m: Extract<ServerMessage, { type: "tui.attach.result" }>): Promise<void> {
+    const reqId = typeof m.reqId === "string" && m.reqId !== "" ? m.reqId : undefined;
+    const f = forwarded.get(id);
+    const entry = reqId ? f?.get(reqId) : undefined;
+    if (!reqId || !f || !entry) return;
+    f.delete(reqId);
+    const bad = (message: string) => send({ type: "error", reqId, code: "bad_side_reply", message });
+    if (entry.type !== "tui.attach") return bad("the Side sent an attach result for another request");
+    const okShape =
+      typeof m.sessionId === "string" &&
+      m.sessionId.length > 0 &&
+      typeof m.terminalId === "string" &&
+      m.terminalId === tuiTerminalId(m.sessionId) &&
+      typeof m.scrollback === "string" &&
+      Number.isInteger(m.cols) &&
+      m.cols >= 1 &&
+      m.cols <= 1000 &&
+      Number.isInteger(m.rows) &&
+      m.rows >= 1 &&
+      m.rows <= 1000;
+    if (!okShape || (entry.sessionId !== undefined && entry.sessionId !== m.sessionId)) return bad("the Side sent an unusable attach reply");
+    if (!(await claimSession(id, m.sessionId))) return send(conflict(m));
+    send({ ...m, side: id });
+  }
   /** One message of side `id`, after the ones before it (a claim may wait for the local check). */
   const onSide = async (id: string, m: ServerMessage) => {
+    if (m.type === "tui.attach.result") return handleAttachResult(id, m);
     if (m.type === "reply" || m.type === "error" || isStreamed(m)) {
       const reqId = m.reqId;
       let kind = "";
@@ -1702,18 +1768,23 @@ export function createRouter(opts: {
       if (!(m.type === "error" && !reqId)) {
         const f = forwarded.get(id);
         if (!reqId || !f?.has(reqId)) return;
-        kind = f.get(reqId)!;
+        kind = f.get(reqId)!.type;
         // A search streams results before its reply.
         if (!isStreamed(m)) f.delete(reqId);
       }
       if (m.type === "reply" && !(await noteReply(id, m, kind))) return send(conflict(m));
-      return send(m);
+      return send(withSide(id, m));
     }
     // The browser's connection has the Hub's identity and epoch (GH-771); a side's hello would replace it.
     if (m.type === "daemon_hello") return;
+    // Events of one Side never apply to a session another Side owns (or one no Side owns because it is contested).
+    const sessionId = eventSessionId(m);
+    if (sessionId && sides.contested.has(sessionId)) return;
+    const owner = sessionId ? sides.sessionSide.get(sessionId) : undefined;
+    if (owner && owner !== id) return;
     // A side deletes its own sessions from the list only.
-    if (m.type === "sessions.changed" && m.deleted !== undefined && sides.sessionSide.get(m.deleted) !== id) return send({ type: "sessions.changed" });
-    send(m);
+    if (m.type === "sessions.changed" && m.deleted !== undefined && sides.sessionSide.get(m.deleted) !== id) return send({ type: "sessions.changed", side: id });
+    send(withSide(id, m));
   };
   const router: Router = {
     attach(id) {
@@ -1874,7 +1945,8 @@ export function createRouter(opts: {
   const forward = (id: string, msg: ClientMessage) => {
     const c = conns.get(id);
     if (!c) return send({ type: "error", reqId: msg.reqId, code: "side_not_ready", message: `${sides.list().find((s) => s.id === id)?.label ?? id} is not running. Open it in the project picker to start it.` });
-    forwarded.get(id)?.set(msg.reqId, msg.type);
+    const sessionId = typeof (msg as { sessionId?: unknown }).sessionId === "string" ? (msg as { sessionId: string }).sessionId : undefined;
+    forwarded.get(id)?.set(msg.reqId, { type: msg.type, ...(sessionId !== undefined && { sessionId }) });
     c.send(msg);
   };
   const all = () => [LOCAL_SIDE, ...conns.keys()];
@@ -1986,8 +2058,13 @@ export function createRouter(opts: {
         return typeof msg.sessionId === "string" ? sessionTarget(msg.sessionId) : (sides.pathSide(msg.cwd ?? msg.path) ?? LOCAL_SIDE);
       case "path":
         return sides.pathSide(msg.cwd ?? msg.path) ?? LOCAL_SIDE;
-      case "terminal":
-        return (typeof msg.terminalId === "string" ? sides.terminalSide.get(msg.terminalId) : undefined) ?? LOCAL_SIDE;
+      case "terminal": {
+        const terminalId = typeof msg.terminalId === "string" ? msg.terminalId : undefined;
+        // A TUI Session's Attach PTY (`tui:<sessionId>`) belongs to the session's Side, not to a pre-registered terminal map (ADR 0046).
+        const sessionId = tuiSessionOf(terminalId);
+        if (sessionId !== undefined) return sessionTarget(sessionId);
+        return (terminalId ? sides.terminalSide.get(terminalId) : undefined) ?? LOCAL_SIDE;
+      }
     }
   }
   /** The owner of a session ID; null when contested. */

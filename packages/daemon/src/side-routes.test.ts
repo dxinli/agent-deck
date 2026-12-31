@@ -31,6 +31,11 @@ describe("Hub routing table", () => {
   it("session.list pulls one node: routed by its optional side, never fanned out", { tags: ["contract"] }, () => {
     expect(routeOf("session.list")).toEqual({ by: "named" });
   });
+  it("TUI routes follow their node: create by path, session actions by owner, transcript reads by session or path", { tags: ["contract"] }, () => {
+    expect(routeOf("tui.create")).toEqual({ by: "path" });
+    for (const t of ["tui.attach", "tui.detach", "tui.restart", "tui.close", "tui.rename", "tui.delete", "tui.imagePaste"]) expect(routeOf(t)).toEqual({ by: "session" });
+    for (const t of ["tui.transcript", "tui.transcriptPrompts", "tui.context", "tui.image", "tui.transcriptMedia"]) expect(routeOf(t)).toEqual({ by: "sessionOrPath" });
+  });
   it("Settings Side discovery and management stay on the Hub, never forwarded to a Side", () => {
     for (const t of ["side.discover", "side.check", "side.list", "side.remove", "side.start", "side.updateRemote", "side.prefs", "ssh.add"]) expect(routeOf(t)).toEqual({ by: "hub" });
   });

@@ -1,33 +1,52 @@
 // Send slice: the TUI new-session draft, session creation, uploads and file search (TUI-only, ADR-0011).
+import { LOCAL_SIDE, type CliName, type FsSearchResult, type SessionListItem, type UploadResult } from "@agent-deck/protocol";
+import { newTabDraftKey } from "@web/drafts.ts";
 import { baseName } from "@web/paths.ts";
 import { usableProjects, usableWorktree } from "@web/sessions.ts";
 import { NEW_TAB } from "@web/tabs.ts";
 import { draftToken, rotateDraftToken, uploadOwnerFor, uploadWithRetry, type UploadOwner } from "@web/upload-owner.ts";
 import { readDataUrl } from "@web/read-images.ts";
-import type { CliName, FsSearchResult, SessionListItem, UploadResult } from "@agent-deck/protocol";
 import type { App, SendSlice } from "./app-types.ts";
 import { raf, watch } from "./runes.svelte.ts";
 
+type NodeDraft = { cwd?: string; title?: string };
+
 export function createSend(app: App): SendSlice {
-  let draftCwd = $state.raw<string>();
-  let draftTitle = $state.raw<string>();
+  // The new-session draft is per node (ADR-0046): this Hub and every Side keep their own project and title.
+  let drafts = $state.raw<Record<string, NodeDraft>>({});
   let newPrompt = $state.raw<HTMLElement | null>(null);
   let draftUpload = draftToken();
 
   const status = () => app.conn.status;
   const client = () => app.conn.client!;
   const setError = (m: string | undefined) => (app.conn.error = m);
+  const node = () => app.conn.sidebarSide;
+  const draftOf = (n = node()) => drafts[n];
+  const patchDraft = (n: string, patch: Partial<NodeDraft>) => {
+    const next = { ...drafts[n], ...patch };
+    const clean = Object.fromEntries(Object.entries(next).filter(([, v]) => v !== undefined)) as NodeDraft;
+    const all = { ...drafts };
+    if (Object.keys(clean).length) all[n] = clean;
+    else delete all[n];
+    drafts = all;
+  };
+  /** The node that owns `cwd`: its derived Side mapping, else the node currently shown (its draft list). */
+  const nodeOfCwd = (cwd: string) => app.conn.cwdSides[cwd] ?? app.conn.sidebarSide;
 
   const draftShown = $derived(app.ws.activeId === NEW_TAB && app.ws.tabs.includes(NEW_TAB));
   const startableProjects = $derived(usableProjects(app.conn.projects, app.conn.list));
   const startable = $derived([...startableProjects, ...Object.values(app.conn.worktrees).flatMap((l) => l.filter(usableWorktree).map((w) => w.path))]);
+  const draftCwd = $derived(draftOf()?.cwd);
   const draftProject = $derived(draftCwd && startable.includes(draftCwd) ? draftCwd : (startableProjects[0] ?? startable[0]));
   const project = $derived(draftShown ? draftProject : app.ws.shown?.cwd);
 
   watch(
     () => app.ws.tabs.includes(NEW_TAB),
     () => {
-      if (!app.ws.tabs.includes(NEW_TAB)) draftTitle = undefined;
+      if (!app.ws.tabs.includes(NEW_TAB)) {
+        const n = node();
+        if (drafts[n]?.title !== undefined) patchDraft(n, { title: undefined });
+      }
     },
   );
 
@@ -35,10 +54,17 @@ export function createSend(app: App): SendSlice {
   async function createSession(cwd: string, opts: { name?: string; cli?: CliName } = {}) {
     setError(undefined);
     if (status() !== "connected") throw new Error(`the daemon is ${status()}`);
-    const title = (opts.name ?? draftTitle)?.trim() || undefined;
-    const r = await client().request<{ session: SessionListItem }>({ type: "tui.create", name: title || baseName(cwd), cwd, ...(opts.cli && { cli: opts.cli }) });
+    const nodeId = nodeOfCwd(cwd);
+    const title = (opts.name ?? draftOf(nodeId)?.title)?.trim() || undefined;
+    const r = await client().request<{ session: SessionListItem }>({
+      type: "tui.create",
+      name: title || baseName(cwd),
+      cwd,
+      ...(nodeId !== LOCAL_SIDE && { side: nodeId }),
+      ...(opts.cli && { cli: opts.cli }),
+    });
     if (title) {
-      draftTitle = undefined;
+      patchDraft(nodeId, { title: undefined });
       app.conn.titles = { ...app.conn.titles, [r.session.id]: title };
       client()
         .request({ type: "tui.rename", sessionId: r.session.id, name: title })
@@ -51,9 +77,13 @@ export function createSend(app: App): SendSlice {
     draftUpload = rotateDraftToken();
   }
 
-  function newSession(cwd?: string) {
+  function newSession(cwd?: string, side?: string) {
     const id = app.ws.activeId;
-    draftCwd = cwd ?? (id && id !== NEW_TAB ? app.ws.sessionOf(id)?.cwd : undefined) ?? draftCwd;
+    const nextCwd = cwd ?? (id && id !== NEW_TAB ? app.ws.sessionOf(id)?.cwd : undefined);
+    const target = side ?? (nextCwd ? nodeOfCwd(nextCwd) : app.conn.sidebarSide);
+    if (target !== app.conn.sidebarSide) app.conn.setSidebarSide(target);
+    const n = app.conn.sidebarSide;
+    if (nextCwd !== undefined && (!side || side === n)) patchDraft(n, { cwd: nextCwd });
     app.panels.bottomMax = false;
     app.ws.open(NEW_TAB);
     raf(() => void newPrompt?.focus());
@@ -75,16 +105,19 @@ export function createSend(app: App): SendSlice {
       newPrompt = v;
     },
     get draftCwd() {
-      return draftCwd;
+      return draftOf()?.cwd;
     },
     set draftCwd(v) {
-      draftCwd = v;
+      patchDraft(node(), { cwd: v });
     },
     get draftTitle() {
-      return draftTitle;
+      return draftOf()?.title;
     },
     set draftTitle(v) {
-      draftTitle = v;
+      patchDraft(node(), { title: v });
+    },
+    get draftKey() {
+      return newTabDraftKey(node());
     },
     get draftShown() {
       return draftShown;
