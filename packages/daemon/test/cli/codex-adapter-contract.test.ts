@@ -118,14 +118,18 @@ const setup = (o: CliContractSetup = {}): CliContractFixture => {
 runCliAdapterContract({ name: "Codex CLI", setup });
 
 describe("Codex adapter capabilities", () => {
-  it("supports every capability after the gap follow-ups (no Claude-only gaps remain) and ignores Claude commit-message model aliases", () => {
+  it("supports every capability except startup prompt delivery and ignores Claude commit-message model aliases", () => {
     const adapter = createCodexAdapter({ codexHome: join(tmpdir(), "codex-capabilities") });
     for (const [key, cap] of Object.entries(adapter.capabilities)) {
+      if (key === "promptDelivery") continue;
       expect(cap.supported, key).toBe(true);
       expect(cap.reason, key).toBeUndefined();
     }
+    // Codex emits SessionStart only on the first prompt, so the daemon cannot know when startup is ready to type.
+    expect(adapter.capabilities.promptDelivery).toEqual({ supported: false, reason: expect.any(String) });
     expect(adapter.capabilities.commitMessage.commitMessageModelAliases).toBe(false);
     expect(adapter.capabilities.imagePaste).toEqual({ supported: true, daemonImageAttach: true });
     expect(adapter.capabilities.contextMeter).toEqual({ supported: true, contextMeterQuery: true });
+    expect(adapter.capabilities.skillInvocation).toEqual({ supported: true, skillInvocationPrefix: "$" });
   });
 });

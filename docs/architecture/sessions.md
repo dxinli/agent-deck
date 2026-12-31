@@ -13,6 +13,7 @@ TUI Session 是唯一的会话形态（ADR-0011）；没有 Session kind、没�
 - `id`（Session ID）、`cli`（`claude` | `codex` | `pi`，创建时固定）、`cliSessionId`（CLI 自己的会话 id，`/clear`、`/new`、`/fork`、`/resume` 可能改变它）、`previousCliSessionIds`（同一 TUI Session 在进程内切换前用过的 CLI 会话 id，随记录持久化；旧 transcript 保留在磁盘，但不作为 External 行列出）、`cwd`
 - `state`：`running` | `needs_input` | `idle` | `exited`；`attached` 是单独的徽标（有浏览器连着）
 - `userTitle`（用户改的标题）、`hookToken`、`exit` 信息
+- `workflow`（ADR-0046）：可选 **Workflow run** 元数据（动作与阶段、目标 Spec/Ticket 键、预期产物、启动基线、关联 Spec）；旧记录无此字段照常加载，版本仍为 1，Session 删除时一起消失，Daemon 重启据此重建监控（不新增持久化 store）
 
 另有 Delete 的 dismissed conversation id 集合（`<stateDir>/dismissed-conversations.json`，ADR-0034）：它只记录被隐藏的 CLI conversation id 及对应 CLI/cwd，用于从 `session.list` 过滤并拒绝 Resume；不是 Session 状态字段。
 
@@ -77,6 +78,8 @@ CLI 自己写的 JSONL，agent-deck **只读**：
 - 每个 CLI 一个 `CliAdapter`（`packages/daemon/src/cli/{claude,codex,pi}.ts`）：找二进制、版本预检、启动/恢复命令（只跑交互式 TUI，不用非交互模式）、hooks、transcript 读取、占用检测、图片附件、能力表（`CliCapabilities`，`packages/protocol/src/cli.ts`）。
 - 缺某 CLI 的二进制或版本不支持，只影响该 CLI 的会话创建（`codex_missing`、`pi_version_unsupported` 等错误码），不影响别的 CLI。
 - **Default CLI**：`tui.create` 没给 CLI 时 → Project 的 `cli` 覆盖 → 全局 `sessions.defaultCli` → `claude`。旧记录默认 `claude`。
+- **Skill invocation（ADR-0046）**：能力表 `skillInvocation.skillInvocationPrefix` 声明各 CLI 调用 skill 的前缀（Claude `/`、Pi `/skill:`、Codex `$`）；Workflow 提示词由动作目录的提示词模板与该前缀、目标引用拼出，Daemon 与 UI 不按 CLI 名分支。
+- **Prompt delivery（`tui.create { prompt }`，ADR-0046）**：Daemon 先创建 Session，等 CLI 适配器判定启动就绪（`SessionStart`，即 Claude/Pi 的启动信号）且 Session 处于 idle 提示符（无权限卡、`needs_input` 等待）后，才把提示词写入 Attach PTY 并回车；启动被信任/登录对话框挡住时提示词暂存、不写入，用户处理后再投递；`input_backlog` 时定时重试。能力表用 `promptDelivery` 标出缺口（Codex 的 `SessionStart` 在首个提示词才触发，因此配置为 Codex 的动作返回 `prompt_delivery_unsupported`）。提示词不作 CLI 启动参数，也不经前端 `terminal.input`。
 - **Claude account**：Default / CLI 登录 / `claude setup-token` 的有名 token，在 Settings 或 Project settings 选；Hub 本地存储；启动 tmux 会话时注入 CLI 环境。
 - **External provider**（ADR-0043）：Claude 的 `<claudeDir>/settings.json` 有 `env.ANTHROPIC_BASE_URL`、或 Codex 的 `<codexHome>/config.toml` 的 `model_provider` 指向带 `base_url` 的 `[model_providers.<id>]` 时，该 CLI 的账号设置让位：不注入账号 token（Claude 按 Default、Codex 不导出 `CODEX_API_KEY`），Settings / Project settings 的账号选择器禁用并显示原因。只看 user 级文件，每次现读磁盘；Pi 不判定。
 - 配置对话框（MCP、skills、plugins）调用 CLI 自己的配置命令或写 CLI 自己的配置文件；作用域是 CLI 的 config scope（local/user/project）。

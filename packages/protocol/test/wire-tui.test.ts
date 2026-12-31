@@ -45,6 +45,8 @@ describe("TUI wire surface (DESIGN section 4.2, ADR-0007)", () => {
   it("carries tui.create / tui.attach / tui.detach and the TUI server messages in the unions", () => {
     const client: ClientMessage = { reqId: "1", type: "tui.create", name: "n", cwd: "/p", resume: "new" };
     expect(client.type).toBe("tui.create");
+    const prompted: ClientMessage = { reqId: "11", type: "tui.create", name: "n", cwd: "/p", prompt: "/to-tickets #125" };
+    expect(prompted).toMatchObject({ type: "tui.create", prompt: "/to-tickets #125" });
     // A resumed conversation carries no client-side title provenance: the daemon derives its title from the transcript.
     const reverse: ClientMessage = { reqId: "7", type: "tui.create", name: "n", cwd: "/p", resumeSessionId: "claude-id" };
     expect(reverse).toMatchObject({ type: "tui.create", resumeSessionId: "claude-id" });
@@ -98,16 +100,48 @@ describe("TUI CLI wire contract (GH-50)", () => {
       "interactiveCommands",
       "imagePaste",
       "contextMeter",
+      "promptDelivery",
+      "skillInvocation",
     ]);
   });
 
-  it("tui.create carries an optional cli; Settings.sessions.defaultCli and ProjectOverrides.cli are typed", () => {
+  it("carries the Workflow action request, run summary/broadcast and WorkListResult.runs", () => {
+    const action: ClientMessage = { reqId: "12", type: "workflow.action", cwd: "/p", action: "to-tickets", target: { kind: "spec", key: "github:125" } };
+    expect(action).toMatchObject({ type: "workflow.action", action: "to-tickets", target: { kind: "spec", key: "github:125" } });
+    // Same-session follow-ups carry the Grilling Session once, in `target` (no top-level sessionId alias).
+    const followup: ClientMessage = { reqId: "13", type: "workflow.action", cwd: "/p", action: "publish-notes", target: { kind: "grilling", sessionId: "s" } };
+    expect(followup).toMatchObject({ action: "publish-notes", target: { kind: "grilling", sessionId: "s" } });
+    const skill: CliCapabilities["skillInvocation"] = { supported: true, skillInvocationPrefix: "/skill:" };
+    expect(skill.skillInvocationPrefix).toBe("/skill:");
+    const run = {
+      sessionId: "s",
+      cwd: "/p",
+      action: "to-tickets" as const,
+      target: { kind: "spec" as const, key: "github:125" },
+      targetKey: "github:125",
+      status: "waiting" as const,
+      expected: "new-ticket" as const,
+      actions: [],
+      title: "to-tickets #125",
+      sessionState: "idle" as const,
+    };
+    const broadcast: ServerMessage = { type: "workflow.runs", cwd: "/p", runs: [run] };
+    const result: { runs?: typeof run[] } = { runs: [run] };
+    expect(broadcast).toMatchObject({ type: "workflow.runs", cwd: "/p" });
+    expect(result.runs?.[0]).toMatchObject({ action: "to-tickets", status: "waiting" });
+  });
+
+  it("tui.create carries an optional cli; Settings.sessions.defaultCli, Settings.workflow and ProjectOverrides are typed", () => {
     const create: ClientMessage = { reqId: "8", type: "tui.create", name: "n", cwd: "/p", cli: "codex" };
     expect(create).toMatchObject({ type: "tui.create", cli: "codex" });
     const sessions: Settings["sessions"] = { defaultCli: "codex" };
     const override: ProjectOverrides = { cli: "claude" };
+    const workflow: Settings["workflow"] = { toTickets: "claude", implementSpec: "pi", implement: "pi" };
+    const workflowOverride: ProjectOverrides = { workflow: { implementSpec: "claude" } };
     expect(sessions.defaultCli).toBe("codex");
     expect(override.cli).toBe("claude");
+    expect(workflow.implementSpec).toBe("pi");
+    expect(workflowOverride.workflow?.implementSpec).toBe("claude");
   });
 
   it("SessionInfo / SessionListItem carry cli, cliSessionId and generic capability flags with unsupported reasons", () => {

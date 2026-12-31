@@ -214,3 +214,27 @@ describe("metaOf", () => {
     expect(metaOf({ ...meta(), hookToken: "nope" })).toEqual(meta());
   });
 });
+
+describe("Workflow run metadata (ADR-0046)", () => {
+  it("round-trips a valid workflow field and drops an invalid one while keeping the Session row (version stays 1)", () => {
+    const workflow = {
+      action: "to-tickets" as const,
+      stage: "to-tickets" as const,
+      target: { kind: "spec" as const, key: "github:125" },
+      targetKey: "github:125",
+      expected: "new-ticket" as const,
+      baseline: { specKeys: ["github:125"], ticketIds: ["120", "121"] },
+      startedAt: 1_700_000_000_000,
+    };
+    expect(parseRegistry({ version: 1, sessions: [meta({ workflow })] })).toEqual({ version: 1, sessions: [meta({ workflow })] });
+    expect(metaOf({ ...meta(), workflow })).toEqual(meta({ workflow }));
+    for (const bad of [{ ...workflow, action: "review" }, { ...workflow, action: 7 }, "x", null]) {
+      expect(parseRegistry({ version: 1, sessions: [{ ...meta(), workflow: bad }] })).toEqual({ version: 1, sessions: [meta()] });
+    }
+    // Additive optional fields: the legacy fixture still loads and unknown optional fields are dropped.
+    expect(parseRegistry({ version: 1, sessions: [{ ...meta(), workflow: { ...workflow, future: true, baseline: { ...workflow.baseline, unknown: 1 } } }] })).toEqual({
+      version: 1,
+      sessions: [meta({ workflow })],
+    });
+  });
+});

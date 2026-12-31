@@ -17,11 +17,19 @@ Databases 不新增设置段：Data endpoint 映射是 Hub 本地运行态，存
 | `jira` | Jira 站点与凭据引用（凭据本体在 `secrets.json`） |
 | `git` | 仓库扫描（含自动检测、子目录深度）、commit message 格式/指令与模型、默认 PR 模板、submodules |
 | `sessions.defaultCli` | 默认 CLI：`claude` / `codex` / `pi` |
+| `workflow` | 可配置 **Workflow action** 的默认 CLI：`toTickets`（默认 `claude`）、`implementSpec`（默认 `pi`）、`implement`（默认 `pi`） |
 | `launcher` | `port`、`roots`、`tailscale`、`lan`、`updateCheck`、`osNotify`、`open` |
 | `labels` | Project 与 Side 的名字、图标（Label） |
-| `projects.overrides` | 单项目覆盖：`cli`、`account`、`commitMessage.model`、`commitMessage.format`、`history`、`jira` |
+| `projects.overrides` | 单项目覆盖：`cli`、`account`、`commitMessage.model`、`commitMessage.format`、`history`、`jira`、`workflow`（按动作 CLI） |
 | `editor` | Open in app：自定义编辑器命令与菜单名称（Hub 本地）；SSH Side 用 Hub 探测到的 VS Code / Cursor / OpenIDEA / Winc 经 SSH 打开；Remote browser 的本机 SSH host 不在这里，见 ADR-0032、ADR-0038 |
 | `app` | 应用图标、窗口标题名等（Hub 本地） |
+
+## Workflow actions
+
+- 动作目录是数据（目标、CLI、预期产物、提示词模板）；可配置 CLI 的动作与默认值从目录派生。`workflow.toTickets`、`workflow.implementSpec`、`workflow.implement` 分别是 `to-tickets`、`implement-spec`、`implement` 动作的默认 CLI（默认 `claude`、`pi`、`pi`），在 Settings › New sessions 的 Workflow actions 区选择。
+- `grill-with-docs` 固定 `claude`，`to-spec` 跟随所在 Session，均不可单独配置；设置里也没有对应字段。
+- Project settings 的 Workflow actions 区（`projects.overrides[*][cwd].workflow`）可按动作覆盖本 Project（含其 worktrees）的 CLI；未设置时继承全局 `workflow` 默认。Side 上的 Project 不提供动作 CLI 覆盖（Workflow action 只在 Hub 运行）。
+- 动作启动时读取当前设置，修改只影响之后的动作，已创建的 Session 与 run 不变；每个动作的 CLI 也可全局/项目覆盖为 `codex`，但 Codex 缺少启动就绪信号，动作会返回 `prompt_delivery_unsupported` 而不是误写终端。
 
 ## External provider
 

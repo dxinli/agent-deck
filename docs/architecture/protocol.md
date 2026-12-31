@@ -6,6 +6,11 @@
 - 校验：token、Origin、Host（loopback + 配置的 hostname 白名单）。
 - 消息是两个判别联合：`ClientMessage`（浏览器 → Daemon）与 `ServerMessage`（Daemon → 浏览器）；类型在 `packages/protocol/src/wire.ts`。
 - 多浏览器：多个浏览器可连同一个 Hub；一个 TUI Session 可以有多个 attach；每次 attach 替换该连接自己的 listener。
+### Workflow 消息（ADR-0046）
+
+- `workflow.action`：`hub` 路由；`{ cwd, action, target?, topic? }`，由 Daemon 校验目标与动作（closed/不适用/不存在等返回明确错误码）、按目标锁（Spec 或 Ticket 键，跨动作互斥）复用活跃 run 或按设置解析动作 CLI（全局 `workflow` 默认 + Project `workflow` 覆盖）创建 TUI Session、按动作目录数据模板与各 CLI 能力表 `skillInvocation` 前缀生成 skill 提示词（`/name args`、`/skill:name args`、`$name args`；引用按 tracker 为 `#<issue>` 或 `.scratch` 相对路径）、更新该 Session 记录的 `workflow` 元数据；回复 `WorkflowActionResult { session, run, reused }`。`target` 是唯一的目标字段；同 Session 后续动作（`publish-notes`、`to-spec`、同链 `to-tickets`）使用 `target: { kind: "grilling", sessionId }`，没有顶层 `sessionId`。可用性由 `packages/protocol` 的共享纯函数计算，Daemon 再校验一次；`publish-notes` 只在链开始前提供与接受。`implement-spec` / `implement` 目标分别为 Spec 与 Ticket，`expected: "none"`，只跟随 Session 状态。`work.list` 的 `runs` 返回该 Project 的 run 摘要（动作、目标、状态、Session 状态/标题），run 状态变化另广播 `workflow.runs { cwd, runs }`。
+- `tui.create` 新增可选 `prompt`（至多 `MAX_TUI_PROMPT_CHARS` 字符），CLI 就绪后投递（Claude `SessionStart`、Pi `session_start`）；不支持启动就绪信号的 CLI（Codex）在创建前返回 `prompt_delivery_unsupported`。
+
 ### TUI Transcript 与 Turn navigator 消息
 
 - `tui.transcript`：`before`（向旧翻页）、`anchor`（从锚点 part 所在页开始）、`after`（不透明 `newer` 游标向前翻页）与 `limit`（三者互斥，`limit` 1–300）；回复带 `older` 和 `newer` 游标。路由类 `Hub`。
@@ -60,7 +65,7 @@
 | `settings.json` | 应用设置（见下） |
 | `projects.json` | 用户添加的 Project（`opened` / `removed` / `seeded`） |
 | `secrets.json` | 只写不读的 token（Jira 等） |
-| `tui-sessions.json` | TUI Session 记录（Session ID、cli、cliSessionId、cwd、state、标题、hookToken、exit） |
+| `tui-sessions.json` | TUI Session 记录（Session ID、cli、cliSessionId、cwd、state、标题、hookToken、exit、可选 `workflow` run 元数据） |
 | `sides.json`、`side-lists.json`、`side-attached.json` | Side 配置与状态 |
 | `tmux.conf`、`tmux.sock` | tmux server 的配置与 socket |
 | `tui/<id>.fifo` | 每个 TUI Session 的 pipe-pane FIFO |

@@ -6,8 +6,8 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, lstatSync, realpathSync, rmSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { CliName, PromptIndexCursor, ServerMessage, SessionListItem, TuiContextResult, TuiTranscriptPromptsResult, TuiTranscriptResult } from "@agent-deck/protocol";
-import { TUI_TRANSCRIPT_PARTS_MAX, tuiTerminalId } from "@agent-deck/protocol";
+import type { CliName, PromptIndexCursor, ServerMessage, SessionListItem, TuiContextResult, TuiTranscriptPromptsResult, TuiTranscriptResult, WorkflowRunMeta } from "@agent-deck/protocol";
+import { TUI_PROMPT_RULE, TUI_TRANSCRIPT_PARTS_MAX, isValidTuiPrompt, tuiTerminalId, workflowSessionInfo } from "@agent-deck/protocol";
 import { createTuiRuntime, type TuiRuntime } from "./runtime.ts";
 import type { IPty } from "node-pty";
 import { createTmuxAdapter, tmuxMissingMessage, type TmuxAdapter, type TmuxAdapterOptions } from "./tmux.ts";
@@ -23,7 +23,7 @@ import { tuiLog, tuiWarn } from "../tui-log.ts";
 /** One manager failure as the wire sees it (dispatch answers it via r.fail). */
 export type TuiManagerFailure = { code: string; message: string };
 
-export type CreateTuiSession = { cwd: string; name: string; /** The CLI adapter id for the new Session (default from the manager/server resolver). */ cli?: CliName; resume?: "new" | "last"; /** Resume this CLI Session ID's conversation into the new TUI Session. */ resumeSessionId?: string };
+export type CreateTuiSession = { cwd: string; name: string; /** The CLI adapter id for the new Session (default from the manager/server resolver). */ cli?: CliName; resume?: "new" | "last"; /** Resume this CLI Session ID's conversation into the new TUI Session. */ resumeSessionId?: string; /** Optional initial prompt typed into the terminal after CLI readiness (never as a launch arg). */ prompt?: string };
 
 /** One subscriber of a session's Live Output (its connection is the drop/replay unit). */
 export type TuiListener = { onOutput: (data: string) => void; backlog?: () => number; onResize?: (cols: number, rows: number) => void; detach?: () => void };
@@ -71,6 +71,10 @@ export type TuiManagerOptions = TmuxAdapterOptions & {
   /** How long a turn must run before its CLI's own `idle` status may end it (default 2 s; tests shorten it). The CLI
    *  writes `busy` a moment after the prompt, so an earlier read would race that write. */
   cliIdleGraceMs?: number;
+  /** Retry delay after `input_backlog` while delivering a pending prompt (default 1 s; tests shorten it). */
+  promptRetryMs?: number;
+  /** ADR-0046: Session state/workflow transition notifications for the Workflow monitor (never blocks the manager). */
+  onSessionEvent?: (e: { sessionId: string; cwd: string; kind: "state" | "exited" | "deleted" | "workflow" }) => void;
 };
 
 /** The registry row the protocol export merges into session.list: a TUI Session owns its conversation. */
@@ -143,6 +147,15 @@ export type TuiRecord = {
   /** M2: a SessionEnd announced `exited`; the runtime stays ≤5 s for pane_dead_status, then `markExited` finalizes. */
   hookExited?: boolean;
   hookExitTimer?: NodeJS.Timeout;
+  /** ADR-0046: the CLI accepted a startup readiness signal (SessionStart); a pending `tui.create` prompt waits for it. */
+  ready?: boolean;
+  /** ADR-0046: a `tui.create` prompt waiting for CLI readiness / an idle prompt; runtime only. */
+  pendingPrompt?: string;
+  promptRetryTimer?: NodeJS.Timeout;
+  /** The runtime's Attach PTY has started; a prompt is never written before this. */
+  runtimeStarted?: boolean;
+  /** ADR-0046: persisted Workflow run metadata (on the Session record; restored with the registry). */
+  workflow?: WorkflowRunMeta;
 };
 
 export type TuiManager = {
@@ -206,6 +219,14 @@ export type TuiManager = {
   closeSession(sessionId: string): Promise<{ session: SessionListItem } | TuiManagerFailure>;
   /** M3: a user title (1..200 characters, trimmed) that wins over the Transcript's; persisted as `userTitle`. */
   rename(sessionId: string, name: string): TuiManagerFailure | undefined;
+  /** ADR-0046: types a follow-up Workflow action prompt into an existing running Session's terminal (plus Enter) only
+   *  when the CLI is ready and sits idle at its prompt; never during running/needs_input/startup/trust or an exited Session.
+   *  Errors: `bad_request`, `session_not_found`, `not_running`, `session_not_idle`, `input_backlog`, `pty_write_failed`. */
+  sendPrompt(sessionId: string, prompt: string): TuiManagerFailure | undefined;
+  /** ADR-0046: sets/replaces or clears a Session's persisted Workflow run metadata (false: unknown Session). */
+  setWorkflow(sessionId: string, workflow: WorkflowRunMeta | undefined): boolean;
+  /** ADR-0046: every Session record carrying Workflow run metadata (running and exited), for the monitor/restart rebuild. */
+  workflowRuns(): { sessionId: string; cwd: string; workflow: WorkflowRunMeta }[];
   /** Delete: kills tmux/removes a TUI record, or hides an external conversation; both dismiss the CLI conversation ids
    *  (the single list hides them and adoption refuses them) until the CLI's own cleanup removes the transcript. The
    *  Transcript is never touched (C5). */
@@ -259,6 +280,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   const idleAfterMs = o.idleAfterMs ?? 10_000;
   const cardTtlMs = o.cardTtlMs ?? 5_000;
   const cliIdleGraceMs = o.cliIdleGraceMs ?? 2_000;
+  const promptRetryMs = o.promptRetryMs ?? 1_000;
+
   const digest = (t: string) => createHash("sha256").update(t).digest();
   /** Per record: the SHA-256 of its hook token (the expected side of the timing-safe compare), filled on first use. */
   const tokenDigests = new WeakMap<TuiRecord, Buffer>();
@@ -288,6 +311,44 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     attached,
   });
   const broadcastState = (r: TuiRecord, attached?: boolean) => broadcast(stateFrame(r, attached));
+  const emitSessionEvent = (r: TuiRecord, kind: "state" | "exited" | "deleted" | "workflow") => {
+    try {
+      o.onSessionEvent?.({ sessionId: r.sessionId, cwd: r.cwd, kind });
+    } catch {
+      // A monitor callback can never break the Session lifecycle.
+    }
+  };
+  /** Shared guard for writing a prompt: running with a started runtime, CLI ready and sitting at an idle prompt without a card/trust dialog. */
+  const promptBlock = (r: TuiRecord, includePending = false): "not_running" | "session_not_idle" | undefined => {
+    if (r.state !== "running" || !r.runtime || !r.runtimeStarted) return "not_running";
+    if (!r.ready || r.live.live !== "idle" || r.live.card || r.hookTrust !== undefined || (includePending && r.pendingPrompt !== undefined)) return "session_not_idle";
+    return undefined;
+  };
+  /** Delivers a `tui.create` prompt once the CLI is ready and at an idle prompt: never during startup/trust/login or a card. */
+  const flushPendingPrompt = (r: TuiRecord) => {
+    if (closed || r.pendingPrompt === undefined || promptBlock(r) !== undefined) return;
+    const err = r.runtime!.write(`${r.pendingPrompt}\r`);
+    if (!err) {
+      r.pendingPrompt = undefined;
+      clearTimeout(r.promptRetryTimer);
+      r.promptRetryTimer = undefined;
+      tuiLog("prompt.delivered", { session: r.sessionId });
+      return;
+    }
+    if (err === "input_backlog") {
+      if (!r.promptRetryTimer) {
+        r.promptRetryTimer = setTimeout(() => {
+          r.promptRetryTimer = undefined;
+          if (!closed) flushPendingPrompt(r);
+        }, promptRetryMs);
+        r.promptRetryTimer.unref?.();
+      }
+      return;
+    }
+    // A dead terminal or a write failure drops the pending prompt (logged only; the user still has the pane).
+    r.pendingPrompt = undefined;
+    tuiWarn("prompt.write_failed", { session: r.sessionId, error: err });
+  };
 
   /** Fills a missing token (reconcile migration); true when the registry must be saved. */
   const ensureToken = (r: TuiRecord): boolean => {
@@ -402,6 +463,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       if (activity === undefined && r.hooks === "ok") return;
       r.live = { ...r.live, live: "idle", activity: undefined, turn: false };
       broadcastState(r);
+      emitSessionEvent(r, "state");
+      flushPendingPrompt(r);
       tuiLog("state", { session: r.sessionId, state: "idle", previous: "running" });
     }, idleAfterMs);
     r.idleTimer.unref?.();
@@ -424,6 +487,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     if (status !== "idle") return;
     r.live = { ...live, live: "idle", turn: false, activity: undefined, ...(live.promptId !== undefined && { stoppedPromptId: live.promptId }) };
     broadcastState(r);
+    emitSessionEvent(r, "state");
+    flushPendingPrompt(r);
     tuiLog("state", { session: r.sessionId, state: "idle", previous: "running", via: "cli_idle" });
   };
 
@@ -450,9 +515,13 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     clearTimeout(r.cardTimer);
     clearPendingRelocation(r);
     r.state = "exited";
+    r.pendingPrompt = undefined;
+    clearTimeout(r.promptRetryTimer);
+    r.promptRetryTimer = undefined;
     if (r.exitedAt === undefined) r.exitedAt = now();
     commit();
     broadcast(stateFrame(r));
+    emitSessionEvent(r, "exited");
     clearTimeout(r.hookExitTimer);
     r.hookExitTimer = setTimeout(() => {
       // markExited is idempotent: it finalizes this hook exit (the state is already exited, the runtime still open).
@@ -859,6 +928,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       commit();
       broadcast({ type: "sessions.changed" });
     }
+    if (ev.kind === "SessionStart") r.ready = true;
     const prev = r.live;
     const { next, effect } = hooks.reduce(prev, ev, { now: now(), newId: () => randomUUID() });
 
@@ -887,7 +957,10 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     r.live = next;
     // A turn's own start: the CLI-idle settle may not act on the first moments of it (its holder writes `busy` shortly after).
     if (ev.kind === "UserPromptSubmit" || (next.turn && !prev.turn)) r.turnStartedAt = now();
-    if (next.live !== prev.live) tuiLog("state", { session: r.sessionId, state: next.live, previous: prev.live });
+    if (next.live !== prev.live) {
+      tuiLog("state", { session: r.sessionId, state: next.live, previous: prev.live });
+      emitSessionEvent(r, "state");
+    }
     // A prompt starts a turn: the idle fallback must not fire behind it.
     if (ev.kind === "UserPromptSubmit") {
       clearTimeout(r.idleTimer);
@@ -926,6 +999,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       onHookExit(r);
       return;
     }
+    flushPendingPrompt(r);
     scheduleTranscriptCheck(r);
   };
 
@@ -954,6 +1028,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       state: r.state === "exited" ? "exited" : r.live.live,
       cli: r.cli,
       capabilities: a.capabilities,
+      ...(r.workflow && { workflow: workflowSessionInfo(r.workflow) }),
       terminalId: tuiTerminalId(r.sessionId),
       cliSessionId: r.cliSessionId,
       title: r.name,
@@ -1017,6 +1092,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       ...(o.makeSource && { makeSource: o.makeSource }),
     });
     rec.runtime = runtime;
+    rec.runtimeStarted = false;
     return runtime;
   };
 
@@ -1031,6 +1107,9 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       } catch {}
     if (screen) runtime.seedRing(Buffer.from(screen));
     runtime.start();
+    rec.runtimeStarted = true;
+    // A SessionStart that arrived while the runtime was starting may already have made the prompt deliverable.
+    flushPendingPrompt(rec);
     // M2: the transcript baseline, and the no-hook health window (a hookless/orphan pane degrades, never blocks).
     // A restored CLI already loaded its hooks before this daemon started: while it is idle no hook is due (the startup
     // window would report a healthy conversation as stale until the next prompt).
@@ -1054,23 +1133,32 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     clearTimeout(rec.idleTimer);
     clearTimeout(rec.transcriptTimer);
     clearTimeout(rec.cardTimer);
-    rec.hookExitTimer = rec.hookHealthTimer = rec.transcriptTimer = rec.cardTimer = undefined;
+    clearTimeout(rec.promptRetryTimer);
+    rec.hookExitTimer = rec.hookHealthTimer = rec.transcriptTimer = rec.cardTimer = rec.promptRetryTimer = undefined;
   };
 
   /** Drops the runtime of a record (listeners are told nothing extra: the state frame follows) and stops its poll. */
   const dropRuntime = (rec: TuiRecord) => {
     clearTimers(rec);
+    rec.pendingPrompt = undefined;
+    rec.ready = undefined;
+    rec.runtimeStarted = false;
     for (const l of rec.listeners.values()) l.detach?.();
     rec.listeners.clear();
     rec.runtime?.close();
     rec.runtime = undefined;
   };
 
-  const create = async ({ cwd, name, cli: requestedCli, resume, resumeSessionId }: CreateTuiSession): Promise<{ session: SessionListItem } | TuiManagerFailure> => {
+  const create = async ({ cwd, name, cli: requestedCli, resume, resumeSessionId, prompt }: CreateTuiSession): Promise<{ session: SessionListItem } | TuiManagerFailure> => {
     if (o.allowed && !o.allowed(cwd)) return { code: "cwd_not_allowed", message: `not inside the allowlisted roots: ${cwd}` };
     const cliName = requestedCli ?? resolveDefaultCli(cwd);
     const a = adapters.get(cliName);
     if (!a) return { code: "bad_request", message: `no CLI adapter for ${cliName}` };
+    if (prompt !== undefined) {
+      if (!isValidTuiPrompt(prompt)) return { code: "bad_request", message: TUI_PROMPT_RULE };
+      const cap = a.capabilities.promptDelivery;
+      if (!cap.supported) return { code: "prompt_delivery_unsupported", message: cap.reason ?? `prompt delivery is not supported by ${a.id}` };
+    }
     // A deleted conversation is refused before touching the CLI binary or transcript store: it is unrecoverable.
     if (resumeSessionId !== undefined && dismissed.has(resumeSessionId)) return { code: "session_deleted", message: "that conversation was deleted" };
     const tx = a.transcript;
@@ -1144,6 +1232,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       hooks: "unknown",
       ...(titleAdopted && { titleAdopted: true }),
       ...(a.discover && { discoverSnapshot: a.discover.snapshot(cwd) }),
+      ...(prompt !== undefined && { pendingPrompt: prompt }),
     };
     // A reconcile sweep may run while this create awaits tmux: its settings file exists before its record does.
     creating.add(sessionId);
@@ -1226,10 +1315,13 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
    *  probe ran, or its conversation is present/unknown. The caller owns the save and broadcast. */
   const dropEmpty = async (rec: TuiRecord): Promise<boolean> => {
     if (closed || rec.state !== "exited" || rec.runtime) return false;
+    // A Workflow run keeps its record/row as exited until the user deletes the Session (ADR-0046).
+    if (rec.workflow) return false;
     if ((await conversationPresence(rec)) !== "empty") return false;
     // Re-check after the await: only the same record, still exited and not restarted, may go.
     if (closed || records.get(rec.sessionId) !== rec || rec.state !== "exited" || rec.runtime) return false;
     records.delete(rec.sessionId);
+    emitSessionEvent(rec, "deleted");
     try {
       adapterOf(rec.cli).hooks.remove(hooksDir, rec.sessionId);
     } catch {
@@ -1310,6 +1402,9 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     if (rec.state === "exited" && !rec.runtime) return;
     clearPendingRelocation(rec);
     rec.state = "exited";
+    rec.pendingPrompt = undefined;
+    clearTimeout(rec.promptRetryTimer);
+    rec.promptRetryTimer = undefined;
     rec.exitCode = exitCode;
     if (rec.exitedAt === undefined) rec.exitedAt = now();
     tuiLog("state", { session: rec.sessionId, state: "exited", code: rec.exitCode ?? "unknown" });
@@ -1323,6 +1418,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     commit();
     // A SessionEnd already announced the exit; only the poll/hookless path broadcasts it.
     if (!rec.hookExited) broadcast(stateFrame(rec));
+    emitSessionEvent(rec, "exited");
     // Never blocks the exit path: a session that produced nothing is not a Session and its row goes once the probe answers.
     void removeIfEmpty(rec);
   };
@@ -1728,7 +1824,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
           continue;
         }
         if (cur.runtime) continue;
-        Object.assign(cur, { cli: m.cli, cliSessionId: m.cliSessionId, name: m.name, cwd: m.cwd, createdAt: m.createdAt, state: m.state, restored: m.state === "running", userTitle: m.userTitle, ...(m.hookToken !== undefined && { hookToken: m.hookToken }) });
+        Object.assign(cur, { cli: m.cli, cliSessionId: m.cliSessionId, name: m.name, cwd: m.cwd, createdAt: m.createdAt, state: m.state, restored: m.state === "running", userTitle: m.userTitle, ...(m.hookToken !== undefined && { hookToken: m.hookToken }), ...(m.workflow !== undefined ? { workflow: m.workflow } : {}), ...(m.state === "running" && { ready: true }) });
         if (m.previousCliSessionIds?.length) {
           const previous = new Set([...(cur.previousCliSessionIds ?? []), ...m.previousCliSessionIds]);
           previous.delete(cur.cliSessionId);
@@ -1790,7 +1886,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   };
 
   /** The record of a persisted row: an exited one has no runtime, a running one is rebuilt by its plan. */
-  const restoreRecord = (m: { sessionId: string; cli: CliName; cliSessionId: string; previousCliSessionIds?: string[]; name: string; cwd: string; createdAt: number; state: "running" | "exited"; exitCode?: number; exitedAt?: number; hookToken?: string; userTitle?: true }): TuiRecord => {
+  const restoreRecord = (m: { sessionId: string; cli: CliName; cliSessionId: string; previousCliSessionIds?: string[]; name: string; cwd: string; createdAt: number; state: "running" | "exited"; exitCode?: number; exitedAt?: number; hookToken?: string; userTitle?: true; workflow?: WorkflowRunMeta }): TuiRecord => {
     const previous = (m.previousCliSessionIds ?? []).filter((id) => id !== m.cliSessionId);
     const rec: TuiRecord = {
       sessionId: m.sessionId,
@@ -1807,6 +1903,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       ...(m.state === "running" && { restored: true }),
       ...(m.hookToken !== undefined && { hookToken: m.hookToken }),
       ...(m.userTitle === true && { userTitle: true }),
+      ...(m.workflow !== undefined && { workflow: m.workflow }),
+      ...(m.state === "running" && { ready: true }),
       ...(m.exitCode !== undefined && { exitCode: m.exitCode }),
       ...(m.exitedAt !== undefined && { exitedAt: m.exitedAt }),
     };
@@ -1931,6 +2029,22 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     broadcast({ type: "sessions.changed" });
   };
 
+  /** ADR-0046: persists a Session's Workflow run metadata (or clears it); the Session row carries its summary. */
+  const setWorkflow = (sessionId: string, workflow: WorkflowRunMeta | undefined): boolean => {
+    const rec = record(sessionId);
+    if (!rec) return false;
+    if (workflow) rec.workflow = workflow;
+    else delete rec.workflow;
+    commit();
+    emitSessionEvent(rec, "workflow");
+    broadcast({ type: "sessions.changed" });
+    return true;
+  };
+
+  /** Every record carrying Workflow run metadata (running and exited), for the monitor and restart rebuild. */
+  const workflowRuns = (): { sessionId: string; cwd: string; workflow: WorkflowRunMeta }[] =>
+    [...records.values()].filter((r): r is TuiRecord & { workflow: WorkflowRunMeta } => !!r.workflow).map((r) => ({ sessionId: r.sessionId, cwd: r.cwd, workflow: r.workflow }));
+
   /** Locate an external conversation by its CLI Session ID through the adapters' read-only transcript stores. */
   const findExternalConversation = async (sessionId: string): Promise<{ cli: CliName; cwd: string } | undefined> => {
     for (const a of adapters.values()) {
@@ -1990,6 +2104,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       // tmux is gone: no more frames can arrive for this session, and the record leaves the map before any cleanup.
       dropRuntime(rec);
       records.delete(sessionId);
+      emitSessionEvent(rec, "deleted");
       commit();
       const owned = [...new Set([rec.cliSessionId, ...(rec.previousCliSessionIds ?? [])])].filter(Boolean);
       dismissConversations(owned.map((id) => ({ id, cli: rec.cli, cwd: rec.cwd })));
@@ -2190,6 +2305,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         return { code: (err as { code?: string }).code ?? "tmux_failed", message: String((err as { message?: string }).message ?? err) };
       }
       broadcastState(rec);
+      emitSessionEvent(rec, "state");
       broadcast({ type: "sessions.changed" });
       startTranscriptPoll();
       startHousekeeping();
@@ -2487,6 +2603,23 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       : { code: "pty_write_failed", message: "writing to the terminal failed" };
   };
 
+  /** Sends a follow-up Workflow action prompt to an existing Session at a ready idle prompt (ADR-0046). */
+  const sendPrompt = (sessionId: string, prompt: string): TuiManagerFailure | undefined => {
+    if (!isValidTuiPrompt(prompt)) return { code: "bad_request", message: TUI_PROMPT_RULE };
+    const rec = record(sessionId);
+    if (!rec) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+    const block = promptBlock(rec, true);
+    if (block === "not_running") return { code: "not_running", message: `TUI session ${sessionId} is not running` };
+    if (block === "session_not_idle") return { code: "session_not_idle", message: `TUI session ${sessionId} is not idle` };
+    const runtime = rec.runtime;
+    if (!runtime) return { code: "not_running", message: `TUI session ${sessionId} is not running` };
+    const err = runtime.write(`${prompt}\r`);
+    if (!err) return undefined;
+    return err === "input_backlog"
+      ? { code: err, message: "the CLI has not read the earlier input yet; try again later" }
+      : { code: "pty_write_failed", message: "writing to the terminal failed" };
+  };
+
   return {
     adapter,
     create,
@@ -2518,6 +2651,9 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     restart,
     closeSession,
     rename,
+    sendPrompt,
+    setWorkflow,
+    workflowRuns,
     delete: remove,
     onFifoChunk: (sessionId, chunk) => record(sessionId)?.runtime?.onFifoChunk(chunk),
     close,

@@ -21,6 +21,9 @@ describe("Hub routing table", () => {
   it("fs.outside stays on the Hub: a forwarded request would look local to a Side (GH-1112)", () => {
     expect(routeOf("fs.outside")).toEqual({ by: "hub" });
   });
+  it("workflow.action stays on the Hub: Workflow runs create/reuse Hub TUI Sessions", () => {
+    expect(routeOf("workflow.action")).toEqual({ by: "hub" });
+  });
   it("daemon.stop and daemon.restart stay on the Hub that owns the daemon", () => {
     expect(routeOf("daemon.stop")).toEqual({ by: "hub" });
     expect(routeOf("daemon.restart")).toEqual({ by: "hub" });

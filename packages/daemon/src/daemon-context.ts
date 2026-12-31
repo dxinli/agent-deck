@@ -21,6 +21,7 @@ import type { FsOpsContext } from "./fs-ops.ts";
 import type { createUploads } from "./uploads.ts";
 import type { createTerminals } from "./terminals.ts";
 import type { createTuiManager } from "./tui-session/manager.ts";
+import type { WorkflowService } from "./workflow.ts";
 import type { createConfig } from "./config.ts";
 import type { createPlugins } from "./plugins.ts";
 import type { createCodexConfig } from "./codex-config.ts";
@@ -87,6 +88,8 @@ export type DaemonContext = {
   uploads: ReturnType<typeof createUploads>;
   terminals: ReturnType<typeof createTerminals>;
   tui: ReturnType<typeof createTuiManager>;
+  /** ADR-0046: the Workflow action/run service (Hub only). */
+  workflow?: WorkflowService;
   config: ReturnType<typeof createConfig>;
   plugins: ReturnType<typeof createPlugins>;
   /** Codex CLI config dialogs (MCP, plugins, skills). */

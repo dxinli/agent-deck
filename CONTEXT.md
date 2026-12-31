@@ -215,6 +215,20 @@ _Avoid_: task, issue（在指内部票据时）
 **Artifact**:
 `.scratch/**/*.html` 的本地预览页面，经 `fs.htmlPreview` 打开。
 
+## 工作流
+
+**Workflow action**:
+Work pane 里由用户触发的一个 skill 动作：选定 CLI 与调用句，对某个目标（Spec、Ticket 或无目标的 Grilling）发起一次 **Workflow run**；目标已有活跃 run 时打开那个 Session。内置 mattpocock 动作 `grill-with-docs`、`to-spec`、`to-tickets`、`implement-spec`、`implement`：`grill-with-docs` 固定 Claude，`to-spec` 跟随所在 Session，`to-tickets` 默认 Claude，`implement-spec` / `implement` 默认 Pi，可按动作覆盖 CLI（全局默认 + Project 覆盖）。动作只调用已安装的 skill，不重新实现流程；动作目录是数据（目标、CLI、预期产物、提示词模板），各 CLI 的 skill 调用前缀来自适配器能力表，可用性由共享纯函数计算；无 `code-review` / `review` 动作。
+_Avoid_: skill button, job, task, step
+
+**Workflow run**:
+由 **Workflow action** 发起并被 Daemon 监控的 TUI Session，绑定目标（Spec、Ticket 或无目标）。元数据保存在 Session 记录上，状态由 Session 状态与 Work 列表派生，不解析 Transcript。有预期产物的 run（`to-spec` → 新 Spec；`to-tickets` → 该 Spec 名下的 Ticket）在产物未出现且 Session 为 `needs_input` 或 `idle` 时是**暂停**的，Work pane 显示进入会话的入口；产物出现即完成，但不自动关闭 Session；Session 在产物出现前退出时显示已退出，并提供重启旧 Session（调用现有 `tui.restart`）与打开会话的入口。`implement-spec` / `implement` 不判产物，状态跟随 Session，run 行保留到 Session 删除。同一 Spec 或 Ticket 同时至多一个活跃 run（不限动作）；Grilling 不占 Spec 目标，可多个并行。Grill 启动的 run 在同一 Session 里连续提供 `to-spec` 和 `to-tickets`（Matt 主流程步骤 1–3 不中断上下文）；open Spec 的 `to-tickets` 在存在同链活跃 run 时打开它，否则新起 Session。
+_Avoid_: job, task, workflow instance, pipeline
+
+**Grilling**:
+mattpocock 主流程的起点（`/grill-with-docs` = `/grilling` + `/domain-modeling`）。Work pane 页头的 `Grill` 动作输入主题后创建 Claude Session 并发送 `/grill-with-docs <topic>`；它是无目标的 **Workflow run**。讨论结束由用户点 `发布纪要`，向同一 Session 发送固定提示词，把讨论决策纪要与本次改动/新增的 ADR、CONTEXT 要点写入 `.scratch/<slug>/grilling.html`（单文件覆盖、带更新时间），作为 **Artifact** 出现在 Work → Artifacts。slug 由主题生成 kebab-case，非 ASCII 主题回退为 `grill-YYYYMMDD`。`发布纪要` 只在链开始前（尚未开始 `to-spec`）提供与接受；链进入 `to-spec` / `to-tickets` 后隐藏并拒绝，避免覆盖链的预期产物与基线。
+_Avoid_: interview, grill session
+
 ## 界面
 
 **Session tab**:
@@ -288,7 +302,7 @@ _Avoid_: Changes pane, Changes tab, Graph pane, Git graph pane
 _Avoid_: review panel
 
 **Work pane**:
-**Side panel** 里的 **Pane**（标签 `work`），合并 **Spec**、**Ticket** 与 **Artifact**：默认 `Specs & Tickets` 视图按 Spec→Ticket 父子分组（本地 `.scratch` 按 feature slug；GitHub 只认 sub-issue、`Part of #N`、wayfinder map 等明确关系，未关联单独分组），默认只显示 open，`Open | Closed | All` 可切换；Ticket 行只留 id、标题、状态徽标与 blocker 标记，点击打开详情弹窗；页头的「关系图」按钮打开全尺寸弹窗，画父子连线与 Ticket blocker 依赖；`Artifacts` 是第二个视图，不提供单独命令。
+**Side panel** 里的 **Pane**（标签 `work`），合并 **Spec**、**Ticket** 与 **Artifact**：默认 `Specs & Tickets` 视图按 Spec→Ticket 父子分组（本地 `.scratch` 按 feature slug；GitHub 只认 sub-issue、`Part of #N`、wayfinder map 等明确关系，未关联单独分组），默认只显示 open，`Open | Closed | All` 可切换；Ticket 行只留 id、标题、状态徽标与 blocker 标记，点击打开详情弹窗；页头的「关系图」按钮打开全尺寸弹窗，画父子连线与 Ticket blocker 依赖；`Artifacts` 是第二个视图，不提供单独命令。页头还有 `Grill` 动作；open Spec / Ticket 的行菜单与详情弹窗提供 **Workflow action**，对应 **Workflow run** 的状态行（含暂停/已退出时的进入会话入口，以及已退出时的重启入口）显示在 Spec 分组或页头活动区。
 _Avoid_: Spec pane, Tickets pane, Artifacts pane, Artifacts tab
 
 **Editor state**:

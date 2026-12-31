@@ -112,6 +112,28 @@ describe("tui.create through the area", () => {
     const outside = setup(recording().run);
     expect(await outside.call("tui.create", { name: "n", cwd: "/etc/shadow" })).toMatchObject([{ type: "error", code: "cwd_not_allowed" }]);
   });
+
+  it("forwards an optional prompt and validates it before creating anything", async () => {
+    const s = setup(recording().run);
+    expect(await s.call("tui.create", { name: "n", cwd: REAL, prompt: "" })).toMatchObject([{ type: "error", code: "bad_request" }]);
+    expect(await s.call("tui.create", { name: "n", cwd: REAL, prompt: "x".repeat(16_001) })).toMatchObject([{ type: "error", code: "bad_request" }]);
+    expect(s.tui.list()).toEqual([]);
+    const out = await s.call("tui.create", { name: "to-tickets #125", cwd: REAL, prompt: "/to-tickets #125" });
+    const sessionId = (out[0] as { result: { session: { id: string } } }).result.session.id;
+    expect(s.writes).toEqual([]);
+    const row = JSON.parse(readFileSync(join(s.dir, "tui-sessions.json"), "utf8")).sessions[0];
+    s.tui.hook(sessionId, row.hookToken, { hook_event_name: "SessionStart", session_id: row.cliSessionId, cwd: REAL, source: "startup", prompt_id: "p1" });
+    expect(s.writes).toEqual(["/to-tickets #125\r"]);
+  });
+
+  it("answers prompt_delivery_unsupported for a CLI without a startup readiness signal (Codex) before tmux starts", async () => {
+    const r = recording();
+    const s = setup(r.run, () => false, () => process.execPath, undefined, { clis: [codexAdapter(mkdtempSync(join(tmpdir(), "codex-prompt-")))] });
+    const out = await s.call("tui.create", { name: "to-tickets #125", cwd: REAL, cli: "codex", prompt: "/to-tickets #125" });
+    expect(out).toMatchObject([{ type: "error", code: "prompt_delivery_unsupported", message: expect.stringContaining("SessionStart") }]);
+    expect(r.calls.some((c) => c.includes("new-session"))).toBe(false);
+    expect(s.tui.list()).toEqual([]);
+  });
 });
 
 describe("tui.attach through the area", () => {

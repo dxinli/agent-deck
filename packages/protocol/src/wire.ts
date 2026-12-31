@@ -5,6 +5,7 @@ import type { ContextUsage, Part, SessionState } from "./parts.ts";
 import type { HistSummary } from "./histogram.ts";
 import type { CliCapabilities, CliName } from "./cli.ts";
 import type { CommitMessageFormat } from "./commit-message.ts";
+import type { WorkflowActionClis, WorkflowInvokeActionId, WorkflowRunSummary, WorkflowSessionInfo, WorkflowTarget } from "./workflow.ts";
 
 /**
  * A Session row: a TUI Session owned by the daemon, or an external terminal conversation (`external`: a transcript with
@@ -24,6 +25,8 @@ export type SessionInfo = {
   cliSessionId?: string;
   /** A Missing-cwd Session: its cwd no longer exists (inside the allowed roots). */
   missing?: true;
+  /** The Workflow run bound to this Session, when it was started by a Workflow action (ADR-0046). */
+  workflow?: WorkflowSessionInfo;
 };
 /**
  * A `session.list` entry: a TUI row or an external terminal conversation, with its title, last activity (ms) and
@@ -203,8 +206,10 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "tickets.update"; cwd: string; id: string; action: TicketUpdateAction }
   /** Lists the local HTML Artifacts of a Project: every `.scratch/<feature>/<name>.html` in `cwd`. Reply ArtifactListResult. */
   | { type: "artifact.list"; cwd: string }
-  /** Aggregated Work pane list: Specs, Tickets, explicit parent relations, Artifacts summary and tracker state, with no bodies. `filter` defaults to `open`; GitHub closed issues are only fetched for `closed` and `all`. `fresh` bypasses the short-lived daemon cache. Reply WorkListResult. Errors: bad_request, path_not_allowed, not_found. */
+  /** Aggregated Work pane list: Specs, Tickets, explicit parent relations, Artifacts summary, tracker state and this Project's Workflow runs, with no bodies. `filter` defaults to `open`; GitHub closed issues are only fetched for `closed` and `all`. `fresh` bypasses the short-lived daemon cache. Reply WorkListResult. Errors: bad_request, path_not_allowed, not_found. */
   | { type: "work.list"; cwd: string; filter?: WorkFilter; fresh?: boolean }
+  /** Starts (or reuses) a Workflow run from a Work pane action: validates the target and action, chooses the CLI, creates a TUI Session in `cwd` with the skill prompt delivered after CLI readiness, or opens the existing active run for the same target. Grilling (`grill-with-docs`) is targetless and takes a required `topic`; same-session follow-ups (`publish-notes`, `to-spec`, and `to-tickets` on a linked Grilling chain) address a Grilling run by `target: { kind: "grilling", sessionId }`; `to-tickets` with a Spec target starts a new run or reuses the active linked chain run. Reply WorkflowActionResult. Errors: bad_request, path_not_allowed, not_found, target_closed, action_unavailable, prompt_delivery_unsupported, tracker_unavailable, gh_failed, session_not_idle, not_running, input_backlog, pty_write_failed, plus the CLI/tmux failures of `tui.create`. Hub only. */
+  | { type: "workflow.action"; cwd: string; action: WorkflowInvokeActionId; target?: WorkflowTarget; topic?: string }
   /** Reply `{settings}`. */
   | { type: "settings.get" }
   /** Sets only the fields in `patch`; reply `{settings}`, error `bad_settings` for an invalid value. Broadcasts `settings_changed`. */
@@ -391,7 +396,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
    * tmux socket is taken), `cwd_not_allowed` (outside the roots or gone), `bad_request` (resume "last" or a malformed
    * resumeSessionId), `no_transcript`, `session_running`, `session_owned`, `session_deleted`, `tmux_failed` (any other tmux
    * failure; its message is the user's). */
-  | { type: "tui.create"; name: string; cwd: string; /** Which CLI adapter runs the new Session; omitted = the resolved default (Project `cli` override, else `sessions.defaultCli`, else `claude`). */ cli?: CliName; resume?: "new" | "last"; resumeSessionId?: string }
+  | { type: "tui.create"; name: string; cwd: string; /** Which CLI adapter runs the new Session; omitted = the resolved default (Project `cli` override, else `sessions.defaultCli`, else `claude`). */ cli?: CliName; resume?: "new" | "last"; resumeSessionId?: string; /** Optional initial prompt written to the terminal (plus Enter) only after the CLI is ready; never during a startup/trust/login dialog. Errors: `prompt_delivery_unsupported` for a CLI without a startup readiness signal (Codex). */ prompt?: string }
   /** Attachs this connection to the TUI session's Attach PTY (DESIGN §6.2): the daemon registers a listener, captures the
    * pane's current screen and geometry, then sends `tui.attach.result` (its own message shape, with this request's `reqId`);
    * output produced during the capture is released after that reply, and live `terminal.output` frames (base64) follow on
@@ -715,6 +720,8 @@ export type ServerMessage =
   | { type: "daemon_slept"; at: number; gapMs: number }
   /** To every connection after a config write (e.g. `mcp.add`) in `cwd`: an open dialog of that project refreshes (`cwd` "" for addons: Hub-wide). `reloadFailed`: sessions whose plugin reload failed (unused by TUI-only; kept for wire compatibility). */
   | { type: "config.changed"; kind: ConfigKind; cwd: string; reloadFailed?: string[] }
+  /** This Project's Workflow runs changed (status, completed, created or deleted): replace the runs shown for `cwd`. */
+  | { type: "workflow.runs"; cwd: string; runs: WorkflowRunSummary[] }
   /** A newer agent-deck is in the update manifest: on connect and when a check finds it. */
   | { type: "update_available"; version: string; current: string }
   /** The update under way, to every connection; after an install failure `update_available` is sent again. */
@@ -831,6 +838,8 @@ export type WorkListResult = {
   source: TicketSource;
   /** The GitHub tracker was unavailable and only local `.scratch` items were listed. */
   fallback: boolean;
+  /** Workflow runs of this Project (all, regardless of the status filter), newest first. Absent from an older daemon. */
+  runs?: WorkflowRunSummary[];
 };
 
 /**
@@ -1046,6 +1055,8 @@ export type MachineTerminalAttachResult = { buffer: string; cols: number; rows: 
  * Errors: `claude_missing`, `tmux_missing`, `port_in_use`, `cwd_not_allowed`, `bad_request`, `tmux_failed` (see the
  * tui.create comment). */
 export type TuiCreateResult = { session: SessionInfo };
+/** `workflow.action`: the created or reused Session and its current run summary. `reused`: an active run for the target already existed (open its Session, no new prompt). */
+export type WorkflowActionResult = { session: SessionInfo; run: WorkflowRunSummary; reused: boolean };
 /** tui.restart: the restarted session (the same shape as TuiCreateResult; the same Session ID, `state` running).
  * `resumed: false` only when the request passed `fresh`, which starts a new conversation on purpose (API-only; no web UI
  * action sends it). A Resume that finds no transcript is refused with `no_transcript` and the row stays exited.
@@ -1110,6 +1121,11 @@ export const TUI_TRANSCRIPT_IMAGE_BUDGET = 4 * 1024 * 1024;
 
 /** Larger `terminal.input` data (UTF-8 bytes) is refused (`too_large`); the panel sends a big paste in parts. */
 export const MAX_TERMINAL_INPUT_BYTES = 64 * 1024;
+/** Largest `tui.create` initial prompt (characters); delivered after CLI readiness, never as a launch argument. */
+export const MAX_TUI_PROMPT_CHARS = 16_000;
+/** Validation rule and message shared by `tui.create`'s and same-session follow-up prompts. */
+export const TUI_PROMPT_RULE = `prompt must be a non-empty string of at most ${MAX_TUI_PROMPT_CHARS} characters`;
+export const isValidTuiPrompt = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= MAX_TUI_PROMPT_CHARS && !v.includes("\0");
 /**
  * `branch`: short commit hash on a detached HEAD. `added`/`removed`: lines changed in tracked files against HEAD.
  * `refs`: opaque stamp of the repository's refs (file stats of HEAD, packed-refs, refs folders, worktree HEADs); changes when a branch, tag, HEAD or packed refs change. Compare for equality only.
@@ -1299,6 +1315,8 @@ export type ProjectOverrides = {
   commitMessage?: { model?: string; format?: CommitMessageFormat };
   history?: { enabled?: boolean };
   jira?: { url?: string; email?: string; jql?: string; template?: string };
+  /** Per-action Workflow action CLIs of the Project; an absent field inherits the global `workflow` setting. */
+  workflow?: Partial<WorkflowActionClis>;
 };
 /** A Project as `projects.overrides` keys it: its Side id and its own folder (never a Worktree path). */
 export type ProjectRef = { side: string; cwd: string };
@@ -1343,6 +1361,8 @@ export type Settings = {
   labels: { projects: Record<string, Label>; sides: Record<string, Label> };
   /** Default CLI for new TUI Sessions (a Project `cli` override wins); old Projects and Sessions stay on `claude`. */
   sessions: { defaultCli: CliName };
+  /** Defaults of the configurable Workflow action CLIs (a Project `workflow` override wins). grill-with-docs is fixed Claude; to-spec follows its Session. */
+  workflow: WorkflowActionClis;
   /** Settings › Launcher (GH-553): start options of agent-deck on the Hub's machine; apply on the next start, a flag or env var wins. */
   launcher: {
     /** Web UI port. */

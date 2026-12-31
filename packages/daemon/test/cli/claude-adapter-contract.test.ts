@@ -123,6 +123,7 @@ describe("Claude adapter capabilities", () => {
     expect(adapter.capabilities.commitMessage.commitMessageModelAliases).toBe(true);
     // Claude has no session-scoped tui.context source (the UI must not query it).
     expect(adapter.capabilities.contextMeter.contextMeterQuery).toBeUndefined();
+    expect(adapter.capabilities.skillInvocation).toEqual({ supported: true, skillInvocationPrefix: "/" });
   });
 });
 

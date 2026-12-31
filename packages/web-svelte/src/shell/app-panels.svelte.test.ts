@@ -52,6 +52,11 @@ const remount = async () => {
   page = renderApp();
   await settle();
 };
+/** Waits for the Session header's narrow Pane-sheet trigger (it renders after the Session list loads). */
+const panesButton = async () => {
+  await vi.waitFor(() => expect(page.el.querySelector('[data-testid="panes-button"]')).not.toBeNull(), { timeout: 5000 });
+  return page.el.querySelector<HTMLElement>('[data-testid="panes-button"]')!;
+};
 
 beforeEach(async () => {
   resetFakeDaemon();
@@ -361,7 +366,7 @@ describe("fixed panels", () => {
     replies["fs.list"] = { entries: [] };
     await import("@/files/files-panel.svelte");
     await mount();
-    page.el.querySelector<HTMLElement>('[data-testid="panes-button"]')!.click();
+    (await panesButton()).click();
     await settle();
     expect(page.el.querySelector('[data-testid="pane-tabs-refresh"]')).toBeNull();
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="file-tree"]')).not.toBeNull());
@@ -431,7 +436,7 @@ describe("Project Databases bottom pane", () => {
     screen.width = 390;
     replies["databases.list"] = dbList;
     await mount();
-    page.el.querySelector<HTMLElement>('[data-testid="panes-button"]')!.click();
+    (await panesButton()).click();
     await settle();
     const sheet = () => page.el.querySelector<HTMLElement>('[data-testid="pane-sheet"]')!;
     expect.soft([...sheet().querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')].map((t) => t.dataset.paneTab), "[...sheet().querySelectorAll<HTMLElement>('[role=\"tablist\"] [role=\"tab\"]')].map((t) => t.dataset").toEqual(
@@ -616,7 +621,7 @@ describe("Work pane", () => {
     screen.width = 390;
     replies["work.list"] = (m: { filter?: string }) => workResult(m.filter ?? "open");
     await mount();
-    page.el.querySelector<HTMLElement>('[data-testid="panes-button"]')!.click();
+    (await panesButton()).click();
     await settle();
     const sheet = () => page.el.querySelector<HTMLElement>('[data-testid="pane-sheet"]')!;
     expect.soft([...sheet().querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')].map((t) => t.dataset.paneTab), "[...sheet().querySelectorAll<HTMLElement>('[role=\"tablist\"] [role=\"tab\"]')].map((t) => t.dataset").toContain("work");
@@ -719,7 +724,7 @@ describe("narrow Pane sheet", () => {
   const sheet = () => q('[data-testid="pane-sheet"]');
   const sheetTabs = () => [...(sheet()?.querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]') ?? [])].map((t) => t.dataset.paneTab);
   const openSheet = async () => {
-    q('[data-testid="panes-button"]')!.click();
+    (await panesButton()).click();
     await settle();
   };
   const gitRepo = { repos: [{ path: "/p/demo", rel: "", kind: "main" as const, branch: "main" }] };
@@ -737,8 +742,8 @@ describe("narrow Pane sheet", () => {
     expect.soft(q('[data-testid="pane-session"]'), "old narrow session tab removed").toBeNull();
     const area = q('[data-testid="session-area"]')!;
     expect.soft(area.classList.contains("hidden"), "main area shows the session").toBe(false);
-    const button = q('[data-testid="panes-button"]');
-    expect.soft(button?.getAttribute("aria-label"), "Panes button label").toBe("Panes");
+    const button = await panesButton();
+    expect.soft(button.getAttribute("aria-label"), "Panes button label").toBe("Panes");
     expect.soft(button?.closest('[data-testid="tui-session-header"]'), "Panes button in the session header").not.toBeNull();
     expect.soft(sheet(), "sheet closed initially").toBeNull();
 
@@ -785,9 +790,9 @@ describe("narrow Pane sheet", () => {
     replies["addons.list"] = { addons: [ADDON_PHONE], picks: {} };
     replies["git.repos"] = { repos: [] };
     await mount();
-    const button = () => q('[data-testid="panes-button"]')!;
-    expect.soft(button()?.getAttribute("aria-label"), "Panes button exists below lg at tablet width").toBe("Panes");
-    button().click();
+    const button = await panesButton();
+    expect.soft(button.getAttribute("aria-label"), "Panes button exists below lg at tablet width").toBe("Panes");
+    button.click();
     await settle();
     expect.soft(sheetTabs(), "Git is always present; addon phone views shown above the phone breakpoint").toEqual([
       "files",
@@ -818,7 +823,7 @@ describe("narrow Pane sheet", () => {
     screen.width = 390;
     localStorage.setItem("agent-deck.paneTabs", JSON.stringify({ narrow: "terminal" }));
     await mount();
-    q('[data-testid="panes-button"]')!.click();
+    (await panesButton()).click();
     await settle();
     expect.soft(sheetTabs(), "Shell Terminal and Project Databases stay listed").toEqual(expect.arrayContaining(["terminal", "databases"]));
     expect.soft(q('[data-testid="pane-terminal"]')?.getAttribute("aria-selected"), "unavailable terminal is not the shown pane").not.toBe("true");
@@ -898,7 +903,7 @@ describe("narrow Pane sheet", () => {
     expect.soft(tabIds(page.el), "the session tab is kept").toEqual([ID]);
     expect.soft(sidePanel().parentElement!.classList.contains("hidden"), "side panel hidden below lg").toBe(true);
     expect.soft(bottomPanel(), "bottom panel hidden below lg").toBeNull();
-    expect.soft(q('[data-testid="panes-button"]'), "Panes button appears below lg").not.toBeNull();
+    expect.soft(await panesButton(), "Panes button appears below lg").not.toBeNull();
     expect.soft(q('[data-testid="session-area"]')!.classList.contains("hidden"), "session stays the main area").toBe(false);
 
     await openSheet();

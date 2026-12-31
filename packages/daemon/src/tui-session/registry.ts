@@ -8,7 +8,7 @@
 //   characters (0600 here and in the settings file). REGISTRY_VERSION stays 1: the field is additive, an older daemon drops
 //   unknown fields and its rows still load; hooks then fail and the sidebars degrade (acceptable on downgrade).
 import { chmodSync, readFileSync, renameSync, statSync } from "node:fs";
-import { isCliName, type CliName } from "@agent-deck/protocol";
+import { isCliName, normaliseWorkflowMeta, type CliName, type WorkflowRunMeta } from "@agent-deck/protocol";
 import { UUID } from "../transcript-reader.ts";
 import { createJsonFile } from "../json-file.ts";
 
@@ -43,6 +43,8 @@ export type TuiMeta = {
   hookToken?: string;
   /** M3: the user renamed this session; the name wins over a Transcript-derived title (adoption never overrides it). */
   userTitle?: true;
+  /** ADR-0046: optional Workflow run metadata (action/target/baseline); additive, registry version stays 1. */
+  workflow?: WorkflowRunMeta;
 };
 
 export type TuiRegistryData = { version: 1; sessions: TuiMeta[] };
@@ -75,6 +77,9 @@ const normalise = (raw: unknown): TuiMeta | undefined => {
   if (typeof r.hookToken === "string" && HOOK_TOKEN.test(r.hookToken)) out.hookToken = r.hookToken;
   // M3: only the literal true marks a user title; any other value is dropped and the row kept.
   if (r.userTitle === true) out.userTitle = true;
+  // ADR-0046: optional Workflow run metadata; an invalid workflow is dropped while the Session row stays.
+  const workflow = normaliseWorkflowMeta(r.workflow);
+  if (workflow) out.workflow = workflow;
   // Tombstone fields belong to an exited row only: a running row's are dropped, reconcile decides it is alive.
   if (r.state === "exited") {
     if (isNum(r.exitCode)) out.exitCode = r.exitCode;
@@ -84,7 +89,7 @@ const normalise = (raw: unknown): TuiMeta | undefined => {
 };
 
 /** The persisted fields of a record (runtime state — listeners, pollers, the ring — never reaches the file). */
-export const metaOf = (r: Pick<TuiMeta, "sessionId" | "cli" | "cliSessionId" | "name" | "cwd" | "createdAt" | "state"> & { previousCliSessionIds?: string[]; exitCode?: number; exitedAt?: number; hookToken?: string; userTitle?: true }): TuiMeta => {
+export const metaOf = (r: Pick<TuiMeta, "sessionId" | "cli" | "cliSessionId" | "name" | "cwd" | "createdAt" | "state"> & { previousCliSessionIds?: string[]; exitCode?: number; exitedAt?: number; hookToken?: string; userTitle?: true; workflow?: WorkflowRunMeta }): TuiMeta => {
   const out: TuiMeta = { sessionId: r.sessionId, cli: r.cli, cliSessionId: r.cliSessionId, name: r.name, cwd: r.cwd, createdAt: r.createdAt, state: r.state };
   const previous = [...new Set(r.previousCliSessionIds ?? [])].filter((id) => UUID.test(id) && id !== r.cliSessionId);
   if (previous.length) out.previousCliSessionIds = previous;
@@ -92,6 +97,8 @@ export const metaOf = (r: Pick<TuiMeta, "sessionId" | "cli" | "cliSessionId" | "
   if (r.exitedAt !== undefined) out.exitedAt = r.exitedAt;
   if (typeof r.hookToken === "string" && HOOK_TOKEN.test(r.hookToken)) out.hookToken = r.hookToken;
   if (r.userTitle === true) out.userTitle = true;
+  const workflow = normaliseWorkflowMeta(r.workflow);
+  if (workflow) out.workflow = workflow;
   return out;
 };
 

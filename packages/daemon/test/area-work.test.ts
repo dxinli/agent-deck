@@ -7,6 +7,7 @@ import { createWorkArea } from "../src/area-work.ts";
 import type { Respond } from "../src/dispatch.ts";
 import type { ArtifactListResult, SpecListResult, SpecReadResult, TicketDetailResult, TicketUpdateAction, TicketsListResult, TrackerState, WorkListResult } from "@agent-deck/protocol";
 import { WorkCache } from "../src/work-cache.ts";
+import type { WorkflowService } from "../src/workflow.ts";
 import type { GhResult, GhRunner, OriginResolver } from "../src/work-tracker.ts";
 
 const dirs: string[] = [];
@@ -1164,5 +1165,84 @@ describe("work.list aggregate list", () => {
     githubDoc(failed.cwd);
     await failed.call<WorkListResult>("work.list", { cwd: failed.cwd });
     expect(failedCalls).toBe(1);
+  });
+});
+
+
+describe("workflow.action and Work list runs", () => {
+  it("forwards workflow.action to the Workflow service and returns its runs in work.list (fresh and cached)", async () => {
+    const cwd = temp();
+    const calls: unknown[] = [];
+    const run = {
+      sessionId: "s-1",
+      cwd,
+      action: "to-tickets" as const,
+      target: { kind: "spec" as const, key: "scratch:login-flow" },
+      targetKey: "scratch:login-flow",
+      status: "waiting" as const,
+      expected: "new-ticket" as const,
+      actions: [],
+      title: "to-tickets login-flow",
+      sessionState: "idle" as const,
+    };
+    const workflow: WorkflowService = {
+      action: async (input) => {
+        calls.push(input);
+        if (input.action !== "to-tickets") return { ok: false, code: "action_unavailable", message: "not available" };
+        return {
+          ok: true,
+          result: {
+            session: { id: "s-1", cwd, state: "idle", cli: "claude", capabilities: {} as never },
+            run,
+            reused: false,
+          },
+        };
+      },
+      runs: async () => [run],
+      check: async () => [run],
+      onSessionEvent: () => {},
+      onFileChanged: () => {},
+      start: async () => {},
+      stop: () => {},
+    };
+    const area = createWorkArea({
+      allowed: (p) => (typeof p === "string" && p.startsWith(cwd) ? p : undefined),
+      missingInRoots: () => false,
+      ghRunner: async () => ({ ok: false, stdout: "", stderr: "gh unavailable", code: 1 }),
+      originRepo: async () => "acme/widgets",
+      workflow,
+    });
+    const call = async <T>(type: keyof typeof area.handlers, msg: object): Promise<{ ok: true; result: T } | { ok: false; code: string; message: string }> => {
+      let out: { ok: true; result: T } | { ok: false; code: string; message: string } | undefined;
+      const r: Respond = {
+        reply: (result) => (out = { ok: true, result: result as T }),
+        fail: (code, message) => (out = { ok: false, code, message }),
+      };
+      await (area.handlers[type] as (m: never, r: Respond) => unknown)({ type, reqId: "1", ...msg } as never, r);
+      return out!;
+    };
+    const target = { kind: "spec", key: "scratch:login-flow" };
+    const res = await call<{ session: { id: string }; run: typeof run; reused: boolean }>("workflow.action", { cwd, action: "to-tickets", target });
+    expect(res).toMatchObject({ ok: true, result: { session: { id: "s-1" }, run: { status: "waiting" }, reused: false } });
+    expect(calls).toEqual([{ cwd, action: "to-tickets", target }]);
+    expect(await call("workflow.action", { cwd, action: "implement-spec", target })).toMatchObject({ ok: false, code: "action_unavailable" });
+    // Grilling topics and same-session targets are forwarded to the Workflow service unchanged.
+    expect(await call("workflow.action", { cwd, action: "grill-with-docs", topic: "Login Flow" })).toMatchObject({ ok: false, code: "action_unavailable" });
+    expect(await call("workflow.action", { cwd, action: "publish-notes", target: { kind: "grilling", sessionId: "s-1" } })).toMatchObject({ ok: false, code: "action_unavailable" });
+    expect(calls.slice(-2)).toEqual([
+      { cwd, action: "grill-with-docs", topic: "Login Flow" },
+      { cwd, action: "publish-notes", target: { kind: "grilling", sessionId: "s-1" } },
+    ]);
+
+    const fresh = await call<WorkListResult>("work.list", { cwd });
+    expect(fresh.ok && fresh.result.runs).toEqual([run]);
+    // The cached Work list still carries fresh run summaries from the Workflow service.
+    const cached = await call<WorkListResult>("work.list", { cwd });
+    expect(cached.ok && cached.result.runs).toEqual([run]);
+  });
+
+  it("answers unknown_type for workflow.action when no Workflow service is wired", async () => {
+    const { cwd, call } = setup();
+    expect(await call("workflow.action", { cwd, action: "to-tickets", target: { kind: "spec", key: "scratch:login" } })).toMatchObject({ ok: false, code: "unknown_type" });
   });
 });
