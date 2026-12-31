@@ -222,7 +222,7 @@
   // The menu item shows when merging can matter: several Sides, or two projects of one repository.
   const canMerge = $derived((sideOrder?.length ?? 0) > 1 || (origins ? new Set(Object.values(origins)).size < Object.keys(origins).length : false));
   const sideName = (cwd: string) => sideOf(cwd)?.label ?? sideInfo(cwd)?.label ?? t("sidebar.filter.thisMachine");
-  const filters: FilterContext = { sideName, stateOf: (s) => stateOf(s), attention: (s) => keepAttention(s) };
+  const filters: FilterContext = { sideName, stateOf: (s) => stateOf(s), attention: (s) => keepAttention(s), get showMissing() { return view.showMissing; } };
   const values = () => ({ projects, worktrees: worktrees ?? {}, sideName, sideId: (cwd: string) => sideInfo(cwd)?.id ?? LOCAL_SIDE, sideOrder: sideOrder ?? [] });
   const shown = $derived.by(() => {
     void loc.locale;
@@ -334,7 +334,7 @@
     return { statusAt, statusRows };
   });
   // Menu targets come from the unfiltered, unsearched groups: search and Needs attention never shrink what an action covers.
-  const unfiltered = $derived(groupByCwd(list, "", projects, worktrees, merge));
+  const unfiltered = $derived(groupByCwd(list, "", projects, worktrees, merge, filters));
   const baseGroup = (cwd: string) => unfiltered.find((g) => g.cwd === cwd);
   const menuBase = (prefix: string) => ({
     prefix,
@@ -520,10 +520,12 @@
 
 {#snippet header()}
   <div class="flex min-h-7 items-center gap-1 pl-1.5 max-md:min-h-11">
-    <!-- The folder icon is the header's title action, in place of the "Projects" label; the list controls stay right. -->
-    <IconButton label={t("sidebar.openProject")} onClick={onOpenProject} testId="open-project">
-      <FolderPlusIcon />
-    </IconButton>
+    {#if !searchOpen}
+      <!-- The folder icon is the header's title action, in place of the "Projects" label; the list controls stay right. -->
+      <IconButton label={t("sidebar.openProject")} onClick={onOpenProject} testId="open-project">
+        <FolderPlusIcon />
+      </IconButton>
+    {/if}
     {#if projects.length}
       {#if searchOpen}
         <SessionSearch
@@ -547,9 +549,8 @@
         </IconButton>
       {/if}
     {/if}
-    <div class="min-w-0 flex-1"></div>
     {#if !searchOpen}
-      <div class="flex shrink-0 items-center gap-0.5">
+      <div class="ml-auto flex shrink-0 items-center gap-0.5">
         {#if projects.length}
           {#if !view.alwaysSelect}
             <IconButton label={t(known ? "sidebar.selectActive" : "sidebar.selectActiveNone")} disabled={!known} onClick={() => revealActive(true)} testId="sidebar-select-active">

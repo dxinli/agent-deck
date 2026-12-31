@@ -190,16 +190,16 @@ export function mergeRepositories(groups: SessionGroup[], ctx: MergeContext): Se
   });
 }
 
-/** What the `@side`, `@status` filters need from the sidebar: the Side name of a cwd, a session's state, the "Needs attention" predicate. */
-export type FilterContext = { sideName: (cwd: string) => string; stateOf: (s: SessionListItem) => SessionState; attention: (s: SessionListItem) => boolean };
+/** What the `@side`, `@status` filters need from the sidebar: the Side name of a cwd, a session's state, the "Needs attention" predicate; `showMissing` includes Missing worktree rows and Missing-cwd Sessions alongside normal ones. */
+export type FilterContext = { sideName: (cwd: string) => string; stateOf: (s: SessionListItem) => SessionState; attention: (s: SessionListItem) => boolean; showMissing?: boolean };
 
 /**
  * One group per working directory (per repository with `worktrees`) whatever the input order; groups and sessions newest first.
  * `query` is the search text or its parse (parseSessionQuery). Tags: different filters combine with AND, the values of one filter with OR.
  * `@project=<name>` keeps only the group with a project (its main checkout or an added worktree) of that name (case-insensitive), worktree rows included.
  * `@side=<label>` keeps the projects (rows of a merged group) of that Side. `@branch=`, `@status=running|attention` keep the sessions that match
- * (`filters`: state, Needs attention and Side lookups of the sidebar). Missing worktree rows and the Missing-cwd Sessions in
- * them are hidden by default; `@status=missing` shows only them.
+ * (`filters`: state, Needs attention and Side lookups of the sidebar; `showMissing` includes missing rows and sessions alongside
+ * normal ones). Missing worktree rows and the Missing-cwd Sessions in them are hidden by default; `@status=missing` shows only them.
  * A text keeps sessions whose title, project name or worktree branch contains it.
  * With `projects` (the daemon's known projects): one group per project in that order, empty ones too; other sessions
  * are dropped, except those of the projects' worktrees (`worktrees`: session.list's). A text or a session-level tag
@@ -215,6 +215,7 @@ export function groupByCwd(items: SessionListItem[], query: string | ParsedQuery
   const branchTags = values("branch");
   const rawStatusTags = values("status");
   const missingView = rawStatusTags.includes("missing");
+  const showMissing = filters?.showMissing ?? false;
   const statusTags = rawStatusTags.filter((v) => v !== "missing");
   const sessionTagged = !!(branchTags.length || statusTags.length || missingView);
   const missingPaths = new Set<string>();
@@ -247,7 +248,7 @@ export function groupByCwd(items: SessionListItem[], query: string | ParsedQuery
     const key = repoOf(cwd, worktrees);
     let g = groups.get(key);
     if (!g) {
-      const wts = (worktrees[cwd] ?? []).filter((w) => (missingView ? !!w.missing : !w.missing));
+      const wts = (worktrees[cwd] ?? []).filter((w) => (missingView ? !!w.missing : showMissing || !w.missing));
       const rows = wts.some((w) => !w.main) ? wts.map((w) => ({ ...w, sessions: [] })).sort(byRow) : [];
       groups.set(key, (g = { cwd, members: [], sessions: [], worktrees: rows }));
       for (const row of rows) at.set(row.path, { g, row });
@@ -267,7 +268,7 @@ export function groupByCwd(items: SessionListItem[], query: string | ParsedQuery
     const found = at.get(cwd) ?? (projects ? undefined : add(cwd));
     if (!found) continue;
     const isMissing = missingPaths.has(cwd) || !!found.row?.missing;
-    if (missingView !== isMissing) continue;
+    if (missingView ? !isMissing : !showMissing && isMissing) continue;
     if (!inScope(found.g)) continue;
     if (!sessionOk(s, found)) continue;
     if (q && !has(s.title) && !has(projectName(found.g.cwd)) && !has(baseName(found.g.cwd)) && !has(found.row?.branch) && !sideNamed(found.g)) continue;
@@ -275,7 +276,7 @@ export function groupByCwd(items: SessionListItem[], query: string | ParsedQuery
   }
   const all = [...groups.values()];
   return (ctx ? mergeRepositories(all, ctx) : all)
-    .filter((g) => (missingView || !missingPaths.has(projectCwd(g.cwd))) && inScope(g))
+    .filter((g) => (missingView || showMissing || !missingPaths.has(projectCwd(g.cwd))) && inScope(g))
     .flatMap((g) => {
     const named = !q || [g.cwd, ...(g.repo ? g.members : [])].some((c) => has(projectName(c)) || has(baseName(c)));
     const own = g.repo && sideTags.length ? g.worktrees.filter((r) => sideOk(r.project ?? r.path)) : g.worktrees;
@@ -418,20 +419,20 @@ export function classicGroup(g: SessionGroup): { group: SessionGroup; branch: Ma
 
 /** Sidebar view settings, per browser. */
 export type SidebarLayout = "default" | "classic";
-/** `merge`: the projects of one repository on several Sides or clones are one group (mergeRepositories). */
-export type SidebarView = { alwaysSelect: boolean; dayHeaders: boolean; layout: SidebarLayout; merge: boolean; needsAttention: boolean; sort: SidebarSort };
+/** `merge`: the projects of one repository on several Sides or clones are one group (mergeRepositories); `showMissing`: show Missing worktree rows and Missing-cwd Sessions alongside normal ones (default hidden). */
+export type SidebarView = { alwaysSelect: boolean; dayHeaders: boolean; layout: SidebarLayout; merge: boolean; needsAttention: boolean; showMissing: boolean; sort: SidebarSort };
 const VIEW_KEY = "agent-deck.sidebarView";
 /** Fired on `window` by saveSidebarView. */
 export const VIEW_EVENT = "agent-deck:sidebar-view";
-const VIEW_DEFAULT: SidebarView = { alwaysSelect: false, dayHeaders: true, layout: "default", merge: true, needsAttention: false, sort: "recent" };
+const VIEW_DEFAULT: SidebarView = { alwaysSelect: false, dayHeaders: true, layout: "default", merge: true, needsAttention: false, showMissing: false, sort: "recent" };
 
 export function loadSidebarView(): SidebarView {
   try {
     const v = JSON.parse(localStorage.getItem(VIEW_KEY) ?? "{}") as Record<string, unknown>;
-    const bool = (k: "alwaysSelect" | "dayHeaders" | "merge" | "needsAttention") => (typeof v[k] === "boolean" ? (v[k] as boolean) : VIEW_DEFAULT[k]);
+    const bool = (k: "alwaysSelect" | "dayHeaders" | "merge" | "needsAttention" | "showMissing") => (typeof v[k] === "boolean" ? (v[k] as boolean) : VIEW_DEFAULT[k]);
     // `onlyActive` is the former name of needsAttention: a stored one still counts.
     const needsAttention = typeof v.needsAttention === "boolean" ? v.needsAttention : typeof v.onlyActive === "boolean" ? v.onlyActive : false;
-    return { alwaysSelect: bool("alwaysSelect"), dayHeaders: bool("dayHeaders"), layout: v.layout === "classic" ? "classic" : "default", merge: bool("merge"), needsAttention, sort: v.sort === "name" ? "name" : "recent" };
+    return { alwaysSelect: bool("alwaysSelect"), dayHeaders: bool("dayHeaders"), layout: v.layout === "classic" ? "classic" : "default", merge: bool("merge"), needsAttention, showMissing: bool("showMissing"), sort: v.sort === "name" ? "name" : "recent" };
   } catch {
     return VIEW_DEFAULT;
   }

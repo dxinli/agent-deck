@@ -54,6 +54,7 @@ export default {
   "sidebar.archivedSessions": "Phiên đã lưu trữ",
   "sidebar.dayHeaders": "Tiêu đề theo ngày",
   "sidebar.needsAttention": "Chỉ phiên cần chú ý",
+  "sidebar.showMissing": "Hiển thị phiên bị thiếu",
   "sidebar.groupBy": "Nhóm theo",
   "sidebar.worktree": "Worktree",
   "sidebar.project": "Dự án",

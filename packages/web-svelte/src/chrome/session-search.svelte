@@ -137,10 +137,10 @@
       }
     }}
   >
-    <SearchIcon class="pointer-events-none absolute top-2.5 left-2 size-4 text-faint max-md:top-3.5" aria-hidden="true" />
+    <SearchIcon class="pointer-events-none absolute top-2 left-2 size-4 text-faint max-md:top-3.5" aria-hidden="true" />
     {#each tags as tag (`${tag.key}=${tag.value}`)}
-      <span class="inline-flex max-w-full items-center rounded bg-muted pl-1.5 text-xs max-md:h-8 max-md:pl-2" data-testid="search-tag" data-key={tag.key}>
-        <span class="truncate">{tagLabel(tag)}</span>
+      <span class="inline-flex min-w-0 max-w-full items-center rounded bg-muted pl-1.5 text-xs max-md:h-8 max-md:pl-2" data-testid="search-tag" data-key={tag.key}>
+        <span class="truncate" title={tagLabel(tag)}>{tagLabel(tag)}</span>
         <button
           type="button"
           aria-label={t("sidebar.filter.remove", { tag: tagLabel(tag) })}
@@ -186,7 +186,7 @@
       onkeydown={onKeyDown}
       placeholder={tags.length ? undefined : t("sidebar.searchSessions")}
       aria-label={t("sidebar.searchSessionsAria")}
-      class="h-7 min-w-16 flex-1 bg-transparent outline-none placeholder:text-muted-foreground max-md:h-11"
+      class="h-7 min-w-20 flex-1 bg-transparent outline-none placeholder:text-muted-foreground max-md:h-11"
       data-testid="session-search"
       data-part="session-search"
     />

@@ -47,6 +47,7 @@
       <MenuGroupLabel class="px-2 py-1 text-muted-foreground text-xs">{t("sidebar.show")}</MenuGroupLabel>
       {@render check(t("sidebar.dayHeaders"), view.dayHeaders, (dayHeaders) => onView({ dayHeaders }), "sidebar-opt-day-headers")}
       {@render check(t("sidebar.needsAttention"), view.needsAttention, (on) => onView({ needsAttention: on }), "sidebar-opt-needs-attention")}
+      {@render check(t("sidebar.showMissing"), view.showMissing, (showMissing) => onView({ showMissing }), "sidebar-opt-missing")}
     </MenuGroup>
     <MenuSeparator class="my-1 h-px bg-border" />
     <MenuGroup>

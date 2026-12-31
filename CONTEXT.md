@@ -99,7 +99,7 @@ _Avoid_: SDK session, composer session, TUI mode
 _Avoid_: external TUI, orphan session
 
 **Missing-cwd Session**:
-cwd 已经不存在（仍在允许的根目录之内）的 Session：TUI Session 或 External terminal conversation。它不会单独成为 Project：路径在某个已打开 Project 的 `<project>/.claude/worktrees/<name>` 下时，归为该 Project 的 **Missing worktree** 行下的会话；认不出原 Project 的（例如 Project 目录本身也被删了，或 worktree 建在仓库外）保持独立的兜底分组。在侧栏里默认隐藏，只有 `@status=missing` 过滤器显示它们。见 ADR-0040。
+cwd 已经不存在（仍在允许的根目录之内）的 Session：TUI Session 或 External terminal conversation。它不会单独成为 Project：路径在某个已打开 Project 的 `<project>/.claude/worktrees/<name>` 下时，归为该 Project 的 **Missing worktree** 行下的会话；认不出原 Project 的（例如 Project 目录本身也被删了，或 worktree 建在仓库外）保持独立的兜底分组。在侧栏里默认隐藏；侧栏选项里的 `Show missing sessions` 勾选后会与正常会话一起显示（默认不勾选），`@status=missing` 过滤器只显示它们。见 ADR-0040。
 _Avoid_: missing session, orphan session, ghost session
 
 **Driver**:
@@ -180,7 +180,7 @@ _Avoid_: repo root
 _Avoid_: checkout
 
 **Missing worktree**:
-某个已打开 Project 的 `<project>/.claude/worktrees/<name>` 目录已被删除、但仍挂着 **Missing-cwd Session** 的灰显行（行名用目录名）。由 `session.list` 的 `worktrees` 里一条 `missing: true`（`main: false`、无 branch）的行表示；不提供 New session、删除 worktree 或 Clean up 操作，也不进入 Clean up 候选和 new-session 可选目录；会话全部消失或原 Project 从列表移除时随之消失。在侧栏里默认隐藏，`@status=missing` 过滤器显示。见 ADR-0040。
+某个已打开 Project 的 `<project>/.claude/worktrees/<name>` 目录已被删除、但仍挂着 **Missing-cwd Session** 的灰显行（行名用目录名）。由 `session.list` 的 `worktrees` 里一条 `missing: true`（`main: false`、无 branch）的行表示；不提供 New session、删除 worktree 或 Clean up 操作，也不进入 Clean up 候选和 new-session 可选目录；会话全部消失或原 Project 从列表移除时随之消失。在侧栏里默认隐藏；侧栏选项 `Show missing sessions` 或 `@status=missing` 过滤器显示。见 ADR-0040。
 _Avoid_: orphan worktree, deleted worktree, ghost worktree
 
 **Nested repository**:
