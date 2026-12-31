@@ -37,7 +37,7 @@ import { claudeEnv, setClaudeToken, usesOauthToken } from "./claude-env.ts";
 import { externalProviders, hasExternalClaudeProvider, hasExternalCodexProvider } from "./external-provider.ts";
 import { defaultCliFor, historySettings, jiraSettings, projectOverrides } from "./project-overrides.ts";
 import { TEST_ARGS, TEST_TIMEOUT_MS, testOutcome } from "./claude-test.ts";
-import { createTerminals } from "./terminals.ts";
+import { createTerminals, type Terminals } from "./terminals.ts";
 import { createTuiManager, type TuiManager } from "./tui-session/manager.ts";
 import { createHookEndpoint, type HookEndpoint } from "./tui-hooks/endpoint.ts";
 import { ConfigError, createConfig, runCli, timed, type CliRunner } from "./config.ts";
@@ -207,6 +207,8 @@ export function createDaemon(opts: {
   keepAwake?: KeepAwake;
   /** Test seam: the TUI Session manager (a fake stands in for tmux and the Attach PTY, C11). */
   tui?: TuiManager;
+  /** Test seam: the shell terminal manager (a fake stands in for node-pty). */
+  terminals?: Terminals;
   /** Test seam: the CLI adapter (default: the Claude Code adapter configured from projectsDir/claudeDir). */
   cliAdapter?: CliAdapter;
   /** Test seam: every CLI adapter, by id or list (default: Claude Code + Codex adapters). */
@@ -263,7 +265,7 @@ export function createDaemon(opts: {
   const appSettings = opts.appSettings ?? createSettings();
   const connections = new Set<Conn>();
   const lifecycle: DaemonLifecycle = opts.lifecycle ?? { stop: () => {}, restart: () => {}, managedBySystemd: false, launcher: false, attached: false };
-  const terminals = createTerminals();
+  const terminals = opts.terminals ?? createTerminals();
   const reposCache = createReposCache();
   const lastOpen = new Map<string, string[]>();
   const dropRepoCaches = () => (reposCache.clear(), clearSearchCache());

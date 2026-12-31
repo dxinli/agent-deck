@@ -36,6 +36,14 @@ describe("Hub routing table", () => {
     for (const t of ["tui.attach", "tui.detach", "tui.restart", "tui.close", "tui.rename", "tui.delete", "tui.imagePaste"]) expect(routeOf(t)).toEqual({ by: "session" });
     for (const t of ["tui.transcript", "tui.transcriptPrompts", "tui.context", "tui.image", "tui.transcriptMedia"]) expect(routeOf(t)).toEqual({ by: "sessionOrPath" });
   });
+  it("terminal routes follow their node: create/list by folder, terminal actions by ownership (explicit side first)", { tags: ["contract"] }, () => {
+    expect(routeOf("terminal.create")).toEqual({ by: "path" });
+    expect(routeOf("terminal.list")).toEqual({ by: "path" });
+    for (const t of ["terminal.attach", "terminal.detach", "terminal.input", "terminal.resize", "terminal.close"]) expect(routeOf(t)).toEqual({ by: "terminal" });
+  });
+  it("addons stay on the Hub: list, install and approval are never forwarded to a Side", { tags: ["contract"] }, () => {
+    for (const t of ["addons.list", "addons.install", "addons.discover", "addons.approve", "addons.setEnabled", "addons.uninstall", "addons.update"]) expect(routeOf(t)).toEqual({ by: "hub" });
+  });
   it("Settings Side discovery and management stay on the Hub, never forwarded to a Side", () => {
     for (const t of ["side.discover", "side.check", "side.list", "side.remove", "side.start", "side.updateRemote", "side.prefs", "ssh.add"]) expect(routeOf(t)).toEqual({ by: "hub" });
   });
