@@ -174,7 +174,7 @@ export interface PanelsSlice {
   reloadRepos(): void;
   areaPanes(a: DockArea): PaneId[]; selectable(a: DockArea): PaneId[]; activeOf(a: DockArea): PaneId | undefined;
   readonly sideShown: boolean; readonly bottomShown: boolean; readonly sideEmpty: boolean;
-  shows(p: PaneId): boolean; inSight(p: PaneId): boolean; toggleDatabases(): void; openArea(a: DockArea, v?: boolean): void; showSession(): void;
+  shows(p: PaneId): boolean; inSight(p: PaneId): boolean; toggleDatabases(): void; closeBottomPane(p: PaneId): boolean; openArea(a: DockArea, v?: boolean): void; showSession(): void;
   readonly editors: EditorStore; readonly editorTabs: ReturnType<EditorStore["get"]>["tabs"]; readonly openFiles: string[];
   treeReveal: { path: string; seq: number; dir?: boolean } | undefined; changesReveal: { path: string; seq: number } | undefined;
   /** File tree commit / timeline jump: the Git pane selects this commit. */

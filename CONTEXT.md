@@ -231,11 +231,11 @@ _Avoid_: top tab, project tab
 当前激活 **Session tab** 的 Session。**Side panel**、**Bottom panel** 和 **Pane sheet** 里的 pane 跟着它；**Tool view** 激活时工作台卸载，没有 current session。
 
 **Side panel**:
-固定在右侧的 pane 区，默认收起。只显示固定归属的 **Pane**（**Files tab**、**Git pane**、**Work pane**、addon pane），不能与 bottom panel / **Main area** 互移。头部左侧是 Pane 标签行，右侧只有 `Terminal` 与 `Database` 两个图标开关；没有统一刷新按钮，每个 Pane 自带刷新。
+固定在右侧的 pane 区，默认收起。只显示固定归属的 **Pane**（**Files tab**、**Git pane**、**Work pane**、addon pane），不能与 bottom panel / **Main area** 互移。头部左侧是 Pane 标签行，右侧只有 `Terminal` 与 `Database` 两个图标开关（把对应 tab 挂到 Bottom panel；当前正显示对应 Pane 时再点只关闭该 tab）；没有统一刷新按钮，每个 Pane 自带刷新。
 _Avoid_: dock, right sidebar
 
 **Bottom panel**:
-固定在底部的 pane 区，默认收起；放 **Shell Terminal** 与 **Project Databases** 两个 **Pane**，一次显示一个，由 **Side panel** 头部的 `Terminal` / `Database` 图标打开、切换与收起（按下态表示当前显示的 Pane）。
+固定在底部的 pane 区，默认收起；放 **Shell Terminal** 与 **Project Databases** 两个独立的 **Pane** tab，一次显示一个。**Side panel** 头部的 `Terminal` / `Database` 图标把对应 tab 挂到 dock（dock 已打开则追加，未打开则打开），当前显示的 tab 再点一次只关闭该 tab、不影响另一个；关闭 dock 中最后一个 tab 时整个 dock 收起（按下态表示当前显示的 Pane）。打开的 tab 集合与开合按浏览器记住。
 _Avoid_: dock, terminal dock
 
 **Project Databases**:

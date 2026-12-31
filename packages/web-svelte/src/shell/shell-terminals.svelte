@@ -21,9 +21,9 @@
       // Not wanted any more: its folder shows no terminal until the next active open.
       if (tm.termWanted.has(cwd)) tm.termWanted = new Set([...tm.termWanted].filter((c) => c !== cwd));
       tm.hasShells = { ...tm.hasShells, [cwd]: false };
+      // The last terminal closed: close its tab; the bottom panel hides only when no other tab remains.
+      pn.closeBottomPane("terminal");
       if (!app.ws.lg) return pn.showSession();
-      // The last terminal closed: the bottom panel hides.
-      pn.openArea("bottom", false);
     },
     // Add to chat (GH-710): into the shown session's prompt box, like the file editor's.
     onSend: () => pn.setPane("session"),

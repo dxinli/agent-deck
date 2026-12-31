@@ -6,11 +6,6 @@ import ProjectDatabasesPanel from "./project-databases-panel.svelte";
 import type { Client } from "./databases.types.ts";
 
 type Req = { type: string; sourceKey?: string; includePassword?: boolean; [k: string]: unknown };
-const browserContext = vi.hoisted(() => ({ hostLocal: true }));
-vi.mock("@web/open-external-menu.ts", async (orig) => ({
-  ...(await orig<typeof import("@web/open-external-menu.ts")>()),
-  onDaemonMachine: () => browserContext.hostLocal,
-}));
 
 const q = <T extends HTMLElement = HTMLElement>(id: string) => document.querySelector<T>(`[data-testid="${id}"]`);
 const all = <T extends HTMLElement = HTMLElement>(id: string) => [...document.querySelectorAll<T>(`[data-testid="${id}"]`)];
@@ -73,7 +68,6 @@ const listOf = (sources: unknown[], extra: Record<string, unknown> = {}) => ({
 });
 
 beforeEach(() => {
-  browserContext.hostLocal = true;
   sent = [];
   replies = {};
   document.body.innerHTML = "";

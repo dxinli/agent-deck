@@ -8,7 +8,7 @@ import { paneIdsOf, enabledAddons, paneTitlesOf } from "@web/addons.ts";
 import { TERMINAL_HEIGHT_KEY, TERMINAL_KEY, loadFlag, loadNumber, loadSidePanelOpen, saveFlag, saveSidePanelOpen } from "@web/app-shell.ts";
 import { resolveBareName } from "@web/file-refs.ts";
 import { noteRefs } from "@web/git-refs.ts";
-import { DEFAULT_LAYOUT, PANE_IDS, activePane, areaOf, isAddonPane, loadPaneTabs, rememberPane, setAddonPaneTitles, withPane, withPanes, type DockArea, type PaneId } from "@web/layout.ts";
+import { BOTTOM_PANES, DEFAULT_LAYOUT, PANE_IDS, activePane, areaOf, isAddonPane, loadBottomTabs, loadPaneTabs, rememberPane, saveBottomTabs, setAddonPaneTitles, withPane, withPanes, type DockArea, type PaneId } from "@web/layout.ts";
 import { canOpenSide, isAndroidBrowser, isSshSide, loadRemoteSshHost, onDaemonMachine, remoteEditorUri, remoteOpenFolder, remoteOpenHost, REMOTE_EDITORS, type ExternalHow, type OpenExternal } from "@web/open-external-menu.ts";
 import { inDir, joinPath } from "@web/paths.ts";
 import { defaultRepo } from "@web/repos.ts";
@@ -86,8 +86,11 @@ export function createPanels(app: App): PanelsSlice {
   let panelWidth = $state(480);
   let panel = $state(loadSidePanelOpen());
   watch(() => panel, () => saveSidePanelOpen(panel));
-  let bottomOpen = $state(loadFlag(TERMINAL_KEY));
+  const bottomInitiallyOpen = loadFlag(TERMINAL_KEY);
+  let bottomOpen = $state(bottomInitiallyOpen);
   watch(() => bottomOpen, () => saveFlag(TERMINAL_KEY, bottomOpen));
+  const storedBottomTabs = loadBottomTabs();
+  let bottomTabs = $state.raw<PaneId[]>(storedBottomTabs ?? (bottomInitiallyOpen ? [...BOTTOM_PANES] : []));
   let terminalHeight = $state(loadNumber(TERMINAL_HEIGHT_KEY, 280));
   watch(
     () => terminalHeight,
@@ -202,7 +205,7 @@ export function createPanels(app: App): PanelsSlice {
     },
   );
   const available = (p: PaneId) => (isAddonPane(p) ? addonPanes.includes(p) : p === "databases" ? !!currentProject : true);
-  const areaPanes = (a: DockArea): PaneId[] => layoutNow.areas[a].filter(available);
+  const areaPanes = (a: DockArea): PaneId[] => layoutNow.areas[a].filter((p) => available(p) && (a !== "bottom" || bottomTabs.includes(p)));
   const selectable = (a: DockArea) => areaPanes(a).filter((p) => p !== "terminal" || app.term.termAvail);
   const sheetPanes = $derived<PaneId[]>([...PANE_IDS, ...addonPanes].filter(available));
   const sheetPane = $derived.by<PaneId | undefined>(() => {
@@ -224,12 +227,28 @@ export function createPanels(app: App): PanelsSlice {
   const sideEmpty = $derived(lgOf() && areaPanes("side").length === 0);
   watch(() => bottomShown, () => void (!bottomShown && (bottomMax = false)));
   const openArea = (a: DockArea, v = true) => (a === "side" ? (panel = v) : (bottomOpen = v));
+  const attachBottom = (p: PaneId) => {
+    if ((p !== "terminal" && p !== "databases") || bottomTabs.includes(p)) return;
+    bottomTabs = BOTTOM_PANES.filter((x) => x === p || bottomTabs.includes(x));
+    saveBottomTabs(bottomTabs);
+  };
+  /** Closes one Bottom panel tab; the panel closes when no other tab remains visible. Returns true when it closed the panel. */
+  function closeBottomPane(p: PaneId): boolean {
+    if (!bottomTabs.includes(p)) return false;
+    const next = BOTTOM_PANES.filter((x) => x !== p && bottomTabs.includes(x));
+    bottomTabs = next;
+    saveBottomTabs(bottomTabs);
+    if (next.some((x) => available(x) && (x !== "terminal" || app.term.termAvail))) return false;
+    bottomOpen = false;
+    return true;
+  }
   function reveal(p: PanelPane) {
     setPane(p);
     if (p === "session") return;
     if (!lgOf()) return void openSheet();
     const a = areaOf(p);
     if (a === "side") bottomMax = false;
+    else attachBottom(p);
     openArea(a);
   }
   let gitCommitReveal = $state.raw<PanelsSlice["gitCommitReveal"]>();
@@ -259,8 +278,7 @@ export function createPanels(app: App): PanelsSlice {
       return;
     }
     if (inSight("databases")) {
-      bottomOpen = false;
-      app.ws.focusShownPrompt();
+      if (closeBottomPane("databases")) app.ws.focusShownPrompt();
       return;
     }
     reveal("databases");
@@ -482,6 +500,7 @@ export function createPanels(app: App): PanelsSlice {
     shows,
     inSight,
     toggleDatabases,
+    closeBottomPane,
     openArea,
     showSession,
     editors,

@@ -1,6 +1,7 @@
 # ADR-0043：侧栏合并为 Git / Work Pane，刷新下放各 Pane，项目 Databases 进底部 dock
 
 - 状态：accepted（2026-12-30）；已实现
+- 修订：[ADR-0045](0045-independent-bottom-panel-tabs.md) 把 Bottom panel 的 Shell Terminal 与 Project Databases 改为可独立打开 / 关闭的 tab（关闭一个不影响另一个，关闭最后一个 tab 时收起 dock）
 - 关联：修订 [ADR-0041](0041-session-only-main-area.md) 第 3、6、7 条（Side / Bottom panel 的 Pane 列表、Pane sheet、左侧栏 Databases 入口）；[ADR-0042](0042-unified-tool-view.md) 的 `/tools` 与整机 Databases 保持不变，只有工作台的 Databases 入口改为项目级；涉及 [ADR-0016](0016-skills-own-spec-tickets-artifacts.md)、[ADR-0035](0035-github-spec-issue-signature.md)、[ADR-0036](0036-database-discovery-and-data-endpoints.md)；[CONTEXT.md](../../CONTEXT.md)
 
 ## 背景

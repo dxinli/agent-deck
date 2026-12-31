@@ -115,6 +115,37 @@ describe("terminal dock", () => {
     expect(q("terminal-panel")).toBeNull();
   });
 
+  it("closing the last shell closes only the Terminal tab; a docked Project Databases tab stays and becomes active", async () => {
+    replies["terminal.list"] = { terminals: [] };
+    replies["terminal.attach"] = { buffer: "" };
+    replies["databases.list"] = {
+      machine: { status: "ok", platform: "linux", sources: [] },
+      projects: { status: "ok", sources: [{ key: "project:/p/demo:docker-compose.yml:db", kind: "postgres", status: "not_running", host: "127.0.0.1", port: 5432, address: "127.0.0.1:5432", projectCwd: "/p/demo", composeRel: "docker-compose.yml", service: "db" }] },
+    };
+    await openSide();
+    q("side-terminal-toggle")!.click();
+    await settle();
+    await vi.waitFor(() => expect(q("terminal-tab")?.textContent).toBe("Terminal 1"), { timeout: 5000 });
+    q("side-databases-toggle")!.click();
+    await settle();
+    await vi.waitFor(() => expect(q("project-databases-source")?.textContent).toContain("PostgreSQL"), { timeout: 5000 });
+    expect(q("bottom-panel")).not.toBeNull();
+    // Back to Terminal, then close its last shell: Databases remains in the dock and shows.
+    q("side-terminal-toggle")!.click();
+    await settle();
+    const close = [...q("terminal")!.querySelectorAll<HTMLElement>("button")].find((b) => b.getAttribute("aria-label") === "Close Terminal 1")!;
+    close.click();
+    await vi.waitFor(() => expect(q("terminal-tab")).toBeNull(), { timeout: 5000 });
+    expect(q("bottom-panel")).not.toBeNull();
+    expect(q("side-databases-toggle")!.getAttribute("aria-pressed")).toBe("true");
+    expect([...q("bottom-panel")!.querySelectorAll<HTMLElement>("[data-pane-tab]")].map((t) => t.dataset.paneTab)).toEqual(["databases"]);
+    expect(q("project-databases-source")?.textContent).toContain("PostgreSQL");
+    // Closing that last tab closes the dock.
+    q("side-databases-toggle")!.click();
+    await settle();
+    expect(q("bottom-panel")).toBeNull();
+  });
+
   it("ignores old layout settings that put the terminal in the side panel: it stays in the bottom panel", async () => {
     page.unmount();
     page = undefined as never;

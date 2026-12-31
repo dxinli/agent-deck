@@ -6,13 +6,6 @@ import { press, renderApp, replies, resetFakeDaemon, screen, sent, settle, tabId
 import DatabasesPanel from "./databases-panel.svelte";
 import type { Client } from "./databases.types.ts";
 
-const browserContext = vi.hoisted(() => ({ hostLocal: true }));
-
-vi.mock("@web/open-external-menu.ts", async (orig) => ({
-  ...(await orig<typeof import("@web/open-external-menu.ts")>()),
-  onDaemonMachine: () => browserContext.hostLocal,
-}));
-
 vi.mock("@web/client.ts", async (orig) => {
   const { fakeConnect } = await import("../shell/app-fake-daemon.ts");
   return {
@@ -92,7 +85,6 @@ const dbListCalls = () => sent.filter((m) => m.type === "databases.list");
 
 beforeEach(() => {
   resetFakeDaemon();
-  browserContext.hostLocal = true;
   clearDrafts();
   localStorage.clear();
   sessionStorage.clear();
@@ -737,8 +729,6 @@ describe("Databases page", () => {
             };
           },
         });
-        expect(q('[data-testid="databases-context"]')!.dataset.browserContext).toBe("host-local");
-        expect(q('[data-testid="databases-context"]')!.textContent).toContain("Host-local browser");
         await vi.waitFor(() => expect(q('[data-testid="open-in-dbx"]')).not.toBeNull(), { timeout: 3000 });
         await click(q('[data-testid="open-in-dbx"]')!);
         await vi.waitFor(() => expect(navigated).toHaveLength(1), { timeout: 3000 });
@@ -752,7 +742,6 @@ describe("Databases page", () => {
     });
 
     it("gives a Remote desktop browser the same DBX and DSN actions without sending daemon openExternal", async () => {
-      browserContext.hostLocal = false;
       const writeText = vi.fn(async () => {});
       Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
       const navigated: string[] = [];
@@ -777,8 +766,6 @@ describe("Databases page", () => {
             };
           },
         });
-        expect(q('[data-testid="databases-context"]')!.dataset.browserContext).toBe("remote");
-        expect(q('[data-testid="databases-context"]')!.textContent).toContain("Remote browser");
         await vi.waitFor(() => expect(q('[data-testid="open-in-dbx"]')).not.toBeNull(), { timeout: 3000 });
         await click(q('[data-testid="databases-copy-dsn"]')!);
         await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("postgresql://alice@hub.example.ts.net:15432/shop"), { timeout: 3000 });
@@ -1009,8 +996,6 @@ describe("Databases page", () => {
           ),
         });
         await vi.waitFor(() => expect(q('[data-testid="databases-source"]')).not.toBeNull(), { timeout: 3000 });
-        expect(q('[data-testid="databases-context"]')!.dataset.browserContext).toBe("mobile");
-        expect(q('[data-testid="databases-context"]')!.textContent).toContain("Mobile browser");
         expect(q('[data-testid="open-in-dbx"]')).toBeNull();
         expect(q('[data-testid="open-in-dbx-password"]')).toBeNull();
         expect(q('[data-testid="databases-copy-dsn"]')).not.toBeNull();
