@@ -407,6 +407,31 @@ describe("missing worktrees and Missing-cwd Sessions", () => {
     expect(rows().map((r) => r.dataset.sessionId)).toEqual(["gone"]);
   });
 
+  it("Show missing sessions includes Missing worktree rows and their sessions alongside normal ones; off by default", async () => {
+    const { q, rows } = render(base);
+    expect(loadSidebarView().showMissing).toBe(false);
+    expect(rows().map((r) => r.dataset.sessionId)).toEqual(["live"]);
+    expect(document.querySelector(`[data-path="${GONE}"]`)).toBeNull();
+    q('[data-testid="sidebar-options"]').dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }));
+    await new Promise((r) => setTimeout(r, 20));
+    flushSync();
+    const item = [...document.querySelectorAll<HTMLElement>('[data-testid="sidebar-opt-missing"]')].at(-1)!;
+    item.click();
+    await new Promise((r) => setTimeout(r, 20));
+    flushSync();
+    expect(loadSidebarView().showMissing).toBe(true);
+    expect(document.querySelector(`[data-path="${GONE}"]`)).not.toBeNull();
+    expect(rows().map((r) => r.dataset.sessionId).sort()).toEqual(["gone", "live"]);
+  });
+
+  it("Show missing sessions is remembered and @status=missing stays the missing-only filter", () => {
+    saveSidebarView({ ...loadSidebarView(), showMissing: true });
+    const { rows, search } = render(base);
+    expect(rows().map((r) => r.dataset.sessionId).sort()).toEqual(["gone", "live"]);
+    search("@status=missing ");
+    expect(rows().map((r) => r.dataset.sessionId)).toEqual(["gone"]);
+  });
+
   it("classic layout hides Missing-cwd Sessions by default and shows them under the original Project with the filter", () => {
     saveSidebarView({ ...loadSidebarView(), layout: "classic" });
     const { groups, rows, search } = render(base);
@@ -611,7 +636,7 @@ describe("header actions and badges", () => {
     expect(input.selectionStart).toBe(4);
   });
 
-  it("search starts as an icon right of Open project; clicking it shows the box, and closing clears the filter", async () => {
+  it("search starts as an icon right of Open project; opening gives the box the rest of the header, and closing clears the filter", async () => {
     const { q, click, rows } = render();
     expect(document.querySelector('[data-testid="session-search"]')).toBeNull();
     const toggle = q('[data-testid="sidebar-search-toggle"]');
@@ -619,6 +644,9 @@ describe("header actions and badges", () => {
     click(toggle);
     await new Promise((r) => setTimeout(r, 0));
     flushSync();
+    const box = q('[data-testid="session-search-box"]');
+    expect(box.nextElementSibling).toBe(q('[data-testid="sidebar-search-close"]'));
+    expect(document.querySelector('[data-testid="open-project"]')).toBeNull();
     const input = q('[data-testid="session-search"]') as HTMLInputElement;
     expect(document.activeElement).toBe(input);
     input.value = "refac";
@@ -631,6 +659,7 @@ describe("header actions and badges", () => {
     expect(document.querySelector('[data-testid="session-search"]')).toBeNull();
     expect(rows()).toHaveLength(4);
     expect(document.activeElement).toBe(q('[data-testid="sidebar-search-toggle"]'));
+    expect(q('[data-testid="sidebar-search-toggle"]').previousElementSibling).toBe(q('[data-testid="open-project"]'));
   });
 
   it("Escape or an empty blur returns the search to its icon", async () => {

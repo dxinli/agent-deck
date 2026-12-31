@@ -52,6 +52,7 @@ export default {
   "sidebar.archivedSessions": "Archived sessions",
   "sidebar.dayHeaders": "Day headers",
   "sidebar.needsAttention": "Needs attention only",
+  "sidebar.showMissing": "Show missing sessions",
   "sidebar.groupBy": "Group by",
   "sidebar.worktree": "Worktree",
   "sidebar.project": "Project",
