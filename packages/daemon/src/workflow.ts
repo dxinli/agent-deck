@@ -2,10 +2,11 @@
 // prompt construction, Session creation and run metadata; run status is derived from Session state + Work data only
 // (never by parsing transcripts/plans/hooks, ADR-0016). No separate store: metadata rides on the Session record.
 import { statSync } from "node:fs";
-import { resolve, sep } from "node:path";
+import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 import type {
   CliName,
   SessionListItem,
+  Settings,
   WorkListResult,
   WorkSpecSummary,
   WorkTicketSummary,
@@ -34,6 +35,8 @@ import {
 } from "@agent-deck/protocol";
 import type { GhRunner, OriginResolver } from "./work-tracker.ts";
 import { createWorkReader } from "./work-list.ts";
+import { workflowActionCliFor } from "./project-overrides.ts";
+import { parseSettings } from "./settings.ts";
 
 /** The manager subset the Workflow service uses (a fake in area tests). */
 export type WorkflowTui = {
@@ -59,6 +62,8 @@ export type WorkflowDeps = {
   now?: () => number;
   /** GitHub Work list refresh while an expected-artifact run is active (default 15 s). */
   pollMs?: number;
+  /** Current daemon settings (read per action so changes apply only to future actions). */
+  settings?: () => Settings;
   timers?: WorkflowTimers;
   /** Run summaries changed for a Project: broadcast `workflow.runs`. */
   onRunsChanged?: (cwd: string, runs: WorkflowRunSummary[]) => void;
@@ -88,7 +93,20 @@ const DEFAULT_POLL_MS = 15_000;
 const specKeyOf = (s: WorkSpecSummary): string => (s.source === "github" ? `github:${s.id}` : `scratch:${s.slug}`);
 const isMap = (s: WorkSpecSummary): boolean => s.source === "github" && s.map === true;
 const expectedOf = (meta: WorkflowRunMeta): WorkflowExpectedArtifact => meta.expected ?? WORKFLOW_ACTIONS[meta.action]?.expectedArtifact ?? "none";
-const targetKeyOf = (meta: WorkflowRunMeta): string | undefined => meta.targetKey ?? (meta.target?.kind === "spec" ? meta.target.key : undefined);
+const targetKeyOf = (meta: WorkflowRunMeta): string | undefined =>
+  meta.targetKey ?? (meta.target?.kind === "spec" ? meta.target.key : meta.target?.kind === "ticket" ? meta.target.id : undefined);
+
+/** The cwd-relative `.scratch` path of a local Ticket, used as its prompt reference. */
+function localTicketPath(cwd: string, ticket: WorkTicketSummary): string {
+  if (ticket.path) {
+    const rel = relative(cwd, ticket.path).replace(/\\/g, "/").replace(/^\.\//, "");
+    if (rel && !rel.startsWith("..") && !isAbsolute(rel)) return rel;
+    const name = basename(ticket.path);
+    if (ticket.feature) return `.scratch/${ticket.feature}/issues/${name}`;
+  }
+  const number = ticket.id.split("/")[1] ?? ticket.id;
+  return `.scratch/${ticket.feature ?? ""}/issues/${number}.md`;
+}
 
 /** Union of two Work snapshots by identity: keeps newly seen Specs/Tickets when a filtered work.list result meets the snapshot. */
 function mergeWorkData(prev: WorkListResult, next: WorkListResult): WorkListResult {
@@ -183,6 +201,8 @@ type CwdState = {
 export function createWorkflowService(deps: WorkflowDeps): WorkflowService {
   const reader = createWorkReader({ ghRunner: deps.ghRunner, ...(deps.originRepo && { originRepo: deps.originRepo }), ...(deps.now && { now: deps.now }) });
   const now = deps.now ?? Date.now;
+  const defaultSettings = parseSettings({});
+  const settingsOf = deps.settings ?? (() => defaultSettings);
   const pollMs = deps.pollMs ?? DEFAULT_POLL_MS;
   const timers: WorkflowTimers = deps.timers ?? {
     setInterval: (fn, ms) => {
@@ -409,24 +429,36 @@ export function createWorkflowService(deps: WorkflowDeps): WorkflowService {
     if (!WORKFLOW_ACTIONS_SUPPORTED.includes(action)) return fail("action_unavailable", `workflow action ${action} is not available`);
     const def = WORKFLOW_ACTIONS[action];
     if (action === "grill-with-docs") return runGrill(cwd, input);
-    if (def.target !== "spec") return fail("action_unavailable", `workflow action ${action} has no Spec target`);
     const target = input.target;
-    if (!target || target.kind !== "spec" || typeof target.key !== "string") return fail("bad_request", "a Spec target is required");
-    if (!/^(?:github:\d+|scratch:[^/\\\0]+)$/.test(target.key)) return fail("bad_request", "target must be a Spec key (github:<id> or scratch:<slug>)");
+    let specTarget: Extract<WorkflowTarget, { kind: "spec" }> | undefined;
+    let ticketTarget: Extract<WorkflowTarget, { kind: "ticket" }> | undefined;
+    let targetKey: string;
+    if (def.target === "spec") {
+      if (!target || target.kind !== "spec" || typeof target.key !== "string") return fail("bad_request", "a Spec target is required");
+      if (!/^(?:github:\d+|scratch:[^/\\\0]+)$/.test(target.key)) return fail("bad_request", "target must be a Spec key (github:<id> or scratch:<slug>)");
+      specTarget = target;
+      targetKey = target.key;
+    } else if (def.target === "ticket") {
+      if (!target || target.kind !== "ticket" || typeof target.id !== "string") return fail("bad_request", "a Ticket target is required");
+      if (!target.id || target.id.length > 512 || target.id.includes("\0")) return fail("bad_request", "target must be a Ticket id");
+      ticketTarget = target;
+      targetKey = target.id;
+    } else {
+      return fail("action_unavailable", `workflow action ${action} needs a Session context`);
+    }
 
-    return withTargetLock(`${cwd}\0${target.key}`, async (): Promise<WorkflowActionOutcome> => {
+    return withTargetLock(`${cwd}\0${targetKey}`, async (): Promise<WorkflowActionOutcome> => {
       // Fresh unfiltered Work data: validates the target and becomes the launch baseline.
       const data = await reader.read(cwd, "all");
       const st = stateOf(cwd);
       const rows = rowsById();
-      const targetKey = target.key;
       const existing = metasOf(cwd).filter((m) => targetKeyOf(m.workflow) === targetKey);
       for (const entry of existing) {
         const row = rows.get(entry.sessionId);
         if (!row) continue;
         const meta = entry.workflow;
         const expected = expectedOf(meta);
-        const found = workflowArtifactFound(meta, data);
+        const found = workflowArtifactFound(meta, data, cwd);
         if (!isWorkflowRunActive({ expected, artifactFound: found, sessionState: row.state })) continue;
         // Target lock: any action on a target with an active run opens that Session instead of creating a second run.
         st.snapshot = data;
@@ -440,39 +472,60 @@ export function createWorkflowService(deps: WorkflowDeps): WorkflowService {
       st.lastGithubAt = now();
 
       const resolved = await reader.resolve(cwd);
-      if (targetKey.startsWith("github:")) {
-        if (resolved.tracker !== "github") return fail("not_found", `no such GitHub spec: ${targetKey.slice("github:".length)}`);
-        const githubSpecs = data.specs.filter((s) => s.source === "github");
-        if (data.fallback && githubSpecs.length === 0) {
-          const reason = data.tracker.kind === "github" ? data.tracker.reason : undefined;
-          return reason === "this Project has no origin remote" ? fail("tracker_unavailable", reason) : fail("gh_failed", reason ?? "the GitHub tracker failed");
-        }
-      }
-      const spec = data.specs.find((s) => specKeyOf(s) === targetKey);
-      if (!spec) return fail("not_found", `no such spec: ${targetKey}`);
-      if (isMap(spec)) return fail("action_unavailable", "wayfinder map rows are not Spec targets");
-      if (spec.status === "closed") return fail("target_closed", `the target Spec is closed: ${targetKey}`);
-      const hasTickets = data.tickets.some((t) => t.parentKey === targetKey);
-      const available = availableWorkflowActions({ kind: "spec", open: true, hasTickets }).some((a) => a.id === action);
-      if (!available) return fail("action_unavailable", `workflow action ${action} is not available for this Spec`);
+      const githubFailure = (): WorkflowActionOutcome | undefined => {
+        if (resolved.tracker !== "github" || !data.fallback) return undefined;
+        const reason = data.tracker.kind === "github" ? data.tracker.reason : undefined;
+        return reason === "this Project has no origin remote" ? fail("tracker_unavailable", reason) : fail("gh_failed", reason ?? "the GitHub tracker failed");
+      };
 
-      if (def.cli === "session") return fail("action_unavailable", `workflow action ${action} needs a Session context`);
-      const cli: CliName = def.cli;
-      const ref: WorkflowRef =
-        spec.source === "github" ? { source: "github", id: spec.id } : { source: "local", path: `.scratch/${spec.slug}/spec.md` };
+      let ref: WorkflowRef;
+      if (specTarget) {
+        const key = specTarget.key;
+        if (key.startsWith("github:")) {
+          if (resolved.tracker !== "github") return fail("not_found", `no such GitHub spec: ${key.slice("github:".length)}`);
+          const githubSpecs = data.specs.filter((s) => s.source === "github");
+          if (data.fallback && githubSpecs.length === 0) return githubFailure() ?? fail("gh_failed", "the GitHub tracker failed");
+        }
+        const spec = data.specs.find((s) => specKeyOf(s) === key);
+        if (!spec) return fail("not_found", `no such spec: ${key}`);
+        if (isMap(spec)) return fail("action_unavailable", "wayfinder map rows are not Spec targets");
+        if (spec.status === "closed") return fail("target_closed", `the target Spec is closed: ${key}`);
+        const hasTickets = data.tickets.some((t) => t.parentKey === key);
+        const available = availableWorkflowActions({ kind: "spec", open: true, hasTickets }).some((a) => a.id === action);
+        if (!available) return fail("action_unavailable", `workflow action ${action} is not available for this Spec`);
+        ref = spec.source === "github" ? { source: "github", id: spec.id } : { source: "local", path: `.scratch/${spec.slug}/spec.md` };
+      } else {
+        const id = ticketTarget!.id;
+        const ticket = data.tickets.find((t) => t.id === id);
+        if (!ticket) {
+          const failure = githubFailure();
+          if (failure) return failure;
+          if (data.specs.some((s) => isMap(s) && s.source === "github" && s.id === id)) return fail("action_unavailable", "wayfinder map rows are not Ticket targets");
+          return fail("not_found", `no such ticket: ${id}`);
+        }
+        if (ticket.completed) return fail("target_closed", `the target Ticket is closed: ${id}`);
+        const available = availableWorkflowActions({ kind: "ticket", open: true }).some((a) => a.id === action);
+        if (!available) return fail("action_unavailable", `workflow action ${action} is not available for this Ticket`);
+        ref = ticket.source === "github" ? { source: "github", id: ticket.id } : { source: "local", path: localTicketPath(cwd, ticket) };
+      }
+
+      const cliChoice = workflowActionCliFor(settingsOf(), cwd, action);
+      if (cliChoice === "session") return fail("action_unavailable", `workflow action ${action} needs a Session context`);
+      const cli: CliName = cliChoice;
       const prompt = workflowActionPrompt(def, cli, ref);
       const name = workflowSessionName(action, ref);
-      const baseline = {
-        specKeys: data.specs.filter((s) => !isMap(s)).map(specKeyOf),
-        ticketIds: data.tickets.filter((t) => t.parentKey === targetKey).map((t) => t.id),
-      };
       const meta: WorkflowRunMeta = {
         action,
         stage: action,
-        target: { kind: "spec", key: targetKey },
+        target: specTarget ?? ticketTarget!,
         targetKey,
         expected: def.expectedArtifact,
-        baseline,
+        ...(def.expectedArtifact !== "none" && {
+          baseline: {
+            specKeys: data.specs.filter((s) => !isMap(s)).map(specKeyOf),
+            ticketIds: data.tickets.filter((t) => t.parentKey === targetKey).map((t) => t.id),
+          },
+        }),
         startedAt: now(),
       };
       const created = await deps.tui.create({ cwd, name, cli, prompt });

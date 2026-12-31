@@ -133,6 +133,14 @@
 
   const cliLabel = (v: string) => (isCliName(v) ? t(`tui.cli.${v}` as Key) : v);
   const cliOptions = $derived(CLI_NAMES.map((value) => ({ value, label: cliLabel(value) })));
+  type WorkflowField = keyof NonNullable<ProjectOverrides["workflow"]>;
+  const workflowRows: { field: WorkflowField; id: string }[] = [
+    { field: "toTickets", id: "project-workflow-toTickets" },
+    { field: "implementSpec", id: "project-workflow-implementSpec" },
+    { field: "implement", id: "project-workflow-implement" },
+  ];
+  const workflowReset = (field: WorkflowField): Change => ({ workflow: { [field]: undefined } });
+  const workflowChange = (field: WorkflowField, v: string | undefined): Change => ({ workflow: { [field]: isCliName(v) ? v : undefined } });
   // GH-54: the Project's effective CLI (its override, else the global default) decides which Claude-only rows apply.
   const projectCli = $derived<CliName>(isCliName(o.cli) ? o.cli : isCliName(settings?.sessions?.defaultCli) ? settings.sessions.defaultCli : "claude");
   const projectCaps = $derived(cliCapabilities?.[projectCli]);
@@ -219,6 +227,33 @@
         <p class="border-t py-2 text-muted-foreground text-xs" data-testid="project-account-side">{t("projectSettings.account.side")}</p>
       {/if}
     </Section>
+    {#if s.workflow && side === LOCAL_SIDE}
+      {@const globalWorkflow = s.workflow}
+      <Section id="workflow" title={t("projectSettings.group.workflow")}>
+        {#each workflowRows as row (row.id)}
+          <Row
+            {ui}
+            id={row.id}
+            label={t(`projectSettings.workflow.${row.field}.label` as Key)}
+            hint={t(`projectSettings.workflow.${row.field}.hint` as Key)}
+            set={o.workflow?.[row.field] !== undefined}
+            reset={workflowReset(row.field)}
+          >
+            {#snippet children(p)}
+              <Choice
+                {ui}
+                id={row.id}
+                {p}
+                value={o.workflow?.[row.field]}
+                globalValue={cliLabel(globalWorkflow[row.field])}
+                options={cliOptions}
+                onChange={(v) => ui.save(row.id, workflowChange(row.field, v))}
+              />
+            {/snippet}
+          </Row>
+        {/each}
+      </Section>
+    {/if}
     {#if s.git}
       {@const git = s.git}
       <Section id="commit" title={t("projectSettings.group.commit")}>

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   WORKFLOW_ACTIONS,
   WORKFLOW_ACTION_IDS,
+  WORKFLOW_DEFAULT_CLIS,
   availableWorkflowActions,
   deriveWorkflowRunStatus,
   formatWorkflowRef,
@@ -15,6 +16,7 @@ import {
   normaliseWorkflowMeta,
   skillInvocation,
   workflowActionPrompt,
+  workflowCliFieldOf,
   workflowSessionName,
   type WorkflowRunMeta,
 } from "../src/workflow.ts";
@@ -27,6 +29,15 @@ describe("workflow action catalog and prompts", () => {
     expect(WORKFLOW_ACTIONS["to-tickets"]).toMatchObject({ target: "spec", cli: "claude", expectedArtifact: "new-ticket" });
     expect(WORKFLOW_ACTIONS["implement-spec"]).toMatchObject({ target: "spec", cli: "pi", expectedArtifact: "none" });
     expect(WORKFLOW_ACTIONS.implement).toMatchObject({ target: "ticket", cli: "pi", expectedArtifact: "none" });
+  });
+
+  it("maps only the configurable actions to workflow CLI settings fields and keeps per-action defaults", () => {
+    expect(workflowCliFieldOf("to-tickets")).toBe("toTickets");
+    expect(workflowCliFieldOf("implement-spec")).toBe("implementSpec");
+    expect(workflowCliFieldOf("implement")).toBe("implement");
+    expect(workflowCliFieldOf("grill-with-docs")).toBeUndefined();
+    expect(workflowCliFieldOf("to-spec")).toBeUndefined();
+    expect(WORKFLOW_DEFAULT_CLIS).toEqual({ toTickets: "claude", implementSpec: "pi", implement: "pi" });
   });
 
   it("uses each CLI's own skill invocation syntax", () => {
@@ -51,6 +62,7 @@ describe("workflow action catalog and prompts", () => {
     expect(workflowSessionName("to-tickets", { source: "local", path: ".scratch/login-flow/spec.md" })).toBe("to-tickets login-flow");
     expect(workflowSessionName("implement-spec", { source: "github", id: "125" })).toBe("implement-spec #125");
     expect(workflowSessionName("implement", { source: "github", id: "126" })).toBe("implement #126");
+    expect(workflowSessionName("implement", { source: "local", path: ".scratch/login-flow/issues/02-add-form.md" })).toBe("implement login-flow/02");
   });
 
   it("generates kebab-case Grilling slugs and falls back to grill-YYYYMMDD for empty or non-ASCII topics", () => {
@@ -103,11 +115,13 @@ describe("workflow availability matrix", () => {
     expect(ids({ kind: "none" })).toEqual([]);
   });
 
-  it("offers implement on open Tickets; the default supported list exposes only to-tickets in the core slice", () => {
+  it("offers implement on open Tickets; the default supported list exposes to-tickets, implement-spec and implement", () => {
     expect(ids({ kind: "ticket", open: true })).toEqual(["implement"]);
     expect(availableWorkflowActions({ kind: "spec", open: true }).map((a) => a.id)).toEqual(["to-tickets"]);
-    expect(availableWorkflowActions({ kind: "spec", open: true, hasTickets: true }).map((a) => a.id)).toEqual([]);
-    expect(availableWorkflowActions({ kind: "ticket", open: true }).map((a) => a.id)).toEqual([]);
+    expect(availableWorkflowActions({ kind: "spec", open: true, hasTickets: true }).map((a) => a.id)).toEqual(["implement-spec"]);
+    expect(availableWorkflowActions({ kind: "ticket", open: true }).map((a) => a.id)).toEqual(["implement"]);
+    // Grilling actions belong to a later slice and stay unavailable here.
+    expect(availableWorkflowActions({ kind: "none" }).map((a) => a.id)).toEqual([]);
   });
 });
 

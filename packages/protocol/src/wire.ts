@@ -5,7 +5,7 @@ import type { ContextUsage, Part, SessionState } from "./parts.ts";
 import type { HistSummary } from "./histogram.ts";
 import type { CliCapabilities, CliName } from "./cli.ts";
 import type { CommitMessageFormat } from "./commit-message.ts";
-import type { WorkflowInvokeActionId, WorkflowRunSummary, WorkflowSessionInfo, WorkflowTarget } from "./workflow.ts";
+import type { WorkflowActionClis, WorkflowInvokeActionId, WorkflowRunSummary, WorkflowSessionInfo, WorkflowTarget } from "./workflow.ts";
 
 /**
  * A Session row: a TUI Session owned by the daemon, or an external terminal conversation (`external`: a transcript with
@@ -1312,6 +1312,8 @@ export type ProjectOverrides = {
   commitMessage?: { model?: string; format?: CommitMessageFormat };
   history?: { enabled?: boolean };
   jira?: { url?: string; email?: string; jql?: string; template?: string };
+  /** Per-action Workflow action CLIs of the Project; an absent field inherits the global `workflow` setting. */
+  workflow?: Partial<WorkflowActionClis>;
 };
 /** A Project as `projects.overrides` keys it: its Side id and its own folder (never a Worktree path). */
 export type ProjectRef = { side: string; cwd: string };
@@ -1356,6 +1358,8 @@ export type Settings = {
   labels: { projects: Record<string, Label>; sides: Record<string, Label> };
   /** Default CLI for new TUI Sessions (a Project `cli` override wins); old Projects and Sessions stay on `claude`. */
   sessions: { defaultCli: CliName };
+  /** Defaults of the configurable Workflow action CLIs (a Project `workflow` override wins). grill-with-docs is fixed Claude; to-spec follows its Session. */
+  workflow: WorkflowActionClis;
   /** Settings › Launcher (GH-553): start options of agent-deck on the Hub's machine; apply on the next start, a flag or env var wins. */
   launcher: {
     /** Web UI port. */

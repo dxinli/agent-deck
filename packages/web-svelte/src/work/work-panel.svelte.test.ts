@@ -260,16 +260,18 @@ function fake(
           reused: false,
         };
       }
-      const target = m.target as { kind: "spec"; key: string } | undefined;
+      const target = m.target as WorkflowRunSummary["target"];
+      const targetKey = target?.kind === "spec" ? target.key : target?.kind === "ticket" ? target.id : undefined;
+      const expected = action === "implement" || action === "implement-spec" ? "none" : "new-ticket";
       const sessionId = `action-session-${calls.filter((x) => x.type === "workflow.action").length}`;
       const run: WorkflowRunSummary = {
         sessionId,
         cwd: "/p",
         action: action as WorkflowRunSummary["action"],
         target,
-        targetKey: target?.kind === "spec" ? target.key : undefined,
+        targetKey,
         status: "waiting",
-        expected: "new-ticket",
+        expected,
         actions: [],
         title: `${action} target`,
         sessionState: "idle",
@@ -981,7 +983,7 @@ describe("Workflow actions and Workflow runs (ADR-0046)", () => {
     expect.soft(q("work-detail-dialog"), "the dialog closes when the action opens its Session").toBeNull();
   });
 
-  it("hides actions on closed Specs, wayfinder map pseudo-rows and Specs that already have Tickets", async () => {
+  it("offers implement-spec on an open Spec with linked Tickets and hides actions on closed items and wayfinder map pseudo-rows", async () => {
     const closed = fake({ result: () => blankResult({ specs: [closedSpec] }), details: {} });
     const m1 = await mount(closed.client);
     await vi.waitFor(() => expect(all("spec-row")).toHaveLength(1));
@@ -996,19 +998,85 @@ describe("Workflow actions and Workflow runs (ADR-0046)", () => {
     const c2 = fake({ result: () => blankResult({ specs: [withTickets], tickets: [withParent(openTicket("login/01", "login", "Add form"), "scratch:login")] }) });
     const m2 = await mount(c2.client);
     await vi.waitFor(() => expect(all("spec-row")).toHaveLength(1));
-    expect.soft(q("work-spec-menu"), "open Spec with linked Tickets offers no unimplemented action yet").toBeNull();
+    expect.soft(q("work-spec-menu"), "open Spec with linked Tickets offers implement-spec").not.toBeNull();
+    q("work-spec-menu")!.click();
+    await settle();
+    const implementSpec = q<HTMLButtonElement>("work-menu-action-implement-spec")!;
+    expect.soft(implementSpec.textContent, "Spec menu action label").toContain("implement-spec");
+    implementSpec.click();
+    await vi.waitFor(() => expect(c2.calls.some((m) => m.type === "workflow.action")).toBe(true));
+    expect.soft(c2.calls.find((m) => m.type === "workflow.action"), "implement-spec sends the Spec target").toMatchObject({ type: "workflow.action", cwd: "/p", action: "implement-spec", target: { kind: "spec", key: "scratch:login" } });
     act(() => m2.root.unmount());
     document.body.innerHTML = "";
 
     const mapSpec: WorkSpecSummary = { source: "github", id: "20", title: "Wayfinder map", status: "open", map: true, progress: { done: 0, total: 0 } };
     const mapDetail: TicketDetail = { ...openTicket("20", "login", "Wayfinder map"), source: "github", id: "20", path: undefined, feature: undefined, body: "# Map\n", acceptance: [] };
     const c3 = fake({ result: () => blankResult({ specs: [mapSpec] }), details: { "20": mapDetail } });
-    await mount(c3.client);
+    const m3 = await mount(c3.client);
     await vi.waitFor(() => expect(all("spec-row")).toHaveLength(1));
     expect.soft(q("work-spec-menu"), "wayfinder map pseudo-row has no action menu").toBeNull();
     q("spec-row")!.click();
     await vi.waitFor(() => expect(q("ticket-dialog-meta")).not.toBeNull());
     expect.soft(q("ticket-workflow-actions"), "map pseudo-row dialog has no actions").toBeNull();
+    act(() => m3.root.unmount());
+    document.body.innerHTML = "";
+
+    const closedTicketRow = withParent(closedTicket, "scratch:login");
+    const closedSpecWithTicket: WorkSpecSummary = { ...specNoTickets, progress: { done: 1, total: 1 } };
+    const c4 = fake({ result: () => blankResult({ specs: [closedSpecWithTicket], tickets: [closedTicketRow] }), details: { "login/03": closedTicket } });
+    await mount(c4.client);
+    await vi.waitFor(() => expect(all("ticket-row")).toHaveLength(1));
+    expect.soft(q("work-ticket-menu"), "closed Ticket has no action menu").toBeNull();
+    q("ticket-row")!.click();
+    await vi.waitFor(() => expect(q("ticket-dialog-meta")).not.toBeNull());
+    expect.soft(q("ticket-workflow-actions"), "closed Ticket dialog has no actions").toBeNull();
+  });
+
+  it("offers implement on an open Ticket in the row menu and detail dialog, sends workflow.action and shows a session-following run with an open-session entry", async () => {
+    const ticket = openTicket("login/01", "login", "Add form");
+    const specWithTickets: WorkSpecSummary = { ...specNoTickets, progress: { done: 0, total: 1 } };
+    const c = fake({ result: () => blankResult({ specs: [specWithTickets], tickets: [withParent(ticket, "scratch:login")] }), details: { "login/01": ticket } });
+    const opened: string[] = [];
+    await mount(c.client, { onOpenSession: (id) => opened.push(id) });
+    await vi.waitFor(() => expect(all("ticket-row")).toHaveLength(1));
+    expect.soft(q("work-ticket-menu"), "open Ticket has a row action menu").not.toBeNull();
+    q("work-ticket-menu")!.click();
+    await settle();
+    expect.soft(q("work-ticket-menu-popup"), "ticket menu opens").not.toBeNull();
+    const menuAction = q<HTMLButtonElement>("work-ticket-menu-action-implement")!;
+    expect.soft(menuAction.textContent, "ticket menu action label").toContain("implement");
+    menuAction.click();
+    await vi.waitFor(() => expect(c.calls.some((m) => m.type === "workflow.action")).toBe(true));
+    expect.soft(c.calls.find((m) => m.type === "workflow.action"), "workflow.action carries the Ticket target").toMatchObject({ type: "workflow.action", cwd: "/p", action: "implement", target: { kind: "ticket", id: "login/01" } });
+    await vi.waitFor(() => expect(opened).toEqual(["action-session-1"]));
+    await vi.waitFor(() => expect(q("work-run-row")).not.toBeNull());
+    expect.soft(q("work-run-row")!.dataset.runAction, "run action").toBe("implement");
+    expect.soft(q("work-run-row")!.dataset.runStatus, "run status").toBe("waiting");
+    expect.soft(q("work-run-row")!.dataset.runTarget, "run target key").toBe("login/01");
+    expect.soft(q("work-run-open"), "waiting implement run has an open-session entry").not.toBeNull();
+    act(() => c.emitRuns([{ sessionId: "action-session-1", cwd: "/p", action: "implement", target: { kind: "ticket", id: "login/01" }, targetKey: "login/01", status: "running", expected: "none", actions: [], title: "implement login/01", sessionState: "running" }]));
+    await vi.waitFor(() => expect(q("work-run-status")!.textContent).toBe("Running"));
+    expect.soft(q("work-run-open"), "running implement run keeps an open-session entry").not.toBeNull();
+
+    q("ticket-row")!.click();
+    await vi.waitFor(() => expect(q("ticket-workflow-actions")).not.toBeNull());
+    const dialogAction = q<HTMLButtonElement>("work-action-implement")!;
+    expect.soft(dialogAction.textContent, "ticket dialog action label").toContain("implement");
+    dialogAction.click();
+    await vi.waitFor(() => expect(c.calls.filter((m) => m.type === "workflow.action")).toHaveLength(2));
+    expect.soft(c.calls.filter((m) => m.type === "workflow.action")[1], "dialog sends the Ticket target").toMatchObject({ action: "implement", target: { kind: "ticket", id: "login/01" } });
+    await vi.waitFor(() => expect(q("work-detail-dialog")).toBeNull());
+  });
+
+  it("shows a readable message when the Project cwd is not allowed", async () => {
+    const c = fake({ result: () => blankResult(), workflowError: { code: "cwd_not_allowed", message: "not inside the allowlisted roots" } });
+    await mount(c.client);
+    await vi.waitFor(() => expect(all("spec-row")).toHaveLength(1));
+    q("work-spec-menu")!.click();
+    await settle();
+    q("work-menu-action-to-tickets")!.click();
+    await vi.waitFor(() => expect(q("workflow-action-error")).not.toBeNull());
+    expect.soft(q("workflow-action-error")!.textContent, "cwd error is localized").toBe("That path is not allowed.");
   });
 
   it("renders run status labels, open-session entries for waiting/exited runs and updates rows from workflow.runs broadcasts", async () => {
@@ -1191,7 +1259,7 @@ describe("Workflow actions and Workflow runs (ADR-0046)", () => {
     await vi.waitFor(() => expect(q("work-run-publish-notes")).not.toBeNull());
     q("work-run-publish-notes")!.click();
     await vi.waitFor(() => expect(q("workflow-action-error")).not.toBeNull());
-    expect.soft(q("workflow-action-error")!.textContent, "non-idle publish error is explicit").toBe("The session is busy. Open it and wait until it is idle.");
+    expect.soft(q("workflow-action-error")!.textContent, "non-idle publish error is explicit").toBe("The session is not idle; open it and wait until it is ready.");
   });
 
   it("shows grilling.html in Work Artifacts, previews it through the sandboxed HTML preview and refreshes on file changes and publish broadcasts", async () => {

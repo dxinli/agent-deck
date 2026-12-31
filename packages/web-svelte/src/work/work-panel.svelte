@@ -51,6 +51,7 @@
   let artifacts = $state.raw<ScratchArtifact[]>();
   let runs = $state.raw<WorkflowRunSummary[]>([]);
   let menuSpecKey = $state<string>();
+  let menuTicketId = $state<string>();
   let actionBusy = $state(false);
   let actionError = $state("");
   let grillOpen = $state(false);
@@ -123,7 +124,8 @@
       hasTickets: (spec.progress?.total ?? 0) > 0 || (result?.tickets.some((x) => x.parentKey === workSpecKey(spec)) ?? false),
     });
   const ticketActions = (ticket: WorkTicketSummary): WorkflowActionDef[] => availableWorkflowActions({ kind: "ticket", open: !ticket.completed });
-  const runsForSpec = (key: string) => runs.filter((run) => (run.target?.kind === "spec" && run.target.key === key) || run.targetKey === key);
+  const runsForSpec = (key: string) => runs.filter((run) => (run.target ? run.target.kind === "spec" && run.target.key === key : run.targetKey === key));
+  const runsForTicket = (id: string) => runs.filter((run) => (run.target ? run.target.kind === "ticket" && run.target.id === id : run.targetKey === id));
   const activeSpecActions = $derived(activeSpec ? specActions(activeSpec) : []);
   const activeTicketActions = $derived(activeTicket && !activeTicketIsMap ? ticketActions(activeTicket) : []);
   const scratchPath = (sel: ArtifactSelection | undefined) => (sel?.kind === "scratch" ? sel.path : undefined);
@@ -339,9 +341,11 @@
 
   const openRunSession = (sessionId: string) => {
     menuSpecKey = undefined;
+    menuTicketId = undefined;
     onOpenSession?.(sessionId);
   };
   const toggleSpecMenu = (key: string) => {
+    menuTicketId = undefined;
     menuSpecKey = menuSpecKey === key ? undefined : key;
   };
   function applyRuns(run: WorkflowRunSummary, c: Client | undefined = client) {
@@ -402,6 +406,10 @@
     }
   }
 
+  const toggleTicketMenu = (id: string) => {
+    menuSpecKey = undefined;
+    menuTicketId = menuTicketId === id ? undefined : id;
+  };
   async function runWorkflowAction(action: WorkflowActionDef, target: WorkflowTarget) {
     const c = client;
     const cwdAt = cwd;
@@ -409,6 +417,7 @@
     actionBusy = true;
     actionError = "";
     menuSpecKey = undefined;
+    menuTicketId = undefined;
     try {
       const res = await c.request<WorkflowActionResult>({ type: "workflow.action", cwd: cwdAt, action: action.id, target });
       if (cwd !== cwdAt) return;
@@ -714,6 +723,9 @@
             {#if isOpen}
               {#each g.tickets as ticket (ticket.id)}
                 {@render ticketRow(ticket)}
+                {#each runsForTicket(ticket.id) as run (run.sessionId)}
+                  {@render runRow(run)}
+                {/each}
               {/each}
             {/if}
           </div>
@@ -739,6 +751,9 @@
             {#if unlinkedOpen}
               {#each grouped.unlinked as ticket (ticket.id)}
                 {@render ticketRow(ticket)}
+                {#each runsForTicket(ticket.id) as run (run.sessionId)}
+                  {@render runRow(run)}
+                {/each}
               {/each}
             {/if}
           </div>
@@ -868,7 +883,7 @@
     <span class="shrink-0 text-muted-foreground" data-testid="work-run-action">{run.action}</span>
     <span class="shrink-0" data-testid="work-run-status">{runStatusLabel(run)}</span>
     <span class="flex-1"></span>
-    {#if run.status === "waiting" || run.status === "exited"}
+    {#if run.status === "waiting" || run.status === "exited" || run.expected === "none"}
       <Button
         size="xs"
         variant="outline"
@@ -942,26 +957,62 @@
 {#snippet ticketRow(ticket: WorkTicketSummary)}
   {@const badge = ticketBadge(ticket)}
   {@const blockers = ticket.blockers.length > 0 ? ticket.blockers.join(", ") : "?"}
-  <button
-    type="button"
-    class={`flex w-full min-w-0 items-center gap-1.5 rounded py-1 pr-2 pl-7 text-left hover:bg-muted/50 ${activeTicketId === ticket.id ? "bg-muted" : ""}`}
-    aria-pressed={activeTicketId === ticket.id}
-    onclick={(e) => openTicket(ticket.id, e.currentTarget)}
-    data-testid="ticket-row"
-    data-ticket-id={ticket.id}
-    data-ticket-path={ticket.path}
-    data-ticket-source={ticket.source}
-  >
-    <span class="shrink-0 text-muted-foreground text-xs">{ticket.source === "github" ? `#${ticket.id}` : ticket.id}</span>
-    <span class="min-w-0 flex-1 truncate text-sm">{ticket.title}</span>
-    <span class="shrink-0 rounded bg-secondary px-1 text-[11px] text-muted-foreground" data-testid="work-ticket-status" data-status={badge.key}>{badge.label}</span>
-    {#if ticket.blockers.length > 0 || ticket.blocked}
-      <span
-        class="shrink-0 text-muted-foreground"
-        data-testid="work-ticket-blocker"
-        title={t("app.work.tickets.blockers", { ids: blockers })}
-        aria-label={t("app.work.tickets.blockers", { ids: blockers })}
-      ><BanIcon class="size-3" /></span>
+  {@const ticketActs = ticketActions(ticket)}
+  <div class="flex items-center" data-testid="work-ticket-row">
+    <button
+      type="button"
+      class={`flex min-w-0 flex-1 items-center gap-1.5 rounded py-1 pr-2 pl-7 text-left hover:bg-muted/50 ${activeTicketId === ticket.id ? "bg-muted" : ""}`}
+      aria-pressed={activeTicketId === ticket.id}
+      onclick={(e) => openTicket(ticket.id, e.currentTarget)}
+      data-testid="ticket-row"
+      data-ticket-id={ticket.id}
+      data-ticket-path={ticket.path}
+      data-ticket-source={ticket.source}
+    >
+      <span class="shrink-0 text-muted-foreground text-xs">{ticket.source === "github" ? `#${ticket.id}` : ticket.id}</span>
+      <span class="min-w-0 flex-1 truncate text-sm">{ticket.title}</span>
+      <span class="shrink-0 rounded bg-secondary px-1 text-[11px] text-muted-foreground" data-testid="work-ticket-status" data-status={badge.key}>{badge.label}</span>
+      {#if ticket.blockers.length > 0 || ticket.blocked}
+        <span
+          class="shrink-0 text-muted-foreground"
+          data-testid="work-ticket-blocker"
+          title={t("app.work.tickets.blockers", { ids: blockers })}
+          aria-label={t("app.work.tickets.blockers", { ids: blockers })}
+        ><BanIcon class="size-3" /></span>
+      {/if}
+    </button>
+    {#if ticketActs.length > 0}
+      <div class="relative shrink-0">
+        <button
+          type="button"
+          class="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-muted/50"
+          aria-label={t("app.work.run.menu")}
+          aria-haspopup="menu"
+          aria-expanded={menuTicketId === ticket.id}
+          onclick={(e) => {
+            e.stopPropagation();
+            toggleTicketMenu(ticket.id);
+          }}
+          data-testid="work-ticket-menu"
+        >⋯</button>
+        {#if menuTicketId === ticket.id}
+          <div role="menu" class="absolute top-full right-0 z-20 mt-0.5 min-w-36 rounded-md border bg-popover p-1 shadow-md" data-testid="work-ticket-menu-popup">
+            {#each ticketActs as action (action.id)}
+              <button
+                type="button"
+                role="menuitem"
+                class="flex w-full items-center rounded px-2 py-1 text-left text-xs hover:bg-muted disabled:opacity-50"
+                disabled={actionBusy}
+                onclick={(e) => {
+                  e.stopPropagation();
+                  void runWorkflowAction(action, { kind: "ticket", id: ticket.id });
+                }}
+                data-testid={`work-ticket-menu-action-${action.id}`}
+              >{action.label}</button>
+            {/each}
+          </div>
+        {/if}
+      </div>
     {/if}
-  </button>
+  </div>
 {/snippet}

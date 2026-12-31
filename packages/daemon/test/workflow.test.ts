@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { SessionListItem, WorkflowRunMeta, WorkflowRunSummary } from "@agent-deck/protocol";
+import type { SessionListItem, Settings, WorkflowRunMeta, WorkflowRunSummary } from "@agent-deck/protocol";
+import { parseSettings } from "../src/settings.ts";
 import { createWorkflowService, type WorkflowDeps, type WorkflowTui } from "../src/workflow.ts";
 import type { GhResult, GhRunner } from "../src/work-tracker.ts";
 
@@ -36,7 +37,14 @@ const scratchTicket = (cwd: string, feature: string, file: string, text = "# 01:
   writeFileSync(join(cwd, ".scratch", feature, "issues", file), text);
 };
 
-function fakeTui(o: { createFailure?: { code: string; message: string }; createGate?: Promise<void>; promptFailure?: { code: string; message: string } } = {}) {
+function fakeTui(
+  o: {
+    createFailure?: { code: string; message: string };
+    createGate?: Promise<void>;
+    promptFailure?: { code: string; message: string };
+    rejectCli?: Record<string, { code: string; message: string }>;
+  } = {},
+) {
   let seq = 0;
   const rows = new Map<string, SessionListItem>();
   const workflows = new Map<string, WorkflowRunMeta>();
@@ -45,6 +53,8 @@ function fakeTui(o: { createFailure?: { code: string; message: string }; createG
   const tui: WorkflowTui = {
     create: async (req) => {
       if (o.createGate) await o.createGate;
+      const rejected = o.rejectCli?.[req.cli ?? "claude"];
+      if (rejected) return rejected;
       if (o.createFailure) return o.createFailure;
       created.push(req);
       const id = `session-${++seq}`;
@@ -132,7 +142,7 @@ const ghIssues = () => {
   return { issues, gh, issue };
 };
 
-const setup = (o: { cwd?: string; gh?: GhRunner; origin?: (cwd: string) => Promise<string | undefined>; now?: () => number; pollMs?: number; tui?: ReturnType<typeof fakeTui>; timers?: ReturnType<typeof fakeTimers> } = {}) => {
+const setup = (o: { cwd?: string; gh?: GhRunner; origin?: (cwd: string) => Promise<string | undefined>; now?: () => number; pollMs?: number; tui?: ReturnType<typeof fakeTui>; timers?: ReturnType<typeof fakeTimers>; settings?: () => Settings } = {}) => {
   const cwd = o.cwd ?? temp();
   const tui = o.tui ?? fakeTui();
   const ft = o.timers ?? fakeTimers();
@@ -148,6 +158,7 @@ const setup = (o: { cwd?: string; gh?: GhRunner; origin?: (cwd: string) => Promi
     ghRunner: gh,
     originRepo: o.origin ?? (async () => "acme/widgets"),
     now,
+    ...(o.settings && { settings: o.settings }),
     ...(o.pollMs !== undefined && { pollMs: o.pollMs }),
     timers: ft.timers,
     onRunsChanged: (c, runs) => runsChanged.push({ cwd: c, runs }),
@@ -308,7 +319,8 @@ describe("Workflow action execution (to-tickets)", () => {
 
     expect(await s.service.action({ cwd: "/etc/passwd", action: "to-tickets", target })).toMatchObject({ ok: false, code: "path_not_allowed" });
     expect(await s.service.action({ cwd: s.cwd, action: "review", target })).toMatchObject({ ok: false, code: "bad_request" });
-    expect(await s.service.action({ cwd: s.cwd, action: "implement-spec", target })).toMatchObject({ ok: false, code: "action_unavailable" });
+    expect(await s.service.action({ cwd: s.cwd, action: "grill-with-docs", target })).toMatchObject({ ok: false, code: "bad_request" });
+    expect(await s.service.action({ cwd: s.cwd, action: "to-spec", target })).toMatchObject({ ok: false, code: "action_unavailable" });
     expect(await s.service.action({ cwd: s.cwd, action: "to-tickets" })).toMatchObject({ ok: false, code: "bad_request" });
     expect(await s.service.action({ cwd: s.cwd, action: "to-tickets", target: { kind: "ticket", id: "1" } })).toMatchObject({ ok: false, code: "bad_request" });
     expect(await s.service.action({ cwd: s.cwd, action: "to-tickets", target: { kind: "spec", key: "nope" } })).toMatchObject({ ok: false, code: "bad_request" });
@@ -401,7 +413,197 @@ describe("Workflow action execution (to-tickets)", () => {
   });
 });
 
+describe("implement-spec / implement actions (ticket #198)", () => {
+  it("starts implement-spec on an open Spec with linked Tickets using Pi, stores no expected artifact and follows the Session state only", async () => {
+    const s = setup();
+    localDoc(s.cwd);
+    scratchSpec(s.cwd, "login-flow");
+    scratchTicket(s.cwd, "login-flow", "01-existing.md");
+    const target = { kind: "spec" as const, key: "scratch:login-flow" };
+    const first = await s.service.action({ cwd: s.cwd, action: "implement-spec", target });
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    expect(s.tui.created).toEqual([{ cwd: s.cwd, name: "implement-spec login-flow", cli: "pi", prompt: "/skill:implement-spec .scratch/login-flow/spec.md" }]);
+    expect(first.result.run).toMatchObject({ sessionId: "session-1", action: "implement-spec", stage: "implement-spec", target, targetKey: "scratch:login-flow", status: "waiting", expected: "none", sessionState: "idle" });
+    expect(s.tui.workflows.get("session-1")).toEqual({ action: "implement-spec", stage: "implement-spec", target, targetKey: "scratch:login-flow", expected: "none", startedAt: s.now });
+    // No expected artifact -> no monitor timer and never complete.
+    expect(s.ft.intervals.size).toBe(0);
+    const checkState = async (state: SessionListItem["state"]) => {
+      s.tui.setState("session-1", state);
+      const runs = await s.service.check(s.cwd, { refresh: "cached" });
+      return runs.find((r) => r.sessionId === "session-1");
+    };
+    expect(await checkState("running")).toMatchObject({ status: "running", expected: "none" });
+    expect(await checkState("needs_input")).toMatchObject({ status: "waiting", expected: "none" });
+    expect(await checkState("idle")).toMatchObject({ status: "waiting", expected: "none" });
+    s.runsChanged.length = 0;
+    expect(await checkState("exited")).toMatchObject({ status: "exited", expected: "none" });
+    expect(s.runsChanged.at(-1)?.runs[0]?.status).toBe("exited");
+    // The exited run row persists while the Session exists.
+    expect(s.tui.rows.has("session-1")).toBe(true);
+    expect((await s.service.runs(s.cwd)).map((r) => r.sessionId)).toEqual(["session-1"]);
+  });
+
+  it("starts implement-spec on a GitHub Spec using the issue ref, and does not poll GitHub for the implement run", async () => {
+    const { issues, gh, issue } = ghIssues();
+    issues.push(issue(125, { title: "Login spec", body: SPEC_BODY }));
+    issues.push(issue(126, { title: "Child ticket", parent: { number: 125 } }));
+    let ghCalls = 0;
+    const counted: GhRunner = async (args, opts) => ((ghCalls += 1), gh(args, opts));
+    const s = setup({ gh: counted });
+    githubDoc(s.cwd);
+    const res = await s.service.action({ cwd: s.cwd, action: "implement-spec", target: { kind: "spec", key: "github:125" } });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(s.tui.created).toEqual([{ cwd: s.cwd, name: "implement-spec #125", cli: "pi", prompt: "/skill:implement-spec #125" }]);
+    expect(res.result.run).toMatchObject({ action: "implement-spec", target: { kind: "spec", key: "github:125" }, status: "waiting", expected: "none" });
+    expect(s.ft.intervals.size).toBe(0);
+    const before = ghCalls;
+    await s.service.check(s.cwd, { refresh: "cached" });
+    expect(ghCalls).toBe(before);
+  });
+
+  it("starts implement on a local Ticket with the relative .scratch path, reuses an active run and runs different Tickets in parallel", async () => {
+    const s = setup();
+    localDoc(s.cwd);
+    scratchSpec(s.cwd, "login-flow");
+    scratchTicket(s.cwd, "login-flow", "01-add-form.md");
+    scratchTicket(s.cwd, "login-flow", "02-other.md");
+    const target = { kind: "ticket" as const, id: "login-flow/01" };
+    const first = await s.service.action({ cwd: s.cwd, action: "implement", target });
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    expect(s.tui.created).toEqual([{ cwd: s.cwd, name: "implement login-flow/01", cli: "pi", prompt: "/skill:implement .scratch/login-flow/issues/01-add-form.md" }]);
+    expect(s.tui.workflows.get("session-1")).toEqual({ action: "implement", stage: "implement", target, targetKey: "login-flow/01", expected: "none", startedAt: s.now });
+    expect(first.result.run).toMatchObject({ sessionId: "session-1", action: "implement", target, targetKey: "login-flow/01", status: "waiting", expected: "none" });
+
+    // The same Ticket reuses the active Session; another Ticket starts its own run.
+    const again = await s.service.action({ cwd: s.cwd, action: "implement", target });
+    expect(again).toMatchObject({ ok: true, result: { reused: true, session: { id: "session-1" } } });
+    const other = await s.service.action({ cwd: s.cwd, action: "implement", target: { kind: "ticket", id: "login-flow/02" } });
+    expect(other).toMatchObject({ ok: true, result: { reused: false, session: { id: "session-2" } } });
+    expect(s.tui.created).toHaveLength(2);
+
+    // Once the Session exits the run is no longer active and a new action starts a new Session.
+    s.tui.setState("session-1", "exited");
+    const afterExit = await s.service.action({ cwd: s.cwd, action: "implement", target });
+    expect(afterExit).toMatchObject({ ok: true, result: { reused: false, session: { id: "session-3" } } });
+    expect(s.tui.created).toHaveLength(3);
+  });
+
+  it("starts implement on a GitHub Ticket with the #issue ref", async () => {
+    const { issues, gh, issue } = ghIssues();
+    issues.push(issue(125, { title: "Login spec", body: SPEC_BODY }));
+    issues.push(issue(126, { title: "Add form", body: "Ticket body" }));
+    const s = setup({ gh });
+    githubDoc(s.cwd);
+    const target = { kind: "ticket" as const, id: "126" };
+    const res = await s.service.action({ cwd: s.cwd, action: "implement", target });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(s.tui.created).toEqual([{ cwd: s.cwd, name: "implement #126", cli: "pi", prompt: "/skill:implement #126" }]);
+    expect(res.result.run).toMatchObject({ action: "implement", target, targetKey: "126", status: "waiting", expected: "none" });
+    expect(s.ft.intervals.size).toBe(0);
+  });
+
+  it("resolves global per-action CLI settings and Project overrides when the action starts, affecting only later actions", async () => {
+    let settings = parseSettings({ workflow: { toTickets: "pi", implementSpec: "claude", implement: "claude" } });
+    const s = setup({ settings: () => settings });
+    localDoc(s.cwd);
+    scratchSpec(s.cwd, "login-flow");
+    scratchTicket(s.cwd, "login-flow", "01-add-form.md");
+    scratchTicket(s.cwd, "login-flow", "02-other.md");
+    // Implement uses the global Claude override (skill invocation syntax for Claude).
+    const impl = await s.service.action({ cwd: s.cwd, action: "implement", target: { kind: "ticket", id: "login-flow/01" } });
+    expect(impl.ok).toBe(true);
+    expect(s.tui.created[0]).toEqual({ cwd: s.cwd, name: "implement login-flow/01", cli: "claude", prompt: "/implement .scratch/login-flow/issues/01-add-form.md" });
+    // implement-spec uses the global Claude override too.
+    const spec = await s.service.action({ cwd: s.cwd, action: "implement-spec", target: { kind: "spec", key: "scratch:login-flow" } });
+    expect(spec.ok).toBe(true);
+    expect(s.tui.created[1]).toEqual({ cwd: s.cwd, name: "implement-spec login-flow", cli: "claude", prompt: "/implement-spec .scratch/login-flow/spec.md" });
+
+    // A Project override wins over the global value, and changing settings only affects the next action.
+    settings = parseSettings({
+      workflow: { toTickets: "pi", implementSpec: "claude", implement: "claude" },
+      projects: { overrides: { local: { [s.cwd]: { workflow: { implement: "pi" } } } } },
+    });
+    const next = await s.service.action({ cwd: s.cwd, action: "implement", target: { kind: "ticket", id: "login-flow/02" } });
+    expect(next.ok).toBe(true);
+    expect(s.tui.created[2]).toEqual({ cwd: s.cwd, name: "implement login-flow/02", cli: "pi", prompt: "/skill:implement .scratch/login-flow/issues/02-other.md" });
+    // The first run keeps its original CLI and prompt; only future actions see the new setting.
+    expect(s.tui.created[0]).toMatchObject({ cli: "claude", prompt: "/implement .scratch/login-flow/issues/01-add-form.md" });
+
+    // to-tickets follows its own override.
+    scratchSpec(s.cwd, "other-flow");
+    const tickets = await s.service.action({ cwd: s.cwd, action: "to-tickets", target: { kind: "spec", key: "scratch:other-flow" } });
+    expect(tickets.ok).toBe(true);
+    expect(s.tui.created[3]).toEqual({ cwd: s.cwd, name: "to-tickets other-flow", cli: "pi", prompt: "/skill:to-tickets .scratch/other-flow/spec.md" });
+  });
+
+  it("returns prompt_delivery_unsupported when a per-action setting selects Codex (no startup readiness) without creating a Session", async () => {
+    const settings = parseSettings({ workflow: { implementSpec: "codex" } });
+    const tui = fakeTui({ rejectCli: { codex: { code: "prompt_delivery_unsupported", message: "Codex reports SessionStart only on the first prompt" } } });
+    const s = setup({ tui, settings: () => settings });
+    localDoc(s.cwd);
+    scratchSpec(s.cwd, "login-flow");
+    scratchTicket(s.cwd, "login-flow", "01-add-form.md");
+    const res = await s.service.action({ cwd: s.cwd, action: "implement-spec", target: { kind: "spec", key: "scratch:login-flow" } });
+    expect(res).toMatchObject({ ok: false, code: "prompt_delivery_unsupported", message: expect.stringContaining("SessionStart") });
+    expect(s.tui.created).toEqual([]);
+    expect(s.tui.rows.size).toBe(0);
+    expect(s.tui.workflows.size).toBe(0);
+  });
+
+  it("validates Ticket targets and implement / implement-spec applicability with explicit error codes", async () => {
+    const s = setup();
+    localDoc(s.cwd);
+    scratchSpec(s.cwd, "login-flow");
+    scratchSpec(s.cwd, "no-tickets", "# No tickets\n");
+    scratchSpec(s.cwd, "closed-flow", "# Closed\n\nStatus: closed\n");
+    scratchTicket(s.cwd, "login-flow", "01-add-form.md");
+    scratchTicket(s.cwd, "login-flow", "02-done.md", "# 02: Done\n\nStatus: resolved\n");
+
+    // Target shape and kind validation.
+    expect(await s.service.action({ cwd: s.cwd, action: "implement", target: { kind: "spec", key: "scratch:login-flow" } })).toMatchObject({ ok: false, code: "bad_request" });
+    expect(await s.service.action({ cwd: s.cwd, action: "implement-spec", target: { kind: "ticket", id: "login-flow/01" } })).toMatchObject({ ok: false, code: "bad_request" });
+    expect(await s.service.action({ cwd: s.cwd, action: "implement", target: { kind: "ticket", id: "" } })).toMatchObject({ ok: false, code: "bad_request" });
+
+    // Spec without linked Tickets cannot implement-spec; closed Spec cannot either.
+    expect(await s.service.action({ cwd: s.cwd, action: "implement-spec", target: { kind: "spec", key: "scratch:no-tickets" } })).toMatchObject({ ok: false, code: "action_unavailable" });
+    expect(await s.service.action({ cwd: s.cwd, action: "implement-spec", target: { kind: "spec", key: "scratch:closed-flow" } })).toMatchObject({ ok: false, code: "target_closed" });
+
+    // Missing and closed Tickets.
+    expect(await s.service.action({ cwd: s.cwd, action: "implement", target: { kind: "ticket", id: "login-flow/99" } })).toMatchObject({ ok: false, code: "not_found" });
+    expect(await s.service.action({ cwd: s.cwd, action: "implement", target: { kind: "ticket", id: "login-flow/02" } })).toMatchObject({ ok: false, code: "target_closed" });
+
+    // Missing CLI passes the manager failure through.
+    const missing = setup({ tui: fakeTui({ createFailure: { code: "pi_missing", message: "the Pi CLI is not installed" } }) });
+    localDoc(missing.cwd);
+    scratchSpec(missing.cwd, "login-flow");
+    scratchTicket(missing.cwd, "login-flow", "01-add-form.md");
+    expect(await missing.service.action({ cwd: missing.cwd, action: "implement", target: { kind: "ticket", id: "login-flow/01" } })).toMatchObject({ ok: false, code: "pi_missing" });
+
+    // GitHub ticket tracker failures stay explicit.
+    const failedGh = setup({ gh: async () => ({ ok: false, stdout: "", stderr: "not logged in", code: 1 }) });
+    githubDoc(failedGh.cwd);
+    expect(await failedGh.service.action({ cwd: failedGh.cwd, action: "implement", target: { kind: "ticket", id: "126" } })).toMatchObject({ ok: false, code: "gh_failed" });
+  });
+});
+
 describe("Workflow target lock and snapshot merge", () => {
+  it("reuses an active to-tickets run when another action targets the same Spec before checking availability", async () => {
+    const s = setup();
+    localDoc(s.cwd);
+    scratchSpec(s.cwd, "login-flow");
+    const target = { kind: "spec" as const, key: "scratch:login-flow" };
+    const first = await s.service.action({ cwd: s.cwd, action: "to-tickets", target });
+    expect(first.ok && first.result.reused).toBe(false);
+    const other = await s.service.action({ cwd: s.cwd, action: "implement-spec", target });
+    expect(other).toMatchObject({ ok: true, result: { reused: true, session: { id: "session-1" } } });
+    expect(s.tui.created).toHaveLength(1);
+    expect(other.ok && other.result.run).toMatchObject({ action: "to-tickets", expected: "new-ticket" });
+  });
+
   it("reuses an active run on the same target started by another action", async () => {
     const tui = fakeTui();
     const s = setup({ tui });
