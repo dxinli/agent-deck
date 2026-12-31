@@ -498,7 +498,7 @@ describe("Work pane", () => {
     expect.soft(localStorage.getItem("agent-deck.workView"), "localStorage.getItem(\"agent-deck.workView\")").toBe("artifacts");
 
     // Work's own Refresh forces fresh and refreshes the open detail.
-    page.el.querySelector<HTMLElement>('[data-testid="work-view-specs"]')!.click();
+    page.el.querySelector<HTMLElement>('[data-testid="work-view-artifacts"]')!.click();
     await settle();
     page.el.querySelector<HTMLElement>('[data-testid="work-filter-open"]')!.click();
     await vi.waitFor(() => expect(workCalls().some((m) => m.filter === "open")).toBe(true));
@@ -519,7 +519,7 @@ describe("Work pane", () => {
     sidePanel().querySelector<HTMLElement>('[data-testid="pane-work"]')!.click();
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="work-panel"]')).not.toBeNull(), { timeout: 5000 });
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="work-filter-open"]')!.getAttribute("aria-pressed")).toBe("true"));
-    expect.soft(page.el.querySelector('[data-testid="work-view-specs"]')!.getAttribute("aria-pressed"), "page.el.querySelector('[data-testid=\"work-view-specs\"]')!.getAttribute(\"aria-pressed\")").toBe("true");
+    expect.soft(page.el.querySelector('[data-testid="work-view-artifacts"]')!.getAttribute("aria-pressed"), "page.el.querySelector('[data-testid=\"work-view-artifacts\"]')!.getAttribute(\"aria-pressed\")").toBe("false");
   });
 
   it("palette has pane.work and none of the removed Spec/Tickets/Artifacts pane commands", async () => {

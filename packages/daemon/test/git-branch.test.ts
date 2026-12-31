@@ -82,10 +82,23 @@ describe("gitBranch", () => {
     expect(i.why?.forcePush).toMatch(/fetch first/);
   });
 
-  it("only local branches: HEAD, a sha, a tag, a remote branch and an unknown name are bad_request", async () => {
+  it("gives merge and rebase data for a remote-tracking branch, with no push or pull", async () => {
+    const { a, b, inside } = repos();
+    commit(b, "b2");
+    run(b, "push", "-q", "origin", "main");
+    run(a, "fetch", "-q", "origin");
+    const i = (await gitBranch(a, "refs/remotes/origin/main", { allowed: inside }))!;
+    expect(i).toMatchObject({ ref: "refs/remotes/origin/main", local: sha(a, "origin/main"), headRef: MAIN, headHash: sha(a, "main") });
+    expect(i.merge).toEqual([...HARD, "merge", "--no-edit", "origin/main"]);
+    expect(i.rebase).toEqual([...HARD, "rebase", "refs/remotes/origin/main"]);
+    expect(i.push).toBeUndefined();
+    expect(i.pull).toBeUndefined();
+  });
+
+  it("only branches: HEAD, a sha, a tag and anything else outside refs/heads and refs/remotes are bad_request", async () => {
     const { a, inside } = repos();
     run(a, "tag", "t1");
-    for (const ref of ["HEAD", sha(a), "refs/tags/t1", "refs/remotes/origin/main", "refs/heads/nope", "refs/heads/../x", "main", ""]) {
+    for (const ref of ["HEAD", sha(a), "refs/tags/t1", "refs/remotes/origin/nope", "refs/remotes/origin/HEAD", "refs/heads/nope", "refs/heads/../x", "main", ""]) {
       await expect(gitBranch(a, ref, { allowed: inside }), ref).rejects.toMatchObject({ code: "bad_request" });
     }
   });

@@ -488,7 +488,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "git.diff"; cwd: string; base: "head" | "branch" | "commit"; ref?: string; exact?: true; fresh?: true }
   /** Graph tab Fetch: `git fetch --all` in `cwd`'s repository (Graph tab). Reply GitRemoteResult; `remote` null outside a git work tree. */
   | { type: "git.fetch"; cwd: string; exact?: true; /** Fetch only the default branch's remote with `--prune` (Clean up). */ defaultRemote?: boolean }
-  /** Branch menu data (Graph tab): where push/pull go and the exact git argv of each; `ref` a full refs/heads/ name. Reply GitBranchResult. */
+  /** Branch menu data (Graph tab): where push/pull go and the exact git argv of each; `ref` a full refs/heads/ or refs/remotes/ name (remote-tracking refs: merge/rebase data only). Reply GitBranchResult. */
   | { type: "git.branch"; cwd: string; ref: string; exact?: true }
   /** Push `ref` as `git.branch` showed it; `local`: the sha shown; `argv`: the git command shown in the dialog (the daemon runs it only when it computes the same, else `stale`); `lease`: force push with --force-with-lease=<remoteRef>:<lease>. Reply GitRemoteResult. */
   | { type: "git.push"; cwd: string; ref: string; local: string; argv: string[]; lease?: string; /** The remote-tracking hash the dialog showed (`trackingHash`), absent when none; a different one now is `stale`. */ tracking?: string; exact?: true }
@@ -1206,7 +1206,7 @@ export type GitRollbackPreviewResult = { preview: GitRollbackPreview | null };
 /** `rolledBack` is null outside a git work tree. */
 export type GitRollbackResult = { rolledBack: { output: string } | null };
 export type GitRemoteResult = { remote: GitRemote | null };
-/** What the branch menu shows for a local branch and the exact git argv (without "git") of each action; an absent argv is unavailable and `why` says why. */
+/** What the branch menu shows for a local branch (a remote-tracking branch: only merge/rebase) and the exact git argv (without "git") of each action; an absent argv is unavailable and `why` says why. */
 export type GitBranchInfo = {
   ref: string;
   local: string;

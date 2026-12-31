@@ -1,7 +1,9 @@
 <script lang="ts">
   // Full-size Work relation graph modal: Spec parent nodes and Ticket child nodes laid out by the pure `workGraphLayout`
   // helper, with solid Spec→Ticket parent lines and dashed Ticket→Ticket blocker arrows behind the nodes.
-  // Shares the Work pane's Open | Closed | All filter and opens the existing detail dialog when a node is picked.
+  // Shares the Work pane's Open | Closed filter and opens the existing detail dialog when a node is picked.
+  import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
+  import CircleDotIcon from "@lucide/svelte/icons/circle-dot";
   import XIcon from "@lucide/svelte/icons/x";
   import type { WorkFilter, WorkListResult } from "@agent-deck/protocol";
   import { trapTab } from "@web/focus-trap.ts";
@@ -84,17 +86,18 @@
         <DialogTitle class="min-w-0 flex-1 truncate font-medium text-[15px] tracking-[-0.13px]" data-testid="work-graph-title">{t("app.work.graph.title")}</DialogTitle>
         <div class="flex items-center gap-0.5 rounded-md bg-secondary p-0.5" role="group" aria-label={t("app.work.filter.label")} data-testid="work-graph-filter">
           {#each [
-            ["open", t("app.work.filter.open")],
-            ["closed", t("app.work.filter.closed")],
-            ["all", t("app.work.filter.all")],
-          ] as const as [f, label] (f)}
+            ["open", CircleDotIcon, t("app.work.filter.open")],
+            ["closed", CircleCheckIcon, t("app.work.filter.closed")],
+          ] as const as [f, Icon, label] (f)}
             <button
               type="button"
               aria-pressed={filter === f}
-              class={`h-6 rounded px-2 text-xs ${filter === f ? "bg-card font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
+              aria-label={label}
+              title={label}
+              class={`flex size-6 items-center justify-center rounded transition-colors ${filter === f ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
               onclick={() => onFilter(f)}
               data-testid={`work-graph-filter-${f}`}
-            >{label}</button>
+            ><Icon class="size-3.5" /></button>
           {/each}
         </div>
         <Button variant="ghost" size="icon-sm" aria-label={t("app.work.graph.close")} title={t("app.work.graph.close")} data-testid="work-graph-close" onclick={onClose}>

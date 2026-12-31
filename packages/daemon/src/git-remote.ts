@@ -172,10 +172,18 @@ export async function gitFetch(cwd: string, o: RemoteOptions & { defaultRemote?:
 // ---- Branch menu: push, force push, pull (Graph tab) ----
 
 const hex = (h: unknown): h is string => isHash(h);
+const REF_BAD = /[\0-\x20\x7f~^:?*[\\]/;
+const validRef = (ref: string) =>
+  ref.length <= 255 && !REF_BAD.test(ref) && !ref.includes("..") && !ref.includes("@{") && !ref.endsWith("/") && !ref.endsWith(".lock") && !ref.endsWith(".") && !ref.includes("//");
 /** Only local branches: a push or pull never acts on HEAD, a sha, a tag or a remote branch. */
 export function branchRef(ref: unknown): string {
-  const ok = typeof ref === "string" && ref.length <= 255 && /^refs\/heads\/[^\0-\x20\x7f~^:?*[\\]+$/.test(ref) && !ref.includes("..") && !ref.includes("@{") && !ref.endsWith("/") && !ref.endsWith(".lock") && !ref.endsWith(".") && !ref.includes("//");
-  if (!ok) throw new WorktreeError("bad_request", "Not a local branch");
+  if (typeof ref !== "string" || !ref.startsWith("refs/heads/") || !validRef(ref)) throw new WorktreeError("bad_request", "Not a local branch");
+  return ref;
+}
+/** Local or remote-tracking branch for Merge and Rebase (and the `git.branch` data behind them); push and pull still take only `branchRef`. */
+export function mergeRef(ref: unknown): string {
+  const remote = typeof ref === "string" && ref.startsWith("refs/remotes/") && ref.slice("refs/remotes/".length).includes("/") && !ref.endsWith("/HEAD");
+  if (typeof ref !== "string" || !(ref.startsWith("refs/heads/") || remote) || !validRef(ref)) throw new WorktreeError("bad_request", "Not a branch");
   return ref;
 }
 
@@ -198,51 +206,54 @@ export async function branchInfo(top: string, ref: string, env: NodeJS.ProcessEn
   const own = rows((await local(top, ["for-each-ref", f("%(refname)", "%(objectname)", "%(upstream)", "%(upstream:remotename)", "%(upstream:remoteref)", "%(push:remotename)", "%(worktreepath)"), "--", ref], env)).out).find((r) => r[0] === ref);
   if (!own) throw new WorktreeError("bad_request", "Unknown branch");
   const [, localHash = "", upstream = "", upRemote = "", upRef = "", pushRemote = "", worktree = ""] = own;
-  const remoteRefs = new Map<string, string>();
-  const symrefs = new Map<string, string>();
-  for (const r of rows((await local(top, ["for-each-ref", f("%(refname)", "%(objectname)", "%(symref)"), "--", "refs/remotes"], env)).out)) {
-    remoteRefs.set(r[0]!, r[1]!);
-    if (r[2]) symrefs.set(r[0]!, r[2]);
-  }
   const info: GitBranchInfo = { ref, local: localHash };
   // git prints `C:/x/y` on Windows: shown in the platform's own form, like every other path.
   const co = checkedOutOf(worktree, top);
   if (co) info.checkedOut = co;
-  if (upstream) info.upstream = upstream.replace(/^refs\/(heads|remotes)\//, "");
-  if (upstream.startsWith("refs/remotes/") && remoteRefs.has(upstream)) info.upstreamHash = remoteRefs.get(upstream);
-  const only = remotes.size === 1 ? [...remotes][0] : undefined;
-  const remote = [pushRemote, upRemote !== "." ? upRemote : "", only, remotes.has("origin") ? "origin" : undefined].find((r) => r && remotes.has(r));
   const why: NonNullable<GitBranchInfo["why"]> = {};
-  if (!remote) {
-    why.push = "No remote";
-    why.forcePush = "No remote";
-  } else {
-    const remoteRef = upRemote === remote && upRef ? upRef : ref;
-    const tracking = `refs/remotes/${remote}/${remoteRef.replace(/^refs\/heads\//, "")}`;
-    info.remote = remote;
-    info.remoteRef = remoteRef;
-    const trackingHash = remoteRefs.get(tracking);
-    if (trackingHash) {
-      info.tracking = tracking;
-      info.trackingHash = trackingHash;
-      info.isDefault = symrefs.get(`refs/remotes/${remote}/HEAD`) === tracking;
-      const lr = await local(top, ["rev-list", "--left-right", "--count", `${ref}...${tracking}`], env);
-      const [a, b] = lr.out.split(/\s+/).map(Number);
-      if (Number.isInteger(a) && Number.isInteger(b)) {
-        info.ahead = a;
-        info.behind = b;
-      }
+  // Push, pull and tracking belong to local branches; a remote-tracking ref only gets the merge/rebase data below.
+  if (!ref.startsWith("refs/remotes/")) {
+    const remoteRefs = new Map<string, string>();
+    const symrefs = new Map<string, string>();
+    for (const r of rows((await local(top, ["for-each-ref", f("%(refname)", "%(objectname)", "%(symref)"), "--", "refs/remotes"], env)).out)) {
+      remoteRefs.set(r[0]!, r[1]!);
+      if (r[2]) symrefs.set(r[0]!, r[2]);
     }
-    const spec = `${ref}:${remoteRef}`;
-    info.push = [...PUSH, ...(upstream ? [] : ["--set-upstream"]), remote, spec];
-    if (trackingHash) info.forcePush = [...PUSH, `--force-with-lease=${remoteRef}:${trackingHash}`, remote, spec];
-    else why.forcePush = `No ${remote}/${remoteRef.replace(/^refs\/heads\//, "")} yet: fetch first`;
+    if (upstream) info.upstream = upstream.replace(/^refs\/(heads|remotes)\//, "");
+    if (upstream.startsWith("refs/remotes/") && remoteRefs.has(upstream)) info.upstreamHash = remoteRefs.get(upstream);
+    const only = remotes.size === 1 ? [...remotes][0] : undefined;
+    const remote = [pushRemote, upRemote !== "." ? upRemote : "", only, remotes.has("origin") ? "origin" : undefined].find((r) => r && remotes.has(r));
+    if (!remote) {
+      why.push = "No remote";
+      why.forcePush = "No remote";
+    } else {
+      const remoteRef = upRemote === remote && upRef ? upRef : ref;
+      const tracking = `refs/remotes/${remote}/${remoteRef.replace(/^refs\/heads\//, "")}`;
+      info.remote = remote;
+      info.remoteRef = remoteRef;
+      const trackingHash = remoteRefs.get(tracking);
+      if (trackingHash) {
+        info.tracking = tracking;
+        info.trackingHash = trackingHash;
+        info.isDefault = symrefs.get(`refs/remotes/${remote}/HEAD`) === tracking;
+        const lr = await local(top, ["rev-list", "--left-right", "--count", `${ref}...${tracking}`], env);
+        const [a, b] = lr.out.split(/\s+/).map(Number);
+        if (Number.isInteger(a) && Number.isInteger(b)) {
+          info.ahead = a;
+          info.behind = b;
+        }
+      }
+      const spec = `${ref}:${remoteRef}`;
+      info.push = [...PUSH, ...(upstream ? [] : ["--set-upstream"]), remote, spec];
+      if (trackingHash) info.forcePush = [...PUSH, `--force-with-lease=${remoteRef}:${trackingHash}`, remote, spec];
+      else why.forcePush = `No ${remote}/${remoteRef.replace(/^refs\/heads\//, "")} yet: fetch first`;
+    }
+    if (!upstream) why.pull = "No upstream branch";
+    else if (upRemote === "." || !upRemote || !upRef) why.pull = "The upstream is a local branch: pull in a terminal";
+    else if (info.checkedOut === "here") info.pull = [...HARDEN, "pull", "--no-recurse-submodules", "--no-rebase", "--ff-only", upRemote, upRef];
+    else if (info.checkedOut) why.pull = `Checked out in ${info.checkedOut}: pull there`;
+    else info.pull = [...HARDEN, "fetch", "--no-recurse-submodules", upRemote, `${upRef}:${ref}`];
   }
-  if (!upstream) why.pull = "No upstream branch";
-  else if (upRemote === "." || !upRemote || !upRef) why.pull = "The upstream is a local branch: pull in a terminal";
-  else if (info.checkedOut === "here") info.pull = [...HARDEN, "pull", "--no-recurse-submodules", "--no-rebase", "--ff-only", upRemote, upRef];
-  else if (info.checkedOut) why.pull = `Checked out in ${info.checkedOut}: pull there`;
-  else info.pull = [...HARDEN, "fetch", "--no-recurse-submodules", upRemote, `${upRef}:${ref}`];
   // Merge and rebase act on HEAD: what the menu showed of it (`headRef`, `headHash`) is checked again before the run.
   const head = (await local(top, ["rev-parse", "--verify", "-q", "HEAD"], env)).out;
   const headRef = (await local(top, ["symbolic-ref", "-q", "HEAD"], env)).out;
@@ -254,8 +265,8 @@ export async function branchInfo(top: string, ref: string, env: NodeJS.ProcessEn
     why.merge = blocked;
     why.rebase = blocked;
   } else {
-    // The short name gives the message "Merge branch 'x'" (the full ref would print `refs/heads/x`); when git reads it as something else (a tag), the full ref.
-    const short = ref.slice(11);
+    // The short name gives the message "Merge branch 'x'" (a remote-tracking ref: `origin/x`); when git reads it as something else (a tag), the full ref.
+    const short = ref.replace(/^refs\/(heads|remotes)\//, "");
     const same = (await local(top, ["rev-parse", "--verify", "-q", `${short}^{commit}`], env)).out === info.local;
     info.merge = [...HARDEN, "merge", "--no-edit", same ? short : ref];
     info.rebase = [...HARDEN, "rebase", ref];
@@ -264,9 +275,9 @@ export async function branchInfo(top: string, ref: string, env: NodeJS.ProcessEn
   return info;
 }
 
-/** Menu data of a local branch; null outside a work tree. */
+/** Menu data of a local or remote-tracking branch; null outside a work tree. */
 export async function gitBranch(cwd: string, ref: string, o: RemoteOptions): Promise<GitBranchResult["branch"]> {
-  const r = branchRef(ref);
+  const r = mergeRef(ref);
   const top = await topIn(cwd, o.allowed);
   if (!top) return null;
   const { names } = await remoteConfigOf(top);

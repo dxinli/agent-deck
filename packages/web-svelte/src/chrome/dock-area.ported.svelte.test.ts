@@ -26,7 +26,7 @@ it("renders a labelled tablist with the active pane selected; click selects", as
   await render();
   expect(el.querySelector('[role="tablist"]')!.getAttribute("aria-label")).toBe("Side panel");
   const tabs = [...el.querySelectorAll<HTMLElement>('[role="tab"]')];
-  expect(tabs.map((t) => squash(t.textContent))).toEqual(["git3", "files", "work"]);
+  expect(tabs.map((t) => squash(t.textContent))).toEqual(["git", "files", "work"]);
   expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual(["false", "true", "false"]);
   tabs[0]!.click(); await settle();
   expect(fns.onSelect).toHaveBeenCalledWith("git");

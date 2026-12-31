@@ -15,7 +15,7 @@
     extra?: Snippet;
   }
 
-  let { area, panes, active, changes, onSelect, extra }: Props = $props();
+  let { area, panes, active, onSelect, extra }: Props = $props();
 
   const keys = $derived([...panes]);
   const selected = $derived(active);
@@ -40,14 +40,12 @@
     data-command={paneCommand(p)}
   >
     {paneTabText(p)}
-    {#if p === "git" && changes > 0}<span class="text-muted-foreground tabular-nums">{changes}</span>{/if}
   </Button>
 {/snippet}
 
 {#snippet menuLabel(k: string)}
   {@const p = k as PaneId}
   {paneTabText(p)}
-  {#if p === "git" && changes > 0}<span class="ml-1 text-muted-foreground tabular-nums">{changes}</span>{/if}
 {/snippet}
 
 <div class="hidden items-center gap-1 border-b px-2 py-1 lg:flex">

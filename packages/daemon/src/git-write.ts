@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { rewordArgv, tagCreateArgv, validateCommitMessage } from "@agent-deck/protocol";
 import type { CommitMessageFormat, GitCommitMenu, GitTagInfo, GitTagSigning, GitCommitted, GitOperation, GitOperationKind, GitRollbackFile, GitRollbackPreview, GitStash, HistoryReason } from "@agent-deck/protocol";
 import { gitOperation, gitRefs, hostOf, isHash, pinScope, repoPath, topIn, WorktreeError } from "./git.ts";
-import { branchInfo, branchRef, checkTagName, exclusive, gitBranch, HARDEN, localTagHash, MAX_ERROR, remoteConfigOf, tidy, writeEnv, type RemoteOptions } from "./git-remote.ts";
+import { branchInfo, branchRef, checkTagName, exclusive, gitBranch, HARDEN, localTagHash, MAX_ERROR, mergeRef, remoteConfigOf, tidy, writeEnv, type RemoteOptions } from "./git-remote.ts";
 import { openChecked, OPEN_READ, readAll, sameFile } from "./fd-check.ts";
 import { runGit } from "./git-runner.ts";
 import { MAX_BYTES } from "./local-history.ts";
@@ -142,7 +142,7 @@ type MergeRebase = { ref: unknown; local: unknown; headRef: unknown; headHash: u
  * to the same words, against the same branch and HEAD. A stop on conflicts is a success whose reply has `operation`. Null outside a work tree.
  */
 export async function gitMergeRebase(cwd: string, verb: "merge" | "rebase", o: MergeRebase): Promise<Written | null> {
-  const ref = branchRef(o.ref);
+  const ref = mergeRef(o.ref);
   if (!isHash(o.local) || !isHash(o.headHash) || typeof o.headRef !== "string") throw bad("ref, local, headRef and headHash must be a branch, commit hashes and the shown HEAD");
   if (!Array.isArray(o.argv) || o.argv.length > 64 || !o.argv.every((a) => typeof a === "string")) throw bad("Missing command");
   const shown = o.argv as string[];
@@ -152,7 +152,7 @@ export async function gitMergeRebase(cwd: string, verb: "merge" | "rebase", o: M
     return exclusive(top, async () => {
       const env = await writeEnvNoEditor(top);
       const info = await branchInfo(top, ref, env, new Set());
-      if (o.local !== info.local) throw new WorktreeError("stale", `${ref.slice(11)} moved since the menu opened: reopen it`);
+      if (o.local !== info.local) throw new WorktreeError("stale", `${ref.replace(/^refs\/(heads|remotes)\//, "")} moved since the menu opened: reopen it`);
       if (o.headRef !== info.headRef || o.headHash !== info.headHash) throw new WorktreeError("stale", "HEAD moved since the menu opened: reopen it");
       const argv = info[verb];
       if (!argv) throw bad(info.why?.[verb] ?? `${verb} is not available`);

@@ -176,6 +176,24 @@ describe("merge and rebase", () => {
     expect(await gitOperation(r.dir)).toBeUndefined();
     expect((await gitDiff(r.dir, { base: "head", ...r.o }))!.operation).toBeUndefined();
   });
+  it("merges and rebases a remote-tracking branch", async () => {
+    const r = repo();
+    run(r.dir, "checkout", "-q", "-b", "side", "main~1");
+    put(r.dir, "s.txt", "s\n");
+    run(r.dir, "add", "-A");
+    run(r.dir, "commit", "-q", "-m", "s");
+    const side = run(r.dir, "rev-parse", "side");
+    run(r.dir, "update-ref", "refs/remotes/origin/side", side);
+    run(r.dir, "checkout", "-q", "main");
+    const merged = await start(r, "merge", "refs/remotes/origin/side");
+    expect(merged!.operation).toBeUndefined();
+    expect(run(r.dir, "log", "-1", "--format=%P").split(" ")).toHaveLength(2);
+    expect(run(r.dir, "log", "-1", "--format=%s")).toBe("Merge remote-tracking branch 'origin/side'");
+    run(r.dir, "checkout", "-q", "other");
+    const rebased = await start(r, "rebase", "refs/remotes/origin/side");
+    expect(rebased!.operation).toBeUndefined();
+    expect(run(r.dir, "merge-base", "refs/remotes/origin/side", "HEAD")).toBe(run(r.dir, "rev-parse", "refs/remotes/origin/side"));
+  });
   it("rebases cleanly to a linear history", async () => {
     const r = repo();
     run(r.dir, "checkout", "-q", "-b", "side", "main~1");

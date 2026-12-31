@@ -62,6 +62,7 @@
   import type { RowMenuItem } from "./rollback-dialog.types.ts";
   import CommitBox from "./commit-box.svelte";
   import ConflictBanner from "./conflict-banner.svelte";
+  import ChangesSummary from "./changes-summary.svelte";
   import GitOpResult from "./git-op-result.svelte";
   import RepoIcon from "./repo-selector-repo-icon.svelte";
   import RepoSelector from "./repo-selector.svelte";
@@ -74,7 +75,7 @@
   type Side = { base?: string; before?: string; after?: string; error?: string; notice?: boolean; stats?: Stats; large?: boolean; image?: { before?: ImagePane; after?: ImagePane } };
   type GitListRow = GitRow & { dirty?: number; dirtyOnly?: boolean; repoRel?: string };
 
-  /** `hidden`: mounted behind another pane, only to report `onCount` (the listed files) for the pane tab. */
+  /** `hidden`: mounted behind another pane, only to report `onCount` and `onSummary` for the pane tab / Git pane. */
   interface Props {
     client: Client;
     view: SessionView;
@@ -84,6 +85,10 @@
     onCopy?: (text: string, what: string) => void;
     hidden?: boolean;
     onCount?: (n: number) => void;
+    /** The listed file count and the summed line stats: the Git pane shows them to switch back from a commit. */
+    onSummary?: (summary: { count: number; added: number; removed: number; hasStats: boolean }) => void;
+    /** The changed summary text selects Current changes (Git pane). */
+    onSelectChanges?: () => void;
     /** Keys the panel's own diff mode choice (kept in memory while the page lives). */
     sessionId?: string;
     /** The starting mode choice when the session has none (the popup copies the side panel's without writing it back). */
@@ -123,7 +128,7 @@
     commitBoxSeq?: number;
   }
 
-  let { client, view, cwd, onOpen, onCopy, hidden, onCount, sessionId, initialChoice, onPopOut, reveal, emptyText, repos, ignoreSubmodules, onReload, onGitWrite, onResolve, project, onSend, generateGap, embedded, stacked, refreshSeq, commitBoxSeq }: Props = $props();
+  let { client, view, cwd, onOpen, onCopy, hidden, onCount, onSummary, onSelectChanges, sessionId, initialChoice, onPopOut, reveal, emptyText, repos, ignoreSubmodules, onReload, onGitWrite, onResolve, project, onSend, generateGap, embedded, stacked, refreshSeq, commitBoxSeq }: Props = $props();
 
   const narrowNow = narrowRune();
   const narrow = $derived(narrowNow.current);
@@ -659,11 +664,17 @@
   let listEl = $state<HTMLDivElement | null>(null);
   $effect(() => {
     const n = rows.length;
-    untrack(() => onCount?.(n));
+    const added = total.added;
+    const removed = total.removed;
+    const hasStats = rows.some((r) => r.stats);
+    untrack(() => {
+      onCount?.(n);
+      onSummary?.({ count: n, added, removed, hasStats });
+    });
   });
   $effect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (hidden || compact || listEl?.checkVisibility?.() === false || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+      if (hidden || compact || embedded || listEl?.checkVisibility?.() === false || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
       // The side panel's keys stop while the popup viewer (a modal dialog without this panel) shows.
       const modal = document.querySelector('[aria-modal="true"]');
       if (modal && !modal.contains(listEl)) return;
@@ -871,7 +882,7 @@
   {/if}
 {/snippet}
 
-{#snippet modeSelect()}
+{#snippet modeSelect(grow = false)}
   <Select
     repick
     value={mode}
@@ -882,7 +893,7 @@
       offer("diffMode", { mode: v as DiffMode, def: loadDiffMode(), streak: streak(v) }, () => saveDiffMode(v as DiffMode));
     }}
   >
-    <SelectTrigger aria-label={t("files.changes.diffMode")} data-testid="diff-mode" class={cn("min-w-0", compact ? "flex-1 data-[size=default]:h-11" : "w-40 shrink-0 data-[size=default]:h-7")}>
+    <SelectTrigger aria-label={t("files.changes.diffMode")} data-testid="diff-mode" class={cn("min-w-0", compact ? `${grow ? "flex-1" : "w-32 shrink-0"} data-[size=default]:h-9 max-md:data-[size=default]:h-11` : "w-40 shrink-0 data-[size=default]:h-7")}>
       <SelectValue>
         {#snippet children(v)}{v ? t(MODE_KEY[v as DiffMode]) : ""}{/snippet}
       </SelectValue>
@@ -966,10 +977,7 @@
 
 {#snippet counts()}
   {#if rows.length > 0}
-    <span class="truncate font-medium">
-      {t("files.changes.count", { count: rows.length })}
-    </span>
-    {#if rows.some((r) => r.stats)}<StatsText stats={total} />{/if}
+    <ChangesSummary count={rows.length} stats={rows.some((r) => r.stats) ? total : undefined} onclick={onSelectChanges} title={onSelectChanges ? t("files.changes.showCurrent") : undefined} />
   {/if}
 {/snippet}
 
@@ -1002,58 +1010,60 @@
   <div bind:this={panelEl} class="flex min-h-0 flex-1 flex-col" {hidden} data-testid="changes-panel">
     {#if compact}
       <div class="shrink-0 border-b">
-        <div class="flex min-h-14 flex-wrap items-center gap-2 px-3 py-1">
-          {@render modeSelect()}
-          <div class="flex flex-wrap items-center gap-2 max-md:gap-2" data-testid="changes-actions">
-            {#if rows.length > 0}
-              <Button size="sm" variant="outline" class="h-11" onclick={() => (expanded = allExpanded ? {} : Object.fromEntries(shown.map((r) => [r.path, true])))} data-testid="expand-all">
-                {#if allExpanded}<ChevronsDownUpIcon />{:else}<ChevronsUpDownIcon />{/if} {allExpanded ? t("files.changes.collapseAll") : t("files.changes.expandAll")}
-              </Button>
-            {/if}
-            {#if embedded && shown.length > 0}
-              <span class="font-mono text-muted-foreground text-xs" data-testid="file-position">{index + 1}/{shown.length}</span>
-              <Button size="icon-sm" variant="ghost" disabled={!shown.length} onclick={() => cycle(-1)} title={t("files.changes.prevTitle")} aria-label={t("files.changes.prev")}>
-                <ArrowLeftIcon />
-              </Button>
-              <Button size="icon-sm" variant="ghost" disabled={!shown.length} onclick={() => cycle(1)} title={t("files.changes.nextTitle")} aria-label={t("files.changes.next")}>
-                <ArrowRightIcon />
-              </Button>
-            {/if}
-            {#if embedded}{@render styleToggle()}{/if}
-            {#if !embedded}
+        {#if embedded}
+          <div class="flex min-h-11 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1.5" data-testid="changes-header">
+            {@render modeSelect(false)}
+            {@render counts()}
+            {@render hiddenNote()}
+            <label class="relative flex min-w-20 flex-1 items-center">
+              <SearchIcon class="pointer-events-none absolute left-2 size-4 text-faint" aria-hidden="true" />
+              <input
+                type="search"
+                bind:value={filter}
+                placeholder={t("files.changes.filter")}
+                aria-label={t("files.changes.filter")}
+                class="h-9 w-full rounded-md bg-secondary/60 pr-2 pl-8 text-sm outline-none placeholder:text-muted-foreground hover:bg-secondary focus-visible:bg-secondary focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
+                data-testid="changes-filter"
+              />
+            </label>
+            <div class="ml-auto flex shrink-0 items-center gap-1" data-testid="changes-actions">
+              {#if onPopOut}
+                <Button size="icon-sm" variant="ghost" class="size-9 max-md:size-11" onclick={onPopOut} title={t("files.changes.popup")} aria-label={t("files.changes.popupLong")} data-testid="changes-popout">
+                  <Maximize2Icon />
+                </Button>
+              {/if}
+            </div>
+          </div>
+        {:else}
+          <div class="flex min-h-14 flex-wrap items-center gap-2 px-3 py-1">
+            {@render modeSelect(true)}
+            <div class="flex flex-wrap items-center gap-2 max-md:gap-2" data-testid="changes-actions">
+              {#if rows.length > 0}
+                <Button size="sm" variant="outline" class="h-11" onclick={() => (expanded = allExpanded ? {} : Object.fromEntries(shown.map((r) => [r.path, true])))} data-testid="expand-all">
+                  {#if allExpanded}<ChevronsDownUpIcon />{:else}<ChevronsUpDownIcon />{/if} {allExpanded ? t("files.changes.collapseAll") : t("files.changes.expandAll")}
+                </Button>
+              {/if}
               <Button size="icon-sm" variant="ghost" class="size-11" onclick={refreshNow} title={t("app.dock.refresh")} aria-label={t("app.dock.refresh")} data-testid="changes-refresh">
                 <RefreshCwIcon />
               </Button>
-            {/if}
-            {#if onPopOut}
-              <Button size="icon-sm" variant="ghost" class="size-11" onclick={onPopOut} title={t("files.changes.popup")} aria-label={t("files.changes.popupLong")} data-testid="changes-popout">
-                <Maximize2Icon />
-              </Button>
-            {/if}
+              {#if onPopOut}
+                <Button size="icon-sm" variant="ghost" class="size-11" onclick={onPopOut} title={t("files.changes.popup")} aria-label={t("files.changes.popupLong")} data-testid="changes-popout">
+                  <Maximize2Icon />
+                </Button>
+              {/if}
+            </div>
           </div>
-        </div>
-        {#if selectorShown && !embedded && repos?.list}<div class="flex min-h-11 items-center border-t px-3" data-testid="repo-row">{@render repoSelect()}</div>{/if}
+          {#if selectorShown && repos?.list}<div class="flex min-h-11 items-center border-t px-3" data-testid="repo-row">{@render repoSelect()}</div>{/if}
+          {#if rows.length > 0 || !gitMode}
+            <div class="flex min-h-11 items-center gap-2 border-t px-3">
+              {@render counts()}
+              {@render hiddenNote()}
+              <div class="ml-auto flex items-center">{#if !gitMode}{@render scopeGroup()}{/if}</div>
+            </div>
+          {/if}
+        {/if}
         {#if effective === "branch"}<div class="flex min-h-11 items-center border-t px-3" data-testid="branch-row">{@render branchSelect()}</div>{/if}
-        {#if embedded}
-          <label class="relative flex items-center border-t px-3 py-1">
-            <SearchIcon class="pointer-events-none absolute left-5 size-4 text-faint" aria-hidden="true" />
-            <input
-              type="search"
-              bind:value={filter}
-              placeholder={t("files.filter")}
-              aria-label={t("files.filter")}
-              class="h-11 w-full rounded-md bg-secondary/60 pr-2 pl-8 text-sm outline-none placeholder:text-muted-foreground hover:bg-secondary focus-visible:bg-secondary focus-visible:ring-2 focus-visible:ring-ring"
-              data-testid="changes-filter"
-            />
-          </label>
-        {/if}
-        {#if rows.length > 0 || !gitMode}
-          <div class="flex min-h-11 items-center gap-2 border-t px-3">
-            {@render counts()}
-            {@render hiddenNote()}
-            <div class="ml-auto flex items-center">{#if !gitMode}{@render scopeGroup()}{/if}</div>
-          </div>
-        {/if}
+        {#if !gitMode && embedded}<div class="flex items-center gap-2 border-t px-3 py-1.5">{@render scopeGroup()}</div>{/if}
       </div>
     {:else}
       <div class="flex min-h-10 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b px-3 py-1">
@@ -1062,18 +1072,18 @@
         {#if effective === "branch"}{@render branchSelect()}{/if}
         {@render counts()}
         <div class="ml-auto flex items-center gap-1" data-testid="changes-actions">
-          {#if shown.length > 0}
-            <span class="font-mono text-muted-foreground text-xs" data-testid="file-position">
-              {index + 1}/{shown.length}
-            </span>
-          {/if}
-          <Button size="icon-sm" variant="ghost" disabled={!shown.length} onclick={() => cycle(-1)} title={t("files.changes.prevTitle")} aria-label={t("files.changes.prev")}>
-            <ArrowLeftIcon />
-          </Button>
-          <Button size="icon-sm" variant="ghost" disabled={!shown.length} onclick={() => cycle(1)} title={t("files.changes.nextTitle")} aria-label={t("files.changes.next")}>
-            <ArrowRightIcon />
-          </Button>
           {#if !embedded}
+            {#if shown.length > 0}
+              <span class="font-mono text-muted-foreground text-xs" data-testid="file-position">
+                {index + 1}/{shown.length}
+              </span>
+            {/if}
+            <Button size="icon-sm" variant="ghost" disabled={!shown.length} onclick={() => cycle(-1)} title={t("files.changes.prevTitle")} aria-label={t("files.changes.prev")}>
+              <ArrowLeftIcon />
+            </Button>
+            <Button size="icon-sm" variant="ghost" disabled={!shown.length} onclick={() => cycle(1)} title={t("files.changes.nextTitle")} aria-label={t("files.changes.next")}>
+              <ArrowRightIcon />
+            </Button>
             <Button size="icon-sm" variant="ghost" onclick={refreshNow} title={t("app.dock.refresh")} aria-label={t("app.dock.refresh")} data-testid="changes-refresh">
               <RefreshCwIcon />
             </Button>
@@ -1083,7 +1093,7 @@
               <Maximize2Icon />
             </Button>
           {/if}
-          {@render styleToggle()}
+          {#if !embedded}{@render styleToggle()}{/if}
         </div>
       </div>
     {/if}
@@ -1094,21 +1104,6 @@
     {/if}
     {#if operation}
       <ConflictBanner {client} cwd={gitCwd} exact={!!repo} {operation} {repoName} {onOpen} {onResolve} />
-    {/if}
-    {#if commitMode && !operation}
-      <CommitBox {client} cwd={gitCwd} {project} exact={!!repo} {repoName} rows={commitRows} {checked} onChecked={(c: Set<string>) => (checked = c)} base={gitDiff?.base} onCommitted={onGitWrite} onRollback={(p: string[]) => (rollbackPaths = p)} {generateGap} />
-      <RollbackDialog
-        {client}
-        cwd={gitCwd}
-        exact={!!repo}
-        {repoName}
-        paths={rollbackPaths}
-        onClose={() => (rollbackPaths = undefined)}
-        onDone={(p: string[]) => {
-          checked = new Set([...checked].filter((x) => !p.includes(commitRows.find((r) => r.path === x)?.rel ?? "")));
-          onGitWrite?.();
-        }}
-      />
     {/if}
     <!-- The result of a Continue or Abort stays after the banner is gone, in every mode. -->
     {#if git !== false}<GitOpResult cwd={gitCwd} {...OP_RESULT_IDS} />{/if}
@@ -1146,8 +1141,8 @@
             <input
               type="search"
               bind:value={filter}
-              placeholder={t("files.filter")}
-              aria-label={t("files.filter")}
+              placeholder={t("files.changes.filter")}
+              aria-label={t("files.changes.filter")}
               class="h-8 w-full rounded-md bg-secondary/60 pr-2 pl-8 text-sm outline-none placeholder:text-muted-foreground hover:bg-secondary focus-visible:bg-secondary focus-visible:ring-2 focus-visible:ring-ring"
               data-testid="changes-filter"
             />
@@ -1187,6 +1182,21 @@
           {/key}
         {/if}
       </div>
+    {/if}
+    {#if commitMode && !operation}
+      <CommitBox {client} cwd={gitCwd} {project} exact={!!repo} {repoName} rows={commitRows} {checked} onChecked={(c: Set<string>) => (checked = c)} base={gitDiff?.base} onCommitted={onGitWrite} onRollback={(p: string[]) => (rollbackPaths = p)} {generateGap} />
+      <RollbackDialog
+        {client}
+        cwd={gitCwd}
+        exact={!!repo}
+        {repoName}
+        paths={rollbackPaths}
+        onClose={() => (rollbackPaths = undefined)}
+        onDone={(p: string[]) => {
+          checked = new Set([...checked].filter((x) => !p.includes(commitRows.find((r) => r.path === x)?.rel ?? "")));
+          onGitWrite?.();
+        }}
+      />
     {/if}
   </div>
 {/if}

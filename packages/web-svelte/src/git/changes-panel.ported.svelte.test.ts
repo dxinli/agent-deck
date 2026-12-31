@@ -237,13 +237,13 @@ it("leaves ← / → alone while the file list is not on screen (side panel clos
 it("the header total is left out when no file has stats (one deleted file with an unknown before)", async () => {
   root.render(ChangesPanel, { client: fakeClient({}), view: view([edit("e1", "/p/gone.ts", "x", "y")]), cwd: "/p", onOpen: () => {} }); await settle();
   await flush();
-  expect(squash(el.querySelector("[data-testid=changes-panel] > div")!.textContent)).toMatch(/1Changedfile1\/1/);
+  expect(squash(el.querySelector("[data-testid=changes-panel] > div")!.textContent)).toMatch(/1file1\/1/);
   expect(el.querySelectorAll("[data-testid=change-stats]")).toHaveLength(0);
 });
 
-it("the git pane tab shows the changed file count, like OpenCode's Files Changed N", async () => {
+it("the git pane tab has the fixed name without the changed file count", async () => {
   root.render(PaneTabs, { panes: ["git", "files"], value: "files", onChange: () => {}, changes: 3 }); await settle();
-  expect(squash(el.querySelector("[data-testid=pane-git]")!.textContent)).toBe("git3");
+  expect(squash(el.querySelector("[data-testid=pane-git]")!.textContent)).toBe("git");
   expect(squash(el.querySelector("[data-testid=pane-files]")!.textContent)).toBe("files");
   root.render(PaneTabs, { panes: ["git", "files"], value: "files", onChange: () => {}, changes: 0 }); await settle();
   expect(squash(el.querySelector("[data-testid=pane-git]")!.textContent)).toBe("git");
@@ -360,7 +360,7 @@ it("hides a file the session created and deleted again (live original null, or a
   root.render(ChangesPanel, { client: client, view: view(parts), cwd: "/p", onOpen: () => {} }); await settle();
   await flush();
   expect(rows()).toEqual(["Modified a.ts, +1 -1"]);
-  expect(el.textContent).toContain("1 Changed file");
+  expect(el.textContent).toContain("1 file");
 });
 
 it("a deleted file without a known before (restored transcript) shows the D badge without per-call stats", async () => {
@@ -377,7 +377,7 @@ it("filters the file list by path, like OpenCode's Filter files", async () => {
   const parts = [edit("e1", "/p/src/a.ts", "a = 1", "a = 2"), edit("e2", "/p/b.ts", "x = 1", "x = 9")];
   root.render(ChangesPanel, { client: client, view: view(parts), cwd: "/p", onOpen: () => {} }); await settle();
   await flush();
-  const input = el.querySelector<HTMLInputElement>("input[aria-label='Filter files']")!;
+  const input = el.querySelector<HTMLInputElement>("input[data-testid='changes-filter']")!;
   const type = (v: string) =>
     act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, v);
@@ -646,9 +646,9 @@ it("below md: the mode select's 44px row holds no Reload button, the count and s
   expect(mode().className).toContain("h-11");
   const first = mode().parentElement!;
   expect(first.querySelector("button[aria-label='Reload from disk']")).toBeNull();
-  expect(first.textContent).not.toContain("Changed file");
+  expect(first.textContent).not.toContain("1 file");
   expect(el.querySelector("[data-testid=diff-scope-project]")!.className).toContain("max-md:h-11");
-  expect(el.textContent).toContain("1 Changed file");
+  expect(el.textContent).toContain("1 file");
 });
 
 it("git modes: a CRLF file on disk against the repository's LF blob is not shown as changed line for line", async () => {
@@ -1116,7 +1116,7 @@ describe("submodule and nested repository rows", () => {
     await flush();
     expect(gitCalls(client, "git.status")).toEqual([{ type: "git.status", cwd: "/p/libs/lib", exact: true }]);
     expect(rows()).toEqual(["Modified libs/lib, submodule, modified content"]);
-    expect(el.textContent).toContain("1 Changed file");
+    expect(el.textContent).toContain("1 file");
     expect(el.querySelector("[data-testid=change-stats]")).toBeNull();
     expect(el.querySelector("[data-testid=submodule-badge]")).not.toBeNull();
     expect(el.querySelector("[data-testid=submodule-dirty]")!.textContent).toBe(": modified content (2 files)");
@@ -1169,7 +1169,7 @@ describe("submodule and nested repository rows", () => {
     root.render(panel(client, { repos: R([own("/p"), nested("/p", "inner", "/p")]) })); await settle();
     await flush();
     expect(rows()).toEqual(["Repository inner", "Untracked n.ts, +1 -0"]);
-    expect(el.textContent).toContain("2 Changed files");
+    expect(el.textContent).toContain("2 files");
     const row = el.querySelectorAll("[data-testid=changed-file]")[0]!;
     expect(row.querySelector("[data-testid=repo-badge]")!.textContent).toBe("repository");
     expect(row.querySelector("[data-testid=change-badge]")).toBeNull();
