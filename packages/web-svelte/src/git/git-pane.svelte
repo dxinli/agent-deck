@@ -21,7 +21,6 @@
   import { untrack } from "svelte";
   import { Button } from "@/components/ui/button";
   import ChangesPanel from "./changes-panel.svelte";
-  import ChangesSummary from "./changes-summary.svelte";
   import CommitDetail from "./git-commit-detail.svelte";
   import CommitRows from "./git-graph-panel-commit-rows.svelte";
   import BranchMenu from "./git-branch-menu.svelte";
@@ -48,7 +47,6 @@
   type Selection = { kind: "changes" } | { kind: "commit"; hash: string };
   type CommitReveal = { hash: string; seq: number; repoPath?: string };
   type PopOutTarget = { kind: "changes" } | { kind: "commit"; hash: string; repoCwd: string; exact: boolean };
-  type ChangesSummaryData = { count: number; added: number; removed: number; hasStats: boolean };
 
   interface Props {
     client: Client;
@@ -258,7 +256,6 @@
   // --- selection: Current changes by default; every time the pane opens again it returns to it ---
   let selection = $state<Selection>({ kind: "changes" });
   let wanted = $state<string>();
-  let summary = $state.raw<ChangesSummaryData>({ count: 0, added: 0, removed: 0, hasStats: false });
   const selectChanges = () => (selection = { kind: "changes" });
   let changesRefresh = $state(0);
   const refreshAll = () => {
@@ -496,7 +493,6 @@
             onOpen={onOpen}
             {onCopy}
             onCount={onCount}
-            onSummary={(s) => (summary = s)}
             onSelectChanges={selectChanges}
             onPopOut={() => onPopOut?.({ kind: "changes" })}
             reveal={reveal}
@@ -515,9 +511,6 @@
         {/key}
       </div>
       {#if selectedHash}
-        <div class="flex min-h-9 shrink-0 items-center border-b px-3 py-1" data-testid="commit-changes-bar">
-          <ChangesSummary count={summary.count} stats={summary.hasStats ? { added: summary.added, removed: summary.removed } : undefined} onclick={selectChanges} title={t("files.changes.showCurrent")} />
-        </div>
         <div class="flex min-h-0 min-w-0 flex-1 flex-col">
           {#key selectedHash}
             <CommitDetail
@@ -532,6 +525,7 @@
               stacked={stackedNow}
               repos={repoList}
               onOpen={onOpen}
+              onBack={selectChanges}
               onPopOut={(hash: string) => onPopOut?.({ kind: "commit", hash, repoCwd: gitCwd, exact })}
               onShowRepo={chooseRepo}
               {onSend}

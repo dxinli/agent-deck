@@ -191,6 +191,9 @@ _Avoid_: autostash
 **Branch switcher**:
 顶部/侧边的分支选择器：切分支、建分支、fetch、pull、push、merge、rebase、stash。
 
+**Pull request entry**:
+Git 面板的分支菜单里打开发布平台创建 PR / MR 页面的入口；请求本身在托管平台页面上创建。
+
 **Jira ticket**:
 项目管理里关联的一个 Jira 条目（设置里配 Jira 后出现）。
 
@@ -277,7 +280,7 @@ _Avoid_: dock pane
 side panel 里的 pane，只显示文件列表：顶部是一行过滤框与收起 / 定位 / 刷新按钮（没有 `Files` 标题和折叠开关），下面是文件树（过滤、git 标记、上下文菜单）和当前文件的 Timeline，根是 owner 的目录；点击文件在 **File dialog** 中打开并渲染，不在 pane 内嵌编辑器标签；文件不再作为 **Main area** 的独立标签打开。
 
 **Git pane**:
-**Side panel** 里的 **Pane**（标签固定 `git`，不显示改动数量），合并 **Current changes** 与提交历史：顶部共享仓库、分支 / 同步与筛选工具栏；历史列只有提交列表（默认 6 条提交的高度），没有单独的 Current changes 行；详情区统一用文件列表 + diff 布局（提交条目只读，Current changes 可提交与 Rollback）；侧栏内紧凑布局把模式下拉、可点击的改动摘要和筛选放在一行，CommitBox 在底部，Expand all / 上一 / 下一个文件 / unified-split 切换只在 `Maximize2` 弹窗里；点击改动摘要回到 Current changes；每次打开默认落在 Current changes。
+**Side panel** 里的 **Pane**（标签固定 `git`，不显示改动数量），合并 **Current changes** 与提交历史：顶部共享仓库、分支 / 同步与筛选工具栏；历史列只有提交列表（默认 6 条提交的高度），没有单独的 Current changes 行；详情区统一用文件列表 + diff 布局（提交条目只读，Current changes 可提交与 Rollback）；侧栏内紧凑布局把模式下拉、可点击的改动摘要和筛选放在一行，CommitBox 在底部，Expand all / 上一 / 下一个文件 / unified-split 切换只在 `Maximize2` 弹窗里；点击改动摘要回到 Current changes；提交详情在侧栏内隐藏提交信息（Pop out 后显示），用文件数前的回退按钮返回 Current changes；每次打开默认落在 Current changes。
 _Avoid_: Changes pane, Changes tab, Graph pane, Git graph pane
 
 **Current changes**:

@@ -80,6 +80,95 @@ export function isRemoteOf(link: PullRequestLink, remote: string): boolean {
   return !!r && r.host === link.host && (r.path === link.repo || r.path.endsWith(`/${link.repo}`));
 }
 
+/** The host's create page of a pull request (or merge request on GitLab) for a branch, and its head branch. */
+export type PullRequestPage = { kind: "pull" | "merge"; url: string };
+
+const refPath = (ref: string) => ref.split("/").map(encodeURIComponent).join("/");
+
+/** Parsed remote URL: web origin pieces and the repository path without `.git`. */
+function remoteUrlParts(remote: string): { scheme: string; host: string; hostname: string; port?: string; isSsh: boolean; segs: string[] } | undefined {
+  const r = remote.trim();
+  const scp = /^(?:[^@/\s]+@)?([^:/\s]+):(?!\/)(.+)$/.exec(r);
+  let scheme: string;
+  let host: string;
+  let hostname: string;
+  let port: string | undefined;
+  let isSsh: boolean;
+  let path: string;
+  if (scp && !/^[a-z][a-z0-9+.-]*:\/\//i.test(r)) {
+    scheme = "https";
+    host = hostname = scp[1]!.toLowerCase();
+    isSsh = true;
+    path = `/${scp[2]!}`;
+  } else {
+    let u: URL;
+    try {
+      u = new URL(r);
+    } catch {
+      return undefined;
+    }
+    if (u.protocol !== "http:" && u.protocol !== "https:" && u.protocol !== "ssh:" && u.protocol !== "git:") return undefined;
+    isSsh = u.protocol === "ssh:" || u.protocol === "git:";
+    scheme = u.protocol === "http:" ? "http" : "https";
+    hostname = u.hostname.toLowerCase();
+    port = u.port || undefined;
+    host = isSsh ? hostname : u.host.toLowerCase();
+    try {
+      path = decodeURIComponent(u.pathname);
+    } catch {
+      return undefined;
+    }
+  }
+  const segs = path.split("/").filter(Boolean);
+  if (segs.length) segs[segs.length - 1] = segs[segs.length - 1]!.replace(/\.git$/i, "");
+  return hostname && segs.length ? { scheme, host, hostname, port, isSsh, segs } : undefined;
+}
+
+/**
+ * The hosted repository's create page for `head` (and `base`, when known) from a remote URL:
+ * GitHub, GitLab, Bitbucket Cloud, Bitbucket Server / Data Center; undefined for any other remote or host.
+ */
+export function pullRequestPageOf(remote: string, head: string, base?: string): PullRequestPage | undefined {
+  if (!head) return undefined;
+  const p = remoteUrlParts(remote);
+  if (!p) return undefined;
+  const { hostname, segs } = p;
+  const enc = encodeURIComponent;
+  if (hostname === "github.com" && segs.length >= 2) {
+    const repo = segs.slice(0, 2).map(enc).join("/");
+    const range = base ? `${refPath(base)}...${refPath(head)}` : refPath(head);
+    return { kind: "pull", url: `https://github.com/${repo}/compare/${range}?expand=1` };
+  }
+  if (hostname === "gitlab.com" && segs.length >= 2) {
+    const repo = segs.map(enc).join("/");
+    const q = `merge_request%5Bsource_branch%5D=${enc(head)}${base ? `&merge_request%5Btarget_branch%5D=${enc(base)}` : ""}`;
+    return { kind: "merge", url: `https://gitlab.com/${repo}/-/merge_requests/new?${q}` };
+  }
+  if (hostname === "bitbucket.org" && segs.length >= 2) {
+    const repo = segs.slice(0, 2).map(enc).join("/");
+    const q = `source=${enc(head)}${base ? `&dest=${enc(base)}` : ""}`;
+    return { kind: "pull", url: `https://bitbucket.org/${repo}/pull-requests/new?${q}` };
+  }
+  // Bitbucket Server / Data Center: `/scm/<project>/<repo>` or an ssh URL on the default port 7999.
+  const scm = segs.indexOf("scm");
+  let context: string;
+  let project: string;
+  let repo: string;
+  if (scm >= 0 && segs.length - scm >= 3) {
+    context = scm ? `/${segs.slice(0, scm).map(enc).join("/")}` : "";
+    project = segs[scm + 1]!;
+    repo = segs[scm + 2]!;
+  } else if (p.isSsh && p.port === "7999" && segs.length >= 2) {
+    context = "";
+    project = segs[0]!;
+    repo = segs[1]!;
+  } else return undefined;
+  const origin = `${p.scheme}://${p.host}`;
+  const where = project.startsWith("~") ? `users/${enc(project.slice(1))}/repos/${enc(repo)}` : `projects/${enc(project)}/repos/${enc(repo)}`;
+  const q = `create&sourceBranch=${enc(`refs/heads/${head}`)}${base ? `&targetBranch=${enc(`refs/heads/${base}`)}` : ""}`;
+  return { kind: "pull", url: `${origin}${context}/${where}/pull-requests?${q}` };
+}
+
 /** The first Jira-like key a branch name holds as a whole word (`feature/ABC-12-x` → `ABC-12`), upper case. */
 export function jiraKeyInBranch(name: string): string | undefined {
   const m = /(?:^|[^A-Za-z0-9])([A-Za-z][A-Za-z0-9_]+-[1-9]\d*)(?![0-9.])/.exec(name);

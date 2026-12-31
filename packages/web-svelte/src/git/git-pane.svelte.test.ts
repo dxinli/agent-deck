@@ -248,24 +248,36 @@ it("lazy-loads 20 commits per batch at the bottom with a loading indicator, and 
   expect(logs(c).map((m) => m.skip)).toEqual([0, 20, 40, 40, 60, 60]);
 });
 
-it("shows a read-only commit in the same file list + diff layout with metadata and Maximize2, and returns to Current changes", async () => {
+it("shows a read-only commit in the same file list + diff layout with a back button, loads its diff and returns to Current changes", async () => {
   const c = fake();
   const onPopOut = vi.fn();
   const onOpen = vi.fn();
   await mount(c, { onPopOut, onOpen });
   await click(rowEls().find((r) => r.dataset.hash === hash(45)));
   expect(q("changes-panel")!.hasAttribute("hidden")).toBe(true);
-  expect(q("commit-changes-bar")!.querySelector("[data-testid=changes-summary]")!.textContent).toContain("2 files");
   const d = q("commit-detail")!;
-  expect(d.textContent).toContain("commit 45");
-  expect(d.textContent).toContain("body text");
-  expect(d.textContent).toContain("Ann");
-  expect(d.textContent).toContain(hash(45));
+  // Embedded sidebar hides the commit metadata (it shows in the Maximize2 popup).
+  expect(d.querySelector("[data-testid=commit-meta]")).toBeNull();
+  expect(d.textContent).not.toContain("commit 45");
+  expect(d.textContent).not.toContain("body text");
+  // The back button sits before the changed-file count.
+  const header = d.querySelector<HTMLElement>("[data-testid=commit-files-header]")!;
+  const back = header.querySelector<HTMLElement>("[data-testid=commit-back]")!;
+  expect(back).not.toBeNull();
+  expect(header.textContent).toContain("2 files changed");
+  expect(back.compareDocumentPosition(header.querySelector("span")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   // Same files list with A/D/M markers and stats.
   const files = [...d.querySelectorAll<HTMLElement>("[data-testid=commit-file-row]")];
   expect(files.map((f) => f.dataset.path)).toEqual(["/p/src/m.ts", "/p/new.ts"]);
   expect(files[0]!.textContent).toContain("+1");
   expect(d.querySelector("[data-testid=change-badge]")?.textContent).toBe("A");
+  // Selecting a historical file reads both sides through git.fileAt (the diff reaches the renderer).
+  await click(files[0]);
+  await vi.waitFor(() => {
+    const reads = c.sent.filter((m) => m.type === "git.fileAt" && m.path === "src/m.ts");
+    expect(reads.map((m) => m.hash).sort()).toEqual([hash(44), hash(45)].sort());
+  });
+  await vi.waitFor(() => expect(q("diff-loading")).toBeNull(), { timeout: 5000 });
   // Read-only: no CommitBox or checkboxes in the commit detail; diff still opens in the editor.
   expect(d.querySelector("[data-testid=commit-check]")).toBeNull();
   expect(d.querySelector("[data-testid=commit-button]")).toBeNull();
@@ -274,8 +286,8 @@ it("shows a read-only commit in the same file list + diff layout with metadata a
   expect(onOpen).toHaveBeenCalledWith("/p/src/m.ts");
   await click(q("commit-maximize"));
   expect(onPopOut).toHaveBeenCalledWith({ kind: "commit", hash: hash(45), repoCwd: "/p", exact: true });
-  // The changed summary text in the commit header returns to the workspace view.
-  await click(q("commit-changes-bar")!.querySelector("[data-testid=changes-summary]"));
+  // The back button in the commit header returns to the workspace view.
+  await click(back);
   expect(q("commit-detail")).toBeNull();
   expect(q("commit-changes-bar")).toBeNull();
   expect(q("changes-panel")!.hasAttribute("hidden")).toBe(false);
@@ -309,7 +321,8 @@ it("routes Show changes to Current changes with the file selected, and commit ju
   await new Promise((r) => setTimeout(r, 350));
   await flush();
   expect(logs(c).at(-1)).toMatchObject({ text: hash(4), skip: 0 });
-  await vi.waitFor(() => expect(q("commit-detail")?.textContent).toContain("commit 4"));
+  await vi.waitFor(() => expect(c.sent.some((m) => m.type === "git.commit" && m.hash === hash(4))).toBe(true));
+  expect(q("commit-detail")).not.toBeNull();
   // Show changes again switches back to Current changes.
   (view!.props as { reveal?: unknown }).reveal = { path: "/p/a.ts", seq: 2 };
   await flush();
