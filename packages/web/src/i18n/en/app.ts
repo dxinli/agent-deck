@@ -231,7 +231,6 @@ export default {
   "app.cmd.sidebarKindTui": "Show TUI sessions",
   "app.cmd.sidebarKindSdk": "Show SDK sessions",
   "app.cmd.panelToggle": "Toggle side panel",
-  "app.cmd.filetreeToggle": "Toggle file tree",
   "app.cmd.paneFiles": "Show files",
   "app.cmd.gitCommit": "Git: Commit",
   "app.cmd.gitPush": "Git: Push",

@@ -24,7 +24,7 @@ Side panel 固定有 Changes、Files、Git graph、Spec、Tickets、Artifacts �
    - 默认 `Specs & Tickets` 视图：页头单行，左侧 `Open | Closed` 图标分段筛选（默认 Open，按浏览器记住），右侧 Artifacts 切换、关系图与刷新三个图标按钮；默认视图不显示 `Specs & Tickets` 标题，也不显示健康的 tracker 名称（只有 tracker 不可用或降级时才显示状态行）。
    - 列表是紧凑分组：每个 Spec 为父行（标题 + open/closed 状态点 + 子 Ticket 进度如 `2/5`），open 的组默认展开；Ticket 为缩进子行，只保留 `#id`、截断标题、一个状态徽标（Frontier / Claimed / Blocked / Open 等）和小 blocker 标记；labels、feature 名等细节只留在详情弹窗。找不到父 Spec 的 Ticket 收在末尾 `Unlinked` 折叠组。点击 Spec / Ticket 仍打开现有 WorkDetailDialog，预览、编辑、claim / close / status、验收勾选全部保留。
    - 父子关系：`.scratch` 按 feature slug 建父子；GitHub 只认明确关系（sub-issue、`Part of #N`、wayfinder map），找不到就进 `Unlinked`，不靠编号或标题猜。
-   - 关系图是 Work 页头按钮打开的全尺寸弹窗（不常驻 480px 侧栏）：节点为 Spec 父节点 + 其 Ticket 子节点；连线为 Spec→Ticket 父子线与 Ticket→Ticket blocker 依赖箭头；样式区分 open / claimed / blocked / closed；共享 `Open | Closed` 筛选；点击节点打开详情弹窗。
+   - 关系图是 Work 页头按钮打开的全尺寸弹窗（不常驻 480px 侧栏）：节点为 Spec 父节点 + 其 Ticket 子节点；连线为 Spec→Ticket 父子线与 Ticket→Ticket blocker 依赖箭头；样式区分 open / claimed / blocked / closed；直接展示列表当前 `Open | Closed` 筛选的结果（弹窗内不再提供切换）；点击节点打开详情弹窗。
    - 关闭项默认隐藏：GitHub CLOSED 或 `.scratch` 的 `resolved/closed/done/completed` 都算 closed；只在选择 Closed 时请求或显示，服务端按状态过滤，默认不拉关闭数据。
    - Artifacts 作为 Work 内的第二个视图，通过页头 Artifacts 图标按钮（按下态）切换（按浏览器记住）；按 feature 列出 `.scratch/**/*.html`，点击仍走现有预览弹窗；不和 Spec/Ticket 列表混排，不提供单独命令。
    - 列表性能：收口成一次 daemon 聚合请求（specs + tickets + 关系 + artifacts 摘要），带内存缓存与短 TTL（约 30 秒）；列表只取轻量字段（不取正文），正文点开详情再取；GitHub 用一次 `gh` 调用并按筛选决定是否取 closed，不重复 tracker 检测与 `git remote` 解析；点 Refresh 强制 fresh；切换 Pane 不重新请求（stale-while-revalidate）；写入或 `.scratch` 相关变化时立即失效；不做后台轮询。

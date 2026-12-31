@@ -209,6 +209,13 @@ describe("Git pane in the workbench shell", () => {
     expect.soft(viewer.dataset.kind, "viewer.dataset.kind").toBe("commit");
     await vi.waitFor(() => expect(viewer.querySelector('[data-testid="commit-detail"]')?.textContent).toContain("commit 45"), { timeout: 5000 });
     expect.soft(viewer.querySelector('[data-testid="commit-meta"]')?.textContent, "viewer.querySelector('[data-testid=\"commit-meta\"]')?.textContent").toContain(hash(45));
+    // In the popup the full diff controls are available again.
+    await vi.waitFor(() => expect(viewer.querySelector('[data-testid="commit-file-row"]')).not.toBeNull(), { timeout: 5000 });
+    expect.soft(viewer.querySelector('[data-testid="commit-file-position"]'), "popup file position").not.toBeNull();
+    expect.soft(viewer.querySelector('[data-testid="commit-prev"]'), "popup previous file").not.toBeNull();
+    expect.soft(viewer.querySelector('[data-testid="commit-next"]'), "popup next file").not.toBeNull();
+    expect.soft(viewer.querySelector('[data-testid="commit-diff-unified"]'), "popup unified toggle").not.toBeNull();
+    expect.soft(viewer.querySelector('[data-testid="commit-filter-toggle"]'), "popup filter toggle").not.toBeNull();
   });
 
   it("pane.git, mod+shift+g and the palette Show git reset the Git pane to Current changes even when a commit is selected", async () => {

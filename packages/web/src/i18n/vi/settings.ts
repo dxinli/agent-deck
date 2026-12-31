@@ -467,7 +467,6 @@ export default {
   "shortcut.focus.next": "Yêu cầu chờ tiếp theo",
   "shortcut.sidebar.toggle": "Bật/tắt thanh bên",
   "shortcut.panel.toggle": "Bật/tắt bảng bên",
-  "shortcut.filetree.toggle": "Bật/tắt cây tệp",
   "shortcut.pane.files": "Hiện tệp",
   "shortcut.git.commit": "Commit",
   "shortcut.git.push": "Push",

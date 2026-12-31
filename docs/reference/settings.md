@@ -31,6 +31,7 @@ Databases 不新增设置段：Data endpoint 映射是 Hub 本地运行态，存
 - 效果：该 CLI 不注入账号 token（`CLAUDE_CODE_OAUTH_TOKEN` / `CODEX_API_KEY`），Settings 与 Project settings 里的账号选择器禁用并说明原因；project 级 `account` 覆盖同样被忽略。
 - 只看 user 级文件，每次现读磁盘（创建 / 重启 Session、`settings.get`）；`settings.get` 的 `daemon.externalProvider` 回报 `{ claude, codex }`。
 - 切换不自动重启 Session：新开 / Restart 才生效。
+- commit message 生成的一次性 Claude 调用也读取 user 级设置（`--setting-sources user`），因此外部 provider 的 base URL、token 与模型映射直接生效；`--safe-mode` 继续跳过 hooks、插件与自定义命令。
 
 ## Commit message
 
@@ -49,7 +50,7 @@ TUI-only 化之后删掉的段留在 `packages/daemon/src/settings.ts` 的 `REMO
 
 ## 浏览器侧状态
 
-- 工作台布局（每个浏览器各自一份）：`agent-deck.tabs`（只含 Session id 与 New session tab）、`agent-deck.split`（只含 Session）、`agent-deck.closed-tabs`、`agent-deck.paneTabs`（固定 Side / Bottom panel 与 Pane sheet 的选中项，只使用 `files`、`git`、`work`、`terminal`、`databases`）、`agent-deck.sidePanelOpen` / `agent-deck.terminalOpen`（默认收起，记住上次开关）、`agent-deck.terminalHeight`、`agent-deck.fileTreeHidden`、`agent-deck.sidebarWidth`、`agent-deck.sidebarView`、`agent-deck.collapsed`、`agent-deck.tabAutoClose`、`agent-deck.diffMode` / `agent-deck.diffScope` 等；Git 历史区域高度、Work 子视图（Artifacts 开关）与筛选（`Open | Closed`，旧值 `all` 按 `open` 处理）也按浏览器记住。
+- 工作台布局（每个浏览器各自一份）：`agent-deck.tabs`（只含 Session id 与 New session tab）、`agent-deck.split`（只含 Session）、`agent-deck.closed-tabs`、`agent-deck.paneTabs`（固定 Side / Bottom panel 与 Pane sheet 的选中项，只使用 `files`、`git`、`work`、`terminal`、`databases`）、`agent-deck.sidePanelOpen` / `agent-deck.terminalOpen`（默认收起，记住上次开关）、`agent-deck.terminalHeight`、`agent-deck.sidebarWidth`、`agent-deck.sidebarView`、`agent-deck.collapsed`、`agent-deck.tabAutoClose`、`agent-deck.diffMode` / `agent-deck.diffScope` 等；Git 历史区域高度、Work 子视图（Artifacts 开关）与筛选（`Open | Closed`，旧值 `all` 按 `open` 处理）也按浏览器记住。
 - 其他：`agent-deck.token`、`agent-deck.theme`、`agent-deck.colorTheme`、`agent-deck.theme-options`、`agent-deck.locale`、`agent-deck.side` / `agent-deck.side.<kind>`、`agent-deck.editorTabs` / `agent-deck.editorDrafts`、`agent-deck.drafts`、`agent-deck.keybindings`、`agent-deck.key-tips`、`agent-deck.guide`、`agent-deck.recommendations`、`agent-deck.seen` / `agent-deck.shown-activity`、`agent-deck.lastWorkspaceUrl` 等。
 - 旧布局键在加载时清理或忽略：`agent-deck.layout`、`agent-deck.terminalDock`、`agent-deck.dockedSessions`、`agent-deck.pinned-tabs`、`agent-deck.tabGrouping`、`agent-deck.tabCompact`、`agent-deck.tab-groups-collapsed*`、`agent-deck.standalone-active`；旧 `agent-deck.sidePanelHidden` 迁移到 `agent-deck.sidePanelOpen` 后移除。`agent-deck.tabs`、`agent-deck.closed-tabs`、`agent-deck.split` 中的旧 Pane / addon / item / standalone / Databases 记录会被过滤或降级；旧 `#plan:` / `#file:` / `#artifact:` hash 退到 owner Session，旧 `#databases` / `#filesystem` / `#home-terminal` / `#file:@...` hash 回到 workspace，不出现坏 tab 或空 panel。`agent-deck.paneTabs` 中的旧 Pane id（`changes` / `graph` / `plan` / `tickets` / `artifacts`）当缓存直接忽略、不做迁移，回退到 `files`；旧 `pane.changes`、`pane.graph`、`pane.plan`、`pane.tickets`、`pane.artifacts` 命令已删除，不设别名。
 - Tool view 单一路由（`/tools`）及其 Terminal dock / Databases 面板的开合与尺寸按浏览器记忆（`agent-deck.toolTerminalOpen`、`agent-deck.toolTerminalHeight`、`agent-deck.toolDatabasesOpen`、`agent-deck.toolDatabasesWidth`），不属于工作台布局存储；同一时刻只显示一个 Side，页面级 Side 选择器作用于 Filesystem 与 HOME Terminal（Databases 只做 Hub 本机）。旧 Tool view 路径（`/tools/filesystem`、`/tools/home-terminal`、`/tools/databases`）重定向到 `/tools` 并触发对应区域。

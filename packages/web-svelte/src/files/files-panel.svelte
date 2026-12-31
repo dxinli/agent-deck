@@ -2,18 +2,12 @@
   // The Files tab's file list: a file tree and the timeline of the shown file. Opening a file calls `onOpenFile` (the app pops the file dialog); no file content renders here.
   // Editor tabs are keyed by Side + normalized path and kept across sessions; the tree reports unsaved files from the shared store. `onSend` gets an `@path#lines` mention.
   // `revealPath` (quick open, file links, changed files) reveals that file in the tree, then `onRevealed` clears it.
-  import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
-  import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
-  import ChevronsDownUpIcon from "@lucide/svelte/icons/chevrons-down-up";
-  import LocateFixedIcon from "@lucide/svelte/icons/locate-fixed";
-  import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import { untrack } from "svelte";
   import { LOCAL_SIDE } from "@agent-deck/protocol";
   import { createEditorStore, type EditorStore } from "@web/editor-store.ts";
   import { entryMention, isDirty } from "@web/files.ts";
   import { inDir } from "@web/paths.ts";
   import type { RepoList } from "@web/repo-choice.ts";
-  import { Button } from "@/components/ui/button";
   import { editorStore } from "@/lib/runes/editor-store.svelte";
   import { locale as localeRune, t } from "@/lib/runes/i18n.svelte";
   import FileTree from "./file-tree.svelte";
@@ -39,9 +33,6 @@
     repos?: RepoList;
     /** Show graph on a repository folder (the tree sets the repository selector first). */
     onShowGraph?: () => void;
-    /** The file tree's open state is the app's (Toggle file tree, kept per browser). */
-    showTree: boolean;
-    onToggleTree: () => void;
     /** Defined in a git work tree: a new value reads the tree's git marks again. */
     gitStamp?: string;
     /** The panel is on screen (the tree reads git marks only then). */
@@ -54,7 +45,7 @@
     onRevealed?: () => void;
   }
 
-  let { client, cwd, side, sideLabel, onSend, onCopy, onOpenFile, onShowChanges, onFindInFiles, repos, onShowGraph, showTree, onToggleTree, gitStamp, visible = true, editors, revealPath, onRevealed }: Props = $props();
+  let { client, cwd, side, sideLabel, onSend, onCopy, onOpenFile, onShowChanges, onFindInFiles, repos, onShowGraph, gitStamp, visible = true, editors, revealPath, onRevealed }: Props = $props();
 
   const loc = localeRune(); // keys the FileTree: its texts come from helpers that read the module language
   const own = untrack(() => (editors ? undefined : createEditorStore(() => client)));
@@ -68,9 +59,6 @@
   const gitNudge = $derived(snap.current.gitNudge);
   const error = $derived(snap.current.error);
   let treeKey = $state(0);
-  /** The header Refresh: re-lists the root and every expanded folder and reads the git marks again. */
-  const refreshNow = () => (treeKey += 1);
-  let filtering = $state(false);
   let tree = $state<FileTreeHandle | undefined>();
 
   const paths = $derived(Object.keys(tabs));
@@ -86,15 +74,6 @@
   const activeKey = $derived(activePath && shown.includes(activePath) ? activePath : (recentShown ?? shown[0]));
   const active = $derived(activeKey ? tabs[activeKey] : undefined);
 
-  const treeShown = $derived(!!showTree);
-  /** A reveal requested while the tree is hidden: runs once `showTree` turns it on. */
-  let pendingReveal: { path: string; isDir: boolean } | undefined;
-  $effect(() => {
-    if (!showTree || !pendingReveal) return;
-    const { path, isDir } = pendingReveal;
-    pendingReveal = undefined;
-    requestAnimationFrame(() => void tree?.reveal(path, true, isDir));
-  });
   // Reveal in Files: the tree shows the file of a tab (or a folder).
   // Keyed on the number alone: the same request handed in again as a new object does not reveal twice.
   const revealSeq = $derived(revealPath?.seq);
@@ -103,18 +82,14 @@
     untrack(() => {
       if (!revealPath) return;
       const { path, dir } = revealPath;
-      if (showTree) requestAnimationFrame(() => void tree?.reveal(path, true, !!dir));
-      else {
-        pendingReveal = { path, isDir: !!dir };
-        onToggleTree();
-      }
+      requestAnimationFrame(() => void tree?.reveal(path, true, !!dir));
       onRevealed?.();
     });
   });
 </script>
 
 {#snippet treeNav()}
-  <nav class="flex min-h-0 flex-1 flex-col overflow-auto py-1 font-mono text-xs" id="file-tree" data-testid="file-tree" data-part="file-tree" aria-label={t("files.panel.tree")}>
+  <nav class="flex min-h-0 flex-1 flex-col overflow-auto font-mono text-xs" id="file-tree" data-testid="file-tree" data-part="file-tree" aria-label={t("files.panel.tree")}>
     {#key `${cwd}\u0000${loc.locale}`}
       <FileTree
         bind:this={tree}
@@ -125,9 +100,8 @@
         activePath={active?.path}
         reloadKey={treeKey}
         {gitStamp}
-        visible={visible && treeShown}
+        {visible}
         {gitNudge}
-        onFilter={(f: boolean) => (filtering = f)}
         {onCopy}
         {onShowChanges}
         {onFindInFiles}
@@ -151,57 +125,9 @@
 {/snippet}
 
 <div class="flex min-h-0 flex-1 flex-col" data-testid="files-panel" data-part="files-panel">
-  <div class="flex items-center gap-1 border-b px-2 py-1 text-xs">
-    <Button size="xs" variant="ghost" onclick={onToggleTree} class="max-md:h-11 pointer-coarse:h-11" aria-expanded={treeShown} aria-controls="file-tree" data-testid="toggle-tree">
-      {#if treeShown}<ChevronDownIcon />{:else}<ChevronRightIcon />{/if}
-      {t("files.title")}
-    </Button>
-    {#if treeShown}
-      <Button
-        size="xs"
-        variant="ghost"
-        class="ml-auto max-md:size-11 pointer-coarse:size-11"
-        onclick={() => tree?.collapseAll()}
-        disabled={filtering}
-        title={t("files.panel.collapseAll")}
-        aria-label={t("files.panel.collapseAll")}
-        data-testid="tree-collapse-all"
-      >
-        <ChevronsDownUpIcon />
-      </Button>
-      <Button
-        size="xs"
-        variant="ghost"
-        class="max-md:size-11 pointer-coarse:size-11"
-        onclick={() => active && void tree?.reveal(active.path, true)}
-        disabled={!active}
-        title={t("files.panel.reveal")}
-        aria-label={t("files.panel.reveal")}
-        data-testid="tree-reveal"
-      >
-        <LocateFixedIcon />
-      </Button>
-    {/if}
-    {#if !treeShown}<span class="ml-auto"></span>{/if}
-    <Button
-      size="icon-sm"
-      variant="ghost"
-      class="max-md:size-11 pointer-coarse:size-11"
-      onclick={refreshNow}
-      title={t("app.dock.refresh")}
-      aria-label={t("app.dock.refresh")}
-      data-testid="files-refresh"
-    >
-      <RefreshCwIcon />
-    </Button>
-  </div>
   {#if error}<p class="px-2 py-1 text-destructive text-xs">{error}</p>{/if}
-  {#if treeShown}
-    <div class="flex min-h-0 flex-1 flex-col">
-      {@render treeNav()}
-      {@render timeline()}
-    </div>
-  {:else}
-    <p class="m-auto p-4 text-muted-foreground text-sm" data-testid="files-empty">{t("files.panel.openFromTree")}</p>
-  {/if}
+  <div class="flex min-h-0 flex-1 flex-col">
+    {@render treeNav()}
+    {@render timeline()}
+  </div>
 </div>

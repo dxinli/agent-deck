@@ -5,7 +5,7 @@ import type { GitRepo, GitStatusResult, FsSearchResult } from "@agent-deck/proto
 import { isRemoteUriEditor, LOCAL_SIDE } from "@agent-deck/protocol";
 import { t as tt } from "@web/i18n.ts";
 import { paneIdsOf, enabledAddons, paneTitlesOf } from "@web/addons.ts";
-import { FILE_TREE_HIDDEN_KEY, TERMINAL_HEIGHT_KEY, TERMINAL_KEY, loadFlag, loadNumber, loadSidePanelOpen, saveFlag, saveSidePanelOpen } from "@web/app-shell.ts";
+import { TERMINAL_HEIGHT_KEY, TERMINAL_KEY, loadFlag, loadNumber, loadSidePanelOpen, saveFlag, saveSidePanelOpen } from "@web/app-shell.ts";
 import { resolveBareName } from "@web/file-refs.ts";
 import { noteRefs } from "@web/git-refs.ts";
 import { DEFAULT_LAYOUT, PANE_IDS, activePane, areaOf, isAddonPane, loadPaneTabs, rememberPane, setAddonPaneTitles, withPane, withPanes, type DockArea, type PaneId } from "@web/layout.ts";
@@ -86,8 +86,6 @@ export function createPanels(app: App): PanelsSlice {
   let panelWidth = $state(480);
   let panel = $state(loadSidePanelOpen());
   watch(() => panel, () => saveSidePanelOpen(panel));
-  let fileTree = $state(!loadFlag(FILE_TREE_HIDDEN_KEY));
-  watch(() => fileTree, () => saveFlag(FILE_TREE_HIDDEN_KEY, !fileTree));
   let bottomOpen = $state(loadFlag(TERMINAL_KEY));
   watch(() => bottomOpen, () => saveFlag(TERMINAL_KEY, bottomOpen));
   let terminalHeight = $state(loadNumber(TERMINAL_HEIGHT_KEY, 280));
@@ -306,13 +304,6 @@ export function createPanels(app: App): PanelsSlice {
       () => open(path),
     );
   }
-  function toggleFileTree() {
-    bottomMax = false;
-    if (fileTree && inSight("files")) return void (fileTree = false);
-    fileTree = true;
-    reveal("files");
-  }
-
   /** Opens a client-side editor URI (Remote browser); the daemon is not asked and starts nothing. */
   const launchClientUri = (uri: string) => {
     if (typeof document === "undefined") return;
@@ -408,12 +399,6 @@ export function createPanels(app: App): PanelsSlice {
     },
     set panel(v) {
       panel = v;
-    },
-    get fileTree() {
-      return fileTree;
-    },
-    set fileTree(v) {
-      fileTree = v;
     },
     get bottomOpen() {
       return bottomOpen;
@@ -546,7 +531,6 @@ export function createPanels(app: App): PanelsSlice {
     get gitChangesSeq() {
       return gitChangesSeq;
     },
-    toggleFileTree,
     get openExternal() {
       return openExternal;
     },

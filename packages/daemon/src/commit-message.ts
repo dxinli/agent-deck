@@ -42,7 +42,9 @@ const LOGIN_RE = /not logged in|please run \/login|invalid api key|authenticatio
 /** The reply text: trimmed, one surrounding code fence removed. */
 export const unfence = (text: string) => text.trim().replace(/^```[^\n]*\n([\s\S]*?)\n?```$/, "$1").trim();
 
-/** Arguments of the one-shot CLI: print mode, JSON result, one turn, no tools, hooks or project settings. */
+/** Arguments of the one-shot CLI: print mode, JSON result, one turn, no tools, MCP servers, plugins or hooks.
+ *  User settings stay loaded so the provider configured there (ADR-0043: base URL, token, model) is used; --safe-mode
+ *  skips plugins, hooks and custom commands while keeping auth and model selection. */
 export function commitArgs(prompt: string, model: string): string[] {
   return [
     "-p",
@@ -59,7 +61,8 @@ export function commitArgs(prompt: string, model: string): string[] {
     "--system-prompt",
     COMMIT_SYSTEM,
     "--setting-sources",
-    "",
+    "user",
+    "--safe-mode",
     "--strict-mcp-config",
     "--disable-slash-commands",
   ];

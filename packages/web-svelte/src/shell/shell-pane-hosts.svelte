@@ -52,8 +52,6 @@
           onFindInFiles={() => app.cmds.showFind()}
           revealPath={pn.treeReveal && inDir(pn.treeReveal.path, tgt.cwd) ? pn.treeReveal : undefined}
           onRevealed={() => (pn.treeReveal = undefined)}
-          showTree={pn.fileTree}
-          onToggleTree={() => (pn.fileTree = !pn.fileTree)}
           gitStamp={pn.treeStamp}
           repos={pn.repoList}
           onShowGraph={() => pn.reveal("git")}

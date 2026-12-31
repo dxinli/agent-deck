@@ -2,6 +2,9 @@
   // The Files tab's file tree (Side panel): a flat ARIA tree with file-type icons, git marks (each file marked by its own repository), a filter field and keyboard navigation.
   import { untrack } from "svelte";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
+  import ChevronsDownUpIcon from "@lucide/svelte/icons/chevrons-down-up";
+  import LocateFixedIcon from "@lucide/svelte/icons/locate-fixed";
+  import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import FolderIcon from "@lucide/svelte/icons/folder";
   import FolderOpenIcon from "@lucide/svelte/icons/folder-open";
   import XIcon from "@lucide/svelte/icons/x";
@@ -25,6 +28,7 @@
   import type { RequestError } from "@web/client.ts";
   import FileIcon from "@/components/app/file-icon.svelte";
   import ConfirmDialog from "@/components/app/session-actions-confirm-dialog.svelte";
+  import { Button } from "@/components/ui/button";
   import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
   import { OpenExternalContext } from "@/lib/context";
   import { t } from "@/lib/runes/i18n.svelte";
@@ -65,7 +69,7 @@
     onShowGraph?: () => void;
     /** Add to prompt (GH-707): the row, or every selected row when the row is in a selection of 2 or more. */
     onMention?: (entries: { path: string; isDir: boolean }[]) => void;
-    /** Refresh (the header's reload). */
+    /** Refresh (the top row's reload button). */
     onReload?: () => void;
     /** A file or folder was renamed: open tabs below `from` follow to `to`. */
     onMoved?: (from: string, to: string) => void;
@@ -768,7 +772,7 @@
   const dropKey = (a: NonNullable<typeof dropAsk>, one: string) => `files.paste.${a.op === "cut" ? "confirmMove" : "confirmCopy"}${one}` as Key;
 </script>
 
-<div bind:this={filterBox} class="sticky top-0 z-10 border-b bg-card px-2 py-1">
+<div bind:this={filterBox} class="sticky top-0 z-10 flex items-center gap-1 border-b bg-card px-2 py-1">
   <input
     type="search"
     bind:value={query}
@@ -776,12 +780,47 @@
     aria-label={t("files.filter")}
     aria-controls="file-tree-rows"
     data-testid="tree-filter"
-    class={`h-7 w-full rounded-md border bg-background px-2 text-base outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring md:text-xs ${coarse}`}
+    class={`h-7 min-w-0 flex-1 rounded-md border bg-background px-2 text-base outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring md:text-xs ${coarse}`}
     onkeydown={(e) => {
       if (e.key === "Escape" && query) return (e.stopPropagation(), clear());
       if (e.key === "ArrowDown" && entries[0]) (e.preventDefault(), goTo(entries[0].r.entry.path, true));
     }}
   />
+  <Button
+    size="xs"
+    variant="ghost"
+    class="max-md:size-11 pointer-coarse:size-11"
+    onclick={() => collapseAll()}
+    disabled={filterActive}
+    title={t("files.panel.collapseAll")}
+    aria-label={t("files.panel.collapseAll")}
+    data-testid="tree-collapse-all"
+  >
+    <ChevronsDownUpIcon />
+  </Button>
+  <Button
+    size="xs"
+    variant="ghost"
+    class="max-md:size-11 pointer-coarse:size-11"
+    onclick={() => activePath && void reveal(activePath, true)}
+    disabled={!activePath}
+    title={t("files.panel.reveal")}
+    aria-label={t("files.panel.reveal")}
+    data-testid="tree-reveal"
+  >
+    <LocateFixedIcon />
+  </Button>
+  <Button
+    size="icon-sm"
+    variant="ghost"
+    class="max-md:size-11 pointer-coarse:size-11"
+    onclick={() => onReload?.()}
+    title={t("app.dock.refresh")}
+    aria-label={t("app.dock.refresh")}
+    data-testid="files-refresh"
+  >
+    <RefreshCwIcon />
+  </Button>
 </div>
 {#if opErr}
   <div role="alert" class="flex items-start gap-1 px-2 py-1 text-destructive" data-testid="tree-op-error">

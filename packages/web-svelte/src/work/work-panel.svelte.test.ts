@@ -707,10 +707,7 @@ describe("Work relation graph", () => {
     expect.soft(graphNode("ticket:login/01").getAttribute("aria-label"), "graphNode(\"ticket:login/01\").getAttribute(\"aria-label\")").toContain("Add form");
     expect.soft(graphNode("ticket:login/02").getAttribute("aria-label"), "graphNode(\"ticket:login/02\").getAttribute(\"aria-label\")").toContain("Blocked");
     expect.soft(graphNode("ticket:12").getAttribute("aria-label"), "graphNode(\"ticket:12\").getAttribute(\"aria-label\")").toContain("Claimed");
-    const filter = q("work-graph-filter")!;
-    expect.soft(filter.getAttribute("role"), "filter.getAttribute(\"role\")").toBe("group");
-    expect.soft(filter.getAttribute("aria-label"), "filter.getAttribute(\"aria-label\")").toBe("Status filter");
-    expect.soft(q("work-graph-filter-open")!.getAttribute("aria-pressed"), "q(\"work-graph-filter-open\")!.getAttribute(\"aria-pressed\")").toBe("true");
+    expect.soft(q("work-graph-filter"), "The graph has no filter toggle of its own").toBeNull();
 
     // Edges are SVG elements behind the nodes: parent solid lines, blocker dashed arrow.
     const parent = edgeRows("parent");
@@ -735,14 +732,16 @@ describe("Work relation graph", () => {
 
     // Distinct visual styles for the four statuses across the Open and Closed filters.
     const classes = new Map(["open", "claimed", "blocked"].map((s) => [s, graphNodes().find((n) => n.dataset.status === s)!.className]));
-    // Switch to Closed from the modal: shared filter updates, a work.list request is sent, and closed items appear.
-    q("work-graph-filter-closed")!.click();
+    // Switch the page filter to Closed, then reopen the graph: it shows the closed result set.
+    q("work-graph-close")!.click();
+    await vi.waitFor(() => expect(q("work-graph-dialog")).toBeNull());
+    q("work-filter-closed")!.click();
     await waitList(c, "closed");
-    await vi.waitFor(() => expect(graphNode("github:9")).toBeTruthy());
-    expect.soft(q("work-filter-closed")!.getAttribute("aria-pressed"), "q(\"work-filter-closed\")!.getAttribute(\"aria-pressed\")").toBe("true");
-    expect.soft(q("work-graph-filter-closed")!.getAttribute("aria-pressed"), "q(\"work-graph-filter-closed\")!.getAttribute(\"aria-pressed\")").toBe("true");
-    expect.soft(q("work-graph-filter-all"), "All filter option is removed").toBeNull();
+    await vi.waitFor(() => expect(q("work-filter-closed")!.getAttribute("aria-pressed")).toBe("true"));
     expect.soft(localStorage.getItem("agent-deck.workFilter"), "localStorage.getItem(\"agent-deck.workFilter\")").toBe("closed");
+    await openGraph();
+    await vi.waitFor(() => expect(graphNode("github:9")).toBeTruthy());
+    expect.soft(q("work-graph-filter"), "The graph has no filter toggle of its own").toBeNull();
     expect.soft(graphNode("github:9").dataset.status, "graphNode(\"github:9\").dataset.status").toBe("closed");
     expect.soft(graphNode("ticket:login/03").dataset.status, "graphNode(\"ticket:login/03\").dataset.status").toBe("closed");
     classes.set("closed", graphNode("github:9").className);
@@ -758,7 +757,7 @@ describe("Work relation graph", () => {
     last.dispatchEvent(tab);
     await settle();
     expect.soft(tab.defaultPrevented, "tab.defaultPrevented").toBe(true);
-    expect.soft(document.activeElement, "document.activeElement").toBe(q("work-graph-filter-open"));
+    expect.soft(document.activeElement, "document.activeElement").toBe(q("work-graph-close"));
 
     // Escape closes the modal and returns focus to the header button.
     const esc = (target: Element = document.activeElement ?? document.body) => target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
@@ -767,31 +766,32 @@ describe("Work relation graph", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(opener));
   });
 
-  it("shares the Open | Closed filter with the page, re-requests and updates nodes and edges, and remembers it", async () => {
+  it("follows the Work list filter instead of offering its own, and reopens with the current filter", async () => {
     const c = fake();
     await mount(c.client);
     await openGraph();
-    q("work-graph-filter-closed")!.click();
-    await waitList(c, "closed");
-    await vi.waitFor(() => expect(graphNodes().every((n) => n.dataset.status === "closed")).toBe(true));
-    expect.soft(q("work-filter-closed")!.getAttribute("aria-pressed"), "q(\"work-filter-closed\")!.getAttribute(\"aria-pressed\")").toBe("true");
-    expect.soft(q("work-graph-filter-closed")!.getAttribute("aria-pressed"), "q(\"work-graph-filter-closed\")!.getAttribute(\"aria-pressed\")").toBe("true");
-    expect.soft(localStorage.getItem("agent-deck.workFilter"), "localStorage.getItem(\"agent-deck.workFilter\")").toBe("closed");
-    expect.soft(graphNodes().map((n) => n.dataset.nodeKey), "graphNodes().map((n) => n.dataset.nodeKey)").toEqual(["github:9", "ticket:login/03"]);
-    expect.soft(edgeRows("parent"), "edgeRows(\"parent\")").toHaveLength(0);
-
+    expect.soft(q("work-graph-filter"), "The graph has no filter toggle of its own").toBeNull();
+    expect.soft(graphNodes().map((n) => n.dataset.nodeKey), "graphNodes().map((n) => n.dataset.nodeKey)").toEqual(["scratch:login", "ticket:login/01", "ticket:login/02", "ticket:12"]);
     q("work-graph-close")!.click();
     await vi.waitFor(() => expect(q("work-graph-dialog")).toBeNull());
-    // The page list follows the shared filter and its requests.
+
+    // Switch the list to Closed: its list updates, and the graph shows the closed result set.
+    q("work-filter-closed")!.click();
+    await waitList(c, "closed");
     await vi.waitFor(() => expect(all("spec-row").map((r) => r.dataset.specKey)).toEqual(["github:9"]));
-
-    // Reopening remembers the filter and shows it pressed.
+    expect.soft(q("work-filter-closed")!.getAttribute("aria-pressed"), "q(\"work-filter-closed\")!.getAttribute(\"aria-pressed\")").toBe("true");
+    expect.soft(localStorage.getItem("agent-deck.workFilter"), "localStorage.getItem(\"agent-deck.workFilter\")").toBe("closed");
     await openGraph();
-    expect.soft(q("work-graph-filter-closed")!.getAttribute("aria-pressed"), "q(\"work-graph-filter-closed\")!.getAttribute(\"aria-pressed\")").toBe("true");
+    expect.soft(graphNodes().every((n) => n.dataset.status === "closed"), "graphNodes().every((n) => n.dataset.status === \"closed\")").toBe(true);
+    expect.soft(graphNodes().map((n) => n.dataset.nodeKey), "graphNodes().map((n) => n.dataset.nodeKey)").toEqual(["github:9", "ticket:login/03"]);
+    expect.soft(edgeRows("parent"), "edgeRows(\"parent\")").toHaveLength(0);
+    q("work-graph-close")!.click();
+    await vi.waitFor(() => expect(q("work-graph-dialog")).toBeNull());
 
-    // Back to the default Open filter through the modal: shared state and node set follow.
-    q("work-graph-filter-open")!.click();
-    await waitList(c, "open");
+    // Back to the default Open filter: the graph follows again.
+    q("work-filter-open")!.click();
+    await waitList(c, "open", 2);
+    await openGraph();
     await vi.waitFor(() => expect(graphNodes().map((n) => n.dataset.nodeKey)).toEqual(["scratch:login", "ticket:login/01", "ticket:login/02", "ticket:12"]));
     // Result sets request each filter once (the same work.list request as the page).
     expect.soft(c.calls.filter((m) => m.type === "work.list").map((m) => m.filter), "Result sets request each filter once (the same work.list request as the page).").toEqual(expect.arrayContaining(["open", "closed"]));

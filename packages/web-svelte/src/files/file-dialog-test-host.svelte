@@ -31,8 +31,6 @@
       void store.open(path, { cwd: "/p", preview: o?.pinned ? false : true, focusEditor: o?.focusEditor });
       open = true;
     }}
-    showTree
-    onToggleTree={() => {}}
     editors={store}
   />
 </div>

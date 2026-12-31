@@ -233,7 +233,6 @@ export default {
   "app.cmd.sidebarKindTui": "Hiện phiên TUI",
   "app.cmd.sidebarKindSdk": "Hiện phiên SDK",
   "app.cmd.panelToggle": "Bật/tắt bảng bên",
-  "app.cmd.filetreeToggle": "Bật/tắt cây tệp",
   "app.cmd.paneFiles": "Hiện tệp",
   "app.cmd.gitCommit": "Git: Commit",
   "app.cmd.gitPush": "Git: Push",

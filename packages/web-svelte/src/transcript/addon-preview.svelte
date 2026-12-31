@@ -163,7 +163,7 @@
     <Section id="panels" name="addonPreview.panels" field="addonPreview.standinHint">
       <Sample name="addonPreview.files">
         <section class={`${card} h-[26rem]`} data-testid="side-panel" data-part="side-panel" data-preview-standin="" aria-label={t("addonPreview.files")}>
-          <FilesPanel client={sampleClient} cwd={PROJECT} onSend={noop} onOpenFile={noop} showTree onToggleTree={noop} {editors} />
+          <FilesPanel client={sampleClient} cwd={PROJECT} onSend={noop} onOpenFile={noop} {editors} />
         </section>
       </Sample>
       <Sample name="addonPreview.graph">

@@ -563,12 +563,16 @@ describe("Work pane", () => {
     ]);
     expect.soft(edges().filter((e) => e.dataset.edgeKind === "blocker").map((e) => `${e.dataset.from}->${e.dataset.to}`), "edges().filter((e) => e.dataset.edgeKind === \"blocker\").map((e) => `${e.dataset.from}->${e.dataset").toEqual(["ticket:login/02->ticket:login/01"]);
 
-    // Shared Open | Closed | All filter from the modal re-requests and updates the page list too.
-    document.querySelector<HTMLElement>('[data-testid="work-graph-filter-closed"]')!.click();
+    // The graph has no filter toggle of its own; switching the Work list filter and reopening shows the closed set.
+    expect.soft(document.querySelector('[data-testid="work-graph-filter"]'), "document.querySelector('[data-testid=\"work-graph-filter\"]')").toBeNull();
+    document.querySelector<HTMLElement>('[data-testid="work-graph-close"]')!.click();
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+    page.el.querySelector<HTMLElement>('[data-testid="work-filter-closed"]')!.click();
     await vi.waitFor(() => expect(workCalls().some((m) => m.filter === "closed")).toBe(true));
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="work-filter-closed"]')!.getAttribute("aria-pressed")).toBe("true"));
-    await vi.waitFor(() => expect(document.querySelector('[data-testid="work-graph-node"][data-node-key="github:9"]')).not.toBeNull());
     expect.soft(localStorage.getItem("agent-deck.workFilter"), "localStorage.getItem(\"agent-deck.workFilter\")").toBe("closed");
+    opener.click();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="work-graph-node"][data-node-key="github:9"]')).not.toBeNull());
 
     // Clicking a node closes the graph and opens the existing detail dialog; closing it returns focus to the graph button.
     document.querySelector<HTMLElement>('[data-testid="work-graph-node"][data-node-key="github:9"]')!.click();

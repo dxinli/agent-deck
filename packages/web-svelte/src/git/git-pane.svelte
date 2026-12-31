@@ -526,6 +526,7 @@
               rootCwd={cwd}
               {exact}
               hash={selectedHash}
+              embedded
               reload={reload}
               refs={commits.find((c) => c.hash === selectedHash)?.refs ?? []}
               stacked={stackedNow}

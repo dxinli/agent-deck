@@ -339,7 +339,8 @@ it("stacked (narrow container / Pane sheet): file list and diff stack; the inlin
   const header = panel.querySelector("[data-testid=changes-header]")!;
   expect(header.querySelector("[data-testid=diff-mode]")).not.toBeNull();
   expect(header.querySelector("[data-testid=changes-summary]")).not.toBeNull();
-  expect(header.querySelector("[data-testid=changes-filter]")).not.toBeNull();
+  expect(header.querySelector("[data-testid=changes-filter-toggle]")).not.toBeNull();
+  expect(header.querySelector("[data-testid=changes-filter]")).toBeNull();
   expect(panel.querySelector("[data-testid=diff-unified]")).toBeNull();
   expect(panel.querySelector("[data-testid=diff-split]")).toBeNull();
   expect(panel.querySelector("[data-testid=file-position]")).toBeNull();
@@ -349,15 +350,28 @@ it("stacked (narrow container / Pane sheet): file list and diff stack; the inlin
   await click(row);
   expect(panel.querySelector("[data-testid=file-diff]")).not.toBeNull();
   expect(panel.querySelector("[data-testid=file-diff]")!.getAttribute("data-diff-style")).toBe("split");
-  // Filter narrows the list.
-  await typeInto(panel.querySelector<HTMLInputElement>("[data-testid=changes-filter]"), "b.ts");
+  // Filter starts as a search icon; clicking reveals the input and narrows the list.
+  await click(header.querySelector("[data-testid=changes-filter-toggle]"));
+  const filterInput = panel.querySelector<HTMLInputElement>("[data-testid=changes-filter]");
+  expect(filterInput).not.toBeNull();
+  expect(document.activeElement).toBe(filterInput);
+  await typeInto(filterInput, "b.ts");
   expect([...panel.querySelectorAll<HTMLElement>("[data-testid=changed-file]")].map((r) => r.dataset.path)).toEqual(["/p/b.ts"]);
-  // A commit in the stacked layout also uses the same files + diff mode with filter and diff style toggle.
+  // A commit in the stacked layout uses the same compact header: filter behind the search icon, and no prev/next, Expand all or diff style controls (they live in Maximize2).
   await click(rowEls().find((r) => r.dataset.hash === hash(45)));
   const d = q("commit-detail")!;
-  expect(d.querySelector("[data-testid=commit-filter]")).not.toBeNull();
-  expect(d.querySelector("[data-testid=commit-diff-unified]")).not.toBeNull();
-  expect(d.querySelector("[data-testid=commit-prev]")).not.toBeNull();
+  expect(d.querySelector("[data-testid=commit-filter-toggle]")).not.toBeNull();
+  expect(d.querySelector("[data-testid=commit-filter]")).toBeNull();
+  expect(d.querySelector("[data-testid=commit-diff-unified]")).toBeNull();
+  expect(d.querySelector("[data-testid=commit-diff-split]")).toBeNull();
+  expect(d.querySelector("[data-testid=commit-prev]")).toBeNull();
+  expect(d.querySelector("[data-testid=commit-next]")).toBeNull();
+  expect(d.querySelector("[data-testid=commit-file-position]")).toBeNull();
+  expect(d.querySelector("[data-testid=commit-expand-all]")).toBeNull();
+  expect(d.querySelector("[data-testid=commit-maximize]")).not.toBeNull();
+  await click(d.querySelector("[data-testid=commit-filter-toggle]"));
+  await typeInto(d.querySelector<HTMLInputElement>("[data-testid=commit-filter]"), "m.ts");
+  expect([...d.querySelectorAll<HTMLElement>("[data-testid=commit-file-row]")].map((f) => f.dataset.path)).toEqual(["/p/src/m.ts"]);
   const first = d.querySelector<HTMLElement>('[data-testid=commit-file-row][data-path="/p/src/m.ts"]')!;
   await click(first);
   await vi.waitFor(() => expect(d.querySelector("[data-testid=file-diff]")).not.toBeNull());

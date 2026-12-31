@@ -1,6 +1,7 @@
 <script lang="ts">
   // Commit detail of the Git pane (read-only): metadata at the top and the same files + diff layout as Current changes,
-  // with filter, A/D/M markers, diff stats, unified / split, previous / next file, Open in editor and Maximize2.
+  // with filter, A/D/M markers, diff stats, Open in editor and Maximize2. Embedded in the side panel, its header stays
+  // compact like Current changes; unified / split, previous / next file and Expand all live in the Maximize2 popup.
   import ArchiveIcon from "@lucide/svelte/icons/archive";
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
   import ArrowRightIcon from "@lucide/svelte/icons/arrow-right";
@@ -13,7 +14,6 @@
   import ListTreeIcon from "@lucide/svelte/icons/list-tree";
   import Maximize2Icon from "@lucide/svelte/icons/maximize-2";
   import Rows2Icon from "@lucide/svelte/icons/rows-2";
-  import SearchIcon from "@lucide/svelte/icons/search";
   import type { FsReadResult, GitCommitDetail, GitCommitResult, GitFileChange, GitRepo } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
   import { fileStats, type Stats } from "@web/changes.ts";
@@ -32,6 +32,7 @@
   import FileIcon from "@/components/app/file-icon.svelte";
   import { Button } from "@/components/ui/button";
   import { t } from "@/lib/runes/i18n.svelte";
+  import ChangesFilter from "./changes-filter.svelte";
   import ChangesRows from "./changes-panel-rows.svelte";
   import FileDiff from "./changes-panel-file-diff.svelte";
   import KindBadge from "./changes-panel-kind-badge.svelte";
@@ -56,6 +57,8 @@
     refs?: string[];
     /** Stacked (accordion) layout for a narrow container / Pane sheet. */
     stacked?: boolean;
+    /** Embedded in the Git pane side panel: keeps the compact header; full diff controls live in the Maximize2 popup. */
+    embedded?: boolean;
     /** The project's repositories, for a submodule file's "Show changes in". */
     repos?: GitRepo[];
     onOpen: (path: string) => void;
@@ -64,7 +67,7 @@
     onSend?: (text: string) => void;
   }
 
-  let { client, cwd, rootCwd, exact = false, hash, reload, refs, stacked = false, repos, onOpen, onPopOut, onShowRepo, onSend }: Props = $props();
+  let { client, cwd, rootCwd, exact = false, hash, reload, refs, stacked = false, embedded = false, repos, onOpen, onPopOut, onShowRepo, onSend }: Props = $props();
 
   const ex = $derived(exact ? { exact: true as const } : {});
   let detail = $state.raw<GitCommitDetail>();
@@ -236,7 +239,7 @@
     scrollTo = next;
   };
   $effect(() => {
-    if (stacked) return;
+    if (stacked || embedded) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
       if (document.querySelector('[aria-modal="true"]')) return;
@@ -356,7 +359,7 @@
     <div class="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-1.5" data-testid="commit-files-header">
       <span class="font-medium text-sm">{t("files.graph.filesChanged", { count: detail.files.length })}</span>
       {#if rows.some((r) => r.stats)}<StatsText stats={total} />{/if}
-      {#if shown.length > 0}
+      {#if !embedded && shown.length > 0}
         <span class="font-mono text-muted-foreground text-xs" data-testid="commit-file-position">{index + 1}/{shown.length}</span>
         <Button size="icon-sm" variant="ghost" disabled={!shown.length} onclick={() => cycle(-1)} title={t("files.changes.prevTitle")} aria-label={t("files.changes.prev")} data-testid="commit-prev">
           <ArrowLeftIcon />
@@ -365,28 +368,41 @@
           <ArrowRightIcon />
         </Button>
       {/if}
-      {#if stacked && shown.length > 0}
+      {#if !embedded && stacked && shown.length > 0}
         <Button size="sm" variant="outline" class="h-11" onclick={() => (expanded = allExpanded ? {} : Object.fromEntries(shown.map((r) => [r.path, true])))} data-testid="commit-expand-all">
           {#if allExpanded}<ChevronsDownUpIcon />{:else}<ChevronsUpDownIcon />{/if} {allExpanded ? t("files.changes.collapseAll") : t("files.changes.expandAll")}
         </Button>
       {/if}
-      <div class="ml-auto flex items-center gap-1">
-        <div class="flex rounded-md bg-secondary p-0.5" role="group" aria-label={t("files.diffView")}>
-          {#each STYLES as s (s)}
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-pressed={style === s}
-              aria-label={s === "unified" ? t("files.diffUnified") : t("files.diffSplit")}
-              title={s === "unified" ? t("files.diffUnified") : t("files.diffSplit")}
-              class={cn(style === s && "bg-card shadow-xs hover:bg-card")}
-              onclick={() => choose(s)}
-              data-testid={`commit-diff-${s}`}
-            >
-              {#if s === "unified"}<Rows2Icon />{:else}<Columns2Icon />{/if}
-            </Button>
-          {/each}
-        </div>
+      <div class={cn("ml-auto flex min-w-0 items-center gap-1", stacked && "flex-1 justify-end")}>
+        {#if stacked}
+          <ChangesFilter
+            bind:value={filter}
+            label={t("files.changes.filter")}
+            testId="commit-filter"
+            toggleTestId="commit-filter-toggle"
+            wrapperClass="min-w-20 flex-1"
+            buttonClass="size-9 max-md:size-11"
+            inputClass="h-9 w-full max-md:h-11"
+          />
+        {/if}
+        {#if !embedded}
+          <div class="flex rounded-md bg-secondary p-0.5" role="group" aria-label={t("files.diffView")}>
+            {#each STYLES as s (s)}
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-pressed={style === s}
+                aria-label={s === "unified" ? t("files.diffUnified") : t("files.diffSplit")}
+                title={s === "unified" ? t("files.diffUnified") : t("files.diffSplit")}
+                class={cn(style === s && "bg-card shadow-xs hover:bg-card")}
+                onclick={() => choose(s)}
+                data-testid={`commit-diff-${s}`}
+              >
+                {#if s === "unified"}<Rows2Icon />{:else}<Columns2Icon />{/if}
+              </Button>
+            {/each}
+          </div>
+        {/if}
         {#if onPopOut}
           <Button size="icon-sm" variant="ghost" onclick={() => onPopOut(detail!.hash)} title={t("files.changes.popup")} aria-label={t("files.changes.popupLong")} data-testid="commit-maximize">
             <Maximize2Icon />
@@ -397,17 +413,6 @@
     {#if !shown.length}
       <p class="p-3 text-muted-foreground" data-testid="commit-empty">{q ? t("files.changes.noMatch") : t("files.changes.noContent")}</p>
     {:else if stacked}
-      <label class="relative flex shrink-0 items-center border-b px-3 py-1">
-        <SearchIcon class="pointer-events-none absolute left-5 size-4 text-faint" aria-hidden="true" />
-        <input
-          type="search"
-          bind:value={filter}
-          placeholder={t("files.filter")}
-          aria-label={t("files.filter")}
-          class="h-11 w-full rounded-md bg-secondary/60 pr-2 pl-8 text-sm outline-none placeholder:text-muted-foreground hover:bg-secondary focus-visible:bg-secondary focus-visible:ring-2 focus-visible:ring-ring"
-          data-testid="commit-filter"
-        />
-      </label>
       <div bind:this={accordionScroll} class="min-h-0 flex-1 overflow-auto p-3">
         <div class="overflow-hidden rounded-lg border [&>ul]:-mb-px">
           <ChangesRows
@@ -427,16 +432,18 @@
     {:else}
       <div class="@container flex min-h-0 flex-1">
         <div bind:this={listEl} class={cn("flex shrink-0 flex-col border-r", !listWidth && "w-50 @2xl:w-60")} style={listWidth ? `width: min(${listWidth}px, calc(100% - 240px))` : undefined}>
-          <label class="relative flex items-center px-2 pt-2 pb-1">
-            <SearchIcon class="pointer-events-none absolute left-4 size-4 text-faint" aria-hidden="true" />
-            <input
-              type="search"
-              bind:value={filter}
-              placeholder={t("files.filter")}
-              aria-label={t("files.filter")}
-              class="h-8 w-full rounded-md bg-secondary/60 pr-2 pl-8 text-sm outline-none placeholder:text-muted-foreground hover:bg-secondary focus-visible:bg-secondary focus-visible:ring-2 focus-visible:ring-ring"
-              data-testid="commit-filter"
-            />
+          <div class="flex items-center gap-1 px-2 pt-2 pb-1">
+            <div class="flex min-w-0 flex-1 items-center">
+              <ChangesFilter
+                bind:value={filter}
+                label={t("files.changes.filter")}
+                testId="commit-filter"
+                toggleTestId="commit-filter-toggle"
+                wrapperClass="min-w-0 flex-1"
+                buttonClass="size-8"
+                inputClass="h-8 w-full"
+              />
+            </div>
             <Button
               size="icon-sm"
               variant="ghost"
@@ -453,7 +460,7 @@
             >
               {#if listView === "list"}<ListTreeIcon />{:else}<ListIcon />{/if}
             </Button>
-          </label>
+          </div>
           {#if !shown.length}<p class="px-3 py-2 text-muted-foreground">{t("files.changes.noMatch")}</p>{/if}
           <div bind:this={listScroll} class="min-h-0 flex-1 overflow-auto p-1">
             <ChangesRows

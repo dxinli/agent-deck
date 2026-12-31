@@ -253,7 +253,7 @@ it("with nothing focused at the start the focus goes to the shown prompt box at 
 
 it("walking every step with no anchor visible (panel hidden) never crashes, and the panel steps show the panel toggle key", async () => {
   const all = ["welcome", "project", "new-session", "sidebar", "palette", "tabs", "files", "git", "terminal", "replay"];
-  const withKeys: GuideHost = { ...guestHost, keyOf: (id) => ({ "panel.toggle": "mod+shift+r", "filetree.toggle": "mod+\\" })[id] };
+  const withKeys: GuideHost = { ...guestHost, keyOf: (id) => ({ "panel.toggle": "mod+shift+r" })[id] };
   const toggle = app.querySelector<HTMLElement>("#plus")!;
   toggle.setAttribute("data-command", "panel.toggle");
   // Only the panel toggle is on screen: Files and Git use their alternative, Terminal has none.

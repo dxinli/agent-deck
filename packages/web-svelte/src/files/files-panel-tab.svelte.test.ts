@@ -47,8 +47,6 @@ const drawList = async (client: ReturnType<typeof setup>["client"], store: Retur
       cwd: "/p",
       onSend: () => {},
       onOpenFile: () => {},
-      showTree: true,
-      onToggleTree: () => {},
       editors: store,
       ...extra,
     }),

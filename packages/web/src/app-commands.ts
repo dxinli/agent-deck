@@ -47,7 +47,6 @@ export type CommandContext = {
   replaceInFiles: () => void;
   toggleSidebar: () => void;
   toggleSidePanel: () => void;
-  toggleFileTree: () => void;
   toggleTerminal: () => void;
   /** Shows the fixed-panel pane (files, git, work); git resets to Current changes even when already visible; where it already shows, focus goes back to the prompt. */
   showPane: (pane: "files" | "git" | "work") => void;
@@ -156,7 +155,6 @@ export function appCommands(c: CommandContext): PaletteItem[] {
     cmd("tips.reset", t("app.cmd.tipsReset"), c.resetKeyTips),
     cmd("sidebar.toggle", t("app.cmd.sidebarToggle"), c.toggleSidebar),
     c.panels && cmd("panel.toggle", t("app.cmd.panelToggle"), c.toggleSidePanel),
-    c.panels && cmd("filetree.toggle", t("app.cmd.filetreeToggle"), c.toggleFileTree),
     c.panels && cmd("pane.files", t("app.cmd.paneFiles"), () => c.showPane("files")),
     c.panels && cmd("pane.git", t("app.cmd.paneGit"), () => c.showPane("git")),
     c.panels && cmd("pane.work", t("app.cmd.paneWork"), () => c.showPane("work")),

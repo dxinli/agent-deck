@@ -521,13 +521,11 @@
 
   <WorkGraphModal
     open={graphOpen}
-    {filter}
     {result}
     {loading}
     error={listError}
     opener={graphOpener}
     restoreFocus={!graphPick}
-    onFilter={setFilter}
     onPick={pickGraphNode}
     onClose={closeGraph}
   />

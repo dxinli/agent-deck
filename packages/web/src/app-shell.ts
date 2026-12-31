@@ -11,7 +11,6 @@ export const TERMINAL_KEY = "agent-deck.terminalOpen";
 export const SIDE_PANEL_OPEN_KEY = "agent-deck.sidePanelOpen";
 /** Old Side panel hidden flag ("1" = hidden): read only to honor an explicit old choice. */
 export const PANEL_HIDDEN_KEY = "agent-deck.sidePanelHidden";
-export const FILE_TREE_HIDDEN_KEY = "agent-deck.fileTreeHidden";
 export const TERMINAL_HEIGHT_KEY = "agent-deck.terminalHeight";
 /** Unified Tool view Terminal dock show/hide choice ("1" = open; absent = collapsed by default). Separate from the workbench bottom panel. */
 export const TOOL_TERMINAL_OPEN_KEY = "agent-deck.toolTerminalOpen";
