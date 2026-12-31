@@ -128,6 +128,7 @@ function fake(
     fallback?: boolean;
     workflowError?: FakeError;
     workflowAction?: (m: Req) => unknown;
+    restartError?: FakeError;
   } = {},
 ) {
   const calls: Req[] = [];
@@ -204,6 +205,10 @@ function fake(
       const mtime = mtimes.get(String(m.path)) ?? 1;
       return { url: `/preview/x?v=${mtime}`, size: 12, mtime } satisfies HtmlPreviewResult;
     }
+    if (m.type === "tui.restart") {
+      if (o.restartError) rejectWith(o.restartError);
+      return { session: { id: m.sessionId, cwd: "/p", state: "running", cli: "claude", capabilities: {}, title: "Restarted" }, resumed: true };
+    }
     if (m.type === "workflow.action") {
       if (o.workflowError) rejectWith(o.workflowError);
       if (o.workflowAction) return o.workflowAction(m);
@@ -233,8 +238,11 @@ function fake(
       }
       if (action === "publish-notes") {
         const target = m.target as { kind: "grilling"; sessionId: string } | undefined;
-        const sessionId = target?.sessionId ?? String(m.sessionId ?? "");
-        const existing = actionRuns.find((r) => r.sessionId === sessionId);
+        expect(target, "publish-notes targets the Grilling run through target").toMatchObject({ kind: "grilling" });
+        const sessionId = target?.sessionId ?? "";
+        const existing =
+          actionRuns.find((r) => r.sessionId === sessionId) ??
+          [...filterResults.values()].flatMap((r) => r.runs ?? []).find((r) => r.sessionId === sessionId);
         const run: WorkflowRunSummary = {
           ...(existing ?? {
             sessionId,
@@ -1190,7 +1198,7 @@ describe("Workflow actions and Workflow runs (ADR-0046)", () => {
   });
 
   it("renders multiple Grilling runs in the top active area with status labels, open-session and publish-notes only when idle", async () => {
-    const runs = [
+    let runs = [
       grillRun("g-run", "running", { sessionState: "running", actions: [], topic: "Running idea", slug: "running-idea" }),
       grillRun("g-wait", "waiting", { sessionState: "idle", actions: ["publish-notes"], topic: "Billing", slug: "billing" }),
       grillRun("g-pub", "complete", { sessionState: "idle", expected: "grilling-artifact", actions: ["publish-notes"], topic: "Done", slug: "done" }),
@@ -1224,8 +1232,8 @@ describe("Workflow actions and Workflow runs (ADR-0046)", () => {
     expect.soft(opened, "Publish notes does not force-open the Session").toEqual(["g-run"]);
 
     // A workflow.runs broadcast flips the row to Published while keeping the open-session entry and the idle follow-up.
-    const next = runs.map((r) => (r.sessionId === "g-wait" ? { ...r, status: "complete" as const, expected: "grilling-artifact" as const } : r));
-    act(() => c.emitRuns(next));
+    runs = runs.map((r) => (r.sessionId === "g-wait" ? { ...r, status: "complete" as const, expected: "grilling-artifact" as const } : r));
+    act(() => c.emitRuns(runs));
     await vi.waitFor(() => expect(rowFor("g-wait").querySelector('[data-testid="work-run-status"]')!.textContent).toBe("Published"));
     expect.soft(rowFor("g-wait").querySelector('[data-testid="work-run-open"]'), "published run keeps an open-session entry").not.toBeNull();
     expect.soft(rowFor("g-wait").querySelector('[data-testid="work-run-publish-notes"]'), "idle published run can republish").not.toBeNull();
@@ -1322,9 +1330,11 @@ describe("Workflow actions and Workflow runs (ADR-0046)", () => {
     const chainDone: WorkflowRunSummary = { ...grillRun("g-chain", "complete", { sessionState: "idle", linkedSpecKey: "scratch:login", stage: "to-tickets" }), expected: "new-ticket", actions: ["publish-notes"] };
     const published: WorkflowRunSummary = grillRun("g-pub", "complete", { sessionState: "idle", expected: "grilling-artifact", actions: ["publish-notes"] });
     const c = fake({ result: () => blankResult({ runs: [chainDone, published] }) });
-    await mount(c.client);
+    const m1 = await mount(c.client);
     await vi.waitFor(() => expect(all("work-grilling-run")).toHaveLength(2));
     expect.soft(all("work-run-status").map((n) => n.textContent), "chain completion shows Complete; published notes show Published").toEqual(["Complete", "Published"]);
+    act(() => m1.root.unmount());
+    document.body.innerHTML = "";
 
     const busy = fake({
       result: () => blankResult({ runs: [grillRun("g-wait", "waiting", { sessionState: "idle", actions: ["to-spec", "publish-notes"] })] }),
@@ -1403,5 +1413,43 @@ describe("Workflow actions and Workflow runs (ADR-0046)", () => {
     c.setArtifacts([...artifactsRef]);
     act(() => c.emitRuns([{ ...runsRef[0]!, status: "complete", expected: "grilling-artifact", actions: ["publish-notes"] }]));
     await vi.waitFor(() => expect(q("artifact-preview")!.getAttribute("src")).toContain("/preview/x?v=30"));
+  });
+
+  it("watches the Project root as an existing ancestor and resubmits fs.watch after fs.changed so newly appeared .scratch paths get armed", async () => {
+    const c = fake({ result: () => blankResult() });
+    await mount(c.client);
+    await vi.waitFor(() => expect(c.calls.some((m) => m.type === "fs.watch")).toBe(true));
+    const firstWatch = c.calls.filter((m) => m.type === "fs.watch").at(-1)!;
+    expect.soft(firstWatch.paths, "the existing ancestor cwd is watched before .scratch exists").toEqual(expect.arrayContaining(["/p", "/p/.scratch"]));
+    const watchesBefore = c.calls.filter((m) => m.type === "fs.watch").length;
+    // A root change (e.g. `.scratch` created in a fresh project) triggers a refresh and a fresh fs.watch request.
+    act(() => c.changed("/p"));
+    await vi.waitFor(() => expect(c.calls.filter((m) => m.type === "fs.watch").length).toBeGreaterThan(watchesBefore));
+    expect.soft(c.calls.filter((m) => m.type === "work.list").length, "root fs.changed refreshes the list").toBeGreaterThan(1);
+  });
+
+  it("restarts an exited run through tui.restart and opens its Session without double-opening on the row click", async () => {
+    const c = fake({ result: () => blankResult({ runs: [run("s-exit", "exited")] }) });
+    const opened: string[] = [];
+    await mount(c.client, { onOpenSession: (id) => opened.push(id) });
+    await vi.waitFor(() => expect(all("work-run-row")).toHaveLength(1));
+    const restart = q<HTMLButtonElement>("work-run-restart");
+    expect.soft(restart, "exited run offers a restart entry").not.toBeNull();
+    restart!.click();
+    await vi.waitFor(() => expect(c.calls.some((m) => m.type === "tui.restart")).toBe(true));
+    expect.soft(c.calls.find((m) => m.type === "tui.restart"), "restart targets the run Session").toMatchObject({ type: "tui.restart", sessionId: "s-exit" });
+    await vi.waitFor(() => expect(opened).toEqual(["s-exit"]));
+  });
+
+  it("shows the failure reason when restarting an exited run fails", async () => {
+    const c = fake({
+      result: () => blankResult({ runs: [run("s-exit", "exited")] }),
+      restartError: { code: "no_transcript", message: "no transcript of this session's conversation" },
+    });
+    await mount(c.client);
+    await vi.waitFor(() => expect(q("work-run-restart")).not.toBeNull());
+    q<HTMLButtonElement>("work-run-restart")!.click();
+    await vi.waitFor(() => expect(q("workflow-action-error")).not.toBeNull());
+    expect.soft(q("workflow-action-error")!.textContent, "restart failure is shown with its reason").toContain("no transcript of this session's conversation");
   });
 });

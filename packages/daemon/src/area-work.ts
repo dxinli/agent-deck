@@ -247,7 +247,6 @@ export function createWorkArea(ctx: WorkAreaContext): Area<WorkTypes> {
       action: msg.action,
       ...(msg.target !== undefined && { target: msg.target }),
       ...(msg.topic !== undefined && { topic: msg.topic }),
-      ...(msg.sessionId !== undefined && { sessionId: msg.sessionId }),
     });
     return res.ok ? r.reply(res.result) : r.fail(res.code, res.message);
   };

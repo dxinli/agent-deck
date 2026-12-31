@@ -101,12 +101,18 @@ describe("TUI CLI wire contract (GH-50)", () => {
       "imagePaste",
       "contextMeter",
       "promptDelivery",
+      "skillInvocation",
     ]);
   });
 
   it("carries the Workflow action request, run summary/broadcast and WorkListResult.runs", () => {
     const action: ClientMessage = { reqId: "12", type: "workflow.action", cwd: "/p", action: "to-tickets", target: { kind: "spec", key: "github:125" } };
     expect(action).toMatchObject({ type: "workflow.action", action: "to-tickets", target: { kind: "spec", key: "github:125" } });
+    // Same-session follow-ups carry the Grilling Session once, in `target` (no top-level sessionId alias).
+    const followup: ClientMessage = { reqId: "13", type: "workflow.action", cwd: "/p", action: "publish-notes", target: { kind: "grilling", sessionId: "s" } };
+    expect(followup).toMatchObject({ action: "publish-notes", target: { kind: "grilling", sessionId: "s" } });
+    const skill: CliCapabilities["skillInvocation"] = { supported: true, skillInvocationPrefix: "/skill:" };
+    expect(skill.skillInvocationPrefix).toBe("/skill:");
     const run = {
       sessionId: "s",
       cwd: "/p",

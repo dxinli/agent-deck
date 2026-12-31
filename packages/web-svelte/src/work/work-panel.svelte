@@ -12,6 +12,7 @@
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import {
     availableWorkflowActions,
+    availableWorkflowRunActions,
     workListKey,
     workListKeyCwd,
     type ArtifactListResult,
@@ -22,6 +23,7 @@
     type WorkTicketSummary,
     type WorkflowActionDef,
     type WorkflowActionResult,
+    type WorkflowInvokeActionId,
     type WorkflowRunSummary,
     type WorkflowTarget,
     type SessionInfo,
@@ -29,6 +31,7 @@
   import { sessionArtifacts } from "@web/artifacts.ts";
   import type { RequestError } from "@web/client.ts";
   import type { SessionView } from "@web/store.ts";
+  import { dirName, joinPath } from "@web/paths.ts";
   import type { WorkGraphNode } from "@web/work-graph.ts";
   import { loadWorkFilter, loadWorkView, saveWorkFilter, saveWorkView, type WorkView } from "@web/work-state.ts";
   import { Button } from "@/components/ui/button";
@@ -58,7 +61,6 @@
   let grillBusy = $state(false);
   let grillError = $state("");
   let grillButton = $state<HTMLButtonElement | null>(null);
-  let lastWatchKey = "";
   let listError = $state("");
   let loading = $state(false);
   let detailSeq = $state(0);
@@ -124,6 +126,8 @@
       hasTickets: (spec.progress?.total ?? 0) > 0 || (result?.tickets.some((x) => x.parentKey === workSpecKey(spec)) ?? false),
     });
   const ticketActions = (ticket: WorkTicketSummary): WorkflowActionDef[] => availableWorkflowActions({ kind: "ticket", open: !ticket.completed });
+  /** Same-session follow-up actions of a run, derived from the shared pure availability model. */
+  const runActions = (run: WorkflowRunSummary): WorkflowInvokeActionId[] => availableWorkflowRunActions(run);
   const runsForSpec = (key: string) => runs.filter((run) => (run.target ? run.target.kind === "spec" && run.target.key === key : run.targetKey === key));
   const runsForTicket = (id: string) => runs.filter((run) => (run.target ? run.target.kind === "ticket" && run.target.id === id : run.targetKey === id));
   const activeSpecActions = $derived(activeSpec ? specActions(activeSpec) : []);
@@ -276,11 +280,7 @@
       return c.onWorkflowRuns?.((m) => {
         if (m.cwd !== cwdAt) return;
         const prev = runs;
-        runs = m.runs;
-        if (result) result = { ...result, runs: m.runs };
-        const cachedKey = keyNow();
-        const cached = cachedKey ? cacheGet(c, cachedKey) : undefined;
-        if (cachedKey && cached) cacheSet(c, cachedKey, { ...cached, runs: m.runs });
+        setRuns(m.runs, c);
         const becameComplete = m.runs.some((run) => run.status === "complete" && prev.find((p) => p.sessionId === run.sessionId)?.status !== "complete");
         const grillingChanged = m.runs.some((run) => run.action === "grill-with-docs" && prev.find((p) => p.sessionId === run.sessionId)?.status !== run.status);
         if (becameComplete || grillingChanged) {
@@ -306,25 +306,23 @@
     const add = (p?: string) => {
       if (p && paths.size < 64) paths.add(p);
     };
-    const dirOf = (p: string) => {
-      const i = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
-      return i > 0 ? p.slice(0, i) : p;
-    };
-    const base = cwdAt.replace(/[\\/]+$/, "");
-    const sep = base.includes("\\") && !base.includes("/") ? "\\" : "/";
-    add(`${base}${sep}.scratch`);
-    for (const s of r.specs) if (s.source === "scratch") (add(s.path), add(dirOf(s.path)));
-    for (const t of r.tickets) if (t.source === "scratch" && t.path) (add(t.path), add(dirOf(t.path)));
-    for (const a of r.artifacts) (add(a.path), add(dirOf(a.path)));
+    // The Project cwd is the existing ancestor of `.scratch`: watching it lets a fresh project report `.scratch` creation.
+    add(cwdAt);
+    const scratchDir = joinPath(cwdAt, ".scratch");
+    add(scratchDir);
+    for (const s of r.specs) if (s.source === "scratch") (add(s.path), add(dirName(s.path)));
+    for (const t of r.tickets) if (t.source === "scratch" && t.path) (add(t.path), add(dirName(t.path)));
+    for (const a of r.artifacts) (add(a.path), add(dirName(a.path)));
     for (const run of runList) {
       if (run.action !== "grill-with-docs" || !run.slug) continue;
-      const dir = `${base}${sep}.scratch${sep}${run.slug}`;
+      const dir = joinPath(scratchDir, run.slug);
       add(dir);
-      add(`${dir}${sep}grilling.html`);
+      add(joinPath(dir, "grilling.html"));
     }
     return [...paths];
   }
 
+  // Re-submitting on list/run updates lets the daemon arm paths that appeared after the first watch (e.g. `.scratch/<slug>`).
   watch(
     () => [client, cwd, visible, result, runs],
     () => {
@@ -332,9 +330,6 @@
       const cwdAt = cwd;
       if (!c || !cwdAt || !visible || !result) return;
       const paths = scratchWatchPaths(cwdAt, result, runs);
-      const watchKey = JSON.stringify(paths);
-      if (watchKey === lastWatchKey) return;
-      lastWatchKey = watchKey;
       void c.request({ type: "fs.watch", paths }).catch(() => {});
     },
   );
@@ -348,14 +343,65 @@
     menuTicketId = undefined;
     menuSpecKey = menuSpecKey === key ? undefined : key;
   };
-  function applyRuns(run: WorkflowRunSummary, c: Client | undefined = client) {
-    const nextRuns = runs.some((r) => r.sessionId === run.sessionId) ? runs.map((r) => (r.sessionId === run.sessionId ? run : r)) : [run, ...runs];
+  function setRuns(nextRuns: WorkflowRunSummary[], c?: Client) {
     runs = nextRuns;
     if (result) result = { ...result, runs: nextRuns };
     if (!c) return;
     const key = keyNow();
     const cached = key ? cacheGet(c, key) : undefined;
     if (key && cached) cacheSet(c, key, { ...cached, runs: nextRuns });
+  }
+
+  function applyRuns(run: WorkflowRunSummary, c: Client | undefined = client) {
+    const nextRuns = runs.some((r) => r.sessionId === run.sessionId) ? runs.map((r) => (r.sessionId === run.sessionId ? run : r)) : [run, ...runs];
+    setRuns(nextRuns, c);
+  }
+
+  type WorkflowRequestBody = { action: WorkflowInvokeActionId; target?: WorkflowTarget; topic?: string };
+  /** Sends one workflow.action request, collapsing the repeated cwd-guard/error handling; a stale response returns {}. */
+  async function postWorkflow(c: Client, cwdAt: string, body: WorkflowRequestBody): Promise<{ res?: WorkflowActionResult; error?: RequestError }> {
+    try {
+      const res = await c.request<WorkflowActionResult>({ type: "workflow.action", cwd: cwdAt, ...body });
+      return cwd === cwdAt ? { res } : {};
+    } catch (e) {
+      return cwd === cwdAt ? { error: e as RequestError } : {};
+    }
+  }
+
+  async function invokeRunAction(run: WorkflowRunSummary, action: "to-spec" | "to-tickets" | "publish-notes") {
+    const c = client;
+    const cwdAt = cwd;
+    if (!c || !cwdAt || actionBusy) return;
+    actionBusy = true;
+    actionError = "";
+    try {
+      const errorKey = action === "to-spec" ? "app.work.error.toSpecFailed" : action === "to-tickets" ? "app.work.error.toTicketsFailed" : "app.work.error.publishFailed";
+      const { res, error } = await postWorkflow(c, cwdAt, { action, target: { kind: "grilling", sessionId: run.sessionId } });
+      if (error) actionError = workErrorText(error, errorKey);
+      else if (res) applyRuns(res.run, c);
+    } finally {
+      actionBusy = false;
+    }
+  }
+
+  /** Restarts an exited run's Session via `tui.restart`, then opens it; failures stay inline with the reason. */
+  async function restartRun(run: WorkflowRunSummary) {
+    const c = client;
+    const cwdAt = cwd;
+    if (!c || !cwdAt || actionBusy) return;
+    actionBusy = true;
+    actionError = "";
+    try {
+      const res = await c.request<{ session?: SessionInfo }>({ type: "tui.restart", sessionId: run.sessionId });
+      if (cwd !== cwdAt) return;
+      onOpenSession?.(run.sessionId, res?.session);
+      listChanged();
+    } catch (e) {
+      if (cwd !== cwdAt) return;
+      actionError = workErrorText(e as RequestError, "app.work.error.restartFailed");
+    } finally {
+      actionBusy = false;
+    }
   }
 
   const openGrill = () => {
@@ -370,62 +416,17 @@
     grillBusy = true;
     grillError = "";
     try {
-      const res = await c.request<WorkflowActionResult>({ type: "workflow.action", cwd: cwdAt, action: "grill-with-docs", topic });
-      if (cwd !== cwdAt) return;
+      const { res, error } = await postWorkflow(c, cwdAt, { action: "grill-with-docs", topic });
+      if (error) {
+        grillError = workErrorText(error, "app.work.grill.failed");
+        return;
+      }
+      if (!res) return;
       grillOpen = false;
       applyRuns(res.run, c);
       onOpenSession?.(res.session.id, res.session);
-    } catch (e) {
-      if (cwd !== cwdAt) return;
-      grillError = workErrorText(e as RequestError, "app.work.grill.failed");
     } finally {
       grillBusy = false;
-    }
-  }
-
-  async function runChainAction(run: WorkflowRunSummary, action: "to-spec" | "to-tickets") {
-    const c = client;
-    const cwdAt = cwd;
-    if (!c || !cwdAt || actionBusy) return;
-    actionBusy = true;
-    actionError = "";
-    try {
-      const res = await c.request<WorkflowActionResult>({
-        type: "workflow.action",
-        cwd: cwdAt,
-        action,
-        target: { kind: "grilling", sessionId: run.sessionId },
-      });
-      if (cwd !== cwdAt) return;
-      applyRuns(res.run, c);
-    } catch (e) {
-      if (cwd !== cwdAt) return;
-      actionError = workErrorText(e as RequestError, action === "to-spec" ? "app.work.error.toSpecFailed" : "app.work.error.toTicketsFailed");
-    } finally {
-      actionBusy = false;
-    }
-  }
-
-  async function publishRunNotes(run: WorkflowRunSummary) {
-    const c = client;
-    const cwdAt = cwd;
-    if (!c || !cwdAt || actionBusy) return;
-    actionBusy = true;
-    actionError = "";
-    try {
-      const res = await c.request<WorkflowActionResult>({
-        type: "workflow.action",
-        cwd: cwdAt,
-        action: "publish-notes",
-        target: { kind: "grilling", sessionId: run.sessionId },
-      });
-      if (cwd !== cwdAt) return;
-      applyRuns(res.run, c);
-    } catch (e) {
-      if (cwd !== cwdAt) return;
-      actionError = workErrorText(e as RequestError, "app.work.error.publishFailed");
-    } finally {
-      actionBusy = false;
     }
   }
 
@@ -442,8 +443,12 @@
     menuSpecKey = undefined;
     menuTicketId = undefined;
     try {
-      const res = await c.request<WorkflowActionResult>({ type: "workflow.action", cwd: cwdAt, action: action.id, target });
-      if (cwd !== cwdAt) return;
+      const { res, error } = await postWorkflow(c, cwdAt, { action: action.id, target });
+      if (error) {
+        actionError = workErrorText(error, "app.work.error.actionFailed");
+        return;
+      }
+      if (!res) return;
       applyRuns(res.run, c);
       if (activeSpecKey || activeTicketId) {
         closeSpec();
@@ -451,9 +456,6 @@
       }
       onOpenSession?.(res.session.id, res.session);
       listChanged();
-    } catch (e) {
-      if (cwd !== cwdAt) return;
-      actionError = workErrorText(e as RequestError, "app.work.error.actionFailed");
     } finally {
       actionBusy = false;
     }
@@ -476,7 +478,7 @@
       const cwdAt = cwd;
       if (!c || !cwdAt) return;
       return c.onFsChanged((m) => {
-        if (!isScratchPath(cwdAt, m.path)) return;
+        if (!isScratchPath(cwdAt, m.path) && m.path !== cwdAt) return;
         cacheDropCwd(c, cwdAt);
         revalidatedKey = undefined;
         if (activeSpec?.source === "scratch" && activeSpec.path === m.path) detailSeq += 1;
@@ -884,6 +886,82 @@
   />
 </div>
 
+{#snippet runBody(run: WorkflowRunSummary, title: string | undefined = undefined)}
+  <span class="shrink-0 text-muted-foreground" data-testid="work-run-action">{run.action}</span>
+  {#if title !== undefined}<span class="min-w-0 flex-1 truncate" data-testid="work-run-title">{title}</span>{/if}
+  <span class="shrink-0" data-testid="work-run-status">{runStatusLabel(run)}</span>
+  {#if title === undefined}<span class="flex-1"></span>{/if}
+{/snippet}
+
+{#snippet runButtons(run: WorkflowRunSummary, grilling: boolean)}
+  {#if grilling}
+    {#if runActions(run).includes("to-spec")}
+      <Button
+        size="xs"
+        variant="outline"
+        class="max-md:h-11 pointer-coarse:h-11"
+        disabled={actionBusy}
+        onclick={(e) => {
+          e.stopPropagation();
+          void invokeRunAction(run, "to-spec");
+        }}
+        data-testid="work-run-to-spec"
+      >{t("app.work.run.toSpec")}</Button>
+    {/if}
+    {#if runActions(run).includes("to-tickets")}
+      <Button
+        size="xs"
+        variant="outline"
+        class="max-md:h-11 pointer-coarse:h-11"
+        disabled={actionBusy}
+        onclick={(e) => {
+          e.stopPropagation();
+          void invokeRunAction(run, "to-tickets");
+        }}
+        data-testid="work-run-to-tickets"
+      >{t("app.work.run.toTickets")}</Button>
+    {/if}
+    {#if runActions(run).includes("publish-notes")}
+      <Button
+        size="xs"
+        variant="outline"
+        class="max-md:h-11 pointer-coarse:h-11"
+        disabled={actionBusy}
+        onclick={(e) => {
+          e.stopPropagation();
+          void invokeRunAction(run, "publish-notes");
+        }}
+        data-testid="work-run-publish-notes"
+      >{t("app.work.run.publishNotes")}</Button>
+    {/if}
+  {/if}
+  {#if run.status === "exited"}
+    <Button
+      size="xs"
+      variant="outline"
+      class="max-md:h-11 pointer-coarse:h-11"
+      disabled={actionBusy}
+      onclick={(e) => {
+        e.stopPropagation();
+        void restartRun(run);
+      }}
+      data-testid="work-run-restart"
+    >{t("app.work.run.restart")}</Button>
+  {/if}
+  {#if grilling || run.status === "waiting" || run.status === "exited" || run.expected === "none"}
+    <Button
+      size="xs"
+      variant="outline"
+      class="max-md:h-11 pointer-coarse:h-11"
+      onclick={(e) => {
+        e.stopPropagation();
+        openRunSession(run.sessionId);
+      }}
+      data-testid="work-run-open"
+    >{t("app.work.run.openSession")}</Button>
+  {/if}
+{/snippet}
+
 {#snippet runRow(run: WorkflowRunSummary)}
   <div
     class="flex cursor-pointer items-center gap-1.5 rounded py-0.5 pr-2 pl-7 text-xs hover:bg-muted/50"
@@ -903,21 +981,8 @@
     data-run-target={run.targetKey}
     data-run-status={run.status}
   >
-    <span class="shrink-0 text-muted-foreground" data-testid="work-run-action">{run.action}</span>
-    <span class="shrink-0" data-testid="work-run-status">{runStatusLabel(run)}</span>
-    <span class="flex-1"></span>
-    {#if run.status === "waiting" || run.status === "exited" || run.expected === "none"}
-      <Button
-        size="xs"
-        variant="outline"
-        class="max-md:h-11 pointer-coarse:h-11"
-        onclick={(e) => {
-          e.stopPropagation();
-          openRunSession(run.sessionId);
-        }}
-        data-testid="work-run-open"
-      >{t("app.work.run.openSession")}</Button>
-    {/if}
+    {@render runBody(run)}
+    {@render runButtons(run, false)}
   </div>
 {/snippet}
 
@@ -947,59 +1012,9 @@
       data-run-action={run.action}
       data-run-status={run.status}
     >
-      <span class="shrink-0 text-muted-foreground" data-testid="work-run-action">{run.action}</span>
-      <span class="min-w-0 flex-1 truncate" data-testid="work-run-title">{run.topic ?? run.title}</span>
-      <span class="shrink-0" data-testid="work-run-status">{runStatusLabel(run)}</span>
+      {@render runBody(run, run.topic ?? run.title)}
     </div>
-    {#if run.actions?.includes("to-spec")}
-      <Button
-        size="xs"
-        variant="outline"
-        class="max-md:h-11 pointer-coarse:h-11"
-        disabled={actionBusy}
-        onclick={(e) => {
-          e.stopPropagation();
-          void runChainAction(run, "to-spec");
-        }}
-        data-testid="work-run-to-spec"
-      >{t("app.work.run.toSpec")}</Button>
-    {/if}
-    {#if run.actions?.includes("to-tickets")}
-      <Button
-        size="xs"
-        variant="outline"
-        class="max-md:h-11 pointer-coarse:h-11"
-        disabled={actionBusy}
-        onclick={(e) => {
-          e.stopPropagation();
-          void runChainAction(run, "to-tickets");
-        }}
-        data-testid="work-run-to-tickets"
-      >{t("app.work.run.toTickets")}</Button>
-    {/if}
-    {#if run.actions?.includes("publish-notes")}
-      <Button
-        size="xs"
-        variant="outline"
-        class="max-md:h-11 pointer-coarse:h-11"
-        disabled={actionBusy}
-        onclick={(e) => {
-          e.stopPropagation();
-          void publishRunNotes(run);
-        }}
-        data-testid="work-run-publish-notes"
-      >{t("app.work.run.publishNotes")}</Button>
-    {/if}
-    <Button
-      size="xs"
-      variant="outline"
-      class="max-md:h-11 pointer-coarse:h-11"
-      onclick={(e) => {
-        e.stopPropagation();
-        openRunSession(run.sessionId);
-      }}
-      data-testid="work-run-open"
-    >{t("app.work.run.openSession")}</Button>
+    {@render runButtons(run, true)}
   </div>
 {/snippet}
 

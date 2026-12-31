@@ -7,7 +7,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { existsSync, lstatSync, realpathSync, rmSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { CliName, PromptIndexCursor, ServerMessage, SessionListItem, TuiContextResult, TuiTranscriptPromptsResult, TuiTranscriptResult, WorkflowRunMeta } from "@agent-deck/protocol";
-import { MAX_TUI_PROMPT_CHARS, TUI_TRANSCRIPT_PARTS_MAX, tuiTerminalId, workflowSessionInfo } from "@agent-deck/protocol";
+import { TUI_PROMPT_RULE, TUI_TRANSCRIPT_PARTS_MAX, isValidTuiPrompt, tuiTerminalId, workflowSessionInfo } from "@agent-deck/protocol";
 import { createTuiRuntime, type TuiRuntime } from "./runtime.ts";
 import type { IPty } from "node-pty";
 import { createTmuxAdapter, tmuxMissingMessage, type TmuxAdapter, type TmuxAdapterOptions } from "./tmux.ts";
@@ -318,11 +318,16 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       // A monitor callback can never break the Session lifecycle.
     }
   };
+  /** Shared guard for writing a prompt: running with a started runtime, CLI ready and sitting at an idle prompt without a card/trust dialog. */
+  const promptBlock = (r: TuiRecord, includePending = false): "not_running" | "session_not_idle" | undefined => {
+    if (r.state !== "running" || !r.runtime || !r.runtimeStarted) return "not_running";
+    if (!r.ready || r.live.live !== "idle" || r.live.card || r.hookTrust !== undefined || (includePending && r.pendingPrompt !== undefined)) return "session_not_idle";
+    return undefined;
+  };
   /** Delivers a `tui.create` prompt once the CLI is ready and at an idle prompt: never during startup/trust/login or a card. */
   const flushPendingPrompt = (r: TuiRecord) => {
-    if (closed || r.pendingPrompt === undefined || r.state !== "running" || !r.runtime || !r.runtimeStarted) return;
-    if (!r.ready || r.live.live !== "idle" || r.live.card || r.hookTrust !== undefined) return;
-    const err = r.runtime.write(`${r.pendingPrompt}\r`);
+    if (closed || r.pendingPrompt === undefined || promptBlock(r) !== undefined) return;
+    const err = r.runtime!.write(`${r.pendingPrompt}\r`);
     if (!err) {
       r.pendingPrompt = undefined;
       clearTimeout(r.promptRetryTimer);
@@ -1150,8 +1155,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     const a = adapters.get(cliName);
     if (!a) return { code: "bad_request", message: `no CLI adapter for ${cliName}` };
     if (prompt !== undefined) {
-      if (typeof prompt !== "string" || prompt.length === 0 || prompt.length > MAX_TUI_PROMPT_CHARS || prompt.includes("\0"))
-        return { code: "bad_request", message: `prompt must be a non-empty string of at most ${MAX_TUI_PROMPT_CHARS} characters` };
+      if (!isValidTuiPrompt(prompt)) return { code: "bad_request", message: TUI_PROMPT_RULE };
       const cap = a.capabilities.promptDelivery;
       if (!cap.supported) return { code: "prompt_delivery_unsupported", message: cap.reason ?? `prompt delivery is not supported by ${a.id}` };
     }
@@ -2601,14 +2605,15 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
 
   /** Sends a follow-up Workflow action prompt to an existing Session at a ready idle prompt (ADR-0046). */
   const sendPrompt = (sessionId: string, prompt: string): TuiManagerFailure | undefined => {
-    if (typeof prompt !== "string" || prompt.length === 0 || prompt.length > MAX_TUI_PROMPT_CHARS || prompt.includes("\0"))
-      return { code: "bad_request", message: `prompt must be a non-empty string of at most ${MAX_TUI_PROMPT_CHARS} characters` };
+    if (!isValidTuiPrompt(prompt)) return { code: "bad_request", message: TUI_PROMPT_RULE };
     const rec = record(sessionId);
     if (!rec) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
-    if (rec.state !== "running" || !rec.runtime || !rec.runtimeStarted) return { code: "not_running", message: `TUI session ${sessionId} is not running` };
-    if (!rec.ready || rec.live.live !== "idle" || rec.live.card || rec.hookTrust !== undefined || rec.pendingPrompt !== undefined)
-      return { code: "session_not_idle", message: `TUI session ${sessionId} is not idle` };
-    const err = rec.runtime.write(`${prompt}\r`);
+    const block = promptBlock(rec, true);
+    if (block === "not_running") return { code: "not_running", message: `TUI session ${sessionId} is not running` };
+    if (block === "session_not_idle") return { code: "session_not_idle", message: `TUI session ${sessionId} is not idle` };
+    const runtime = rec.runtime;
+    if (!runtime) return { code: "not_running", message: `TUI session ${sessionId} is not running` };
+    const err = runtime.write(`${prompt}\r`);
     if (!err) return undefined;
     return err === "input_backlog"
       ? { code: err, message: "the CLI has not read the earlier input yet; try again later" }

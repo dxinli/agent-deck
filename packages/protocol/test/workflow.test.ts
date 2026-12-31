@@ -1,37 +1,45 @@
-// @module-tag contract
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import {
   WORKFLOW_ACTIONS,
   WORKFLOW_ACTION_IDS,
+  WORKFLOW_CLI_FIELDS,
+  WORKFLOW_CLI_FIELD_LIST,
   WORKFLOW_DEFAULT_CLIS,
   availableWorkflowActions,
+  availableWorkflowRunActions,
   deriveWorkflowRunStatus,
   formatWorkflowRef,
   grillSlug,
   grillingArtifactPath,
-  grillingPrompt,
-  grillingPublishPrompt,
   isWorkflowRunActive,
   newWorkflowItems,
   newWorkflowSpecs,
   newWorkflowTickets,
   normaliseWorkflowMeta,
   pickNewestWorkflowSpec,
+  resolveWorkflowActionCli,
   skillInvocation,
+  skillInvocationPrefix,
   workflowActionPrompt,
   workflowCliFieldOf,
   workflowSessionName,
   type WorkflowRunMeta,
 } from "../src/workflow.ts";
 
+const caps = (prefix: string) => ({ skillInvocation: { supported: true, skillInvocationPrefix: prefix } });
+const CLI_CAPS = { claude: caps("/"), pi: caps("/skill:"), codex: caps("$") };
+
 describe("workflow action catalog and prompts", () => {
-  it("declares the built-in mattpocock actions with their target, default CLI and expected artifact", () => {
+  it("declares the built-in mattpocock actions with their target, default CLI, expected artifact and prompt template", () => {
     expect([...WORKFLOW_ACTION_IDS]).toEqual(["grill-with-docs", "to-spec", "to-tickets", "implement-spec", "implement"]);
     expect(WORKFLOW_ACTIONS["grill-with-docs"]).toMatchObject({ target: "none", cli: "claude", expectedArtifact: "none" });
     expect(WORKFLOW_ACTIONS["to-spec"]).toMatchObject({ target: "grilling", cli: "session", expectedArtifact: "new-spec" });
     expect(WORKFLOW_ACTIONS["to-tickets"]).toMatchObject({ target: "spec", cli: "claude", expectedArtifact: "new-ticket" });
     expect(WORKFLOW_ACTIONS["implement-spec"]).toMatchObject({ target: "spec", cli: "pi", expectedArtifact: "none" });
     expect(WORKFLOW_ACTIONS.implement).toMatchObject({ target: "ticket", cli: "pi", expectedArtifact: "none" });
+    expect(WORKFLOW_ACTIONS["publish-notes"]).toMatchObject({ target: "grilling", cli: "session", expectedArtifact: "grilling-artifact", takesRef: false });
+    for (const id of [...WORKFLOW_ACTION_IDS, "publish-notes"] as const) expect(WORKFLOW_ACTIONS[id].promptTemplate, id).toEqual(expect.any(String));
   });
 
   it("maps only the configurable actions to workflow CLI settings fields and keeps per-action defaults", () => {
@@ -40,24 +48,41 @@ describe("workflow action catalog and prompts", () => {
     expect(workflowCliFieldOf("implement")).toBe("implement");
     expect(workflowCliFieldOf("grill-with-docs")).toBeUndefined();
     expect(workflowCliFieldOf("to-spec")).toBeUndefined();
+    expect(WORKFLOW_CLI_FIELDS).toEqual({ "to-tickets": "toTickets", "implement-spec": "implementSpec", implement: "implement" });
+    expect([...WORKFLOW_CLI_FIELD_LIST]).toEqual(["toTickets", "implementSpec", "implement"]);
     expect(WORKFLOW_DEFAULT_CLIS).toEqual({ toTickets: "claude", implementSpec: "pi", implement: "pi" });
   });
 
-  it("uses each CLI's own skill invocation syntax", () => {
-    expect(skillInvocation("claude", "to-tickets", "#125")).toBe("/to-tickets #125");
-    expect(skillInvocation("pi", "implement", "#126")).toBe("/skill:implement #126");
-    expect(skillInvocation("codex", "to-tickets", "#125")).toBe("$to-tickets #125");
-    expect(skillInvocation("claude", "to-spec")).toBe("/to-spec");
+  it("resolves each action CLI from Project override, global default and catalog default; fixed and session actions ignore overrides", () => {
+    expect(resolveWorkflowActionCli("to-tickets")).toBe("claude");
+    expect(resolveWorkflowActionCli("implement-spec")).toBe("pi");
+    expect(resolveWorkflowActionCli("implement")).toBe("pi");
+    expect(resolveWorkflowActionCli("grill-with-docs", { toTickets: "codex" }, { toTickets: "codex" })).toBe("claude");
+    expect(resolveWorkflowActionCli("to-spec", { toTickets: "codex" }, { toTickets: "codex" })).toBe("session");
+    expect(resolveWorkflowActionCli("to-tickets", { toTickets: "codex", implementSpec: "claude", implement: "claude" })).toBe("codex");
+    expect(resolveWorkflowActionCli("implement-spec", { toTickets: "codex", implementSpec: "claude", implement: "claude" })).toBe("claude");
+    expect(resolveWorkflowActionCli("implement", { toTickets: "codex", implementSpec: "claude", implement: "claude" }, { implement: "pi" })).toBe("pi");
+    expect(resolveWorkflowActionCli("implement", { implement: "bad" as never })).toBe("pi");
   });
 
-  it("formats GitHub and local target references and builds to-tickets prompts", () => {
+  it("uses each CLI's capability-table skill invocation prefix data-driven", () => {
+    expect(skillInvocation(CLI_CAPS.claude, "to-tickets", "#125")).toBe("/to-tickets #125");
+    expect(skillInvocation(CLI_CAPS.pi, "implement", "#126")).toBe("/skill:implement #126");
+    expect(skillInvocation(CLI_CAPS.codex, "to-tickets", "#125")).toBe("$to-tickets #125");
+    expect(skillInvocation(CLI_CAPS.claude, "to-spec")).toBe("/to-spec");
+    expect(skillInvocationPrefix(CLI_CAPS.pi)).toBe("/skill:");
+    expect(skillInvocationPrefix(undefined)).toBeUndefined();
+    expect(skillInvocationPrefix({ skillInvocation: { supported: false, reason: "gap" } })).toBeUndefined();
+  });
+
+  it("formats GitHub and local target references and builds prompts from the catalog templates", () => {
     expect(formatWorkflowRef({ source: "github", id: "125" })).toBe("#125");
     expect(formatWorkflowRef({ source: "local", path: ".scratch\\login\\spec.md" })).toBe(".scratch/login/spec.md");
-    expect(workflowActionPrompt("to-tickets", "claude", { source: "github", id: "125" })).toBe("/to-tickets #125");
-    expect(workflowActionPrompt("to-tickets", "claude", { source: "local", path: ".scratch/login-flow/spec.md" })).toBe("/to-tickets .scratch/login-flow/spec.md");
-    expect(workflowActionPrompt("to-tickets", "pi", { source: "github", id: "125" })).toBe("/skill:to-tickets #125");
-    expect(workflowActionPrompt("to-spec", "claude")).toBe("/to-spec");
-    expect(workflowActionPrompt("implement", "pi", { source: "github", id: "126" })).toBe("/skill:implement #126");
+    expect(workflowActionPrompt("to-tickets", { skillPrefix: "/", ref: { source: "github", id: "125" } })).toBe("/to-tickets #125");
+    expect(workflowActionPrompt("to-tickets", { skillPrefix: "/", ref: { source: "local", path: ".scratch/login-flow/spec.md" } })).toBe("/to-tickets .scratch/login-flow/spec.md");
+    expect(workflowActionPrompt("to-tickets", { skillPrefix: "/skill:", ref: { source: "github", id: "125" } })).toBe("/skill:to-tickets #125");
+    expect(workflowActionPrompt("to-spec", { skillPrefix: "/" })).toBe("/to-spec");
+    expect(workflowActionPrompt("implement", { skillPrefix: "/skill:", ref: { source: "github", id: "126" } })).toBe("/skill:implement #126");
   });
 
   it("names created Sessions after the action and target", () => {
@@ -79,14 +104,14 @@ describe("workflow action catalog and prompts", () => {
     expect(grillSlug("!!!", new Date(2026, 0, 2))).toBe("grill-20260102");
   });
 
-  it("builds the Grilling initial prompt and the fixed publish-notes prompt", () => {
+  it("builds the Grilling initial prompt and the fixed publish-notes prompt from catalog templates", () => {
     expect(grillingArtifactPath("login-flow")).toBe(".scratch/login-flow/grilling.html");
-    const initial = grillingPrompt("Login Flow", "login-flow");
+    const initial = workflowActionPrompt("grill-with-docs", { skillPrefix: "/", topic: "Login Flow", slug: "login-flow" });
     expect(initial.startsWith("/grill-with-docs Login Flow")).toBe(true);
     expect(initial).toContain("feature slug: login-flow");
     expect(initial).toContain(".scratch/login-flow/grilling.html");
     expect(initial).not.toContain("\n");
-    const publish = grillingPublishPrompt("login-flow");
+    const publish = workflowActionPrompt("publish-notes", { skillPrefix: "/", slug: "login-flow" });
     expect(publish).toContain(".scratch/login-flow/grilling.html");
     expect(publish).toContain("Updated");
     expect(publish).toContain("ADR");
@@ -109,7 +134,7 @@ describe("workflow availability matrix", () => {
     expect(ids({ kind: "spec", open: true, hasTickets: true })).toEqual(["implement-spec"]);
   });
 
-  it("offers nothing on closed items, wayfinder maps and grilling/other targets", () => {
+  it("offers nothing on closed items, wayfinder maps and grilling/other targets without a run context", () => {
     expect(ids({ kind: "spec", open: false })).toEqual([]);
     expect(ids({ kind: "spec", open: true, map: true })).toEqual([]);
     expect(ids({ kind: "spec", open: true, hasTickets: false, map: true })).toEqual([]);
@@ -123,8 +148,23 @@ describe("workflow availability matrix", () => {
     expect(availableWorkflowActions({ kind: "spec", open: true }).map((a) => a.id)).toEqual(["to-tickets"]);
     expect(availableWorkflowActions({ kind: "spec", open: true, hasTickets: true }).map((a) => a.id)).toEqual(["implement-spec"]);
     expect(availableWorkflowActions({ kind: "ticket", open: true }).map((a) => a.id)).toEqual(["implement"]);
-    // Grilling actions belong to a later slice and stay unavailable here.
     expect(availableWorkflowActions({ kind: "none" }).map((a) => a.id)).toEqual([]);
+  });
+
+  it("derives same-session Grilling follow-ups from the shared run context", () => {
+    const base = { action: "grill-with-docs" as const, slug: "login-flow", sessionState: "idle" as const };
+    expect(availableWorkflowRunActions(base)).toEqual(["to-spec", "publish-notes"]);
+    expect(availableWorkflowRunActions({ ...base, slug: undefined })).toEqual(["to-spec"]);
+    // A pre-chain run whose notes were published can still start to-spec (and republish).
+    expect(availableWorkflowRunActions({ ...base, expected: "grilling-artifact" })).toEqual(["to-spec", "publish-notes"]);
+    // The chain in progress hides publish-notes so it cannot overwrite the chain expected artifact/baseline.
+    expect(availableWorkflowRunActions({ ...base, stage: "to-spec", expected: "new-spec" })).toEqual([]);
+    expect(availableWorkflowRunActions({ ...base, linkedSpecKey: "scratch:login-flow", stage: "to-tickets", expected: "none" })).toEqual(["to-tickets"]);
+    expect(availableWorkflowRunActions({ ...base, linkedSpecKey: "scratch:login-flow", stage: "to-tickets", expected: "new-ticket" })).toEqual([]);
+    // Non-idle Sessions and non-Grilling runs have no follow-ups.
+    for (const sessionState of ["running", "needs_input", "exited"] as const) expect(availableWorkflowRunActions({ ...base, sessionState })).toEqual([]);
+    expect(availableWorkflowRunActions({ ...base, action: "to-tickets" })).toEqual([]);
+    expect(availableWorkflowActions({ kind: "grilling", run: base }).map((a) => a.id)).toEqual(["to-spec", "publish-notes"]);
   });
 });
 

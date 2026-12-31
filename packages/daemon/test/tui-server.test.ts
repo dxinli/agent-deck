@@ -6,8 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
-import type { ServerMessage, SessionListItem, Worktree } from "@agent-deck/protocol";
+import type { ServerMessage, SessionListItem, WorkflowRunMeta, Worktree } from "@agent-deck/protocol";
 import { CLI_CAPABILITY_KEYS, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@agent-deck/protocol";
+import { createClaudeAdapter } from "../src/cli/claude.ts";
 import { createCodexAdapter } from "../src/cli/codex.ts";
 import { createPiAdapter } from "../src/cli/pi.ts";
 import type { PiHolderProbe, PiLiveProcess } from "../src/cli/pi-holders.ts";
@@ -776,3 +777,134 @@ describe("external Pi conversations through the daemon (GH-88)", () => {
     ws.close();
   });
 });
+
+
+describe("Workflow actions through the real daemon wiring (fake manager)", { tags: ["regression"] }, () => {
+  it("sends same-session publish-notes, to-spec and chain to-tickets prompts when tui.sendPrompt returns undefined", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "workflow-server-")));
+    mkdirSync(join(root, "docs", "agents"), { recursive: true });
+    writeFileSync(join(root, "docs", "agents", "issue-tracker.md"), "Issues live in `.scratch/`.");
+    const token = "workflow-server-test-token-abcdefghij";
+    const rows = new Map<string, SessionListItem>();
+    const workflows = new Map<string, WorkflowRunMeta>();
+    const created: { name: string; cli?: string; prompt?: string }[] = [];
+    const prompts: { sessionId: string; prompt: string }[] = [];
+    let seq = 0;
+    const capabilities = Object.fromEntries(CLI_CAPABILITY_KEYS.map((k) => [k, { supported: true }])) as SessionListItem["capabilities"];
+    const listRow = (id: string): SessionListItem => {
+      const row = rows.get(id)!;
+      const wf = workflows.get(id);
+      return { ...row, ...(wf && { workflow: { action: wf.action, ...(wf.target && { target: wf.target }), ...(wf.targetKey && { targetKey: wf.targetKey }), ...(wf.expected && { expected: wf.expected }) } }) };
+    };
+    const mgr = {
+      adapter: { missing: async () => false } as never,
+      create: async ({ cwd, name, cli, prompt }: { cwd: string; name: string; cli?: SessionListItem["cli"]; prompt?: string }) => {
+        created.push({ name, cli, prompt });
+        const id = `wf-session-${++seq}`;
+        const row: SessionListItem = { id, cwd, state: "idle", cli: cli ?? "claude", capabilities, terminalId: `tui:${id}`, title: name, lastActivity: 0, transcript: false };
+        rows.set(id, row);
+        return { session: row };
+      },
+      attach: async () => ({ scrollback: "", cols: 120, rows: 36, flush: () => {} }),
+      detach: () => {},
+      detachAll: () => {},
+      terminal: () => undefined,
+      list: () => [...rows.keys()].map(listRow),
+      conversationIds: () => new Set<string>(),
+      dismissedConversationIds: () => new Set<string>(),
+      hook: () => "ok",
+      transcript: async () => ({ parts: [] }),
+      prompts: async () => ({ epoch: "", reset: true, prompts: [] }),
+      context: async () => ({ code: "session_not_found", message: "no session" }),
+      transcriptMedia: async () => ({ code: "not_found", message: "no image" }),
+      image: () => ({ code: "not_found", message: "no image" }),
+      attachImage: () => undefined,
+      hooksReady: () => {},
+      sessionCwd: (id: string) => rows.get(id)?.cwd,
+      start: async () => {},
+      ready: Promise.resolve(),
+      restart: async () => ({ code: "session_not_found", message: "no session" }),
+      rename: () => undefined,
+      sendPrompt: (sessionId: string, prompt: string) => {
+        prompts.push({ sessionId, prompt });
+        return undefined;
+      },
+      setWorkflow: (sessionId: string, workflow: WorkflowRunMeta | undefined) => {
+        if (!rows.has(sessionId)) return false;
+        if (workflow) workflows.set(sessionId, workflow);
+        else workflows.delete(sessionId);
+        return true;
+      },
+      workflowRuns: () => [...rows.keys()].flatMap((sessionId) => (workflows.has(sessionId) ? [{ sessionId, cwd: rows.get(sessionId)!.cwd, workflow: workflows.get(sessionId)! }] : [])),
+      delete: async () => undefined,
+      closeSession: async () => ({ code: "session_not_found", message: "no session" }),
+      close: () => {},
+      closeProcess: () => {},
+      onFifoChunk: () => {},
+    } as unknown as TuiManager;
+    const claude = createClaudeAdapter({ claudeBin: () => process.execPath, projectsDir: join(root, "projects"), claudeDir: join(root, ".claude") });
+    const daemon = createDaemon({
+      webRoot,
+      roots: [root],
+      token,
+      tui: mgr,
+      cliAdapters: [claude],
+      ghRunner: async () => ({ ok: false, stdout: "", stderr: "gh unavailable", code: 1 }),
+    });
+    await new Promise<void>((resolve) => daemon.listen(0, "127.0.0.1", resolve));
+    const dport = (daemon.address() as AddressInfo).port;
+    const ws = await new Promise<WebSocket>((resolve, reject) => {
+      const w = new WebSocket(`ws://127.0.0.1:${dport}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}${token}`], { origin: `http://127.0.0.1:${dport}` });
+      w.on("open", () => resolve(w));
+      w.on("error", reject);
+    });
+    const call = async <T>(msg: Record<string, unknown>): Promise<T> => {
+      const out = await ask(ws, msg);
+      const err = out.find((m) => m.type === "error");
+      if (err) throw new Error(`request failed: ${JSON.stringify(err)}`);
+      return (out.find((m) => m.type === "reply") as { result: T }).result;
+    };
+    try {
+      const grilled = await call<{ session: { id: string }; run: { sessionId: string } }>({ type: "workflow.action", cwd: root, action: "grill-with-docs", topic: "Login Flow" });
+      const sessionId = grilled.session.id;
+      expect(created[0]?.prompt).toContain("/grill-with-docs Login Flow");
+      // Regression: a successful manager sendPrompt returns undefined; the server wiring must not turn that into not_running.
+      const notes = await call<{ session: { id: string }; run: { expected: string } }>({
+        type: "workflow.action",
+        cwd: root,
+        action: "publish-notes",
+        target: { kind: "grilling", sessionId },
+      });
+      expect(notes.run.expected).toBe("grilling-artifact");
+      expect(prompts.at(-1)).toMatchObject({ sessionId, prompt: expect.stringContaining(".scratch/login-flow/grilling.html") });
+      const toSpec = await call<{ session: { id: string } }>({
+        type: "workflow.action",
+        cwd: root,
+        action: "to-spec",
+        target: { kind: "grilling", sessionId },
+      });
+      expect(toSpec.session.id).toBe(sessionId);
+      expect(prompts.at(-1)).toEqual({ sessionId, prompt: "/to-spec" });
+      scratchSpecFile(root, "login-flow");
+      const listed = await call<{ runs?: { sessionId: string; linkedSpecKey?: string; stage?: string; actions: string[] }[] }>({ type: "work.list", cwd: root, fresh: true });
+      expect(listed.runs?.find((r) => r.sessionId === sessionId)).toMatchObject({ linkedSpecKey: "scratch:login-flow", stage: "to-tickets", actions: ["to-tickets"] });
+      const toTickets = await call<{ session: { id: string }; run: { expected: string } }>({
+        type: "workflow.action",
+        cwd: root,
+        action: "to-tickets",
+        target: { kind: "grilling", sessionId },
+      });
+      expect(toTickets.run.expected).toBe("new-ticket");
+      expect(prompts.at(-1)).toEqual({ sessionId, prompt: "/to-tickets .scratch/login-flow/spec.md" });
+    } finally {
+      ws.close();
+      await daemon.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+function scratchSpecFile(cwd: string, slug: string) {
+  mkdirSync(join(cwd, ".scratch", slug), { recursive: true });
+  writeFileSync(join(cwd, ".scratch", slug, "spec.md"), `# ${slug}\n`);
+}

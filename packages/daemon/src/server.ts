@@ -1260,12 +1260,14 @@ export function createDaemon(opts: {
     missingInRoots,
     tui: {
       create: (o) => tui.create(o),
-      sendPrompt: (sessionId, prompt) => tui.sendPrompt?.(sessionId, prompt) ?? { code: "not_running", message: `TUI session ${sessionId} is not running` },
+      // `sendPrompt` returns undefined on success and a failure object on error; only a missing manager method is not_running.
+      sendPrompt: (sessionId, prompt) => (tui.sendPrompt ? tui.sendPrompt(sessionId, prompt) : { code: "not_running", message: `TUI session ${sessionId} is not running` }),
       list: () => tui.list(),
       workflowRuns: () => tui.workflowRuns?.() ?? [],
       setWorkflow: (sessionId, workflow) => tui.setWorkflow?.(sessionId, workflow) ?? false,
     },
     ghRunner: opts.ghRunner ?? runGh,
+    cliCapabilities: (cli) => clis.find((a) => a.id === cli)?.capabilities,
     settings: () => appSettings.get(),
     ...(opts.workflowNow && { now: opts.workflowNow }),
     ...(opts.workflowPollMs !== undefined && { pollMs: opts.workflowPollMs }),

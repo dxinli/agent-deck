@@ -7,7 +7,7 @@ import { basename } from "node:path";
 import type { TuiTypes } from "./areas.ts";
 import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
-import { CLI_NAMES, MAX_TUI_PROMPT_CHARS, isCliName, isPromptImage, tuiTerminalId } from "@agent-deck/protocol";
+import { CLI_NAMES, TUI_PROMPT_RULE, isCliName, isPromptImage, isValidTuiPrompt, tuiTerminalId } from "@agent-deck/protocol";
 import { mediaType } from "./media.ts";
 
 export type TuiAreaContext = Pick<DaemonContext, "allowed" | "isRemoving" | "tui" | "addProject" | "media">;
@@ -28,8 +28,7 @@ export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTy
     if (isRemoving(cwd)) return r.fail("worktree_removing", "This worktree is being removed");
     if (msg.resumeSessionId !== undefined && typeof msg.resumeSessionId !== "string") return r.fail("bad_request", "resumeSessionId must be a string");
     if (msg.cli !== undefined && !isCliName(msg.cli)) return r.fail("bad_request", `cli must be one of ${CLI_NAMES.join(", ")}`);
-    if (msg.prompt !== undefined && (typeof msg.prompt !== "string" || msg.prompt.length === 0 || msg.prompt.length > MAX_TUI_PROMPT_CHARS || msg.prompt.includes("\0")))
-      return r.fail("bad_request", `prompt must be a non-empty string of at most ${MAX_TUI_PROMPT_CHARS} characters`);
+    if (msg.prompt !== undefined && !isValidTuiPrompt(msg.prompt)) return r.fail("bad_request", TUI_PROMPT_RULE);
     const created = await tui.create({ cwd, name: msg.name, ...(msg.cli !== undefined && { cli: msg.cli }), resume: msg.resume, ...(msg.resumeSessionId !== undefined && { resumeSessionId: msg.resumeSessionId }), ...(msg.prompt !== undefined && { prompt: msg.prompt }) });
     if (created && "code" in created) return r.fail(created.code, created.message);
     // A created session's cwd is a project, so its row shows in session.list.

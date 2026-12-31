@@ -130,5 +130,6 @@ describe("Codex adapter capabilities", () => {
     expect(adapter.capabilities.commitMessage.commitMessageModelAliases).toBe(false);
     expect(adapter.capabilities.imagePaste).toEqual({ supported: true, daemonImageAttach: true });
     expect(adapter.capabilities.contextMeter).toEqual({ supported: true, contextMeterQuery: true });
+    expect(adapter.capabilities.skillInvocation).toEqual({ supported: true, skillInvocationPrefix: "$" });
   });
 });

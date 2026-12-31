@@ -99,6 +99,7 @@ const CAPABILITIES: CliCapabilities = {
   ...(Object.fromEntries(CLI_CAPABILITY_KEYS.map((key) => [key, { supported: true }])) as CliCapabilities),
   imagePaste: { supported: true, daemonImageAttach: true },
   commitMessage: { supported: true, commitMessageModelAliases: true },
+  skillInvocation: { supported: true, skillInvocationPrefix: "/" },
 };
 
 /** Builds the Claude Code CLI adapter. Every Claude-specific path/format lives here or in the Claude helper modules it

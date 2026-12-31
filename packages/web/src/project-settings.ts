@@ -1,6 +1,6 @@
 // Project overrides in the web app: lookup, whole-map writes and the draft defaults. The daemon applies the
 // Permission mode, Claude account, inline task model and local history itself; the new-session tab reads Engine, model and effort here.
-import { LOCAL_SIDE, WORKFLOW_ACTIONS, isCliName, workflowCliFieldOf, type CliName, type ProjectOverrides, type Settings, type SettingsResult, type WorkflowActionId, type Worktree } from "@agent-deck/protocol";
+import { LOCAL_SIDE, isCliName, type CliName, type ProjectOverrides, type Settings, type SettingsResult, type Worktree } from "@agent-deck/protocol";
 import type { Request } from "./client.ts";
 import { projectOf } from "./sessions.ts";
 
@@ -48,27 +48,6 @@ export function defaultCliOf(v: CliView, cwdSides: Record<string, string>, cwd: 
   const entry = cwd && sideOfCwd(cwdSides, cwd) === LOCAL_SIDE ? entryOf(v.projectOverrides, cwdSides, cwd, worktrees) : undefined;
   const own = entry?.overrides.cli;
   return isCliName(own) ? own : isCliName(v.defaultCli) ? v.defaultCli : "claude";
-}
-
-/** What the CLI of a Workflow action in `cwd` depends on: the global per-action defaults and the Project overrides. */
-export type WorkflowCliView = { projectOverrides?: OverrideMap; workflow?: Settings["workflow"] };
-
-/**
- * The CLI of one Workflow action in `cwd`, by the daemon's rule: the Project's per-action override on the local Side,
- * else the global `workflow` setting, else the action's default. `grill-with-docs` is fixed Claude and `to-spec`
- * follows its Session; both ignore overrides.
- */
-export function workflowActionCliOf(v: WorkflowCliView, action: WorkflowActionId, cwdSides: Record<string, string>, cwd: string | undefined, worktrees: Record<string, Worktree[]> = {}): CliName | "session" {
-  if (action === "to-spec") return "session";
-  if (action === "grill-with-docs") return "claude";
-  const field = workflowCliFieldOf(action);
-  if (!field) return WORKFLOW_ACTIONS[action].cli;
-  const entry = cwd && sideOfCwd(cwdSides, cwd) === LOCAL_SIDE ? entryOf(v.projectOverrides, cwdSides, cwd, worktrees) : undefined;
-  const own = entry?.overrides.workflow?.[field];
-  if (isCliName(own)) return own;
-  const global = v.workflow?.[field];
-  if (isCliName(global)) return global;
-  return WORKFLOW_ACTIONS[action].cli as CliName;
 }
 
 /** The field value `undefined` unsets it. Returns the whole next map (a patch replaces the map), empty groups, Projects and Sides pruned. */

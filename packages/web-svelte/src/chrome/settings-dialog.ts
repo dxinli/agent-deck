@@ -1,5 +1,5 @@
 // Pure data of the Settings dialog: the daemon-side sections (SECTIONS) and the overridden-row set. Copied from settings-dialog.tsx (never import a .tsx).
-import { CLI_NAMES, DEFAULT_PULL_REQUEST_TEMPLATE, PULL_REQUEST_TEMPLATE_MAX, type ProjectOverrides, type Settings, type SettingsPatch, type SettingsResult } from "@agent-deck/protocol";
+import { CLI_NAMES, DEFAULT_PULL_REQUEST_TEMPLATE, PULL_REQUEST_TEMPLATE_MAX, WORKFLOW_CLI_ACTIONS, WORKFLOW_CLI_FIELDS, WORKFLOW_CLI_FIELD_LIST, type ProjectOverrides, type Settings, type SettingsPatch, type SettingsResult } from "@agent-deck/protocol";
 import type { Key } from "@web/i18n.ts";
 
 export type Category = "App" | "Sessions" | "Integrations" | "System";
@@ -77,7 +77,10 @@ export const SECTIONS = {
     id: "workflow",
     title: "settings.section.workflow",
     intro: "settings.workflow.intro",
-    rows: ["toTickets", "implementSpec", "implement"].map((key) => ({ sec: "workflow", key, kind: "select" as const, options: CLI_NAMES.map((value) => ({ value, label: `tui.cli.${value}` as Key })) })),
+    rows: WORKFLOW_CLI_ACTIONS.map((action) => {
+      const key = WORKFLOW_CLI_FIELDS[action];
+      return { sec: "workflow" as const, key, kind: "select" as const, options: CLI_NAMES.map((value) => ({ value, label: `tui.cli.${value}` as Key })) };
+    }),
   },
 } satisfies Record<string, DaemonSection>;
 
@@ -88,8 +91,6 @@ export function overriddenRows(o: ProjectOverrides): Set<string> {
   if (o.commitMessage?.model) rows.add("git.commitMessageModel");
   if (o.commitMessage?.format) rows.add("git.commitMessageFormat");
   if (o.cli !== undefined) rows.add("sessions.defaultCli");
-  if (o.workflow?.toTickets) rows.add("workflow.toTickets");
-  if (o.workflow?.implementSpec) rows.add("workflow.implementSpec");
-  if (o.workflow?.implement) rows.add("workflow.implement");
+  for (const field of WORKFLOW_CLI_FIELD_LIST) if (o.workflow?.[field]) rows.add(`workflow.${field}`);
   return rows;
 }
