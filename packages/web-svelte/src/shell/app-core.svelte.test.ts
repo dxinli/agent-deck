@@ -271,7 +271,7 @@ describe("repository list refresh", () => {
   });
 });
 
-describe("sidebar Side selector and node isolation (ADR-0046)", () => {
+describe("sidebar Side selector and target isolation (ADR-0046)", () => {
   const localSide: SideInfo = { id: "local", label: "Linux", state: "ready", hostname: "hubbox" };
   const wslSide: SideInfo = { id: "wsl:Ubuntu", label: "WSL: Ubuntu", state: "ready" };
   const offSide: SideInfo = { id: "ssh:off", label: "SSH: off", state: "off" };
@@ -296,7 +296,7 @@ describe("sidebar Side selector and node isolation (ADR-0046)", () => {
     expect(q('[data-cwd="/srv/ubuntu"]')).toBeNull();
   });
 
-  it("switches to a ready Configured Side, pulls only that node's list, isolates search and remembers the choice under its own key", async () => {
+  it("switches to a ready Configured Side, pulls only that Side's list, isolates search and remembers the choice under its own key", async () => {
     localStorage.setItem("agent-deck.side", "ssh:kept");
     replies["side.list"] = { sides: [localSide, wslSide] };
     replies["session.list"] = listBySide;
@@ -311,7 +311,7 @@ describe("sidebar Side selector and node isolation (ADR-0046)", () => {
     expect(q(`[data-testid="session-item"][data-session-id="${sideId}"]`)).not.toBeNull();
     expect(localStorage.getItem("agent-deck.sidebarSide")).toBe("wsl:Ubuntu");
     expect(localStorage.getItem("agent-deck.side")).toBe("ssh:kept");
-    // Search only matches rows of the current node.
+    // Search only matches rows of the current target.
     q('[data-testid="sidebar-search-toggle"]')!.click();
     await settle();
     const input = q<HTMLInputElement>('[data-testid="session-search"]')!;
@@ -387,7 +387,7 @@ describe("sidebar Side selector and node isolation (ADR-0046)", () => {
   });
 });
 
-describe("Side TUI sessions and per-node new-session drafts (ADR-0046)", () => {
+describe("Side TUI sessions and per-target new-session drafts (ADR-0046)", () => {
   const localSide: SideInfo = { id: "local", label: "Linux", state: "ready", hostname: "hubbox" };
   const wslSide: SideInfo = { id: "wsl:Ubuntu", label: "WSL: Ubuntu", state: "ready" };
   const sideId = "77777777-2222-3333-4444-555555555555";
@@ -433,7 +433,7 @@ describe("Side TUI sessions and per-node new-session drafts (ADR-0046)", () => {
     await settle(0);
   };
 
-  it("lists only the selected node's projects and worktrees, keeps drafts per node and starts a Side session with its Side", async () => {
+  it("lists only the selected target's projects and worktrees, keeps drafts per target and starts a Side session with its Side", async () => {
     replies["side.list"] = { sides: [localSide, wslSide] };
     replies["session.list"] = listBySide;
     replies["tui.attach"] = (m: { sessionId: string }) => ({ sessionId: m.sessionId, terminalId: `tui:${m.sessionId}`, scrollback: "" });
@@ -443,7 +443,7 @@ describe("Side TUI sessions and per-node new-session drafts (ADR-0046)", () => {
     await mountPage();
     q('[data-testid="tab-new"]')!.click();
     await settle();
-    // Hub draft: the picker lists only this Hub's projects, and a pick is kept per node.
+    // Hub draft: the picker lists only this Hub's projects, and a pick is kept per target.
     chip().click();
     await settle(0);
     expect(options()).toEqual(["/p/demo", "/p/two"]);
@@ -484,7 +484,7 @@ describe("Side TUI sessions and per-node new-session drafts (ADR-0046)", () => {
     expect(sent).toContainEqual(expect.objectContaining({ type: "tui.create", cwd: "/srv/ubuntu/.claude/worktrees/wt-side", side: "wsl:Ubuntu", name: "Side draft", cli: "claude" }));
   });
 
-  it("project menu New session switches the sidebar Side selector to the project's node", async () => {
+  it("project menu New session switches the sidebar Side selector to the project's Side", async () => {
     replies["side.list"] = { sides: [localSide, wslSide] };
     replies["session.list"] = (m: { side?: string }) =>
       m.side === "wsl:Ubuntu" ? sideList : { sessions: [localItem], projects: ["/p/demo", "/srv/ubuntu"], cwdSides: { "/srv/ubuntu": "wsl:Ubuntu" } };

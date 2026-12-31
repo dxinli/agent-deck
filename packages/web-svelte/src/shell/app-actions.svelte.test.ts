@@ -53,6 +53,49 @@ describe("Remove project", () => {
     await settle();
     expect(removeSent()).toEqual([{ type: "project.remove", cwd: "/p/demo" }]);
   });
+
+  it("removes the project only on the selected Side when the same path exists on Hub and Side", async () => {
+    page.unmount();
+    resetFakeDaemon();
+    clearDrafts();
+    localStorage.clear();
+    localStorage.setItem("agent-deck.sidebarSide", "wsl:Ubuntu");
+    const shared = "/p/shared";
+    const hubItem = { ...item(ID, "Hub Shared"), cwd: shared };
+    const sideItem = { ...item("22222222-3333-4444-5555-666666666666", "Side Shared"), cwd: shared };
+    Object.assign(replies, {
+      "side.list": {
+        sides: [
+          { id: "local", label: "Linux", state: "ready", hostname: "hubbox" },
+          { id: "wsl:Ubuntu", label: "WSL: Ubuntu", state: "ready" },
+        ],
+      },
+      "session.list": (m: { side?: string }) => (m.side === "wsl:Ubuntu" ? { sessions: [sideItem], projects: [shared] } : { sessions: [hubItem], projects: [shared] }),
+      "project.remove": {},
+    });
+    page = renderApp();
+    await settle();
+    const removeSent = () => sent.filter((m) => m.type === "project.remove");
+    const remove = async () => {
+      page.el.querySelector<HTMLElement>(`[data-cwd="${shared}"] h3`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      await settle();
+      [...document.querySelectorAll<HTMLElement>('[data-testid="group-menu-remove"]')].at(-1)!.click();
+      await settle();
+      document.querySelector<HTMLElement>('[data-testid="remove-project-confirm"]')!.click();
+      await settle();
+    };
+    expect(sent.some((m) => m.type === "session.list" && m.side === "wsl:Ubuntu")).toBe(true);
+    await remove();
+    expect(removeSent()).toContainEqual({ type: "project.remove", cwd: shared, side: "wsl:Ubuntu" });
+
+    const select = page.el.querySelector<HTMLSelectElement>('[data-testid="sidebar-side-select"]')!;
+    select.value = "local";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(sent.some((m) => m.type === "session.list" && m.side === undefined)).toBe(true);
+    await remove();
+    expect(removeSent().at(-1)).toEqual({ type: "project.remove", cwd: shared });
+  });
 });
 
 describe("a TUI row's state comes from its hook channel", () => {

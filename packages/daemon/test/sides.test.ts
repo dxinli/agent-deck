@@ -272,7 +272,7 @@ describe("sides", () => {
     expect(setupMessage("build_tools_missing", "", "WSL: Ubuntu")).toBe("WSL: Ubuntu needs make, python3 and g++ to build the terminal support (node-pty). Install them there (Debian/Ubuntu: apt-get install -y make python3 g++; Alpine: apk add make python3 g++), then retry.");
   });
 
-  it.skipIf(process.platform === "win32")("side.list lists every side; session.list pulls one node and keeps the Hub's own list local", async () => {
+  it.skipIf(process.platform === "win32")("side.list lists every side; session.list pulls one target and keeps the Hub's own list local", async () => {
     const c = await client();
     const before = await c.request({ type: "side.list" });
     expect(before.result.sides).toEqual([
@@ -543,7 +543,7 @@ describe("sides", () => {
     expect(s.sessionSide.get("a")).toBeUndefined();
   });
 
-  it("session.list is isolated per node: local keeps its order and no Side is queried; side returns only that node", async () => {
+  it("session.list is isolated per target: local keeps its order and no Side is queried; side returns only that Side", async () => {
     const frames: Record<string, { type: string; side?: string }[]> = { "wsl:Ubuntu": [], "wsl:Debian": [] };
     const spawn = (id: string) =>
       scriptedSide((m) => {

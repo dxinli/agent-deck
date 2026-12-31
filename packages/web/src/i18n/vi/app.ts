@@ -809,7 +809,7 @@ export default {
   "app.work.artifacts.readFailed": "Không đọc được trang: {message}",
   "app.work.artifacts.saveFailed": "Không lưu được trang: {message}",
   "app.filesystem.title": "Hệ thống tệp",
-  "app.filesystem.sideSelector": "Side",
+  "app.filesystem.sideSelector": "Môi trường",
   "app.filesystem.sideUnavailable": "Side này hiện không khả dụng.",
   "app.filesystem.retry": "Thử lại",
   "app.filesystem.deniedTrust": "Quyền truy cập toàn bộ máy đã bị mất. Thư mục này vẫn chỉ đọc cho đến khi quyền được khôi phục.",

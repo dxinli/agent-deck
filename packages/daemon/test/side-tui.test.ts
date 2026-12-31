@@ -344,7 +344,7 @@ describe("Side TUI create / attach / terminal routing (daemon WebSocket + in-pro
     expect(sideTui.calls).toContainEqual(`create:side-1:${sideRoot}:Side work`);
     expect(localTui.calls.some((x) => x.startsWith("create:"))).toBe(false);
     expect(sides.sessionSide.get("side-1")).toBe("wsl:Ubuntu");
-    // A per-node Side list claims its Session IDs to that Side; the user-visible UUID stays the same.
+    // A per-Side list claims its Session IDs to that Side; the user-visible UUID stays the same.
     sides.sessionSide.delete("side-1");
     const listed = (await c.request({ type: "session.list", side: "wsl:Ubuntu" })) as { result: { sessions: SessionListItem[] } };
     expect(listed.result.sessions.map((s) => s.id)).toContain("side-1");
@@ -421,7 +421,7 @@ describe("Side TUI create / attach / terminal routing (daemon WebSocket + in-pro
     expect(localTui.calls).toEqual([]);
   });
 
-  it("opens a Side session from a per-node list lookup (deep link) without listing or touching the Hub's own list", async () => {
+  it("opens a Side session from a per-Side list lookup (deep link) without listing or touching the Hub's own list", async () => {
     const sideRoot = dir("side-root-");
     const sideTui = fakeTui("deep");
     sideTui.seed("deep-1", sideRoot, "Deep link");

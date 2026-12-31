@@ -12,7 +12,7 @@ import { raf, watch } from "./runes.svelte.ts";
 type NodeDraft = { cwd?: string; title?: string };
 
 export function createSend(app: App): SendSlice {
-  // The new-session draft is per node (ADR-0046): this Hub and every Side keep their own project and title.
+  // The new-session draft is per target (ADR-0046): this Hub and every Side keep their own project and title.
   let drafts = $state.raw<Record<string, NodeDraft>>({});
   let newPrompt = $state.raw<HTMLElement | null>(null);
   let draftUpload = draftToken();
@@ -30,7 +30,7 @@ export function createSend(app: App): SendSlice {
     else delete all[n];
     drafts = all;
   };
-  /** The node that owns `cwd`: its derived Side mapping, else the node currently shown (its draft list). */
+  /** The Side (or Hub) that owns `cwd`: its derived Side mapping, else the target currently shown (its draft list). */
   const nodeOfCwd = (cwd: string) => app.conn.cwdSides[cwd] ?? app.conn.sidebarSide;
 
   const draftShown = $derived(app.ws.activeId === NEW_TAB && app.ws.tabs.includes(NEW_TAB));

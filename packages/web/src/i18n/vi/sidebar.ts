@@ -45,7 +45,7 @@ export default {
   "sidebar.noInProject": "Không có phiên nào trong {project}.",
   "sidebar.noInProjectArchived": "Không có phiên đã lưu trữ nào trong {project}.",
   "sidebar.options": "Tùy chọn thanh bên",
-  "sidebar.sideSelector": "Phía",
+  "sidebar.sideSelector": "Môi trường",
   "sidebar.expandAll": "Mở rộng tất cả",
   "sidebar.collapseAll": "Thu gọn tất cả",
   "sidebar.clearSearchFirst": " (xóa tìm kiếm trước)",

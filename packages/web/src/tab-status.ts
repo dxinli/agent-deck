@@ -8,7 +8,7 @@ export type TabInfo = {
   cwd?: string;
   /** Project name for the tooltip. */
   project?: string;
-  /** The owning node of the session (ADR-0046): a Side tab shows its Side badge and name; local keeps the project avatar. */
+  /** The owning Side of the session (ADR-0046): a Side tab shows its Side badge and name; local keeps the project avatar. */
   side?: string;
   /** A terminal CLI outside agent-deck runs this TUI conversation: read-only, no lifecycle actions. */
   external?: true;

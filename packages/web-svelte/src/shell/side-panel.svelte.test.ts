@@ -1,6 +1,6 @@
 // @module-tag user-visible
 // Side panel panes of a Side Session in the whole shell (ADR 0046): with two Sides / the Hub sharing the same path and the
-// sidebar selector deliberately on another node, Files / Changes & Git / Work send every request with the active tab's Side.
+// sidebar selector deliberately on another Side, Files / Changes & Git / Work send every request with the active tab's Side.
 import { flushSync } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem, SideInfo } from "@agent-deck/protocol";

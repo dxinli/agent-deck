@@ -507,9 +507,9 @@ it("Hub-local shell terminals omit side on every request", async () => {
   expect(terminalRequests.every((m) => !("side" in m))).toBe(true);
 });
 
-it("shows a Side list failure with Retry (never retrying another node) and re-lists and re-attaches when the Side becomes ready", async () => {
+it("shows a Side list failure with Retry (never retrying another Side) and re-lists and re-attaches when the Side becomes ready", async () => {
   const client = fakeClient([{ id: "s1", title: "Side 1", side: "wsl:Ubuntu" }]);
-  client.listError.message = "wsl:Ubuntu is not running. Open it in the project picker to start it.";
+  client.listError.message = "wsl:Ubuntu is not running. Start it in Settings › Sides.";
   client.listError.code = "side_not_ready";
   // A getter-backed prop: updating it re-renders only sideReady, like the shell does when side.list refreshes.
   let ready = $state(false);
@@ -528,7 +528,7 @@ it("shows a Side list failure with Retry (never retrying another node) and re-li
     ),
   );
   await flush();
-  expect(el.querySelector("[role=alert]")?.textContent).toBe("wsl:Ubuntu is not running. Open it in the project picker to start it.");
+  expect(el.querySelector("[role=alert]")?.textContent).toBe("wsl:Ubuntu is not running. Start it in Settings › Sides.");
   expect(el.querySelector("[data-testid=terminal-retry]")).not.toBeNull();
   expect(client.sent().filter((m) => m.type === "terminal.list").every((m) => (m as { side?: string }).side === "wsl:Ubuntu")).toBe(true);
   expect(client.sent().some((m) => m.type === "terminal.list" && !("side" in m))).toBe(false);
@@ -551,7 +551,7 @@ it("shows a Side list failure with Retry (never retrying another node) and re-li
 
 it("shows a Side attach failure and Retry attaches again on that Side", async () => {
   const client = fakeClient([{ id: "s1", title: "Side 1", side: "wsl:Ubuntu" }]);
-  client.attachError.message = "wsl:Ubuntu is not running. Open it in the project picker to start it.";
+  client.attachError.message = "wsl:Ubuntu is not running. Start it in Settings › Sides.";
   client.attachError.code = "side_not_ready";
   await render(client, "connected", () => {}, { side: "wsl:Ubuntu" });
   await flush();

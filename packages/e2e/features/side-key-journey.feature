@@ -2,7 +2,7 @@
 # the run-local ssh config (AGENT_DECK_SSH_CONFIG=<run>/ssh/config): the owner's ~/.ssh is never read or written. Settings › Sides is the only entry:
 # e2e-ok (root) has tmux + a tiny CLI stub (no real Claude login: a TUI session marker/echo); e2e-blocked is the same machine through user `plain`
 # with no supported CLI (blocked); e2e-auth / e2e-hostkey / e2e-down fail the handshake and stay hidden. Side sessions run on the Side; the sidebar
-# lists only the selected node and a Hub-local session keeps working beside the Side. Skips itself on Windows.
+# lists only the selected Side and a Hub-local session keeps working beside the Side. Skips itself on Windows.
 Feature: Side setup, session lifecycle and per-Side isolation
 
   Scenario: Settings › Sides discovers handshaken candidates, rejects a Side missing a supported CLI and adds the working machine
@@ -10,7 +10,7 @@ Feature: Side setup, session lifecycle and per-Side isolation
     When I open the app and Settings › Sides
     And I open Add Side
     Then the Add Side panel offers "e2e-ok" and "e2e-blocked" and hides "e2e-auth", "e2e-down" and "e2e-hostkey"
-    When I choose the Add Side alias "e2e-blocked" and add it
+    When I choose the Add Side alias "e2e-blocked"
     Then the Add Side panel shows the blocked reason for "e2e-blocked"
     When I choose the Add Side alias "e2e-ok" and add it
     Then the Settings row of the SSH host "e2e-ok" says "Running"
@@ -20,10 +20,10 @@ Feature: Side setup, session lifecycle and per-Side isolation
     Given a throwaway SSH host
     And the SSH Side "e2e-ok" is added and running
     Then the sidebar Side selector offers "This machine (Hub)" and "SSH: e2e-ok"
-    When I open the remote project folder
+    When I open the SSH Side project folder
     Then the sidebar Side selector is set to "SSH: e2e-ok"
     And the sidebar shows the SSH project "/root/e2e-proj"
-    When I start a new TUI session in the remote project
+    When I start a new TUI session in the Side project
     Then the terminal shows "agent-deck-e2e-side-cli ready"
     When I type "ping" in the terminal
     Then the terminal shows "agent-deck-e2e-side-cli: ping"

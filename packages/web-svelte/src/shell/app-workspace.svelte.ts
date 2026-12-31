@@ -33,7 +33,7 @@ function takeInitialSideHint(): string | undefined {
 export function createWs(app: App): WsSlice {
   const lgRune = minWidth(() => 1024);
   const initialSide = takeInitialSideHint();
-  // Per-tab side / title snapshots persisted in this browser (ADR-0046): offline or inactive-node tabs keep their identity.
+  // Per-tab side / title snapshots persisted in this browser (ADR-0046): offline or inactive-Side tabs keep their identity.
   const loadedSnapshots = loadTabSnapshots();
   let snapshots = $state.raw<TabSnapshotMap>(loadedSnapshots);
   function setSnapshots(next: TabSnapshotMap) {
@@ -87,7 +87,7 @@ export function createWs(app: App): WsSlice {
   const justFinished = false;
 
   const sessionOf = (id: string): SessionInfo | undefined => app.conn.infos[id] ?? app.conn.list.find((s) => s.id === id);
-  /** The owning side recorded/learned for a tab (snapshot, per-node lists, Side events), undefined when unknown. */
+  /** The owning side recorded/learned for a tab (snapshot, per-Side lists, Side events), undefined when unknown. */
   const knownTabSide = (id: string): string | undefined => {
     const learned = app.conn.sessionSides[id];
     if (learned) return learned;
@@ -272,7 +272,7 @@ export function createWs(app: App): WsSlice {
     window.addEventListener("hashchange", onHash);
     return () => (window.removeEventListener("popstate", onPop), window.removeEventListener("hashchange", onHash));
   });
-  // Tab snapshots: keep the owning side and last title for every open / closed tab (offline and inactive-node tabs stay identified).
+  // Tab snapshots: keep the owning side and last title for every open / closed tab (offline and inactive-Side tabs stay identified).
   function syncSnapshots() {
     let next = snapshots;
     const keep = new Set([...lay.tabs, ...lay.closed.map((c) => c.id)]);
@@ -294,7 +294,7 @@ export function createWs(app: App): WsSlice {
     () => [lay.tabs, lay.closed, app.conn.list, app.conn.titles, app.conn.sessionSides, app.conn.sidebarSide, app.conn.infos],
     () => syncSnapshots(),
   );
-  // Inactive-node / restored tabs on ready nodes pull their node's list when needed (cached until the node changes), so they
+  // Inactive-Side / restored tabs on ready Sides pull their Side's list when needed (cached until the Side changes), so they
   // render without switching the sidebar; a Side that returned re-fetches its rows and titles.
   watch(
     () => [lay.tabs, snapshots, app.conn.connected, app.conn.sidesLoaded, app.conn.sidesRefresh, app.conn.listShown, app.conn.list, app.conn.sides, app.conn.infos, app.conn.sessionSides],

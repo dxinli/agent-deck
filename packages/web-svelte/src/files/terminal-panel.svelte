@@ -26,7 +26,7 @@
     /** app.conn.connectionEpoch: a socket open while `status` stayed "connected" still re-syncs the list and terminals. */
     connectionEpoch?: number;
     cwd: string;
-    /** Owning node (ADR-0046): `local` is this Hub; a Side sends its id on every terminal request. */
+    /** Owning Side (ADR-0046): `local` is this Hub; a Side sends its id on every terminal request. */
     side?: string;
     /** False while the owning Side is offline: the list request names it so the daemon answers a clear error. */
     sideReady?: boolean;
@@ -66,7 +66,7 @@
   let activeId = $state<string>();
   let error = $state<string>();
   let shownKey = $state(untrack(() => terminalOwnerKey(side, cwd)));
-  // The list of this folder on this node has been answered.
+  // The list of this folder on this Side has been answered.
   let loaded = $state(false);
   let reloadTick = $state(0);
   let reattachTick = $state(0);

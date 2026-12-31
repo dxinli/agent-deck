@@ -325,7 +325,7 @@ describe("Side TUI session in the shell", () => {
     await vi.waitFor(() => expect(asks().some((m) => m.type === "fs.list" && m.path === "/srv/ubuntu" && m.side === "wsl:Ubuntu")).toBe(true), { timeout: 3000 });
   });
 
-  it("restores multi-node tabs with their title snapshots after reload and hydrates the inactive node's rows", async () => {
+  it("restores multi-Side tabs with their title snapshots after reload and hydrates the inactive Side's rows", async () => {
     replies["session.list"] = bySideList;
     replies["fs.list"] = { entries: [] };
     replies["git.repos"] = { repos: [] };
@@ -358,7 +358,7 @@ describe("Side TUI session in the shell", () => {
     await vi.waitFor(() => expect(asks().some((m) => m.type === "tui.attach" && m.sessionId === SIDE)).toBe(true), { timeout: 3000 });
   });
 
-  it("restores a split of a Hub tab and a Side tab after reload, hydrating the inactive node and switching context with the active split", async () => {
+  it("restores a split of a Hub tab and a Side tab after reload, hydrating the inactive Side and switching context with the active split", async () => {
     replies["session.list"] = bySideList;
     replies["fs.list"] = { entries: [] };
     replies["git.repos"] = { repos: [] };
@@ -480,7 +480,7 @@ describe("Side TUI session in the shell", () => {
     let offline = false;
     replies["terminal.list"] = (m: { side?: string }) => {
       if (m.side === "wsl:Ubuntu") {
-        if (offline) throw Object.assign(new Error("wsl:Ubuntu is not running. Open it in the project picker to start it."), { code: "side_not_ready" });
+        if (offline) throw Object.assign(new Error("wsl:Ubuntu is not running. Start it in Settings › Sides."), { code: "side_not_ready" });
         return { terminals: [{ id: "st1", title: "Terminal 1", side: "wsl:Ubuntu" }] };
       }
       return { terminals: [] };
@@ -503,7 +503,7 @@ describe("Side TUI session in the shell", () => {
     replies["side.list"] = { sides: [localSide, { ...wslSide, state: "off" }] };
     sessionsChanged({});
     await frames();
-    await vi.waitFor(() => expect(panel()?.querySelector("[role=alert]")?.textContent).toBe("wsl:Ubuntu is not running. Open it in the project picker to start it."), { timeout: 3000 });
+    await vi.waitFor(() => expect(panel()?.querySelector("[role=alert]")?.textContent).toBe("wsl:Ubuntu is not running. Start it in Settings › Sides."), { timeout: 3000 });
     expect(asks().filter((m) => m.type === "terminal.list" && m.cwd === "/srv/ubuntu").every((m) => m.side === "wsl:Ubuntu")).toBe(true);
     expect(asks().some((m) => m.type === "terminal.create" && !("side" in m))).toBe(false);
 
@@ -540,7 +540,7 @@ describe("Side TUI session in the shell", () => {
     expect(posted).toContainEqual(expect.objectContaining({ v: 1, type: "init", addon: "example", role: "pane", view: "stats", session: SIDE, side: "wsl:Ubuntu", cwd: "/srv/ubuntu" }));
   });
 
-  it("keeps a removed Side's tab with its snapshot without switching nodes or requesting the removed Side", async () => {
+  it("keeps a removed Side's tab with its snapshot without switching Sides or requesting the removed Side", async () => {
     replies["session.list"] = bySideList;
     location.hash = `#${SIDE}`;
     page = renderApp();
@@ -561,7 +561,7 @@ describe("Side TUI session in the shell", () => {
     expect(JSON.parse(localStorage.getItem("agent-deck.tab-meta") ?? "{}")[SIDE]).toMatchObject({ side: "wsl:Ubuntu", title: "Ubuntu work" });
   });
 
-  it("keeps an offline Side tab with its side and title snapshot without switching nodes or rendering another node's content", async () => {
+  it("keeps an offline Side tab with its side and title snapshot without switching Sides or rendering another Side's content", async () => {
     replies["session.list"] = bySideList;
     location.hash = `#${SIDE}`;
     page = renderApp();

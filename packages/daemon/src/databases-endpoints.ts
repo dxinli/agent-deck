@@ -39,7 +39,7 @@ export function isVisibleProjectSource(sourceKey: string, allowedProjectCwds: re
   return allowedProjectCwds.some((cwd) => sourceKey.startsWith(`project:${cwd}:`));
 }
 
-/** The source key under which a node's Data endpoint is persisted: Hub-local mappings stay bare (existing `data-endpoints.json` unchanged); Side mappings are namespaced so equal source keys on two nodes never collide. */
+/** The source key under which a target's Data endpoint is persisted: Hub-local mappings stay bare (existing `data-endpoints.json` unchanged); Side mappings are namespaced so equal source keys on the Hub and on a Side never collide. */
 export function endpointStoreKey(side: string | undefined, sourceKey: string): string {
   return side && side !== LOCAL_SIDE ? `side:${encodeURIComponent(side)}:${sourceKey}` : sourceKey;
 }
@@ -57,7 +57,7 @@ export function parseEndpointStoreKey(key: string): { side?: string; sourceKey: 
   }
 }
 
-/** The node scope of a Databases operation: absent / local is the Hub's own sources; a Side carries its allowed Project cwds for visibility filtering. */
+/** The target scope of a Databases operation: absent / local is the Hub's own sources; a Side carries its allowed Project cwds for visibility filtering. */
 export type EndpointScope = { side?: string; projectCwds?: readonly string[] };
 
 const emptyStore = (): DataEndpointStore => ({ version: 1, nextPort: ENDPOINT_PORT_START, endpoints: {}, retired: [] });
@@ -133,7 +133,7 @@ export type DatabasesEndpointManager = {
   forget(sourceKey: string, knownSource: boolean, scope?: EndpointScope): Promise<DatabaseForgetResult>;
   listResult(result: Pick<DatabasesListResult, "machine" | "projects">, sources: DatabaseSource[], scope?: EndpointScope): Promise<DatabasesListResult>;
   rebuildSaved(): Promise<void>;
-  /** Remove every Hub endpoint mapping of one Side (side.remove): stops its relays/watchers, retires the ports and saves; other nodes stay. */
+  /** Remove every Hub endpoint mapping of one Side (side.remove): stops its relays/watchers, retires the ports and saves; Hub-local and other Sides' mappings stay. */
   removeSide(side: string): Promise<void>;
   stopAll(): Promise<void>;
 };

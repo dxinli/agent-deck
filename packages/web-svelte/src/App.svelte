@@ -32,7 +32,7 @@
     panelHost?: boolean;
     /** There is a project the panels show (React `panelTarget`). */
     panelTarget?: boolean;
-    /** The owning node of the active tab / new-session draft the panels act on (ADR-0046). */
+    /** The owning Side (or `local` for this Hub) of the active tab / new-session draft the panels act on (ADR-0046). */
     panelSide?: string;
     panelWidth?: number;
     onPanelWidth?: (w: number) => void;

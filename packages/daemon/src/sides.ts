@@ -30,6 +30,7 @@ import { parseSideDatabasesConnection, parseSideDatabasesForget, parseSideDataba
 import { DB_RELAY_CHUNK_BYTES, logPrefix, MAX_SIDE_LINE_CHARS, parseHubDbFrame, parseSideFrame, schemaOverlap, SIDE_SCHEMA, type HubDbFrame, type Schema, type SideDbFrame } from "./side-frame.ts";
 import { routeOf, type Route } from "./side-routes.ts";
 import { sideSettings } from "./settings.ts";
+import { shq } from "./side-util.ts";
 /** Server messages that stream before the reply of their request (`reqId`): a Side's are relayed until the reply or error. */
 /** Minutes the Hub that an attach started on a Side keeps running with no Hub attached, no browser and no turn (the Grace period). */
 export const SIDE_GRACE_MINUTES = 30;
@@ -206,8 +207,6 @@ export type SideBundle = {
   host?: { partsDir: string; sideDir: string; version: string; partsId: string };
 };
 
-/** `v` as one single-quoted POSIX shell word (a quote inside becomes `'\''`): paths with an apostrophe or a space stay intact. */
-export const shq = (v: string) => `'${v.replace(/'/g, "'\\''")}'`;
 /** An SSH host's install folder must be creatable: the one message when the home folder is read-only or missing. */
 const HOME_CHECK = 'mkdir -p "$root" 2>/dev/null && [ -w "$root" ] || say home_not_writable';
 /** Roots, then the side runs on its own Node.js when the install carries one (a bundle install), else on the container's. */
@@ -628,7 +627,7 @@ function lines(stream: Readable, onLine: (line: string) => void, max = Infinity,
 type GitCall = { ok: (o: GitRunOutput) => void; fail: (e: Error) => void; timer: NodeJS.Timeout };
 type DbRelayEntry = { frame: (f: SideDbFrame) => void; fail: (message: string) => void };
 type SideRelayEntry = { closed: boolean; done: boolean; opened: boolean; socket?: Socket; pending: Buffer[]; pendingBytes: number };
-type Side = SideInfo & { /** GH-523: the side has a session running or waiting for the user (its `running` frame). */ running?: boolean; proc?: SideProcess; starting?: Promise<void>; conns: Map<number, (m: ServerMessage) => void>; gits: Map<number, GitCall>; killTree?: boolean; /** `reconnecting`: when the pipe dropped, and the attach tries since. */ lost?: { at: number; tries: number }; /** `updateRemote` runs: a mismatch or an ended pipe is not final, the Hub there is replaced and this Hub attaches again. */ updatingRemote?: boolean; /** Counts the ready frames of this Side (an update waits for the next one). */ gen?: number; /** The remote Hub was started by an attach (its `ready` frame): only such a Hub gets this Hub's settings and its Grace period. */ startedBy?: "attach"; beat?: ReturnType<typeof setInterval>; /** Removed from the Hub while a process was running: its late exit is ignored. */ removed?: boolean };
+type Side = SideInfo & { /** GH-523: the side has a session running or waiting for the user (its `running` frame). */ running?: boolean; proc?: SideProcess; starting?: Promise<void>; conns: Map<number, (m: ServerMessage) => void>; gits: Map<number, GitCall>; killTree?: boolean; /** `reconnecting`: when the pipe dropped, and the attach tries since. */ lost?: { at: number; tries: number }; /** `updateRemote` runs: a mismatch or an ended pipe is not final, the Hub there is replaced and this Hub attaches again. */ updatingRemote?: boolean; /** Counts the ready frames of this Side (an update waits for the next one). */ gen?: number; /** The Hub there was started by an attach (its `ready` frame): only such a Hub gets this Hub's settings and its Grace period. */ startedBy?: "attach"; beat?: ReturnType<typeof setInterval>; /** Removed from the Hub while a process was running: its late exit is ignored. */ removed?: boolean };
 
 let nextGit = 0;
 
@@ -711,7 +710,7 @@ export function createSides(opts: {
   const candidateIds = new Set<string>();
   /** Last blocked check result per side (shown in Settings while it stays off). */
   const blockedChecks = new Map<string, NonNullable<SideInfo["blocked"]>>();
-  /** Ids that discovery has listed (targets are known from the start): dynamic saved sides (Docker, SSH) stay `missing` until then. */
+  /** Ids that discovery has listed (targets are known from the start): dynamic Configured Sides (Docker, SSH) stay `missing` until then. */
   const discovered = new Set<string>(staticIds);
   const needsDiscover = (id: string) => (kindOf(id) === "docker" || kindOf(id) === "ssh") && !!opts.discover;
   const localDirs = (opts.localDirs ?? (opts.posixLocal ? [homedir()] : [])).map((p) => posix.normalize(p).replace(/(.)\/+$/, "$1")).filter(canonical);
@@ -771,7 +770,7 @@ export function createSides(opts: {
   /** Times of each side's exits within the last 10 minutes. */
   const exits = new Map<string, number[]>();
   /**
-   * Starts a saved side the way the hub run left it: the build it last ran (or no automatic update): only what is installed;
+   * Starts a Configured Side the way the hub run left it: the build it last ran (or no automatic update): only what is installed;
    * another build: installed from the bundle only (no npm: the side then stays off and offers Update). A failure is retried once after `retryMs`, except a setup error the side reports (it waits for Retry).
    */
   const startSaved = (id: string, retried = false) => {
@@ -914,7 +913,7 @@ export function createSides(opts: {
     changed();
   };
 
-  /** The remote Hub speaks no frame schema of ours: the row shows both versions (`mismatch`) and the way out. Returns the row's message. */
+  /** The Hub there speaks no frame schema of ours: the row shows both versions (`mismatch`) and the way out. Returns the row's message. */
   function setMismatch(s: Side, remoteVersion: string | undefined, remoteSchema: Schema | undefined) {
     const remoteOlder = !remoteSchema || remoteSchema[1] < SIDE_SCHEMA[0];
     s.mismatch = { local: opts.version ?? "unknown", remote: remoteVersion || "unknown", localSchema: [...SIDE_SCHEMA], ...(remoteSchema && { remoteSchema: [...remoteSchema] as [number, number] }), remoteOlder };
@@ -1040,7 +1039,7 @@ export function createSides(opts: {
       let setupError: string | undefined;
       let setupCode: string | undefined;
       let setupDetail = "";
-      /** The remote Hub speaks no schema of ours (its `ready` frame, or no attach socket): no attach, no reconnect. */
+      /** The Hub there speaks no schema of ours (its `ready` frame, or no attach socket): no attach, no reconnect. */
       let mismatched = false;
       let mismatchText = "";
       let stderr = "";
@@ -1545,8 +1544,8 @@ export function createSides(opts: {
       for (const id of configured) if (!sides.has(id) && !selfSides.has(id)) rows.push(missingRow(id));
       return [{ id: LOCAL_SIDE, label: opts.localLabel ?? "Windows", state: "ready", hostname: opts.localHostname ?? osHostname(), ...(opts.localMachine && { machine: opts.localMachine }) }, ...rows];
     },
-    /** Settings-only discovery (ADR-0046): read-only handshake; drops failures/Self, merges equal fingerprints, clears saved Self records. */
-    async discoverCandidates(): Promise<SideDiscoveryResult> {
+    /** Settings-only discovery (ADR-0046): read-only handshake; drops failures/Self, merges equal fingerprints, clears saved Self records and their Hub Data endpoints (`onSelf`). */
+    async discoverCandidates(onSelf?: (id: string) => Promise<void> | void): Promise<SideDiscoveryResult> {
       const { candidates, selfIds } = await discoverSideCandidates({
         sources: opts.candidates ?? (() => Promise.resolve([])),
         handshake: opts.handshake ?? ((id: string) => handshakeCandidate(id)),
@@ -1579,7 +1578,13 @@ export function createSides(opts: {
           dropCwdOwner(id);
           for (const [key, owner] of [...sessionSide]) if (owner === id) sessionSide.delete(key);
           for (const [key, owner] of [...terminalSide]) if (owner === id) terminalSide.delete(key);
+          failDbRelays(id, `${s?.label ?? id} was removed`);
           routers.forEach((r) => r.detach(id));
+          try {
+            await onSelf?.(id);
+          } catch (e) {
+            console.error(`side ${id}: clearing Data endpoints failed: ${(e as Error).message}`);
+          }
         }
         opts.attached?.write([...attached]);
         if (dirty) persist();
@@ -1620,7 +1625,7 @@ export function createSides(opts: {
     has: (id: string) => (sides.has(id) || configured.has(id)) && !selfSides.has(id),
     /** Whether Settings may check / start / save / remove this Side ID (a configured Side or a discovered candidate). */
     manageable: (id: string) => id !== LOCAL_SIDE && !selfSides.has(id) && (configured.has(id) || sides.has(id) || saved.has(id) || attached.has(id) || candidateIds.has(id)),
-    /** Removes a Configured Side from this Hub only: saved, attached, runtime connection and cache; remote data stays. */
+    /** Removes a Configured Side from this Hub only: saved, attached, runtime connection and cache; the Side's data stays. */
     remove(id: string): boolean {
       if (selfSides.has(id) || id === LOCAL_SIDE) return false;
       if (!(configured.has(id) || saved.has(id) || attached.has(id))) return false;
@@ -1768,7 +1773,7 @@ type ListLike = {
 };
 
 /**
- * Per browser connection: forwards each request to its side. `session.list` pulls one node (the Hub's list by default or
+ * Per browser connection: forwards each request to its Side. `session.list` pulls one target (the Hub's list by default or
  * `"local"`, a Side's list by its id, ADR 0046). `local` handles a message in this daemon and sends to the browser; `localCall`
  * returns the local answer instead. `isLocalSession`: this daemon has the session (live or as a transcript inside its roots).
  */
@@ -1851,7 +1856,6 @@ export function createRouter(opts: {
       case "permission":
       case "permission.resolved":
       case "transcript.changed":
-      case "config.changed":
       case "settings_changed":
         return { ...m, side: id };
       default:
@@ -2157,7 +2161,7 @@ export function createRouter(opts: {
 
   const forward = (id: string, msg: ClientMessage) => {
     const c = conns.get(id);
-    if (!c) return send({ type: "error", reqId: msg.reqId, code: "side_not_ready", message: `${sides.list().find((s) => s.id === id)?.label ?? id} is not running. Open it in the project picker to start it.` });
+    if (!c) return send({ type: "error", reqId: msg.reqId, code: "side_not_ready", message: `${sides.list().find((s) => s.id === id)?.label ?? id} is not running. Start it in Settings › Sides.` });
     const sessionId = typeof (msg as { sessionId?: unknown }).sessionId === "string" ? (msg as { sessionId: string }).sessionId : undefined;
     forwarded.get(id)?.set(msg.reqId, { type: msg.type, ...(sessionId !== undefined && { sessionId }) });
     c.send(msg);
@@ -2357,7 +2361,7 @@ export function createRouter(opts: {
     },
     "side.remove": async (msg) => {
       if (typeof msg.side !== "string" || !sides.remove(msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `unknown side ${String(msg.side)}` });
-      // Hub records of that Side include its Data endpoint mappings/relays (ADR-0046); ports stay retired, remote data is untouched.
+      // Hub records of that Side include its Data endpoint mappings/relays (ADR-0046); ports stay retired, the Side's data is untouched.
       try {
         await opts.databaseEndpoints?.removeSide(msg.side);
       } catch (e) {
@@ -2367,9 +2371,10 @@ export function createRouter(opts: {
       return send({ type: "reply", reqId: msg.reqId, result: {} });
     },
     "side.discover": async (msg) => {
-      // Settings-only and strictly read-only (ADR-0046): never forwarded to a side and never fills the normal side list.
+      // Settings-only (ADR-0046): never forwarded to a side and never fills the normal side list; the handshake is read-only,
+      // Self records are cleared on the Hub, including the Side's Hub Data endpoint mappings/relays (ADR-0046).
       try {
-        return send({ type: "reply", reqId: msg.reqId, result: await sides.discoverCandidates() });
+        return send({ type: "reply", reqId: msg.reqId, result: await sides.discoverCandidates((id) => opts.databaseEndpoints?.removeSide(id)) });
       } catch (e) {
         return send({ type: "error", reqId: msg.reqId, code: "side_discover_failed", message: (e as Error).message });
       }
@@ -2387,7 +2392,7 @@ export function createRouter(opts: {
     return undefined;
   };
 
-  /** `fanOut` class: the router splits `push.focus` and `fs.watch` over the Hub and every ready side. An explicit `side` on `fs.watch` sends its paths to that node only. */
+  /** `fanOut` class: the router splits `push.focus` and `fs.watch` over the Hub and every ready Side. An explicit `side` on `fs.watch` sends its paths to that Side only. */
   async function fanOut(msg: Msg) {
     switch (msg.type) {
       case "push.focus":
@@ -2479,7 +2484,7 @@ export function createRouter(opts: {
         const { side: _side, ...rest } = msg;
         // `machine.*` handlers need the target Side: an explicit route injects the validated Side instead of stripping it.
         const body = route.by === "explicit" ? ({ ...rest, side: id } as ClientMessage) : (rest as ClientMessage);
-        // Per-node list (ADR 0046): ask only that Side, claim its Session IDs and return only its data.
+        // Per-target list (ADR 0046): ask only that Side, claim its Session IDs and return only its data.
         if (msg.type === "session.list") {
           const r = await sideCall(id, body);
           return send(r.type === "reply" ? await claimSideList(id, r as Extract<ServerMessage, { type: "reply" }>) : r);

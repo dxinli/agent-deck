@@ -11,6 +11,7 @@ import { HUB_PROBE, parseHubProbe, type HubProbe } from "./hub-probe.ts";
 import { mapLimit } from "./map-limit.ts";
 import type { SideTarget } from "./sides.ts";
 import { kindOf, nameOf, sideTarget, type SideKindName } from "./side-kinds.ts";
+import { isPlatform, shq } from "./side-util.ts";
 
 /** Runs one read-only probe command; never rejects (test seam, same shape as docker-side.ts Exec). */
 export type ProbeExec = (cmd: string, args: string[], timeoutMs?: number) => Promise<{ code: number | null; stdout: string; stderr: string }>;
@@ -23,11 +24,7 @@ const defaultExec: ProbeExec = (cmd, args, timeoutMs = 30_000) =>
     });
   });
 
-const PLATFORMS = new Set<MachinePlatform>(["linux", "darwin", "win32", "other"]);
 const platformOf = (p: string): MachinePlatform => (p === "linux" ? "linux" : p === "darwin" ? "darwin" : p === "win32" ? "win32" : "other");
-
-/** `v` as one single-quoted POSIX shell word (same rule as sides.ts shq; no import cycle with sides.ts). */
-const shq = (v: string) => `'${v.replace(/'/g, "'\\''")}'`;
 
 /**
  * POSIX sh probe for one Side candidate. Reads only: uname, hostname, `/etc/machine-id` (or `/var/lib/dbus/machine-id`, or macOS
@@ -114,13 +111,13 @@ export function parseHandshake(out: string): SideHandshakeResult | undefined {
     if (m) kv.set(m[1]!, m[2]!);
   }
   const platform = kv.get("platform");
-  if (!platform || !PLATFORMS.has(platform as MachinePlatform)) return undefined;
+  if (!platform || !isPlatform(platform)) return undefined;
   const hostname = kv.get("hostname") ?? "";
   if (!/^[^\s\x00-\x1f\x7f]{1,255}$/.test(hostname)) return undefined;
   const fingerprint = kv.get("fingerprint") ?? "";
   if (!/^[0-9a-f]{64}$/.test(fingerprint)) return undefined;
   const hub = parseHubProbe(out);
-  return { fingerprint, platform: platform as MachinePlatform, hostname, ...(hub && { agentDeck: hub }) };
+  return { fingerprint, platform, hostname, ...(hub && { agentDeck: hub }) };
 }
 
 /** The command that runs HANDSHAKE_SCRIPT on a candidate, by kind; undefined for an unknown id. */

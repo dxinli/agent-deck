@@ -43,7 +43,7 @@ export const accountKeyOf = (v: AccountView, cwd: string | undefined) => account
 /** What the default CLI of a new Session in `cwd` depends on: the global default and the Project overrides. */
 export type CliView = { projectOverrides?: OverrideMap; defaultCli?: CliName };
 
-/** The CLI a new TUI Session in `cwd` starts with, by the daemon's rule: its Project `cli` override on the owning node (local or Side), else the global default, else Claude. */
+/** The CLI a new TUI Session in `cwd` starts with, by the daemon's rule: its Project `cli` override on the owning machine (Hub or Side), else the global default, else Claude. */
 export function defaultCliOf(v: CliView, cwdSides: Record<string, string>, cwd: string | undefined, worktrees: Record<string, Worktree[]> = {}): CliName {
   const entry = cwd ? entryOf(v.projectOverrides, cwdSides, cwd, worktrees) : undefined;
   const own = entry?.overrides.cli;

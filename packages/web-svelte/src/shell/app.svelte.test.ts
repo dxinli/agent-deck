@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync } from "svelte";
 import type { SessionListItem } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
-import { renderApp, replies, resetFakeDaemon, sent, settle, tabIds, tuiState } from "./app-test-utils.svelte.ts";
+import { renderApp, replies, resetFakeDaemon, sent, settingsChanged, settle, tabIds, tuiState } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
 vi.mock("@xterm/xterm", () => ({
@@ -107,6 +107,42 @@ describe("shell with a TUI Session", () => {
     flushSync();
     await settle();
     expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.create", cwd: "/p/demo", name: "demo", cli: "claude" }));
+  });
+
+  it("ignores a Side's settings_changed for the Hub settings view (labels, project overrides, accounts)", async () => {
+    replies["settings.get"] = {
+      settings: {
+        labels: { projects: { "/p/demo": { name: "Hub Project" } }, sides: {} },
+        projects: { overrides: { local: { "/p/demo": { cli: "codex" } } } },
+        claude: { account: "a1" },
+        sessions: { defaultCli: "claude" },
+      },
+      claudeAccounts: [{ id: "a1", name: "Work" }],
+    };
+    page = renderApp();
+    await settle();
+    expect(document.querySelector('[data-testid="session-group"] h3')?.textContent).toContain("Hub Project");
+    settingsChanged({
+      type: "settings_changed",
+      side: "wsl:Ubuntu",
+      settings: {
+        labels: { projects: {}, sides: {} },
+        projects: { overrides: { "wsl:Ubuntu": { "/srv/ubuntu": { cli: "claude" } } } },
+        claude: { account: "" },
+        sessions: { defaultCli: "codex" },
+      },
+      claudeAccounts: [],
+    });
+    await settle();
+    expect(document.querySelector('[data-testid="session-group"] h3')?.textContent).toContain("Hub Project");
+    document.querySelector<HTMLElement>('[data-testid="tab-new"]')!.click();
+    flushSync();
+    await settle();
+    expect(document.querySelector('[data-testid="tui-launch-cli"]')?.textContent).toContain("Codex");
+    document.querySelector<HTMLElement>('[data-testid="tui-launch-start"]')!.click();
+    flushSync();
+    await settle();
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.create", cwd: "/p/demo", cli: "codex" }));
   });
 
   it("a tui.state frame updates the sidebar row state", async () => {

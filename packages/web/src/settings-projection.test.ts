@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import type { Settings, SettingsResult } from "@agent-deck/protocol";
-import { applySettingsChanged, fromSettingsGet } from "./settings-projection.ts";
+import { applyHubSettingsChanged, applySettingsChanged, fromSettingsGet } from "./settings-projection.ts";
 
 const base = {
   orchestration: { workerNotifications: true },
@@ -49,6 +49,43 @@ describe("settings_changed gives the same view as settings.get", () => {
     const r: SettingsResult = { settings: old };
     expect(applySettingsChanged(fromSettingsGet(r), msg(old))).toEqual(fromSettingsGet(r));
     expect(fromSettingsGet(r)).toMatchObject({ computerAwake: undefined, appEditors: undefined, claudeAccounts: [] });
+  });
+});
+
+describe("Side settings_changed", () => {
+  it("does not change this Hub's settings view, project overrides or accounts", () => {
+    const accounts = [{ id: "a1", name: "Work" }];
+    const hub = fromSettingsGet(
+      get(
+        patch({
+          projects: { overrides: { local: { "/p/demo": { cli: "codex" } } } },
+          claude: { account: "a1" },
+          labels: { projects: { "/p/demo": { name: "Hub Project" } }, sides: {} },
+          sessions: { defaultCli: "claude" },
+        }),
+        { claudeAccounts: accounts },
+      ),
+    );
+    const side = {
+      ...msg(
+        patch({
+          projects: { overrides: { "wsl:Ubuntu": { "/srv/ubuntu": { cli: "claude" } } } },
+          claude: { account: "" },
+          labels: { projects: {}, sides: {} },
+          sessions: { defaultCli: "codex" },
+        }),
+        [],
+      ),
+      side: "wsl:Ubuntu",
+    };
+    const next = applyHubSettingsChanged(hub, side);
+    expect(next).toBe(hub);
+    expect(next).toMatchObject({
+      projectOverrides: { local: { "/p/demo": { cli: "codex" } } },
+      claudeAccount: "a1",
+      claudeAccounts: accounts,
+      defaultCli: "claude",
+    });
   });
 });
 

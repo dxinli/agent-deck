@@ -184,7 +184,12 @@ export function createCmds(app: App): CmdsSlice {
     );
     const focusSplitContent = (t: string) => split.focusSplitContent(t);
     return appCommands({
-      newWorktree: canWorktree ? () => (actions.creatingWt = gitProject) : undefined,
+      newWorktree: canWorktree
+        ? () => {
+            actions.creatingWtSide = undefined;
+            actions.creatingWt = gitProject;
+          }
+        : undefined,
       cleanUp: Object.values(conn.worktrees).some((l) => l.some(cleanupWorktree)) ? () => (actions.cleanup = { kind: "all" }) : undefined,
       tabs: strip,
       openIds: ws.tabs,

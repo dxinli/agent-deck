@@ -25,7 +25,7 @@ export function sshConfigText(o: { dir: string; port: number; closedPort: number
     common(SSH_ALIASES.hostKey, o.port, "id_ok", "known_hosts_empty"),
     // A key the container does not know.
     common(SSH_ALIASES.auth, o.port, "id_bad", "known_hosts"),
-    // Same machine, a login that has no tmux / supported CLI on PATH: handshake passes, side.check blocks.
+    // Same machine, a login that has no supported CLI on PATH: handshake passes, side.check blocks.
     common(SSH_ALIASES.blocked, o.port, "id_ok", "known_hosts", "plain"),
     common(SSH_ALIASES.down, o.closedPort, "id_ok", "known_hosts"),
   ].join("\n");
@@ -40,30 +40,65 @@ const FAKE_CLAUDE = [
 ].join("\n");
 const FAKE_CLAUDE_B64 = Buffer.from(FAKE_CLAUDE, "utf8").toString("base64");
 
-// deb.debian.org is very slow from some networks: E2E_APT_MIRROR overrides the mirror (the docker image's sources are rewritten).
-const APT_MIRROR = (process.env.E2E_APT_MIRROR || "http://mirrors.aliyun.com").replace(/[^A-Za-z0-9:/.\-]/g, "");
-const BOOT = [
-  `sed -i 's#http://deb.debian.org#${APT_MIRROR}#g' /etc/apt/sources.list.d/debian.sources`,
-  "apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=1 update -qq",
-  "DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=1 install -y -qq --no-install-recommends openssh-server tar gzip git procps tmux libstdc++6 >/dev/null",
-  "mkdir -p /run/sshd /root/.ssh /home/plain/.ssh /opt/side/bin",
-  // The e2e runner's own Node.js (>=22), mounted read-only at /opt/side-node, lets side.check find a usable Node.js so the bundle skips its Node download.
-  "ln -sf /opt/side-node /opt/side/bin/node",
-  // The CLI stub lives only in /opt/side/bin: root's login profile adds it, user `plain` (the blocked alias) has no supported CLI.
-  `echo ${FAKE_CLAUDE_B64} | base64 -d > /opt/side/bin/claude`,
-  "chmod 755 /opt/side/bin/claude",
-  "useradd -m -s /bin/bash plain",
-  'echo "$PUBKEY" > /root/.ssh/authorized_keys',
-  'echo "$PUBKEY" > /home/plain/.ssh/authorized_keys',
-  "chmod 700 /root/.ssh /home/plain/.ssh && chmod 600 /root/.ssh/authorized_keys /home/plain/.ssh/authorized_keys",
-  "chown -R plain:plain /home/plain",
-  "printf 'export PATH=/usr/local/bin:/usr/bin:/bin\\n' > /home/plain/.bash_profile",
-  // GH-592: a login profile with noise on stdout and a PATH entry; sessions and terminals must get the PATH, the noise must not break the protocol.
-  "mkdir -p /opt/gh592/bin && printf '#!/bin/sh\\necho gh592\\n' > /opt/gh592/bin/gh592-tool && chmod +x /opt/gh592/bin/gh592-tool",
-  "printf 'echo GH592-profile-noise\\nexport PATH=/opt/side/bin:/opt/gh592/bin:$PATH\\n' > /root/.bash_profile",
-  `mkdir -p ${REMOTE_PROJECT} && cd ${REMOTE_PROJECT} && git init -q && echo e2e > hello.txt`,
-  "exec /usr/sbin/sshd -D -e",
-].join(" && ");
+/** Optional Node.js exposed in the container as `/opt/side-node`: `E2E_SIDE_NODE=1` uses the runner's own Node.js, a path uses that binary; unset: the bundle installs its own Node.js. */
+export function sideNodeOf(env: NodeJS.ProcessEnv = process.env, execPath = process.execPath): string | undefined {
+  const raw = env.E2E_SIDE_NODE?.trim();
+  if (!raw || raw === "0" || raw === "false") return undefined;
+  return raw === "1" || raw === "host" ? execPath : raw;
+}
+
+/** Optional apt mirror override (`E2E_APT_MIRROR`); undefined keeps the image's standard Debian sources. */
+export function aptMirrorOf(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const mirror = env.E2E_APT_MIRROR?.trim().replace(/[^A-Za-z0-9:/.\-]/g, "");
+  return mirror || undefined;
+}
+
+/** The container's boot script; `aptMirror` rewrites Debian sources only when given, the host Node.js symlink only when mounted. */
+export function bootScript(o: { aptMirror?: string; hostNode?: boolean } = {}): string {
+  const mirror = o.aptMirror?.replace(/[^A-Za-z0-9:/.\-]/g, "");
+  return [
+    ...(mirror ? [`sed -i 's#http://deb.debian.org#${mirror}#g' /etc/apt/sources.list.d/debian.sources`] : []),
+    "apt-get update -qq",
+    "DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openssh-server tar gzip git procps tmux libstdc++6 >/dev/null",
+    "mkdir -p /run/sshd /root/.ssh /home/plain/.ssh /opt/side/bin",
+    // Optional: the runner's own Node.js (>=22) mounted read-only at /opt/side-node lets side.check skip the bundle's Node download.
+    ...(o.hostNode ? ["ln -sf /opt/side-node /opt/side/bin/node"] : []),
+    // The CLI stub lives only in /opt/side/bin: root's login profile adds it, user `plain` (the blocked alias) has no supported CLI.
+    `echo ${FAKE_CLAUDE_B64} | base64 -d > /opt/side/bin/claude`,
+    "chmod 755 /opt/side/bin/claude",
+    "useradd -m -s /bin/bash plain",
+    'echo "$PUBKEY" > /root/.ssh/authorized_keys',
+    'echo "$PUBKEY" > /home/plain/.ssh/authorized_keys',
+    "chmod 700 /root/.ssh /home/plain/.ssh && chmod 600 /root/.ssh/authorized_keys /home/plain/.ssh/authorized_keys",
+    "chown -R plain:plain /home/plain",
+    "printf 'export PATH=/usr/local/bin:/usr/bin:/bin\\n' > /home/plain/.bash_profile",
+    // GH-592: a login profile with noise on stdout and a PATH entry; sessions and terminals must get the PATH, the noise must not break the protocol.
+    "mkdir -p /opt/gh592/bin && printf '#!/bin/sh\\necho gh592\\n' > /opt/gh592/bin/gh592-tool && chmod +x /opt/gh592/bin/gh592-tool",
+    "printf 'echo GH592-profile-noise\\nexport PATH=/opt/side/bin:/opt/gh592/bin:$PATH\\n' > /root/.bash_profile",
+    `mkdir -p ${REMOTE_PROJECT} && cd ${REMOTE_PROJECT} && git init -q && echo e2e > hello.txt`,
+    "exec /usr/sbin/sshd -D -e",
+  ].join(" && ");
+}
+
+/** `docker run` arguments for the throwaway sshd; the host Node.js is bind-mounted only when given. */
+export function sshHostRunArgs(name: string, pubkey: string, o: { aptMirror?: string; hostNode?: string } = {}): string[] {
+  return [
+    "run",
+    "-d",
+    "--rm",
+    "--name",
+    name,
+    "-p",
+    "127.0.0.1::22",
+    ...(o.hostNode ? ["-v", `${o.hostNode}:/opt/side-node:ro`] : []),
+    "-e",
+    `PUBKEY=${pubkey}`,
+    "debian:bookworm-slim",
+    "sh",
+    "-c",
+    bootScript({ aptMirror: o.aptMirror, hostNode: !!o.hostNode }),
+  ];
+}
 
 export type SshHost = { name: string; port: number; config: string; stop(): void };
 
@@ -75,7 +110,7 @@ export async function startSshHost(run: string): Promise<SshHost> {
   for (const k of ["id_ok", "id_ok.pub", "id_bad", "id_bad.pub"]) rmSync(join(dir, k), { force: true });
   for (const k of ["id_ok", "id_bad"]) sh("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", join(dir, k)]);
   const name = `agent-deck-e2e-sshd-${process.pid}`;
-  sh("docker", ["run", "-d", "--rm", "--name", name, "-p", "127.0.0.1::22", "-v", `${process.execPath}:/opt/side-node:ro`, "-e", `PUBKEY=${readFileSync(join(dir, "id_ok.pub"), "utf8").trim()}`, "debian:bookworm-slim", "sh", "-c", BOOT], 120_000);
+  sh("docker", sshHostRunArgs(name, readFileSync(join(dir, "id_ok.pub"), "utf8").trim(), { aptMirror: aptMirrorOf(), hostNode: sideNodeOf() }), 120_000);
   const stop = () => {
     try {
       sh("docker", ["rm", "-f", name], 30_000);
@@ -86,8 +121,8 @@ export async function startSshHost(run: string): Promise<SshHost> {
   try {
     const port = Number(sh("docker", ["port", name, "22/tcp"]).trim().split(/\r?\n/)[0]!.split(":").pop());
     let keys = "";
-    // apt-get and sshd start take a while on a cold image (slow mirrors can need several minutes).
-    for (let i = 0; i < 180 && !keys; i++) {
+    // apt-get and sshd start take a while on a cold image.
+    for (let i = 0; i < 90 && !keys; i++) {
       try {
         keys = sh("ssh-keyscan", ["-T", "3", "-p", String(port), "127.0.0.1"], 10_000);
       } catch {
@@ -95,7 +130,7 @@ export async function startSshHost(run: string): Promise<SshHost> {
       }
       if (!keys) await sleep(2_000);
     }
-    if (!keys) throw new Error(`sshd in ${name} did not answer on port ${port} within 6 minutes (docker logs ${name})`);
+    if (!keys) throw new Error(`sshd in ${name} did not answer on port ${port} within 3 minutes (docker logs ${name})`);
     writeFileSync(join(dir, "known_hosts"), keys);
     writeFileSync(join(dir, "known_hosts_empty"), "");
     for (const k of ["id_ok", "id_bad"]) chmodSync(join(dir, k), 0o600);

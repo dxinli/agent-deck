@@ -110,7 +110,11 @@
         onNewWorktree={(cwd, quick) => {
           app.ui.drawer = false;
           if (quick) void app.actions.newWorktree(cwd);
-          else app.actions.creatingWt = cwd;
+          else {
+            // The dialog acts on the current sidebar target (ADR-0046), even if the active tab is on another Side with the same path.
+            app.actions.creatingWtSide = app.conn.cwdSides[cwd] ?? app.conn.sidebarSide;
+            app.actions.creatingWt = cwd;
+          }
         }}
         onRemoveWorktree={(project, path) => void app.actions.askRemoveWorktree(project, path)}
         onWarmWorktree={(project, path) => app.actions.warmWorktree(project, path)}

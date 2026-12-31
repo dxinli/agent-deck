@@ -2,17 +2,16 @@
 // Project scope; the Hub owns the Data endpoint store, allocation, Tailscale watchers and the Side-pipe byte relay.
 // Side replies are untrusted input: the parsers below validate and rebuild the fields the Hub uses.
 import { DATABASE_KINDS, type DatabaseKind, type DatabaseScanState, type DatabaseSource, type DataSourceDescriptor, type DockerScanState, type MachinePlatform } from "@agent-deck/protocol";
+import { isPlatform, isRecord } from "./side-util.ts";
 
 export type SideDatabasesListReply = { machine: DatabaseScanState; projects: DatabaseScanState; projectCwds: string[] };
 export type SideDatabasesConnectionReply = { source: DatabaseSource | null; descriptor: Omit<DataSourceDescriptor, "endpoint"> | null; projectCwds: string[] };
 export type SideDatabasesForgetReply = { known: boolean; projectCwds: string[] };
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isText = (v: unknown, max = 4096): v is string => typeof v === "string" && v.length <= max;
 const KINDS = new Set<string>([...DATABASE_KINDS, "other"]);
 const STATUSES = new Set(["reachable", "unreachable", "unsupported", "missing_credentials", "not_running"]);
 const SCAN = new Set(["ok", "unsupported", "error"]);
-const PLATFORMS = new Set(["linux", "darwin", "win32", "other"]);
 
 function parseSource(v: unknown): DatabaseSource | undefined {
   if (!isRecord(v)) return undefined;
@@ -56,8 +55,8 @@ function parseScan(v: unknown): DatabaseScanState | undefined {
   }
   let platform: MachinePlatform | undefined;
   if (v.platform !== undefined) {
-    if (!isText(v.platform) || !PLATFORMS.has(v.platform)) return undefined;
-    platform = v.platform as MachinePlatform;
+    if (!isPlatform(v.platform)) return undefined;
+    platform = v.platform;
   }
   let docker: DockerScanState | undefined;
   if (v.docker !== undefined) {
