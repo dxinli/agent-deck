@@ -2357,6 +2357,13 @@ export function createRouter(opts: {
     },
     "side.remove": async (msg) => {
       if (typeof msg.side !== "string" || !sides.remove(msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `unknown side ${String(msg.side)}` });
+      // Hub records of that Side include its Data endpoint mappings/relays (ADR-0046); ports stay retired, remote data is untouched.
+      try {
+        await opts.databaseEndpoints?.removeSide(msg.side);
+      } catch (e) {
+        // The Side is already removed from the Hub; a failed store write is logged, not returned as a failed removal.
+        console.error(`side ${msg.side}: clearing Data endpoints failed: ${(e as Error).message}`);
+      }
       return send({ type: "reply", reqId: msg.reqId, result: {} });
     },
     "side.discover": async (msg) => {

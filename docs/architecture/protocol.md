@@ -1,7 +1,5 @@
 # 协议、存储与设置
 
-> 状态：本页已按 [ADR-0046](../adr/0046-side-full-support-and-discovery.md)（accepted，待实现）更新 Side 相关目标设计；标有“（ADR-0046，待实现）”的部分尚未落地。
-
 ## WebSocket
 
 - 浏览器连 Hub 的 `/`，带 token；子协议 `agent-deck`（`packages/protocol/src/wire.ts`）；token 也可以在 `#token=` 配对链接里带过来（第一次 `GET /auth` 换成会话）。
@@ -10,8 +8,8 @@
 - 多浏览器：多个浏览器可连同一个 Hub；一个 TUI Session 可以有多个 attach；每次 attach 替换该连接自己的 listener。
 ### TUI Transcript 与 Turn navigator 消息
 
-- `tui.transcript`：`before`（向旧翻页）、`anchor`（从锚点 part 所在页开始）、`after`（不透明 `newer` 游标向前翻页）与 `limit`（三者互斥，`limit` 1–300）；回复带 `older` 和 `newer` 游标。路由类 `sessionOrPath`：Hub 本机在 Hub 处理，Side 会话转发给拥有会话的 Side；external 行同样可用 `cwd` 解析（ADR-0046，待实现）。
-- `tui.transcriptPrompts`：全量提问锚点的前缀增量；`known` 游标匹配时返回 `updated`（末条可能变化的回答摘要）+ `added`，`transcriptId` / `branchKey` / `epoch` 变化或前缀不匹配时返回 `reset: true` 与全量 `prompts`。路由类 `sessionOrPath`；external 行同样用 `cwd` 解析（ADR-0046，待实现）。
+- `tui.transcript`：`before`（向旧翻页）、`anchor`（从锚点 part 所在页开始）、`after`（不透明 `newer` 游标向前翻页）与 `limit`（三者互斥，`limit` 1–300）；回复带 `older` 和 `newer` 游标。路由类 `sessionOrPath`：Hub 本机在 Hub 处理，Side 会话转发给拥有会话的 Side；external 行同样可用 `cwd` 解析（ADR-0046）。
+- `tui.transcriptPrompts`：全量提问锚点的前缀增量；`known` 游标匹配时返回 `updated`（末条可能变化的回答摘要）+ `added`，`transcriptId` / `branchKey` / `epoch` 变化或前缀不匹配时返回 `reset: true` 与全量 `prompts`。路由类 `sessionOrPath`；external 行同样用 `cwd` 解析（ADR-0046）。
 
 - Daemon 的 stdout 不是 TTY 时（`agent-deck start` 的 `daemon.log`、systemd journal），不打印带 token 的配对 URL/QR，只打印摘要和 `agent-deck open --print` 提示；交互式 `agent-deck start` / `restart`（TTY 且非 `--json`）在就绪/完成重启后用 `daemon.json` 的 `origins` 加 token，把配对 URL/QR 打印到命令自己的 stdout。token 仍只在 `token` 文件、TTY 配对输出与 `open --print` 里。
 
@@ -29,10 +27,15 @@
 | `named` | 按消息的 `side` 字段（可推断） |
 | `explicit` | 必须显式给 `side`（Filesystem / HOME Terminal 区域） |
 | `request` | 发起请求的那个 Side |
-| `fanOut` | 所有 ready 的 Side，回包合并 |
+| `fanOut` | 所有 ready 的 Side（`push.focus`、`fs.watch` 分发；`fs.watch` 带显式 `side` 时只发该节点） |
 
-- **按 Side 拉取（ADR-0046，待实现）**：`session.list` 改为 `named` 路由——`side` 缺省或 `"local"` 只返回 Hub 本机列表，`side: <id>` 转发给该 Side 并只返回该节点列表；不再通过 `fanOut` 合并所有 Side，也不再在回复里携带全量 `sides` / `docker` / `ssh` 字段。新增 `side.list`（`hub` 路由）返回已配置 Side 的状态；Settings 的候选发现 / 握手走 Hub 专用的独立消息，不在正常工作流探测未安装候选。
-- **TUI 路由（ADR-0046，待实现）**：`tui.create` → `path`；按 `sessionId` 的 `tui.attach` / `tui.detach` / `tui.restart` / `tui.close` / `tui.rename` / `tui.delete` / `tui.imagePaste` 等 → `session`；`tui.transcript` / `tui.transcriptPrompts` / `tui.context` / `tui.image` / `tui.transcriptMedia` → `sessionOrPath`。`tui.attach.result` 作为已转发请求的特殊回复处理；`tui:<sessionId>` 的 `terminal.input` / `terminal.resize` 按 `(side, sessionId)` 归属解析。会话 / 工作台请求显式携带 `side`，forwardable 路由类优先认显式 `side`。
+- **按 Side 拉取（ADR-0046）**：`session.list` 是 `named` 路由——`side` 缺省或 `"local"` 只返回 Hub 本机列表（结构、排序、version / delta 与本机原有行为一致），`side: <id>` 转发给该 Side（`since` 一并转发）并只返回该节点列表；不再通过 `fanOut` 合并所有 Side，也不再在回复里携带全量 `sides` / `docker` / `ssh` 字段。Hub 收到 Side 的列表回复后把其中 Session ID 登记到 `sessionSide`（本地优先、contested 冲突过滤），并学习该 Side 的 cwd 供旧请求兜底。未知 `side` 返回 `unknown_side`，已配置但离线返回 `side_not_ready`。daemon 不使用 `side-lists.json` 缓存。
+- **Side 管理消息（全部 `hub` 路由）**：
+  - `side.list`：回复 `SideListResult { sides: SideInfo[] }`，本机 `local` 行在首并带 `hostname`；`SideInfo` 有 `id`、`label`、`state: off|starting|ready|reconnecting|error`、`machine?`、`hostname?`、`blocked? { reason: SideCheckReason, message }`、`mismatch? { local, remote, localSchema, remoteSchema?, remoteOlder }`、`update?`、`updatePending?`、`autoStart?`、`autoUpdate?: false`、`missing?` 等。只有 Configured Side（加 local）出现在这里。
+  - `side.discover`：仅 Settings 触发的只读发现 + 握手；回复 `SideDiscoveryResult { candidates: SideCandidate[] }`，含 `id`、`kind`、`name`、`label`、`aliases[]`、`fingerprint`（不可逆摘要）、`platform`、`hostname`、可选 `agentDeck { version, schema?, compatible }`；失败与 Self 已过滤、同指纹别名已合并。
+  - `side.check`：只读检查，回复 `SideCheck { verdict, reason?, message?, key, facts }`；`SideCheckFacts` 含 `tmux?`（版本行）与 `clis?`（各受支持 CLI 的版本行，缺失的 CLI 不出现），另有 node / 构建工具 / installed / target / tools / hub 等事实；`SideCheckReason` 包含 `tmux_missing`、`cli_missing` 等。
+  - `side.start { side, setup?: "never"|"needed"|"force" }`：先 `side.check`，`tmux_missing` / `cli_missing` 以 `side_failed` 拒绝；成功回复 `{}`。`side.prefs { side, start?, update? }` 保存 Start with Agent Deck / 自动更新；`side.updateRemote { side }` 让旧 build 的 Side 更新后重附着；`side.remove { side }` 移除 Configured Side 并清 Hub 记录、runtime 与该 Side 的 Data endpoint 映射 / relay（端口退休），回复 `{}` / `unknown_side`；`ssh.add { command, alias? }` 写 ssh config 并回复 `{ side: "ssh:<alias>" }`。
+- **TUI 路由（ADR-0046）**：`tui.create` → `path`；按 `sessionId` 的 `tui.attach` / `tui.detach` / `tui.restart` / `tui.close` / `tui.rename` / `tui.delete` / `tui.imagePaste` 等 → `session`；`tui.transcript` / `tui.transcriptPrompts` / `tui.context` → `sessionOrPath`；`tui.image` / `tui.transcriptMedia` → `sessionOrPath` + Hub 媒体代理 hook（Side URL 重新签发为 Hub `/media/<nonce>/...`，每个 GET 经 Side `media.read { nonce }` 读分片；`media.read` 的 `nonce` 变体是 Hub 专用）。`tui.attach.result` 作为已转发请求的特殊回复校验（请求类型 / reqId / sessionId / 形状）、清理 pending 并 claim 归属；`tui:<sessionId>` 的 `terminal.input` / `terminal.resize` 按 `(side, sessionId)` 归属解析。会话 / 工作台请求显式携带 `side`；可转发类优先认显式 `side`，未知显式 `side` 返回 `unknown_side`、已知但离线返回 `side_not_ready`（不回退路径 / Hub），同路径多 Side 且未显式指定返回 `side_conflict`。`terminal.*` 接受显式 `side`，转发的 `terminal.create` / `terminal.list` 回复中每个 `TerminalInfo` 带 `side`（Hub 本机不带）；`fs.upload` 走 `sessionOrPath`（Side 会话上传落到该 Side）；`settings.get` / `fs.copy` 为 `named`；`settings.project { side, cwd, overrides }` 是 Hub 路由并在保存后同步给已附着启动的 Side；`fs.watch` / `push.focus` 为 `fanOut`（`fs.watch` 显式 `side` 只发该节点，`push.focus` 按 session 归属过滤）。Side 转发的 `reply` / `error` / 流式事件（`fs.changed`、`sessions.changed`、`sessions.search.result`、`project.clone.progress`、`terminal.output/exit/geometry`、`tui.attach.result`、`tui.state`、`permission` / `permission.resolved`、`transcript.changed`、`settings_changed`、`config.changed`）带来源 `side`；跨 Side / contested 的会话事件被丢弃，`sessions.changed { deleted }` 只在删除属于该 Side 时保留。`PushPayload.side` 随 Side push 与通知点击传递；Service Worker 点击通知时向打开的标签页发 `{ type: "open", sessionId, side }` 或打开 `/?side=<side>#<sessionId>`。
 
 ### Daemon 生命周期消息
 
@@ -42,14 +45,19 @@
 
 ### Databases 消息
 
-- `databases.list`：ADR-0046 起按目标 `side` 路由（缺省或 `local` 为 Hub 本机，`side: <id>` 转发给该 Side）；返回该节点可发现的 Data source（Machine 与 Projects）、endpoint 状态（`unallocated` / `allocated` / `unavailable`）和 `tailscale: { enabled, hostname? }`，**永不包含密码**。Project 条目及其已保存的 endpoint 映射按当前浏览器允许的 roots 过滤。Side 负责发现自己的来源；Data endpoint 仍由 Hub 分配并中继。
-- `databases.connection`：按目标 `side` 路由（ADR-0046，待实现）；按 source key 返回连接 descriptor，必要时按需分配 Data endpoint；`includePassword` 默认 `false`，只有显式 `true` 时才在回复里带该 source 读到的密码。错误码：`unknown_source`、`source_unreachable`、`tailscale_disabled`、`endpoint_allocation_failed`、`port_range_exhausted`；未知来源或超出当前浏览器 roots 的 Project 来源返回 `unknown_source`。
-- `databases.forget`：按目标 `side` 路由（ADR-0046，待实现）；删除 Hub 上的 endpoint 映射、停止对应 relay/Tailscale watcher 并把端口记入 `retired`，不改动来源本身；未知来源或超出当前浏览器 roots 的 Project 来源返回 `unknown_source`。
-- Side 上的 `databases.*` 由 Side daemon 扫描来源并返回 descriptor；Hub 监听 Data endpoint，并通过 Side 管道把字节转发到 Side 上的目标 source（Docker / WSL / SSH 统一路径，不要求 Side 暴露端口或配置 Tailscale）。浏览器用 `@agent-deck/protocol` 的纯函数 `databaseDsn` 与 `dbxConnectionLink` 把 descriptor 拼成 DSN 与 `dbx://connection/new?...` 深链，query 参数选择集中在 `dbxConnectionLink`。
+- `databases.list`：`named` 路由——缺省或 `local` 为 Hub 本机，`side: <id>` 转发给该 Side；返回该节点可发现的 Data source（Machine 与 Projects）、该节点在 Hub 上的 endpoint 状态（`unallocated` / `allocated` / `unavailable`）和 Hub 的 `tailscale: { enabled, hostname? }`，**永不包含密码**。Project 条目及其已保存的 endpoint 映射按当前浏览器允许的 roots（本机）或该 Side 返回的 `projectCwds`（Side）过滤。Side 负责发现自己的来源；Data endpoint 仍由 Hub 分配并监听，回复里的 `endpoints` / `tailscale` 总是 Hub 的数据。
+- `databases.connection`：`named` 路由（缺省 / `local` 为 Hub 本机，`side: <id>` 转发给该 Side）；按 source key 返回连接 descriptor，必要时在 Hub 按需分配 Data endpoint；`includePassword` 默认 `false`，只有显式 `true` 时才在回复里带该 source 读到的密码（Side 侧 descriptor 默认剥离密码，只有显式请求时返回）。descriptor 的 `endpoint { host, port, address }` 始终是 Hub endpoint，`host` / `port` 是目标在拥有节点上的地址。错误码：`unknown_source`、`source_unreachable`、`tailscale_disabled`、`endpoint_allocation_failed`、`port_range_exhausted`；Side 离线为 `side_not_ready`，未知 Side 为 `unknown_side`，不可解析的 Side 回复为 `bad_side_reply`；未知来源或超出允许 roots / `projectCwds` 的 Project 来源返回 `unknown_source`。
+- `databases.forget`：`named` 路由（缺省 / `local` 为 Hub 本机，`side: <id>` 转发给该 Side）；删除 Hub 上的 endpoint 映射（Side 键为 `side:<encodeURIComponent(sideId)>:<sourceKey>`）、停止对应 relay / Tailscale watcher 并把端口记入 `retired`，不改动来源本身；`side.remove` 会清掉该 Side 的全部 Hub 映射 / relay 并退休端口。未知来源或超出范围的 Project 来源返回 `unknown_source`。
+- Side 上的 `databases.*` 由 Side daemon 扫描来源并返回原始来源、descriptor 与 `projectCwds`；Hub 校验后在自己的 endpoint store 里分配 / 查询，并通过 Side 管道的 `db` 中继帧把字节转发到 Side 上的目标 source（Docker / WSL / SSH 统一路径，不要求 Side 暴露端口或配置 Tailscale；Side 不写自己的 endpoint store）。浏览器用 `@agent-deck/protocol` 的纯函数 `databaseDsn` 与 `dbxConnectionLink` 把 descriptor 拼成 DSN 与 `dbx://connection/new?...` 深链，query 参数选择集中在 `dbxConnectionLink`。
 
 ## Side 帧（attach 管道）
 
-每行一个 JSON（`packages/daemon/src/side-frame.ts`）：`ready`（`killTree`、`hb`、`build`、`schema`、`version`、`startedBy`、`machine`）、`hb`、`running`、`push`、`message`（`{c, m}` 带关联 id）、`git`（`{g, out, err, error}`）。ADR-0046 起 schema 范围为 `[2,2]`（不兼容旧 Side，旧 Side 在 Settings 提示更新）；Side 转发的消息与 `push` 带来源 Side（`side`），`tui.image` / `tui.transcriptMedia` 的媒体 URL 由 Hub 代理重签。不重叠即不兼容；未知帧丢弃并记日志。
+每行一个 JSON（`packages/daemon/src/side-frame.ts`），`SIDE_SCHEMA = [2,2]`（`AGENT_DECK_TEST_SCHEMA` 是测试用的覆盖钩子）；旧 Side 不兼容，Settings 提示更新，不做 `[1,x]` 降级分支：
+
+- Hub → Side：`hello { schema }`、`open` / `close`（虚拟连接）、`send`（`{ c, m }` 带关联 id）、`git`、`grace`、`hb`、`db` 中继帧（`{ db: { r, op: "open", sourceKey } }`、`{ db: { r, data } }`、`{ db: { r, close: true } }`）；`media.read` 等消息按普通 `send` 转发到 Side，其中 `media.read` 支持 Hub 专用 `nonce` 变体用于读 Side 媒体分片。
+- Side → Hub：`ready { killTree?, hb?, build?, schema?, version?, startedBy?, machine? }`、`hb`（`{ hb: 1 }`）、`running { running }`、`push { push: PushPayload }`（可带 `side`）、`message { c, m }`（带关联 id 的回复 / 事件）、`git { g, out, err, error? }`、`db` 中继帧（`{ db: { r, ok: true } }`、`{ db: { r, error } }`、`{ db: { r, data } }` base64、`{ db: { r, close: true } }`）。
+- `db` 中继帧的数据块上限 256 KiB 字符（Side 实际按 64 KiB 原始字节 -> ~87 KiB base64 分块），Open 超时 10 秒；Side 在 TCP 连接建立前缓冲有界（1 MiB）。Hub 校验 Side 帧的字段 / base64 / 长度，未知或非法帧丢弃并记日志；Side 也校验 Hub 的 `db` 行。
+- 不重叠的 schema 视为不兼容：`remoteOlder` 时 `side.updateRemote` 可让 Side 更新后重新附着，否则提示本侧更新；`side.updateRemote` / 更新流程沿用现有机制。
 
 ## 配置目录与文件
 
@@ -61,12 +69,12 @@
 | `daemon-id` (0600) | Daemon 标识（浏览器缓存按它失效） |
 | `daemon.json` | `{port, pid, version, startedAt, origins?, attach?, schema?, startedBy?, exec?, launcher?, managedBy?}`；不含 token。`origins` 是配对顺序的 base URL（HTTPS hostname、LAN IP、loopback），供 `start` / `restart` 打印二维码；`launcher: true` 表示由 Launcher 启动，`managedBy: "systemd"` 表示 `INVOCATION_ID` 存在 |
 | `daemon.log`、`daemon.log.1` | `agent-deck start` 的 Daemon 日志（0600，追加；超过 10 MB 启动前轮转）；非 TTY 输出不含 token，交互式 `start` / `restart` 的配对 URL/QR 在命令 stdout 而非日志里 |
-| `data-endpoints.json` (0600) | Hub 本地的 Data endpoint 映射（`version`、`nextPort`、`endpoints`、`retired`）；不放进同步的 `settings.json`；端口一旦退休不复用 |
+| `data-endpoints.json` (0600) | Hub 本地的 Data endpoint 映射（`version`、`nextPort`、`endpoints`、`retired`）；Hub 本机来源键为裸 `sourceKey`，Side 来源键为 `side:<encodeURIComponent(sideId)>:<sourceKey>`（如 `side:wsl%3AUbuntu:docker:app-pg`）；不放进同步的 `settings.json`；端口一旦退休不复用；Remove Side / Forget 会清对应映射并停止 relay / watcher |
 | `settings.json` | 应用设置（见下） |
 | `projects.json` | 用户添加的 Project（`opened` / `removed` / `seeded`） |
 | `secrets.json` | 只写不读的 token（Jira 等） |
 | `tui-sessions.json` | TUI Session 记录（Session ID、cli、cliSessionId、cwd、state、标题、hookToken、exit） |
-| `sides.json`、`side-attached.json` | Configured Side 的保存配置与上次附着记录（`side-lists.json` 合并缓存随 ADR-0046 移除，待实现） |
+| `sides.json`、`side-attached.json` | Configured Side 的保存配置（`{ sides: [...] }`，兼容旧数组格式；含 build key、`start: false` / `update: false` 偏好）与上次附着记录；`side-lists.json` 合并缓存已移除，不再读写 |
 | `tmux.conf`、`tmux.sock` | tmux server 的配置与 socket |
 | `tui/<id>.fifo` | 每个 TUI Session 的 pipe-pane FIFO |
 | `settings/<id>.json` | 每会话的 CLI 设置（Claude 的 `--settings`；Codex/Pi 的 hook 文件在各自目录） |
@@ -82,27 +90,27 @@
 | `pi-image-markers.json` | Pi 运行中扩展已声明支持 `[Image #N]` 标记的 CLI Session ID（0600；无 token），Daemon 重启后仍保持图片标记输入而不是回退成长路径 |
 | `side-pack/` | Side 安装用的打包产物 |
 
-浏览器侧：localStorage `agent-deck.*`（`token`、`layout`、`tabs`、`theme`、`drafts`、`keybindings`、`guide`、`side` 等；ADR-0046 起还为每个打开的 Session tab 保存所属 `side` 与标题快照，并按浏览器记住侧栏 Side 选择，待实现）；IndexedDB `agent-deck-cache`（View cache）；Service Worker `/sw.js`（push + 通知点击，不缓存页面）。
+浏览器侧：localStorage `agent-deck.*` —— `token`、`theme`、`tabs`（仍只是 `string[]`：Session id 与 `new`）、`split`、`closed-tabs`、`paneTabs`、`bottomTabs`、`sidePanelOpen` / `terminalOpen` 等布局键、`drafts` 索引与 `agent-deck.draft.<key>` prompt 草稿（New session 草稿键本机为 `new`，每个 Side 为 `new:<side>`）、`tab-meta`（每个打开 / 关闭栈 Session tab 的 `{ side?, title? }` 快照，用于离线 / 已移除 Side 的 tab 身份）、`sidebarSide`（侧栏 Side selector 上次选择，默认 `local`）、`side` / `side.<kind>`（Open Project 上次目标）、`editorTabs` / `editorDrafts`、`keybindings`、`guide`、`lastWorkspaceUrl`、`openInSshHost` 等；IndexedDB `agent-deck-cache`（View cache，只缓存 Hub 本机列表，schema 4）；Service Worker `/sw.js`（push + 通知点击：载荷带 `side`，点击打开 `/?side=<side>#<sessionId>` 或给已打开标签页发 `{ type: "open", sessionId, side }`，不缓存页面）。
 
 ## 设置（settings.json）
 
-| 段 | 内容 |
-|---|---|
-| `notifications` | 通知开关、push 偏好 |
-| `power` | 保持唤醒等 |
-| `performance` | 性能相关开关 |
-| `claude` / `codex` | 账户（Claude account、Codex 登录） |
-| `history` | Local history 开关/大小 |
-| `jira` | Jira 连接 |
-| `git` | 仓库扫描、commit message 格式/指令与模型、submodules |
-| `sessions.defaultCli` | 默认 CLI（`claude` / `codex` / `pi`） |
-| `launcher` | 端口、根目录、tailscale、lan、updateCheck、osNotify、open |
-| `labels` | Project 与 Side 的 Label |
-| `projects.overrides` | 单项目覆盖：`cli`、`account`、`commitMessage.model`、`commitMessage.format`、`history`、`jira` |
-| `editor` | 编辑器偏好（Hub 本地） |
-| `app` | 应用图标、窗口名等（Hub 本地） |
+| 段 | 内容 | `SETTINGS_SCOPE` |
+|---|---|---|
+| `notifications` | 通知开关、push 偏好 | synced |
+| `power` | 保持唤醒等 | synced |
+| `performance` | 性能相关开关 | synced |
+| `claude` / `codex` | 账户（Claude account、Codex 登录） | hub（秘密不复制到 Side） |
+| `history` | Local history 开关/大小 | synced |
+| `jira` | Jira 连接（URL 等设置；token 在 `secrets.json`） | synced |
+| `git` | 仓库扫描、commit message 格式/指令与模型、submodules | synced |
+| `sessions.defaultCli` | 默认 CLI（`claude` / `codex` / `pi`） | synced |
+| `launcher` | 端口、根目录、tailscale、lan、updateCheck、osNotify、open | hub |
+| `labels` | Project 与 Side 的 Label | synced |
+| `projects.overrides` | 单项目覆盖：`cli`、`account`、`commitMessage.model`、`commitMessage.format`、`history`、`jira` | synced（`sideSettings` 只发该 Side 自己的条目，作为 `local`，去掉 `account`） |
+| `editor` | 编辑器偏好 | hub |
+| `app` | 应用图标、窗口名等 | synced |
 
-- `SETTINGS_SCOPE` 决定哪些段会同步给被附着启动的 Side；Claude/Codex 账户、launcher、editor 是 Hub 本地。
+- `SETTINGS_SCOPE` 决定哪些段会同步给被附着启动的 Side（`sideSettings`）；Claude/Codex 账户、launcher、editor 是 Hub 本地。`settings.set` / `settings.project` 成功后会重新同步给当前附着启动且已连接的 Side；`sessions.defaultCli` 与 Side 项目自己的 `cli` 覆盖在 Side 上也按 覆盖 → 默认 → `claude` 解析，保证与 Hub 行为一致。
 - `settings.get` 的 `daemon.externalProvider`（`{ claude, codex }`，absent 于 Side 与旧 Daemon）报告外部 provider 是否在生效（ADR-0043）：只看 user 级 CLI 配置文件，现读磁盘。
 - Databases 不新增 `settings.json` 段；Data endpoint 运行态在 `<configDir>/data-endpoints.json`，数据库凭据不落盘。
 - 旧版本留下的已删段（`orchestration`、`opencode`、`usageLimit`、`focus`、`chat`、`terminalAccess`、`inlineTask`、`fork`、`back`、`discussion` 等）在 `settings.ts` 的 `REMOVED_SECTIONS` 里：读时忽略、保存时丢掉。
@@ -125,4 +133,4 @@
 ## 版本与兼容
 
 - 包版本在 `packages/agent-deck/package.json`；`update.ts` 读 GitHub Releases 的 `latest.json`（`AGENT_DECK_UPDATE_URL` 可覆盖），校验 SHA-256 后装到 `versions/`；单一 Launcher 启动最新版。不发布 npm 包。
-- Side 兼容看帧 schema 范围（ADR-0046 起 `[2,2]`，待实现；旧 Side 在 Settings 提示更新，不做旧 Side 降级分支）。
+- Side 兼容看帧 schema 范围 `[2,2]`（ADR-0046；旧 Side 在 Settings 提示更新，不做旧 Side 降级分支；`side.updateRemote` 让旧 Side 更新后重新附着）。

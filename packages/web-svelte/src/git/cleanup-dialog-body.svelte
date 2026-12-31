@@ -11,7 +11,6 @@
   import { projectName } from "@web/tabs.ts";
   import { Button } from "@/components/ui/button";
   import { DialogBackdrop, DialogDescription, DialogPopup, DialogPortal, DialogTitle } from "@/components/ui/dialog";
-  import { SideLabel, SideState } from "@/lib/context";
   import { t } from "@/lib/runes/i18n.svelte";
   import RowItem from "./cleanup-dialog-row-item.svelte";
 
@@ -50,15 +49,8 @@
   const now = Date.now();
 
   const repos = [...new Set(cands.worktrees.map((w) => w.project))];
-  // Several Sides in scope: rows show their Side icon; a fetch line names its Side when the repositories share a name.
-  const sideInfo = SideState.get().of;
-  const sideShort = SideLabel.get();
-  const multiSide = new Set(repos.map((r) => sideInfo(r)?.id)).size > 1;
-  const repoName = (repo: string) => {
-    const name = projectName(repo);
-    const short = sideShort(repo)?.short;
-    return short && repos.filter((r) => projectName(r) === name).length > 1 ? `${name} · ${short}` : name;
-  };
+  // The cleanup scope belongs to the selected node (ADR-0046): all repositories are on that node.
+  const repoName = (repo: string) => projectName(repo);
   let fetches = $state<Record<string, FetchState>>({});
   let clock = $state(Date.now());
   const fetched = $derived(Object.values(fetches).some((f) => f.state === "done"));
@@ -231,7 +223,6 @@
                 {#each sec.rows as r (r.key)}
                   <RowItem
                     {r}
-                    sideIcon={multiSide}
                     ids={`${id}-${r.key}`}
                     {now}
                     on={isOn(r)}

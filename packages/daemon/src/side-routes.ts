@@ -26,13 +26,11 @@ const HUB: Route = { by: "hub" };
 const REQUEST: Route = { by: "request" };
 const FAN_OUT: Route = { by: "fanOut" };
 const SESSION: Route = { by: "session" };
-/** `artifact.preview`: the side builds the preview, the hub issues its own URL and streams the bytes (`opts.page`). */
-const SESSION_PAGE: Route = { by: "session", onSide: "page" };
 const SESSION_OR_PATH: Route = { by: "sessionOrPath" };
 /** `tui.image` / `tui.transcriptMedia`: the side finds the image and issues its own URL; the hub re-signs a URL and proxies the bytes via `media.read` (opts.media). */
 const SESSION_OR_PATH_MEDIA: Route = { by: "sessionOrPath", onSide: "media" };
 const PATH: Route = { by: "path" };
-/** `fs.htmlPreview`: as `artifact.preview`, the side builds the preview and the hub streams the bytes. */
+/** `fs.htmlPreview`: the side builds the preview, the hub issues its own URL and streams the bytes (`opts.page`). */
 const PATH_PAGE: Route = { by: "path", onSide: "page" };
 /** `fs.media`: a file on a Side is proxied in pieces (`opts.media`). */
 const PATH_MEDIA: Route = { by: "path", onSide: "media" };

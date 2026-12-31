@@ -46,7 +46,7 @@ When("I close the Pane sheet with Escape", async ({ page }) => {
 Then("the session is shown and the Pane sheet is closed", async ({ page }) => {
   await expect(page.getByTestId("pane-sheet")).toHaveCount(0);
   await expect(page.getByTestId("session-area")).toBeVisible();
-  await expect(page.getByTestId("tui-session-header")).toBeVisible();
+  await expect(page.locator('[data-testid="tui-session-header"]:visible').first()).toBeVisible();
 });
 
 Then("the page has no horizontal scroll", async ({ page }) => {

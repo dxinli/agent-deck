@@ -17,7 +17,7 @@ import { createSettings, DEFAULTS } from "../src/settings.ts";
 import { projectFolder, transcriptFile } from "../src/transcript-reader.ts";
 import { ROUTES } from "../src/side-routes.ts";
 import { createDaemon } from "../src/server.ts";
-import { checkMessage, checkScript, createRouter, createSides, dockerExecArgs, dockerSide, parseDistros, runSide, setupMessage, setupScript, wslArgs, wslSide, type SavedSide, type SideProcess } from "../src/sides.ts";
+import { checkMessage, checkScript, createRouter, createSides, dockerExecArgs, dockerSide, parseDistros, parseSaved, runSide, setupMessage, setupScript, wslArgs, wslSide, type SavedSide, type SideProcess } from "../src/sides.ts";
 
 const dir = (p: string) => realpathSync(mkdtempSync(join(tmpdir(), p)));
 const webRoot = dir("web-");
@@ -118,6 +118,31 @@ async function client(p = port) {
 }
 
 describe("sides", () => {
+  it("upgrade keeps legacy sides.json / attached records as Configured Sides and hides unsaved discovered candidates", async () => {
+    // sides.json used to be an array of IDs or `{sides: [...]}`; both stay saved (keys optional, old flags kept).
+    expect(parseSaved(["wsl:Ubuntu", { id: "ssh:box", key: "k1", update: false, start: false }, { id: 7 }, null])).toMatchObject([
+      { id: "wsl:Ubuntu" },
+      { id: "ssh:box", key: "k1", update: false, start: false },
+    ]);
+    expect(parseSaved({ sides: ["ssh:box"] })).toMatchObject([{ id: "ssh:box" }]);
+    expect(parseSaved("garbage")).toEqual([]);
+    const spawns: string[] = [];
+    const s = createSides({
+      targets: [wslSide("Ubuntu")],
+      saved: parseSaved(["wsl:Ubuntu", { id: "ssh:box" }]),
+      attached: { read: () => ["ssh:box"], write: () => {} },
+      discover: async () => [dockerSide("dev"), { id: "ssh:box", label: "SSH: box" }],
+      discoverMs: 0,
+      check: async () => ({ verdict: "installed", key: "k", facts: { reachable: true, installed: "current" } }),
+      spawn: (id) => (spawns.push(id), scriptedSide(() => ({}))),
+    });
+    await s.refresh(true);
+    await expect.poll(() => s.list().map((x) => x.id)).toEqual(["local", "wsl:Ubuntu", "ssh:box"]);
+    expect(spawns.sort()).toEqual(["ssh:box", "wsl:Ubuntu"]);
+    expect(s.list().find((x) => x.id === "docker:dev")).toBeUndefined();
+    s.close();
+  });
+
   it("parses wsl.exe -l -q (UTF-16LE) without Docker Desktop's distros", () => {
     expect(parseDistros(Buffer.from("Ubuntu\r\ndocker-desktop\r\nrancher-desktop-data\r\nDebian\r\n\r\n", "utf16le"))).toEqual(["Ubuntu", "Debian"]);
     expect(parseDistros(Buffer.from("Ubuntu\n"))).toEqual(["Ubuntu"]);

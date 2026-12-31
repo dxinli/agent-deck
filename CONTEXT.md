@@ -49,7 +49,7 @@ _Avoid_: local browser, same-machine browser
 _Avoid_: external browser, untrusted browser
 
 **Routing class**:
-Hub 找到一条客户端消息的去向的方式：`hub`、`session`、`sessionOrPath`、`path`、`terminal`、`named`、`explicit`、`request` 或 `fanOut`。每种消息恰好属于一类，声明在 `packages/daemon/src/side-routes.ts`。
+Hub 找到一条客户端消息的去向的方式：`hub`、`session`、`sessionOrPath`、`path`、`terminal`、`named`、`explicit`、`request` 或 `fanOut`。每种消息恰好属于一类，声明在 `packages/daemon/src/side-routes.ts`。`named` 按消息的 `side` 字段（`session.list`、`settings.get`、`fs.copy`、`databases.*`）；`fanOut` 分发给所有 ready 的 Side（`push.focus`、`fs.watch`；`fs.watch` 带显式 `side` 时只发该节点）。
 _Avoid_: route type, target kind
 
 **Grace period**:
@@ -275,7 +275,7 @@ _Avoid_: tools tab, tool launcher
 _Avoid_: Filesystem tab, HOME Terminal tab, Databases tab, standalone pane, global page, Tools page
 
 **Side selector**:
-侧栏顶部与 **Tool view** 页头的节点选择器：选项为 **本机（Hub）** 与就绪的 **Configured Side**；切换后侧栏作用域 / 工具目标一起切换。默认是本机，按浏览器记住上次选择。侧栏的会话列表与项目列表只显示当前选中节点，不做跨 Side 合并；Hub 本机会话只在“本机（Hub）”视图出现（ADR-0046）。
+侧栏顶部与 **Tool view** 页头的节点选择器：选项为 **本机（Hub）** 与就绪的 **Configured Side**（本机带 hostname 提示）。侧栏的会话列表与项目列表只显示当前选中节点，不做跨 Side 合并；Hub 本机会话只在“本机（Hub）”视图出现；侧栏选择默认本机并按浏览器存在独立键 `agent-deck.sidebarSide`（ADR-0046）。
 _Avoid_: machine switcher, side filter, side picker（不要把 Open project 里选 cwd 的 Side 选择器混为一谈）
 
 **HOME Terminal**:
@@ -336,7 +336,7 @@ _Avoid_: external editor、外部编辑器（口语除外）；不要与 UI 里�
 _Avoid_: onboarding, walkthrough, wizard
 
 **View cache**:
-浏览器 IndexedDB 里缓存的最近会话列表（和只读视图），只为了首屏先画出来；永远不是事实来源。
+浏览器 IndexedDB 里缓存的最近 Hub 本机会话列表（和只读视图），只为了首屏先画出来；永远不是事实来源。Side 的列表不进入缓存，离线时正常界面不展示缓存会话。
 _Avoid_: offline mode, local history
 
 **Data source**:
@@ -344,7 +344,7 @@ _Avoid_: offline mode, local history
 _Avoid_: database connection, service connection, DB connection
 
 **Data endpoint**:
-Hub 为某个 Data source 暴露的稳定入口：固定的端口在 Hub 的 loopback / tailnet 上监听，relay 每次新连接时再按当前状态转发到该 source 的实际端口（Hub 本机的 source 直接转发；Side 上的 source 经 Side 管道转发到 Side 上的目标，ADR-0046）。按需分配，端口按 source key 持久化、绝不复用给别的 source。
+Hub 为某个 Data source 暴露的稳定入口：固定的端口在 Hub 的 loopback / tailnet 上监听，relay 每次新连接时再按当前状态转发到该 source 的实际端口（Hub 本机的 source 直接转发；Side 上的 source 经 Side 管道转发到 Side 上的目标，ADR-0046）。按需分配，端口按 source key 持久化（Hub 本机用裸 `sourceKey`，Side 来源用 `side:<encoded sideId>:<sourceKey>` 命名空间）、绝不复用给别的 source；Remove Side 会清掉该 Side 的 Hub 映射并退休端口。
 _Avoid_: DB endpoint, service endpoint, port mapping
 
 **Open in DBX**:
@@ -365,7 +365,7 @@ Claude 能看到多少 skill：On、Name only、User only、Off（Claude Code �
 _Avoid_: extension, addon
 
 **Addon**:
-跑在浏览器里的 agent-deck 定制：主题、面板、slash command、消息/代码块渲染器等等。由 Hub 的拥有者从 git 或本地目录安装并批准能力，对所有连上来的浏览器生效；它只能通过自己声明的能力做事，不能自己提交 prompt。addon pane 可以拿到当前会话的 Side 与 cwd 上下文，发起的请求按该 Side 路由；Side 上不单独安装 addon（ADR-0046）。
+跑在浏览器里的 agent-deck 定制：主题、面板、slash command、消息/代码块渲染器等等。由 Hub 的拥有者从 git 或本地目录安装并批准能力，对所有连上来的浏览器生效；它只能通过自己声明的能力做事，不能自己提交 prompt。addon pane 的桥接 `init` 上下文带当前会话的 Side 与 cwd（v1 桥没有 daemon 文件 / git / 会话请求）；Side 上不单独安装 addon（ADR-0046）。
 _Avoid_: plugin, extension, mod, UI mod
 
 **Claude Code mod**:

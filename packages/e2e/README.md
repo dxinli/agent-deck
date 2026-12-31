@@ -28,6 +28,7 @@ npm run e2e:steps                              # 列出步骤（bddgen export）
 | `E2E_EVIDENCE_DIR` | `Then I capture` 截图的目录（默认 `<run>/evidence`） |
 | `E2E_PORT` | daemon 端口（默认用空闲端口；永不用 4280 或你自己 daemon 的端口） |
 | `E2E_SKIP_BUILD=1` | 跳过开头的 `packages/web-svelte` 构建 |
+| `E2E_APT_MIRROR` | 临时 SSH Side 容器里 apt 使用的 Debian 镜像（默认 `http://mirrors.aliyun.com`；官方源慢时可覆盖） |
 | `E2E_KEEP=1` | 通过后也保留运行目录 |
 
 ## 一次运行做什么
