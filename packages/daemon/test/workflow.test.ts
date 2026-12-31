@@ -684,7 +684,7 @@ describe("Grilling actions and publish notes (ADR-0046)", () => {
       action: "grill-with-docs",
       status: "waiting",
       expected: "none",
-      actions: ["publish-notes"],
+      actions: ["to-spec", "publish-notes"],
       topic: "Login Flow",
       slug: "login-flow",
       title: "Login Flow",
@@ -749,7 +749,7 @@ describe("Grilling actions and publish notes (ADR-0046)", () => {
       baseline: { artifactPath: ".scratch/login-flow/grilling.html", artifactMtime: 0 },
     });
     expect(res.result.reused).toBe(false);
-    expect(res.result.run).toMatchObject({ status: "waiting", expected: "grilling-artifact", sessionState: "idle", actions: ["publish-notes"] });
+    expect(res.result.run).toMatchObject({ status: "waiting", expected: "grilling-artifact", sessionState: "idle", actions: ["to-spec", "publish-notes"] });
     // An active expected artifact starts the monitor timer.
     expect([...s.ft.intervals.values()].map((i) => i.ms)).toEqual([15_000]);
 
@@ -840,5 +840,257 @@ describe("Grilling actions and publish notes (ADR-0046)", () => {
     restarted.service.onFileChanged(file);
     await vi.waitFor(() => expect(restarted.runsChanged.at(-1)?.runs[0]).toMatchObject({ action: "grill-with-docs", status: "complete", topic: "Login Flow", slug: "login-flow" }));
     expect(restarted.ft.intervals.size).toBe(0);
+  });
+});
+
+describe("Grilling same-session chain: to-spec -> to-tickets", () => {
+  const setMtime = (file: string, ms: number) => utimesSync(file, new Date(ms), new Date(ms));
+  const grillRunId = async (s: ReturnType<typeof setup>, topic = "Login Flow") => {
+    const res = await s.service.action({ cwd: s.cwd, action: "grill-with-docs", topic });
+    expect(res.ok).toBe(true);
+    if (!res.ok) throw new Error("grill failed");
+    return res.result.session.id;
+  };
+
+  it("sends /to-spec to the same idle Session, baselines current Specs, links the newest new Spec and offers same-session to-tickets", async () => {
+    const s = setup();
+    localDoc(s.cwd);
+    scratchSpec(s.cwd, "legacy");
+    const id = await grillRunId(s);
+    const created = await s.service.runs(s.cwd);
+    expect(created[0]).toMatchObject({ sessionId: id, actions: ["to-spec", "publish-notes"], stage: "grill-with-docs" });
+
+    s.runsChanged.length = 0;
+    const toSpec = await s.service.action({ cwd: s.cwd, action: "to-spec", target: { kind: "grilling", sessionId: id } });
+    expect(toSpec.ok).toBe(true);
+    if (!toSpec.ok) return;
+    expect(s.tui.created).toHaveLength(1);
+    expect(s.tui.prompts).toEqual([{ sessionId: id, prompt: "/to-spec" }]);
+    expect(toSpec.result).toMatchObject({
+      reused: false,
+      session: { id },
+      run: { action: "grill-with-docs", stage: "to-spec", expected: "new-spec", status: "waiting", actions: ["publish-notes"], sessionState: "idle" },
+    });
+    expect(s.tui.workflows.get(id)).toMatchObject({ action: "grill-with-docs", stage: "to-spec", expected: "new-spec", baseline: { specKeys: ["scratch:legacy"] } });
+    expect(s.runsChanged.at(-1)?.runs[0]).toMatchObject({ stage: "to-spec", expected: "new-spec", actions: ["publish-notes"] });
+
+    // Before the Spec is linked the Grilling run does not occupy any Spec lock: an existing Spec can still start its own run.
+    const legacy = await s.service.action({ cwd: s.cwd, action: "to-tickets", target: { kind: "spec", key: "scratch:legacy" } });
+    expect(legacy).toMatchObject({ ok: true, result: { reused: false, session: { id: "session-2" } } });
+    expect(s.tui.created).toHaveLength(2);
+
+    // Multiple new Specs appear: the newest (local latest mtime) is associated and the chain advances.
+    scratchSpec(s.cwd, "older-new");
+    setMtime(join(s.cwd, ".scratch", "older-new", "spec.md"), 2_000);
+    scratchSpec(s.cwd, "login-flow");
+    setMtime(join(s.cwd, ".scratch", "login-flow", "spec.md"), 3_000);
+    s.runsChanged.length = 0;
+    const runs = await s.service.check(s.cwd, { refresh: "local" });
+    expect(runs.find((r) => r.sessionId === id)).toMatchObject({
+      linkedSpecKey: "scratch:login-flow",
+      stage: "to-tickets",
+      expected: "none",
+      status: "waiting",
+      actions: ["to-tickets", "publish-notes"],
+    });
+    expect(s.tui.workflows.get(id)).toMatchObject({ linkedSpecKey: "scratch:login-flow", stage: "to-tickets", expected: "none" });
+    expect(s.runsChanged.at(-1)?.runs.find((r) => r.sessionId === id)).toMatchObject({ linkedSpecKey: "scratch:login-flow", stage: "to-tickets" });
+    expect(s.tui.workflows.get(id)?.baseline).toEqual({ specKeys: ["scratch:legacy"] });
+
+    // While the linked chain is active, the Spec row's to-tickets action and any other action reuse the existing Session without sending a duplicate prompt.
+    const specRow = await s.service.action({ cwd: s.cwd, action: "to-tickets", target: { kind: "spec", key: "scratch:login-flow" } });
+    expect(specRow).toMatchObject({ ok: true, result: { reused: true, session: { id } } });
+    const crossAction = await s.service.action({ cwd: s.cwd, action: "implement-spec", target: { kind: "spec", key: "scratch:login-flow" } });
+    expect(crossAction).toMatchObject({ ok: true, result: { reused: true, session: { id } } });
+    expect(s.tui.created).toHaveLength(2);
+    expect(s.tui.prompts.map((p) => p.prompt)).toEqual(["/to-spec"]);
+
+    // Another Spec is independent and parallel.
+    scratchSpec(s.cwd, "parallel-flow");
+    const parallel = await s.service.action({ cwd: s.cwd, action: "to-tickets", target: { kind: "spec", key: "scratch:parallel-flow" } });
+    expect(parallel).toMatchObject({ ok: true, result: { reused: false, session: { id: "session-3" } } });
+
+    // Same-session to-tickets sends the local Spec ref to the same Session and baselines its Tickets.
+    s.runsChanged.length = 0;
+    const toTickets = await s.service.action({ cwd: s.cwd, action: "to-tickets", target: { kind: "grilling", sessionId: id } });
+    expect(toTickets.ok).toBe(true);
+    if (!toTickets.ok) return;
+    expect(s.tui.created).toHaveLength(3);
+    expect(s.tui.prompts.at(-1)).toEqual({ sessionId: id, prompt: "/to-tickets .scratch/login-flow/spec.md" });
+    expect(toTickets.result.run).toMatchObject({ sessionId: id, stage: "to-tickets", expected: "new-ticket", status: "waiting", sessionState: "idle", actions: ["publish-notes"] });
+    expect(s.tui.workflows.get(id)).toMatchObject({ action: "grill-with-docs", stage: "to-tickets", expected: "new-ticket", linkedSpecKey: "scratch:login-flow", baseline: { ticketIds: [] } });
+    expect(s.runsChanged.at(-1)?.runs.find((r) => r.sessionId === id)).toMatchObject({ status: "waiting", expected: "new-ticket" });
+
+    // Clicking the Spec row again while to-tickets is pending still reuses the Session without another prompt.
+    const reusePending = await s.service.action({ cwd: s.cwd, action: "to-tickets", target: { kind: "spec", key: "scratch:login-flow" } });
+    expect(reusePending).toMatchObject({ ok: true, result: { reused: true, session: { id } } });
+    expect(s.tui.prompts).toHaveLength(2);
+
+    // Session needs_input / running still show waiting / running and withhold idle-only actions.
+    s.tui.setState(id, "needs_input");
+    await s.service.check(s.cwd, { refresh: "cached" });
+    expect(s.runsChanged.at(-1)?.runs.find((r) => r.sessionId === id)).toMatchObject({ status: "waiting", actions: [], sessionState: "needs_input" });
+    s.tui.setState(id, "running");
+    await s.service.check(s.cwd, { refresh: "cached" });
+    expect(s.runsChanged.at(-1)?.runs.find((r) => r.sessionId === id)).toMatchObject({ status: "running", actions: [], sessionState: "running" });
+    s.tui.setState(id, "idle");
+
+    // A new Ticket under the linked Spec completes the run; the Session stays open and monitoring stops.
+    scratchTicket(s.cwd, "login-flow", "01-new.md", "# 01: New\n");
+    s.runsChanged.length = 0;
+    const afterTicket = await s.service.check(s.cwd, { refresh: "local" });
+    expect(afterTicket.find((r) => r.sessionId === id)).toMatchObject({ status: "complete", sessionState: "idle" });
+    expect(s.tui.rows.get(id)!.state).toBe("idle");
+    expect(s.runsChanged.at(-1)?.runs.find((r) => r.sessionId === id)?.status).toBe("complete");
+  });
+
+  it("runs the GitHub chain end-to-end: baselines GitHub Specs, links the highest new issue id and completes on a new sub-issue", async () => {
+    const { issues, gh, issue } = ghIssues();
+    issues.push(issue(125, { title: "Login spec", body: SPEC_BODY }));
+    const s = setup({ gh });
+    githubDoc(s.cwd);
+    const id = await grillRunId(s);
+    const toSpec = await s.service.action({ cwd: s.cwd, action: "to-spec", target: { kind: "grilling", sessionId: id } });
+    expect(toSpec.ok).toBe(true);
+    if (!toSpec.ok) return;
+    expect(s.tui.workflows.get(id)?.baseline).toEqual({ specKeys: ["github:125"] });
+    expect([...s.ft.intervals.values()].map((i) => i.ms)).toEqual([15_000]);
+
+    issues.push(issue(126, { title: "New spec A", body: SPEC_BODY }));
+    issues.push(issue(127, { title: "New spec B", body: SPEC_BODY }));
+    const runs = await s.service.check(s.cwd, { refresh: "full" });
+    expect(runs.find((r) => r.sessionId === id)).toMatchObject({ linkedSpecKey: "github:127", stage: "to-tickets", expected: "none", actions: ["to-tickets", "publish-notes"] });
+
+    const toTickets = await s.service.action({ cwd: s.cwd, action: "to-tickets", target: { kind: "grilling", sessionId: id } });
+    expect(toTickets.ok).toBe(true);
+    if (!toTickets.ok) return;
+    expect(s.tui.prompts.at(-1)).toEqual({ sessionId: id, prompt: "/to-tickets #127" });
+    expect(s.tui.workflows.get(id)?.baseline).toMatchObject({ ticketIds: [] });
+
+    issues.push(issue(128, { title: "Child ticket", parent: { number: 127 } }));
+    const done = await s.service.check(s.cwd, { refresh: "full" });
+    expect(done.find((r) => r.sessionId === id)).toMatchObject({ status: "complete", sessionState: "idle" });
+    expect(s.tui.rows.get(id)!.state).toBe("idle");
+    expect(s.ft.intervals.size).toBe(0);
+  });
+
+  it("never falsely completes when the tracker is unavailable or recovers from a partial baseline", async () => {
+    let ghOk = false;
+    const { issues, gh, issue } = ghIssues();
+    const flaky: GhRunner = async (args, opts) => (ghOk ? gh(args, opts) : { ok: false, stdout: "", stderr: "not logged in", code: 1 });
+    const s = setup({ gh: flaky });
+    githubDoc(s.cwd);
+    scratchSpec(s.cwd, "local-note");
+    const id = await grillRunId(s);
+    const toSpec = await s.service.action({ cwd: s.cwd, action: "to-spec", target: { kind: "grilling", sessionId: id } });
+    expect(toSpec.ok).toBe(true);
+    // Fallback baseline is recorded as partial with the locally visible Specs only.
+    expect(s.tui.workflows.get(id)?.baseline).toEqual({ specKeys: ["scratch:local-note"], partial: true });
+
+    // The tracker recovers listing a Spec that existed all along: it must not be linked as a new Spec.
+    ghOk = true;
+    issues.push(issue(125, { title: "Existing spec", body: SPEC_BODY }));
+    const recovered = await s.service.check(s.cwd, { refresh: "full" });
+    expect(recovered.find((r) => r.sessionId === id)).toMatchObject({ status: "waiting", expected: "new-spec", stage: "to-spec" });
+    expect(recovered.find((r) => r.sessionId === id)?.linkedSpecKey).toBeUndefined();
+    expect(s.tui.workflows.get(id)?.baseline).toEqual({ specKeys: ["github:125", "scratch:local-note"] });
+
+    // A genuinely new Spec appearing after recovery still links.
+    issues.push(issue(126, { title: "Fresh spec", body: SPEC_BODY }));
+    const linked = await s.service.check(s.cwd, { refresh: "full" });
+    expect(linked.find((r) => r.sessionId === id)).toMatchObject({ linkedSpecKey: "github:126", stage: "to-tickets" });
+
+    // A GitHub linked Spec cannot start to-tickets while the tracker falls back again.
+    ghOk = false;
+    s.tui.prompts.length = 0;
+    const failed = await s.service.action({ cwd: s.cwd, action: "to-tickets", target: { kind: "grilling", sessionId: id } });
+    expect(failed).toMatchObject({ ok: false, code: "gh_failed" });
+    expect(s.tui.prompts).toEqual([]);
+  });
+
+  it("rejects same-session chain actions on non-idle/exited Sessions and invalid targets with explicit errors without sending prompts", async () => {
+    const s = setup();
+    localDoc(s.cwd);
+    scratchSpec(s.cwd, "legacy");
+    const id = await grillRunId(s);
+    const target = { kind: "grilling" as const, sessionId: id };
+
+    expect(await s.service.action({ cwd: s.cwd, action: "to-spec" })).toMatchObject({ ok: false, code: "bad_request" });
+    expect(await s.service.action({ cwd: s.cwd, action: "to-spec", target: { kind: "spec", key: "scratch:legacy" } })).toMatchObject({ ok: false, code: "action_unavailable" });
+    expect(await s.service.action({ cwd: s.cwd, action: "to-spec", target: { kind: "grilling", sessionId: "missing" } })).toMatchObject({ ok: false, code: "not_found" });
+    expect(await s.service.action({ cwd: s.cwd, action: "to-tickets", target })).toMatchObject({ ok: false, code: "action_unavailable" });
+    for (const state of ["running", "needs_input"] as const) {
+      s.tui.setState(id, state);
+      expect(await s.service.action({ cwd: s.cwd, action: "to-spec", target })).toMatchObject({ ok: false, code: "session_not_idle" });
+    }
+    s.tui.setState(id, "exited");
+    expect(await s.service.action({ cwd: s.cwd, action: "to-spec", target })).toMatchObject({ ok: false, code: "not_running" });
+    expect(s.tui.prompts).toEqual([]);
+
+    // A non-Grilling run rejects to-spec / same-session to-tickets.
+    const specRun = setup();
+    localDoc(specRun.cwd);
+    scratchSpec(specRun.cwd, "legacy");
+    await specRun.service.action({ cwd: specRun.cwd, action: "to-tickets", target: { kind: "spec", key: "scratch:legacy" } });
+    expect(await specRun.service.action({ cwd: specRun.cwd, action: "to-spec", sessionId: "session-1" })).toMatchObject({ ok: false, code: "action_unavailable" });
+    expect(await specRun.service.action({ cwd: specRun.cwd, action: "to-tickets", sessionId: "session-1" })).toMatchObject({ ok: false, code: "action_unavailable" });
+
+    // An unlinked Grilling run cannot start same-session to-tickets.
+    const unlinked = setup();
+    localDoc(unlinked.cwd);
+    const uid = await grillRunId(unlinked);
+    expect(await unlinked.service.action({ cwd: unlinked.cwd, action: "to-tickets", target: { kind: "grilling", sessionId: uid } })).toMatchObject({ ok: false, code: "action_unavailable" });
+    expect(unlinked.tui.prompts).toEqual([]);
+  });
+
+  it("starts a new Session from the Spec row once the chain has exited before Tickets appear", async () => {
+    const s = setup();
+    localDoc(s.cwd);
+    scratchSpec(s.cwd, "legacy");
+    const id = await grillRunId(s);
+    await s.service.action({ cwd: s.cwd, action: "to-spec", target: { kind: "grilling", sessionId: id } });
+    scratchSpec(s.cwd, "login-flow");
+    await s.service.check(s.cwd, { refresh: "local" });
+    s.tui.setState(id, "exited");
+    const runs = await s.service.check(s.cwd, { refresh: "local" });
+    expect(runs.find((r) => r.sessionId === id)).toMatchObject({ status: "exited", linkedSpecKey: "scratch:login-flow" });
+    const fresh = await s.service.action({ cwd: s.cwd, action: "to-tickets", target: { kind: "spec", key: "scratch:login-flow" } });
+    expect(fresh).toMatchObject({ ok: true, result: { reused: false, session: { id: "session-2" } } });
+    expect(s.tui.created).toHaveLength(2);
+    expect(s.tui.created[1]).toMatchObject({ name: "to-tickets login-flow", prompt: "/to-tickets .scratch/login-flow/spec.md" });
+  });
+
+  it("restores the linked Spec and chain stage after a restart, resumes monitoring and removes the run on Session deletion", async () => {
+    const s = setup();
+    localDoc(s.cwd);
+    scratchSpec(s.cwd, "legacy");
+    const id = await grillRunId(s);
+    await s.service.action({ cwd: s.cwd, action: "to-spec", target: { kind: "grilling", sessionId: id } });
+    scratchSpec(s.cwd, "login-flow");
+    await s.service.check(s.cwd, { refresh: "local" });
+
+    // Restart after linking: stage/linked Spec restored; idle run still offers same-session to-tickets.
+    const restarted = setup({ cwd: s.cwd, tui: s.tui });
+    await restarted.service.start();
+    expect(restarted.runsChanged).toEqual([]);
+    const restored = await restarted.service.runs(s.cwd);
+    expect(restored[0]).toMatchObject({ sessionId: id, linkedSpecKey: "scratch:login-flow", stage: "to-tickets", expected: "none", actions: ["to-tickets", "publish-notes"] });
+    const toTickets = await restarted.service.action({ cwd: s.cwd, action: "to-tickets", target: { kind: "grilling", sessionId: id } });
+    expect(toTickets.ok).toBe(true);
+
+    // Restart while to-tickets is waiting for a Ticket: active expected run gets its monitor timer.
+    const restarted2 = setup({ cwd: s.cwd, tui: s.tui });
+    await restarted2.service.start();
+    expect([...restarted2.ft.intervals.values()].map((i) => i.ms)).toEqual([15_000]);
+    scratchTicket(s.cwd, "login-flow", "01-new.md", "# 01: New\n");
+    const done = await restarted2.service.check(s.cwd, { refresh: "local" });
+    expect(done[0]).toMatchObject({ sessionId: id, status: "complete", linkedSpecKey: "scratch:login-flow" });
+
+    // Deleting the Session removes the run and clears monitoring.
+    restarted2.runsChanged.length = 0;
+    s.tui.remove(id);
+    restarted2.service.onSessionEvent({ sessionId: id, cwd: restarted2.cwd, kind: "deleted" });
+    await vi.waitFor(() => expect(restarted2.runsChanged.at(-1)?.runs).toEqual([]));
+    expect(restarted2.ft.intervals.size).toBe(0);
   });
 });

@@ -111,7 +111,7 @@
       case "waiting":
         return t("app.work.run.status.waiting");
       case "complete":
-        return run.action === "grill-with-docs" || run.expected === "grilling-artifact" ? t("app.work.run.status.published") : t("app.work.run.status.complete");
+        return run.expected === "grilling-artifact" ? t("app.work.run.status.published") : t("app.work.run.status.complete");
       case "exited":
         return t("app.work.run.status.exited");
     }
@@ -380,6 +380,29 @@
       grillError = workErrorText(e as RequestError, "app.work.grill.failed");
     } finally {
       grillBusy = false;
+    }
+  }
+
+  async function runChainAction(run: WorkflowRunSummary, action: "to-spec" | "to-tickets") {
+    const c = client;
+    const cwdAt = cwd;
+    if (!c || !cwdAt || actionBusy) return;
+    actionBusy = true;
+    actionError = "";
+    try {
+      const res = await c.request<WorkflowActionResult>({
+        type: "workflow.action",
+        cwd: cwdAt,
+        action,
+        target: { kind: "grilling", sessionId: run.sessionId },
+      });
+      if (cwd !== cwdAt) return;
+      applyRuns(res.run, c);
+    } catch (e) {
+      if (cwd !== cwdAt) return;
+      actionError = workErrorText(e as RequestError, action === "to-spec" ? "app.work.error.toSpecFailed" : "app.work.error.toTicketsFailed");
+    } finally {
+      actionBusy = false;
     }
   }
 
@@ -928,6 +951,32 @@
       <span class="min-w-0 flex-1 truncate" data-testid="work-run-title">{run.topic ?? run.title}</span>
       <span class="shrink-0" data-testid="work-run-status">{runStatusLabel(run)}</span>
     </div>
+    {#if run.actions?.includes("to-spec")}
+      <Button
+        size="xs"
+        variant="outline"
+        class="max-md:h-11 pointer-coarse:h-11"
+        disabled={actionBusy}
+        onclick={(e) => {
+          e.stopPropagation();
+          void runChainAction(run, "to-spec");
+        }}
+        data-testid="work-run-to-spec"
+      >{t("app.work.run.toSpec")}</Button>
+    {/if}
+    {#if run.actions?.includes("to-tickets")}
+      <Button
+        size="xs"
+        variant="outline"
+        class="max-md:h-11 pointer-coarse:h-11"
+        disabled={actionBusy}
+        onclick={(e) => {
+          e.stopPropagation();
+          void runChainAction(run, "to-tickets");
+        }}
+        data-testid="work-run-to-tickets"
+      >{t("app.work.run.toTickets")}</Button>
+    {/if}
     {#if run.actions?.includes("publish-notes")}
       <Button
         size="xs"

@@ -9,7 +9,7 @@ export type WorkflowActionId = (typeof WORKFLOW_ACTION_IDS)[number];
 
 export const isWorkflowActionId = (v: unknown): v is WorkflowActionId => typeof v === "string" && (WORKFLOW_ACTION_IDS as readonly string[]).includes(v);
 
-/** Follow-up actions a Workflow run can send to its existing Session (not part of the mattpocock action catalog). */
+/** Follow-up action a Workflow run can send to its existing Session (not part of the mattpocock action catalog); `to-spec` and same-session `to-tickets` reuse their catalog action ids. */
 export const WORKFLOW_RUN_ACTION_IDS = ["publish-notes"] as const;
 export type WorkflowRunActionId = (typeof WORKFLOW_RUN_ACTION_IDS)[number];
 export type WorkflowInvokeActionId = WorkflowActionId | WorkflowRunActionId;
@@ -47,7 +47,7 @@ export const WORKFLOW_ACTIONS: Readonly<Record<WorkflowActionId, WorkflowActionD
  * Actions whose execution is wired in this build. The catalog already describes every built-in action so later slices
  * only enable execution/UI and settings; availability and the daemon both filter by this list.
  */
-export const WORKFLOW_ACTIONS_SUPPORTED: readonly WorkflowActionId[] = ["grill-with-docs", "to-tickets", "implement-spec", "implement"];
+export const WORKFLOW_ACTIONS_SUPPORTED: readonly WorkflowActionId[] = ["grill-with-docs", "to-spec", "to-tickets", "implement-spec", "implement"];
 
 /** Actions whose CLI can be configured (global default + Project override); grill-with-docs is fixed Claude and to-spec follows its Session. */
 export const WORKFLOW_CLI_ACTIONS = ["to-tickets", "implement-spec", "implement"] as const;
@@ -177,22 +177,24 @@ export type WorkflowBaseline = {
   ticketIds?: string[];
   artifactPath?: string;
   artifactMtime?: number;
+  /** Captured while the tracker was unavailable (fallback): newly visible tracker items are not "new". */
+  partial?: boolean;
 };
 
 /** Persisted run metadata on a TUI Session record (`TuiMeta.workflow`): additive, registry version stays 1. */
 export type WorkflowRunMeta = {
   action: WorkflowActionId;
-  /** Current stage of a chained run (starts equal to the action; to-spec/to-tickets advance it later). */
+  /** Current stage of a chained run (starts equal to the action; `to-spec` and `to-tickets` advance it). */
   stage?: WorkflowActionId;
   target?: WorkflowTarget;
   /** The key matching `target` in the Work list (`github:<id>` / `scratch:<slug>` / Ticket id). */
   targetKey?: string;
   expected?: WorkflowExpectedArtifact;
   baseline?: WorkflowBaseline;
-  /** Grilling topic and slug (later slices). */
+  /** Grilling topic and slug. */
   topic?: string;
   slug?: string;
-  /** Linked Spec key once a Grilling chain's new Spec appears (later slices). */
+  /** Linked Spec key once a Grilling chain's new Spec appears. */
   linkedSpecKey?: string;
   /** Epoch ms when the current action was started (artifact mtime baseline). */
   startedAt?: number;
@@ -216,7 +218,7 @@ export type WorkflowRunSummary = {
   targetKey?: string;
   status: WorkflowRunStatus;
   expected?: WorkflowExpectedArtifact;
-  /** Follow-up actions currently possible on this run (e.g. publish-notes on an idle Grilling run; to-spec in later slices). */
+  /** Follow-up actions currently possible on this run (idle Grilling runs: publish-notes, plus to-spec before linking or same-session to-tickets after). */
   actions: WorkflowInvokeActionId[];
   /** Session title and base state for the run row. */
   title: string;
@@ -257,6 +259,56 @@ export function newWorkflowItems(baseline: readonly string[] | undefined, curren
   return current.filter((id) => !known.has(id));
 }
 
+/** A Spec as seen by the chain baseline/completion helpers: its Work key plus the fields that decide "newest". */
+export type WorkflowSpecItem = {
+  key: string;
+  source: "github" | "scratch";
+  id?: string;
+  slug?: string;
+  mtime?: number;
+  map?: boolean;
+};
+
+/** New Specs beyond the launch baseline (wayfinder maps never count); a partial baseline never counts GitHub items as new. */
+export function newWorkflowSpecs(baseline: Pick<WorkflowBaseline, "specKeys" | "partial"> | undefined, specs: readonly WorkflowSpecItem[]): WorkflowSpecItem[] {
+  const known = new Set(baseline?.specKeys ?? []);
+  return specs.filter((s) => !s.map && !known.has(s.key) && !(baseline?.partial && s.source === "github"));
+}
+
+/** Picks the newest new Spec deterministically: GitHub highest issue id, local `.scratch` latest spec mtime, key as tie-break. */
+export function pickNewestWorkflowSpec<T extends WorkflowSpecItem>(specs: readonly T[]): T | undefined {
+  const better = (a: T, b: T): boolean => {
+    const ag = a.source === "github";
+    const bg = b.source === "github";
+    if (ag !== bg) return ag;
+    if (ag) {
+      const an = Number(a.id ?? 0);
+      const bn = Number(b.id ?? 0);
+      if (Number.isFinite(an) && Number.isFinite(bn) && an !== bn) return an > bn;
+    } else {
+      const am = a.mtime ?? 0;
+      const bm = b.mtime ?? 0;
+      if (am !== bm) return am > bm;
+    }
+    return a.key.localeCompare(b.key) > 0;
+  };
+  let best: T | undefined;
+  for (const s of specs) if (!best || better(s, best)) best = s;
+  return best;
+}
+
+/** New Ticket ids under the target Spec (`parentKey` links); a partial baseline never counts GitHub items as new. */
+export function newWorkflowTickets(
+  baseline: Pick<WorkflowBaseline, "ticketIds" | "partial"> | undefined,
+  tickets: readonly { id: string; source: "github" | "scratch"; parentKey?: string }[],
+  specKey: string,
+): string[] {
+  const known = new Set(baseline?.ticketIds ?? []);
+  return tickets
+    .filter((t) => t.parentKey === specKey && !known.has(t.id) && !(baseline?.partial && t.source === "github"))
+    .map((t) => t.id);
+}
+
 const str = (v: unknown, max: number): v is string => typeof v === "string" && v.length > 0 && v.length <= max && !v.includes("\0");
 const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const stringList = (v: unknown, max: number): v is string[] => Array.isArray(v) && v.length <= max && v.every((x) => str(x, 4096));
@@ -283,6 +335,7 @@ export function normaliseWorkflowMeta(raw: unknown): WorkflowRunMeta | undefined
     if (stringList(b.ticketIds, 4000)) baseline.ticketIds = b.ticketIds;
     if (str(b.artifactPath, 4096)) baseline.artifactPath = b.artifactPath;
     if (finite(b.artifactMtime)) baseline.artifactMtime = b.artifactMtime;
+    if (b.partial === true) baseline.partial = true;
     if (Object.keys(baseline).length) out.baseline = baseline;
   }
   if (str(r.topic, 1000)) out.topic = r.topic;
