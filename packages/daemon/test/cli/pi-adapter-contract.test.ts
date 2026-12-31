@@ -234,6 +234,7 @@ describe("Pi adapter capabilities and launch", () => {
     expect(supported.capabilities.commitMessage).toEqual({ supported: true, commitMessageModelAliases: false });
     expect(supported.capabilities.contextMeter).toEqual({ supported: true, contextMeterQuery: true });
     expect(supported.capabilities.imagePaste).toEqual({ supported: true, daemonImageAttach: true });
+    expect(supported.capabilities.skillInvocation).toEqual({ supported: true, skillInvocationPrefix: "/skill:" });
     expect(supported.login).toEqual({ args: ["--no-session"], title: "Pi login" });
 
     const temp = mkdtempSync(join(tmpdir(), "pi-no-proc-"));

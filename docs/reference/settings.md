@@ -26,7 +26,7 @@ Databases 不新增设置段：Data endpoint 映射是 Hub 本地运行态，存
 
 ## Workflow actions
 
-- `workflow.toTickets`、`workflow.implementSpec`、`workflow.implement` 分别是 `to-tickets`、`implement-spec`、`implement` 动作的默认 CLI（默认 `claude`、`pi`、`pi`），在 Settings › New sessions 的 Workflow actions 区选择。
+- 动作目录是数据（目标、CLI、预期产物、提示词模板）；可配置 CLI 的动作与默认值从目录派生。`workflow.toTickets`、`workflow.implementSpec`、`workflow.implement` 分别是 `to-tickets`、`implement-spec`、`implement` 动作的默认 CLI（默认 `claude`、`pi`、`pi`），在 Settings › New sessions 的 Workflow actions 区选择。
 - `grill-with-docs` 固定 `claude`，`to-spec` 跟随所在 Session，均不可单独配置；设置里也没有对应字段。
 - Project settings 的 Workflow actions 区（`projects.overrides[*][cwd].workflow`）可按动作覆盖本 Project（含其 worktrees）的 CLI；未设置时继承全局 `workflow` 默认。Side 上的 Project 不提供动作 CLI 覆盖（Workflow action 只在 Hub 运行）。
 - 动作启动时读取当前设置，修改只影响之后的动作，已创建的 Session 与 run 不变；每个动作的 CLI 也可全局/项目覆盖为 `codex`，但 Codex 缺少启动就绪信号，动作会返回 `prompt_delivery_unsupported` 而不是误写终端。

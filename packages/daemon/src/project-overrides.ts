@@ -1,7 +1,7 @@
 // Project overrides of global settings (ADR 0026): the lookup the daemon's readers share.
 // Only `overrides.local` counts: it holds this daemon's own Projects (the Hub puts a Side's entries there when it syncs, `sideSettings`).
 import { basename, dirname } from "node:path";
-import { LOCAL_SIDE, WORKFLOW_ACTIONS, isCliName, isCommitMessageFormat, workflowCliFieldOf, type CliName, type CommitMessageFormat, type ProjectOverrides, type ProjectRef, type Settings, type WorkflowActionId } from "@agent-deck/protocol";
+import { LOCAL_SIDE, isCliName, isCommitMessageFormat, resolveWorkflowActionCli, type CliName, type CommitMessageFormat, type ProjectOverrides, type ProjectRef, type Settings, type WorkflowActionId } from "@agent-deck/protocol";
 import { gitDirsOf } from "./git.ts";
 
 const own = (settings: Settings): Record<string, ProjectOverrides> => {
@@ -102,13 +102,5 @@ export function defaultCliFor(settings: Settings, cwd: string): CliName {
  * setting, else the action's default. `grill-with-docs` is fixed Claude and `to-spec` follows its Session.
  */
 export function workflowActionCliFor(settings: Settings, cwd: string, action: WorkflowActionId): CliName | "session" {
-  if (action === "to-spec") return "session";
-  if (action === "grill-with-docs") return "claude";
-  const field = workflowCliFieldOf(action);
-  if (!field) return WORKFLOW_ACTIONS[action].cli;
-  const overridden = projectOverrides(settings, cwd).workflow?.[field];
-  if (isCliName(overridden)) return overridden;
-  const global = settings.workflow?.[field];
-  if (isCliName(global)) return global;
-  return WORKFLOW_ACTIONS[action].cli as CliName;
+  return resolveWorkflowActionCli(action, settings.workflow, projectOverrides(settings, cwd).workflow);
 }

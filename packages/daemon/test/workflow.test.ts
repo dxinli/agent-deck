@@ -3,9 +3,9 @@ import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { SessionListItem, Settings, WorkflowRunMeta, WorkflowRunSummary } from "@agent-deck/protocol";
+import { CLI_CAPABILITY_KEYS, type CliCapabilities, type CliName, type SessionListItem, type Settings, type WorkListResult, type WorkSpecSummary, type WorkflowRunMeta, type WorkflowRunSummary } from "@agent-deck/protocol";
 import { parseSettings } from "../src/settings.ts";
-import { createWorkflowService, type WorkflowDeps, type WorkflowTui } from "../src/workflow.ts";
+import { createWorkflowService, type WorkflowActionInput, type WorkflowDeps, type WorkflowTui } from "../src/workflow.ts";
 import type { GhResult, GhRunner } from "../src/work-tracker.ts";
 
 const dirs: string[] = [];
@@ -142,6 +142,12 @@ const ghIssues = () => {
   return { issues, gh, issue };
 };
 
+const cliCaps = (prefix: string): CliCapabilities => ({
+  ...(Object.fromEntries(CLI_CAPABILITY_KEYS.map((k) => [k, { supported: true }])) as CliCapabilities),
+  skillInvocation: { supported: true, skillInvocationPrefix: prefix },
+});
+const CLI_CAPS: Record<CliName, CliCapabilities> = { claude: cliCaps("/"), pi: cliCaps("/skill:"), codex: cliCaps("$") };
+
 const setup = (o: { cwd?: string; gh?: GhRunner; origin?: (cwd: string) => Promise<string | undefined>; now?: () => number; pollMs?: number; tui?: ReturnType<typeof fakeTui>; timers?: ReturnType<typeof fakeTimers>; settings?: () => Settings } = {}) => {
   const cwd = o.cwd ?? temp();
   const tui = o.tui ?? fakeTui();
@@ -156,6 +162,7 @@ const setup = (o: { cwd?: string; gh?: GhRunner; origin?: (cwd: string) => Promi
     missingInRoots: () => false,
     tui: tui.tui,
     ghRunner: gh,
+    cliCapabilities: (cli) => CLI_CAPS[cli],
     originRepo: o.origin ?? (async () => "acme/widgets"),
     now,
     ...(o.settings && { settings: o.settings }),
@@ -207,8 +214,8 @@ describe("Workflow action execution (to-tickets)", () => {
     const target = { kind: "spec" as const, key: "scratch:login-flow" };
     const first = await s.service.action({ cwd: s.cwd, action: "to-tickets", target });
     expect(first.ok && first.result.run.status).toBe("waiting");
-    // An active expected-artifact run starts the monitor timer (local checks run on the same cadence).
-    expect([...s.ft.intervals.values()].map((i) => i.ms)).toEqual([15_000]);
+    // Local `.scratch` runs never start the GitHub poll timer; local completion is driven by fs.changed.
+    expect(s.ft.intervals.size).toBe(0);
 
     // Baseline includes only the tickets that existed at launch: a new ticket 02 completes the run.
     scratchTicket(s.cwd, "login-flow", "02-new.md", "# 02: New\n");
@@ -309,50 +316,55 @@ describe("Workflow action execution (to-tickets)", () => {
     expect(rb.result.session.id).toBe("session-1");
   });
 
-  it("returns clear errors for bad cwd, unknown/unsupported actions, missing/closed/map/non-eligible targets and create failures", async () => {
+  const localTarget = { kind: "spec" as const, key: "scratch:login-flow" };
+  const requestErrorCases: { name: string; cwd?: string; request: Omit<WorkflowActionInput, "cwd">; code: string }[] = [
+    { name: "a cwd outside the roots", cwd: "/etc/passwd", request: { action: "to-tickets", target: localTarget }, code: "path_not_allowed" },
+    { name: "an unknown action", request: { action: "review", target: localTarget }, code: "bad_request" },
+    { name: "a Grill request with a target", request: { action: "grill-with-docs", target: localTarget }, code: "bad_request" },
+    { name: "to-spec with a Spec target", request: { action: "to-spec", target: localTarget }, code: "action_unavailable" },
+    { name: "to-tickets without a target", request: { action: "to-tickets" }, code: "bad_request" },
+    { name: "to-tickets with a Ticket target", request: { action: "to-tickets", target: { kind: "ticket", id: "1" } }, code: "bad_request" },
+    { name: "to-tickets with a malformed Spec key", request: { action: "to-tickets", target: { kind: "spec", key: "nope" } }, code: "bad_request" },
+    { name: "to-tickets on a missing Spec", request: { action: "to-tickets", target: { kind: "spec", key: "scratch:missing" } }, code: "not_found" },
+    { name: "to-tickets on a closed Spec", request: { action: "to-tickets", target: { kind: "spec", key: "scratch:done-flow" } }, code: "target_closed" },
+    { name: "to-tickets on a Spec with linked Tickets", request: { action: "to-tickets", target: localTarget }, code: "action_unavailable" },
+  ];
+  it.each(requestErrorCases)("rejects $name with $code", async ({ cwd, request, code }) => {
     const s = setup();
     localDoc(s.cwd);
     scratchSpec(s.cwd, "login-flow");
     scratchSpec(s.cwd, "done-flow", "# Done\n\nStatus: closed\n");
     scratchTicket(s.cwd, "login-flow", "01-existing.md");
-    const target = { kind: "spec" as const, key: "scratch:login-flow" };
+    expect(await s.service.action({ cwd: cwd ?? s.cwd, ...request })).toMatchObject({ ok: false, code });
+  });
 
-    expect(await s.service.action({ cwd: "/etc/passwd", action: "to-tickets", target })).toMatchObject({ ok: false, code: "path_not_allowed" });
-    expect(await s.service.action({ cwd: s.cwd, action: "review", target })).toMatchObject({ ok: false, code: "bad_request" });
-    expect(await s.service.action({ cwd: s.cwd, action: "grill-with-docs", target })).toMatchObject({ ok: false, code: "bad_request" });
-    expect(await s.service.action({ cwd: s.cwd, action: "to-spec", target })).toMatchObject({ ok: false, code: "action_unavailable" });
-    expect(await s.service.action({ cwd: s.cwd, action: "to-tickets" })).toMatchObject({ ok: false, code: "bad_request" });
-    expect(await s.service.action({ cwd: s.cwd, action: "to-tickets", target: { kind: "ticket", id: "1" } })).toMatchObject({ ok: false, code: "bad_request" });
-    expect(await s.service.action({ cwd: s.cwd, action: "to-tickets", target: { kind: "spec", key: "nope" } })).toMatchObject({ ok: false, code: "bad_request" });
-    expect(await s.service.action({ cwd: s.cwd, action: "to-tickets", target: { kind: "spec", key: "scratch:missing" } })).toMatchObject({ ok: false, code: "not_found" });
-    expect(await s.service.action({ cwd: s.cwd, action: "to-tickets", target: { kind: "spec", key: "scratch:done-flow" } })).toMatchObject({ ok: false, code: "target_closed" });
-    // The open Spec already has a linked Ticket: to-tickets is not applicable.
-    expect(await s.service.action({ cwd: s.cwd, action: "to-tickets", target })).toMatchObject({ ok: false, code: "action_unavailable" });
+  it.each([
+    { name: "a failed gh call", gh: async (): Promise<GhResult> => ({ ok: false, stdout: "", stderr: "not logged in", code: 1 }), origin: undefined, code: "gh_failed" },
+    { name: "a Project without an origin remote", gh: async (): Promise<GhResult> => ({ ok: true, stdout: "[]", stderr: "" }), origin: async () => undefined, code: "tracker_unavailable" },
+  ])("reports $name as $code for a GitHub Spec target", async ({ gh, origin, code }) => {
+    const s = setup({ gh, ...(origin && { origin }) });
+    githubDoc(s.cwd);
+    expect(await s.service.action({ cwd: s.cwd, action: "to-tickets", target: { kind: "spec", key: "github:125" } })).toMatchObject({ ok: false, code });
+  });
 
-    // GitHub tracker failures.
-    const failedGh = setup({ gh: async () => ({ ok: false, stdout: "", stderr: "not logged in", code: 1 }) });
-    githubDoc(failedGh.cwd);
-    expect(await failedGh.service.action({ cwd: failedGh.cwd, action: "to-tickets", target: { kind: "spec", key: "github:125" } })).toMatchObject({ ok: false, code: "gh_failed" });
-    const noOrigin = setup({ gh: async () => ({ ok: true, stdout: "[]", stderr: "" }), origin: async () => undefined });
-    githubDoc(noOrigin.cwd);
-    expect(await noOrigin.service.action({ cwd: noOrigin.cwd, action: "to-tickets", target: { kind: "spec", key: "github:125" } })).toMatchObject({ ok: false, code: "tracker_unavailable" });
-
-    // A wayfinder map pseudo-row is not a Spec target.
+  it("rejects a wayfinder map pseudo-row as a Spec target", async () => {
     const { issues, gh, issue } = ghIssues();
     issues.push(issue(20, { title: "Map", body: "Notes", labels: [{ name: "wayfinder:map" }] }));
     const mapSetup = setup({ gh });
     githubDoc(mapSetup.cwd);
     expect(await mapSetup.service.action({ cwd: mapSetup.cwd, action: "to-tickets", target: { kind: "spec", key: "github:20" } })).toMatchObject({ ok: false, code: "action_unavailable" });
+  });
 
-    // The CLI/create failure code passes through (e.g. claude_missing or prompt delivery gap).
-    const missing = setup({ tui: fakeTui({ createFailure: { code: "claude_missing", message: "Claude CLI is not installed" } }) });
-    localDoc(missing.cwd);
-    scratchSpec(missing.cwd, "login-flow");
-    expect(await missing.service.action({ cwd: missing.cwd, action: "to-tickets", target: { kind: "spec", key: "scratch:login-flow" } })).toMatchObject({ ok: false, code: "claude_missing" });
-    const noDelivery = setup({ tui: fakeTui({ createFailure: { code: "prompt_delivery_unsupported", message: "Codex has no startup readiness signal" } }) });
-    localDoc(noDelivery.cwd);
-    scratchSpec(noDelivery.cwd, "login-flow");
-    expect(await noDelivery.service.action({ cwd: noDelivery.cwd, action: "to-tickets", target: { kind: "spec", key: "scratch:login-flow" } })).toMatchObject({ ok: false, code: "prompt_delivery_unsupported" });
+  it.each([
+    { name: "a missing CLI", failure: { code: "claude_missing", message: "Claude CLI is not installed" } },
+    { name: "a CLI without prompt delivery", failure: { code: "prompt_delivery_unsupported", message: "Codex has no startup readiness signal" } },
+  ])("passes through $name create failure without creating a Session", async ({ failure }) => {
+    const s = setup({ tui: fakeTui({ createFailure: failure }) });
+    localDoc(s.cwd);
+    scratchSpec(s.cwd, "login-flow");
+    expect(await s.service.action({ cwd: s.cwd, action: "to-tickets", target: localTarget })).toMatchObject({ ok: false, code: failure.code });
+    expect(s.tui.rows.size).toBe(0);
+    expect(s.tui.workflows.size).toBe(0);
   });
 
   it("rechecks local .scratch changes on fs.changed and rebuilds monitoring from Session records after restart", async () => {
@@ -382,7 +394,7 @@ describe("Workflow action execution (to-tickets)", () => {
     await active.service.action({ cwd: active.cwd, action: "to-tickets", target: { kind: "spec", key: "scratch:login-flow" } });
     const restarted2 = setup({ cwd: active.cwd, tui: tui2 });
     await restarted2.service.start();
-    expect([...restarted2.ft.intervals.values()].map((i) => i.ms)).toEqual([15_000]);
+    expect(restarted2.ft.intervals.size).toBe(0);
     restarted2.runsChanged.length = 0;
     tui2.remove("session-1");
     restarted2.service.onSessionEvent({ sessionId: "session-1", cwd: restarted2.cwd, kind: "deleted" });
@@ -411,9 +423,31 @@ describe("Workflow action execution (to-tickets)", () => {
     expect(ghCalls).toBe(0);
     expect(tui2.ft.intervals.size).toBe(0);
   });
+
+  it("does not poll GitHub for Grilling artifact runs on a GitHub project and completes them from fs.changed", async () => {
+    let ghCalls = 0;
+    const { gh } = ghIssues();
+    const counted: GhRunner = async (args, opts) => ((ghCalls += 1), gh(args, opts));
+    const s = setup({ gh: counted });
+    githubDoc(s.cwd);
+    await s.service.action({ cwd: s.cwd, action: "grill-with-docs", topic: "Login Flow" });
+    const published = await s.service.action({ cwd: s.cwd, action: "publish-notes", target: { kind: "grilling", sessionId: "session-1" } });
+    expect(published.ok).toBe(true);
+    expect(s.ft.intervals.size).toBe(0);
+    expect(ghCalls).toBe(0);
+    mkdirSync(join(s.cwd, ".scratch", "login-flow"), { recursive: true });
+    const file = join(s.cwd, ".scratch", "login-flow", "grilling.html");
+    writeFileSync(file, "<title>Notes</title>");
+    s.runsChanged.length = 0;
+    // The Work pane watches the existing Project root on a fresh project and reports it as fs.changed.
+    s.service.onFileChanged(s.cwd);
+    await vi.waitFor(() => expect(s.runsChanged.at(-1)?.runs[0]?.status).toBe("complete"));
+    expect(ghCalls).toBe(0);
+    expect(s.ft.intervals.size).toBe(0);
+  });
 });
 
-describe("implement-spec / implement actions (ticket #198)", () => {
+describe("implement-spec / implement actions", () => {
   it("starts implement-spec on an open Spec with linked Tickets using Pi, stores no expected artifact and follows the Session state only", async () => {
     const s = setup();
     localDoc(s.cwd);
@@ -554,7 +588,16 @@ describe("implement-spec / implement actions (ticket #198)", () => {
     expect(s.tui.workflows.size).toBe(0);
   });
 
-  it("validates Ticket targets and implement / implement-spec applicability with explicit error codes", async () => {
+  const implementErrorCases: { name: string; request: Omit<WorkflowActionInput, "cwd">; code: string }[] = [
+    { name: "implement with a Spec target", request: { action: "implement", target: { kind: "spec", key: "scratch:login-flow" } }, code: "bad_request" },
+    { name: "implement-spec with a Ticket target", request: { action: "implement-spec", target: { kind: "ticket", id: "login-flow/01" } }, code: "bad_request" },
+    { name: "implement with an empty Ticket id", request: { action: "implement", target: { kind: "ticket", id: "" } }, code: "bad_request" },
+    { name: "implement-spec on a Spec without linked Tickets", request: { action: "implement-spec", target: { kind: "spec", key: "scratch:no-tickets" } }, code: "action_unavailable" },
+    { name: "implement-spec on a closed Spec", request: { action: "implement-spec", target: { kind: "spec", key: "scratch:closed-flow" } }, code: "target_closed" },
+    { name: "implement on a missing Ticket", request: { action: "implement", target: { kind: "ticket", id: "login-flow/99" } }, code: "not_found" },
+    { name: "implement on a closed Ticket", request: { action: "implement", target: { kind: "ticket", id: "login-flow/02" } }, code: "target_closed" },
+  ];
+  it.each(implementErrorCases)("rejects $name with $code", async ({ request, code }) => {
     const s = setup();
     localDoc(s.cwd);
     scratchSpec(s.cwd, "login-flow");
@@ -562,28 +605,18 @@ describe("implement-spec / implement actions (ticket #198)", () => {
     scratchSpec(s.cwd, "closed-flow", "# Closed\n\nStatus: closed\n");
     scratchTicket(s.cwd, "login-flow", "01-add-form.md");
     scratchTicket(s.cwd, "login-flow", "02-done.md", "# 02: Done\n\nStatus: resolved\n");
+    expect(await s.service.action({ cwd: s.cwd, ...request })).toMatchObject({ ok: false, code });
+  });
 
-    // Target shape and kind validation.
-    expect(await s.service.action({ cwd: s.cwd, action: "implement", target: { kind: "spec", key: "scratch:login-flow" } })).toMatchObject({ ok: false, code: "bad_request" });
-    expect(await s.service.action({ cwd: s.cwd, action: "implement-spec", target: { kind: "ticket", id: "login-flow/01" } })).toMatchObject({ ok: false, code: "bad_request" });
-    expect(await s.service.action({ cwd: s.cwd, action: "implement", target: { kind: "ticket", id: "" } })).toMatchObject({ ok: false, code: "bad_request" });
-
-    // Spec without linked Tickets cannot implement-spec; closed Spec cannot either.
-    expect(await s.service.action({ cwd: s.cwd, action: "implement-spec", target: { kind: "spec", key: "scratch:no-tickets" } })).toMatchObject({ ok: false, code: "action_unavailable" });
-    expect(await s.service.action({ cwd: s.cwd, action: "implement-spec", target: { kind: "spec", key: "scratch:closed-flow" } })).toMatchObject({ ok: false, code: "target_closed" });
-
-    // Missing and closed Tickets.
-    expect(await s.service.action({ cwd: s.cwd, action: "implement", target: { kind: "ticket", id: "login-flow/99" } })).toMatchObject({ ok: false, code: "not_found" });
-    expect(await s.service.action({ cwd: s.cwd, action: "implement", target: { kind: "ticket", id: "login-flow/02" } })).toMatchObject({ ok: false, code: "target_closed" });
-
-    // Missing CLI passes the manager failure through.
+  it("passes through the missing CLI failure for implement actions", async () => {
     const missing = setup({ tui: fakeTui({ createFailure: { code: "pi_missing", message: "the Pi CLI is not installed" } }) });
     localDoc(missing.cwd);
     scratchSpec(missing.cwd, "login-flow");
     scratchTicket(missing.cwd, "login-flow", "01-add-form.md");
     expect(await missing.service.action({ cwd: missing.cwd, action: "implement", target: { kind: "ticket", id: "login-flow/01" } })).toMatchObject({ ok: false, code: "pi_missing" });
+  });
 
-    // GitHub ticket tracker failures stay explicit.
+  it("reports GitHub ticket tracker failures explicitly", async () => {
     const failedGh = setup({ gh: async () => ({ ok: false, stdout: "", stderr: "not logged in", code: 1 }) });
     githubDoc(failedGh.cwd);
     expect(await failedGh.service.action({ cwd: failedGh.cwd, action: "implement", target: { kind: "ticket", id: "126" } })).toMatchObject({ ok: false, code: "gh_failed" });
@@ -659,6 +692,53 @@ describe("Workflow target lock and snapshot merge", () => {
     const after = await s.service.check(s.cwd, { refresh: "cached" });
     expect(after[0]).toMatchObject({ status: "complete" });
   });
+
+  it("broadcasts run changes reconciled during workflow.runs() (work.list) and does not lose the next check broadcast", async () => {
+    const s = setup();
+    localDoc(s.cwd);
+    scratchSpec(s.cwd, "login-flow");
+    const target = { kind: "spec" as const, key: "scratch:login-flow" };
+    await s.service.action({ cwd: s.cwd, action: "to-tickets", target });
+    s.runsChanged.length = 0;
+    s.workChanged.length = 0;
+    const work: WorkListResult = {
+      specs: [{ source: "scratch", slug: "login-flow", title: "login-flow", path: join(s.cwd, ".scratch", "login-flow", "spec.md"), status: "open" }],
+      tickets: [
+        { id: "login-flow/01", title: "Ticket", source: "scratch", status: "open", labels: [], blockers: [], blocked: false, claimed: false, completed: false, frontier: true, feature: "login-flow", parentKey: "scratch:login-flow" },
+      ],
+      artifacts: [],
+      tracker: { kind: "local", available: true },
+      source: "scratch",
+      fallback: false,
+    };
+    const fromList = await s.service.runs(s.cwd, work);
+    expect(fromList[0]).toMatchObject({ status: "complete" });
+    expect(s.runsChanged).toHaveLength(1);
+    expect(s.runsChanged[0]).toMatchObject({ cwd: s.cwd, runs: [expect.objectContaining({ sessionId: "session-1", status: "complete" })] });
+    expect(s.workChanged).toEqual([s.cwd]);
+    // The change was already broadcast, so the next check does not duplicate it.
+    await s.service.check(s.cwd, { refresh: "cached" });
+    expect(s.runsChanged).toHaveLength(1);
+  });
+
+  it("broadcasts a Spec linked during workflow.runs() and does not skip later notifications", async () => {
+    const s = setup();
+    localDoc(s.cwd);
+    scratchSpec(s.cwd, "legacy");
+    await s.service.action({ cwd: s.cwd, action: "grill-with-docs", topic: "Login Flow" });
+    await s.service.action({ cwd: s.cwd, action: "to-spec", target: { kind: "grilling", sessionId: "session-1" } });
+    s.runsChanged.length = 0;
+    s.workChanged.length = 0;
+    const spec = (slug: string): WorkSpecSummary => ({ source: "scratch", slug, title: slug, path: join(s.cwd, ".scratch", slug, "spec.md"), status: "open", mtime: slug === "login-flow" ? 2_000 : 1_000 });
+    const work: WorkListResult = { specs: [spec("legacy"), spec("login-flow")], tickets: [], artifacts: [], tracker: { kind: "local", available: true }, source: "scratch", fallback: false };
+    const list = await s.service.runs(s.cwd, work);
+    expect(list[0]).toMatchObject({ sessionId: "session-1", linkedSpecKey: "scratch:login-flow", stage: "to-tickets", actions: ["to-tickets"] });
+    expect(s.runsChanged).toHaveLength(1);
+    expect(s.runsChanged[0]?.runs[0]).toMatchObject({ linkedSpecKey: "scratch:login-flow", stage: "to-tickets" });
+    expect(s.workChanged).toEqual([s.cwd]);
+    await s.service.check(s.cwd, { refresh: "cached" });
+    expect(s.runsChanged).toHaveLength(1);
+  });
 });
 
 describe("Grilling actions and publish notes (ADR-0046)", () => {
@@ -717,13 +797,19 @@ describe("Grilling actions and publish notes (ADR-0046)", () => {
     expect(s.tui.created[2]!.prompt).toContain(`.scratch/${slug}/grilling.html`);
   });
 
-  it("returns clear errors for bad Grill requests and CLI/create failures", async () => {
+  const grillErrorCases: { name: string; request: Omit<WorkflowActionInput, "cwd">; cwd?: string; code: string }[] = [
+    { name: "a blank topic", request: { action: "grill-with-docs", topic: "   " }, code: "bad_request" },
+    { name: "a missing topic", request: { action: "grill-with-docs" }, code: "bad_request" },
+    { name: "a Grill request with a target", request: { action: "grill-with-docs", topic: "X", target: { kind: "spec", key: "scratch:x" } }, code: "bad_request" },
+    { name: "a cwd outside the roots", request: { action: "grill-with-docs", topic: "X" }, cwd: "/etc/passwd", code: "path_not_allowed" },
+    { name: "an unknown action", request: { action: "review", topic: "X" }, code: "bad_request" },
+  ];
+  it.each(grillErrorCases)("rejects Grill with $name as $code", async ({ request, cwd, code }) => {
     const s = setup();
-    expect(await s.service.action({ cwd: s.cwd, action: "grill-with-docs", topic: "   " })).toMatchObject({ ok: false, code: "bad_request" });
-    expect(await s.service.action({ cwd: s.cwd, action: "grill-with-docs" })).toMatchObject({ ok: false, code: "bad_request" });
-    expect(await s.service.action({ cwd: s.cwd, action: "grill-with-docs", topic: "X", target: { kind: "spec", key: "scratch:x" } })).toMatchObject({ ok: false, code: "bad_request" });
-    expect(await s.service.action({ cwd: "/etc/passwd", action: "grill-with-docs", topic: "X" })).toMatchObject({ ok: false, code: "path_not_allowed" });
-    expect(await s.service.action({ cwd: s.cwd, action: "review", topic: "X" })).toMatchObject({ ok: false, code: "bad_request" });
+    expect(await s.service.action({ cwd: cwd ?? s.cwd, ...request })).toMatchObject({ ok: false, code });
+  });
+
+  it("passes through a CLI create failure for Grill", async () => {
     const missing = setup({ tui: fakeTui({ createFailure: { code: "claude_missing", message: "Claude CLI is not installed" } }) });
     expect(await missing.service.action({ cwd: missing.cwd, action: "grill-with-docs", topic: "Login Flow" })).toMatchObject({ ok: false, code: "claude_missing" });
   });
@@ -750,8 +836,8 @@ describe("Grilling actions and publish notes (ADR-0046)", () => {
     });
     expect(res.result.reused).toBe(false);
     expect(res.result.run).toMatchObject({ status: "waiting", expected: "grilling-artifact", sessionState: "idle", actions: ["to-spec", "publish-notes"] });
-    // An active expected artifact starts the monitor timer.
-    expect([...s.ft.intervals.values()].map((i) => i.ms)).toEqual([15_000]);
+    // Local Grilling artifacts never start the GitHub poll timer.
+    expect(s.ft.intervals.size).toBe(0);
 
     // The agent writes the HTML artifact: the file appearing marks the run published and the Session stays idle/open.
     mkdirSync(join(s.cwd, ".scratch", "login-flow"), { recursive: true });
@@ -797,33 +883,53 @@ describe("Grilling actions and publish notes (ADR-0046)", () => {
     expect(afterRepublish[0]).toMatchObject({ status: "complete" });
   });
 
-  it("rejects publish-notes on running, needs_input, exited, missing or non-Grilling Sessions and passes sendPrompt failures through", async () => {
+  it.each([
+    { state: "running" as const, code: "session_not_idle" },
+    { state: "needs_input" as const, code: "session_not_idle" },
+    { state: "exited" as const, code: "not_running" },
+  ])("rejects publish-notes while the Grilling Session is $state with $code", async ({ state, code }) => {
     const s = setup();
     await s.service.action({ cwd: s.cwd, action: "grill-with-docs", topic: "Login Flow" });
-    const target = { kind: "grilling" as const, sessionId: "session-1" };
-    s.tui.setState("session-1", "running");
-    expect(await s.service.action({ cwd: s.cwd, action: "publish-notes", target })).toMatchObject({ ok: false, code: "session_not_idle" });
-    s.tui.setState("session-1", "needs_input");
-    expect(await s.service.action({ cwd: s.cwd, action: "publish-notes", target })).toMatchObject({ ok: false, code: "session_not_idle" });
-    s.tui.setState("session-1", "exited");
-    expect(await s.service.action({ cwd: s.cwd, action: "publish-notes", target })).toMatchObject({ ok: false, code: "not_running" });
+    s.tui.setState("session-1", state);
+    expect(await s.service.action({ cwd: s.cwd, action: "publish-notes", target: { kind: "grilling", sessionId: "session-1" } })).toMatchObject({ ok: false, code });
     expect(s.tui.prompts).toEqual([]);
     expect(s.tui.workflows.get("session-1")!.expected).toBe("none");
-    expect(await s.service.action({ cwd: s.cwd, action: "publish-notes", target: { kind: "grilling", sessionId: "missing" } })).toMatchObject({ ok: false, code: "not_found" });
-    expect(await s.service.action({ cwd: s.cwd, action: "publish-notes" })).toMatchObject({ ok: false, code: "bad_request" });
+  });
 
-    // The sessionId top-level alias works too, and a manager sendPrompt gap passes through without changing metadata.
+  it.each([
+    { name: "a missing target", request: { cwd: "", action: "publish-notes" }, code: "bad_request" },
+    { name: "a missing Grilling Session", request: { cwd: "", action: "publish-notes", target: { kind: "grilling", sessionId: "missing" } }, code: "not_found" },
+  ])("rejects publish-notes with $name as $code", async ({ request, code }) => {
+    const s = setup();
+    await s.service.action({ cwd: s.cwd, action: "grill-with-docs", topic: "Login Flow" });
+    expect(await s.service.action({ ...request, cwd: s.cwd } as WorkflowActionInput)).toMatchObject({ ok: false, code });
+  });
+
+  it("passes a manager sendPrompt failure through without changing run metadata", async () => {
     const busy = setup({ tui: fakeTui({ promptFailure: { code: "input_backlog", message: "the CLI has not read the earlier input yet" } }) });
     await busy.service.action({ cwd: busy.cwd, action: "grill-with-docs", topic: "Login Flow" });
-    expect(await busy.service.action({ cwd: busy.cwd, action: "publish-notes", sessionId: "session-1" })).toMatchObject({ ok: false, code: "input_backlog" });
+    expect(await busy.service.action({ cwd: busy.cwd, action: "publish-notes", target: { kind: "grilling", sessionId: "session-1" } })).toMatchObject({ ok: false, code: "input_backlog" });
+    expect(busy.tui.prompts).toEqual([]);
     expect(busy.tui.workflows.get("session-1")!.expected).toBe("none");
+  });
 
-    // A non-Grilling run does not accept publish-notes.
+  it("rejects publish-notes on a non-Grilling run", async () => {
     const spec = setup();
     localDoc(spec.cwd);
     scratchSpec(spec.cwd, "login-flow");
     await spec.service.action({ cwd: spec.cwd, action: "to-tickets", target: { kind: "spec", key: "scratch:login-flow" } });
     expect(await spec.service.action({ cwd: spec.cwd, action: "publish-notes", target: { kind: "grilling", sessionId: "session-1" } })).toMatchObject({ ok: false, code: "action_unavailable" });
+  });
+
+  it("detects published notes from a Project-root fs.changed event even when .scratch did not exist when monitoring began", async () => {
+    const s = setup();
+    await s.service.action({ cwd: s.cwd, action: "grill-with-docs", topic: "Login Flow" });
+    await s.service.action({ cwd: s.cwd, action: "publish-notes", target: { kind: "grilling", sessionId: "session-1" } });
+    s.runsChanged.length = 0;
+    mkdirSync(join(s.cwd, ".scratch", "login-flow"), { recursive: true });
+    writeFileSync(join(s.cwd, ".scratch", "login-flow", "grilling.html"), "<title>Notes</title>");
+    s.service.onFileChanged(s.cwd);
+    await vi.waitFor(() => expect(s.runsChanged.at(-1)?.runs[0]).toMatchObject({ status: "complete", expected: "grilling-artifact" }));
   });
 
   it("rebuilds Grilling monitoring from Session records after restart and detects the artifact appearing", async () => {
@@ -832,7 +938,7 @@ describe("Grilling actions and publish notes (ADR-0046)", () => {
     await s.service.action({ cwd: s.cwd, action: "publish-notes", target: { kind: "grilling", sessionId: "session-1" } });
     const restarted = setup({ cwd: s.cwd, tui: s.tui });
     await restarted.service.start();
-    expect([...restarted.ft.intervals.values()].map((i) => i.ms)).toEqual([15_000]);
+    expect(restarted.ft.intervals.size).toBe(0);
     expect(restarted.runsChanged).toEqual([]);
     mkdirSync(join(s.cwd, ".scratch", "login-flow"), { recursive: true });
     const file = join(s.cwd, ".scratch", "login-flow", "grilling.html");
@@ -869,10 +975,10 @@ describe("Grilling same-session chain: to-spec -> to-tickets", () => {
     expect(toSpec.result).toMatchObject({
       reused: false,
       session: { id },
-      run: { action: "grill-with-docs", stage: "to-spec", expected: "new-spec", status: "waiting", actions: ["publish-notes"], sessionState: "idle" },
+      run: { action: "grill-with-docs", stage: "to-spec", expected: "new-spec", status: "waiting", actions: [], sessionState: "idle" },
     });
     expect(s.tui.workflows.get(id)).toMatchObject({ action: "grill-with-docs", stage: "to-spec", expected: "new-spec", baseline: { specKeys: ["scratch:legacy"] } });
-    expect(s.runsChanged.at(-1)?.runs[0]).toMatchObject({ stage: "to-spec", expected: "new-spec", actions: ["publish-notes"] });
+    expect(s.runsChanged.at(-1)?.runs[0]).toMatchObject({ stage: "to-spec", expected: "new-spec", actions: [] });
 
     // Before the Spec is linked the Grilling run does not occupy any Spec lock: an existing Spec can still start its own run.
     const legacy = await s.service.action({ cwd: s.cwd, action: "to-tickets", target: { kind: "spec", key: "scratch:legacy" } });
@@ -891,7 +997,7 @@ describe("Grilling same-session chain: to-spec -> to-tickets", () => {
       stage: "to-tickets",
       expected: "none",
       status: "waiting",
-      actions: ["to-tickets", "publish-notes"],
+      actions: ["to-tickets"],
     });
     expect(s.tui.workflows.get(id)).toMatchObject({ linkedSpecKey: "scratch:login-flow", stage: "to-tickets", expected: "none" });
     expect(s.runsChanged.at(-1)?.runs.find((r) => r.sessionId === id)).toMatchObject({ linkedSpecKey: "scratch:login-flow", stage: "to-tickets" });
@@ -917,7 +1023,7 @@ describe("Grilling same-session chain: to-spec -> to-tickets", () => {
     if (!toTickets.ok) return;
     expect(s.tui.created).toHaveLength(3);
     expect(s.tui.prompts.at(-1)).toEqual({ sessionId: id, prompt: "/to-tickets .scratch/login-flow/spec.md" });
-    expect(toTickets.result.run).toMatchObject({ sessionId: id, stage: "to-tickets", expected: "new-ticket", status: "waiting", sessionState: "idle", actions: ["publish-notes"] });
+    expect(toTickets.result.run).toMatchObject({ sessionId: id, stage: "to-tickets", expected: "new-ticket", status: "waiting", sessionState: "idle", actions: [] });
     expect(s.tui.workflows.get(id)).toMatchObject({ action: "grill-with-docs", stage: "to-tickets", expected: "new-ticket", linkedSpecKey: "scratch:login-flow", baseline: { ticketIds: [] } });
     expect(s.runsChanged.at(-1)?.runs.find((r) => r.sessionId === id)).toMatchObject({ status: "waiting", expected: "new-ticket" });
 
@@ -959,7 +1065,7 @@ describe("Grilling same-session chain: to-spec -> to-tickets", () => {
     issues.push(issue(126, { title: "New spec A", body: SPEC_BODY }));
     issues.push(issue(127, { title: "New spec B", body: SPEC_BODY }));
     const runs = await s.service.check(s.cwd, { refresh: "full" });
-    expect(runs.find((r) => r.sessionId === id)).toMatchObject({ linkedSpecKey: "github:127", stage: "to-tickets", expected: "none", actions: ["to-tickets", "publish-notes"] });
+    expect(runs.find((r) => r.sessionId === id)).toMatchObject({ linkedSpecKey: "github:127", stage: "to-tickets", expected: "none", actions: ["to-tickets"] });
 
     const toTickets = await s.service.action({ cwd: s.cwd, action: "to-tickets", target: { kind: "grilling", sessionId: id } });
     expect(toTickets.ok).toBe(true);
@@ -1008,39 +1114,96 @@ describe("Grilling same-session chain: to-spec -> to-tickets", () => {
     expect(s.tui.prompts).toEqual([]);
   });
 
-  it("rejects same-session chain actions on non-idle/exited Sessions and invalid targets with explicit errors without sending prompts", async () => {
+  const chainRequestCases: { name: string; request: Omit<WorkflowActionInput, "cwd">; code: string }[] = [
+    { name: "to-spec without a target", request: { action: "to-spec" }, code: "bad_request" },
+    { name: "to-spec with a Spec target", request: { action: "to-spec", target: { kind: "spec", key: "scratch:legacy" } }, code: "action_unavailable" },
+    { name: "to-spec with a missing Session", request: { action: "to-spec", target: { kind: "grilling", sessionId: "missing" } }, code: "not_found" },
+    { name: "same-session to-tickets before a Spec is linked", request: { action: "to-tickets", target: { kind: "grilling", sessionId: "session-1" } }, code: "action_unavailable" },
+  ];
+  it.each(chainRequestCases)("rejects $name with $code without sending a prompt", async ({ request, code }) => {
+    const s = setup();
+    localDoc(s.cwd);
+    scratchSpec(s.cwd, "legacy");
+    await grillRunId(s);
+    expect(await s.service.action({ cwd: s.cwd, ...request })).toMatchObject({ ok: false, code });
+    expect(s.tui.prompts).toEqual([]);
+  });
+
+  it.each([
+    { state: "running" as const, code: "session_not_idle" },
+    { state: "needs_input" as const, code: "session_not_idle" },
+    { state: "exited" as const, code: "not_running" },
+  ])("rejects same-session to-spec while the Session is $state with $code", async ({ state, code }) => {
+    const s = setup();
+    localDoc(s.cwd);
+    scratchSpec(s.cwd, "legacy");
+    const id = await grillRunId(s);
+    s.tui.setState(id, state);
+    expect(await s.service.action({ cwd: s.cwd, action: "to-spec", target: { kind: "grilling", sessionId: id } })).toMatchObject({ ok: false, code });
+    expect(s.tui.prompts).toEqual([]);
+  });
+
+  it.each(["to-spec", "to-tickets"])("rejects same-session %s on a non-Grilling run", async (action) => {
+    const specRun = setup();
+    localDoc(specRun.cwd);
+    scratchSpec(specRun.cwd, "legacy");
+    await specRun.service.action({ cwd: specRun.cwd, action: "to-tickets", target: { kind: "spec", key: "scratch:legacy" } });
+    expect(await specRun.service.action({ cwd: specRun.cwd, action, target: { kind: "grilling", sessionId: "session-1" } })).toMatchObject({ ok: false, code: "action_unavailable" });
+  });
+
+  it("hides and rejects publish-notes while to-spec is waiting, and a new Spec still links to the run", async () => {
     const s = setup();
     localDoc(s.cwd);
     scratchSpec(s.cwd, "legacy");
     const id = await grillRunId(s);
     const target = { kind: "grilling" as const, sessionId: id };
+    const toSpec = await s.service.action({ cwd: s.cwd, action: "to-spec", target });
+    expect(toSpec.ok && toSpec.result.run.actions).toEqual([]);
+    expect(await s.service.action({ cwd: s.cwd, action: "publish-notes", target })).toMatchObject({ ok: false, code: "action_unavailable" });
+    expect(s.tui.prompts).toEqual([{ sessionId: id, prompt: "/to-spec" }]);
+    expect(s.tui.workflows.get(id)).toMatchObject({ stage: "to-spec", expected: "new-spec", baseline: { specKeys: ["scratch:legacy"] } });
+    scratchSpec(s.cwd, "login-flow");
+    const runs = await s.service.check(s.cwd, { refresh: "local" });
+    expect(runs.find((r) => r.sessionId === id)).toMatchObject({ linkedSpecKey: "scratch:login-flow", stage: "to-tickets", actions: ["to-tickets"] });
+  });
 
-    expect(await s.service.action({ cwd: s.cwd, action: "to-spec" })).toMatchObject({ ok: false, code: "bad_request" });
-    expect(await s.service.action({ cwd: s.cwd, action: "to-spec", target: { kind: "spec", key: "scratch:legacy" } })).toMatchObject({ ok: false, code: "action_unavailable" });
-    expect(await s.service.action({ cwd: s.cwd, action: "to-spec", target: { kind: "grilling", sessionId: "missing" } })).toMatchObject({ ok: false, code: "not_found" });
-    expect(await s.service.action({ cwd: s.cwd, action: "to-tickets", target })).toMatchObject({ ok: false, code: "action_unavailable" });
-    for (const state of ["running", "needs_input"] as const) {
-      s.tui.setState(id, state);
-      expect(await s.service.action({ cwd: s.cwd, action: "to-spec", target })).toMatchObject({ ok: false, code: "session_not_idle" });
-    }
-    s.tui.setState(id, "exited");
-    expect(await s.service.action({ cwd: s.cwd, action: "to-spec", target })).toMatchObject({ ok: false, code: "not_running" });
-    expect(s.tui.prompts).toEqual([]);
+  it("hides and rejects publish-notes while to-tickets is waiting, and a new Ticket still completes the run", async () => {
+    const s = setup();
+    localDoc(s.cwd);
+    scratchSpec(s.cwd, "legacy");
+    const id = await grillRunId(s);
+    const target = { kind: "grilling" as const, sessionId: id };
+    await s.service.action({ cwd: s.cwd, action: "to-spec", target });
+    scratchSpec(s.cwd, "login-flow");
+    await s.service.check(s.cwd, { refresh: "local" });
+    const toTickets = await s.service.action({ cwd: s.cwd, action: "to-tickets", target });
+    expect(toTickets.ok && toTickets.result.run.actions).toEqual([]);
+    expect(await s.service.action({ cwd: s.cwd, action: "publish-notes", target })).toMatchObject({ ok: false, code: "action_unavailable" });
+    expect(s.tui.prompts).toHaveLength(2);
+    expect(s.tui.workflows.get(id)).toMatchObject({ stage: "to-tickets", expected: "new-ticket", baseline: { ticketIds: [] } });
+    scratchTicket(s.cwd, "login-flow", "01-new.md", "# 01: New\n");
+    const done = await s.service.check(s.cwd, { refresh: "local" });
+    expect(done.find((r) => r.sessionId === id)).toMatchObject({ status: "complete", sessionState: "idle" });
+  });
 
-    // A non-Grilling run rejects to-spec / same-session to-tickets.
-    const specRun = setup();
-    localDoc(specRun.cwd);
-    scratchSpec(specRun.cwd, "legacy");
-    await specRun.service.action({ cwd: specRun.cwd, action: "to-tickets", target: { kind: "spec", key: "scratch:legacy" } });
-    expect(await specRun.service.action({ cwd: specRun.cwd, action: "to-spec", sessionId: "session-1" })).toMatchObject({ ok: false, code: "action_unavailable" });
-    expect(await specRun.service.action({ cwd: specRun.cwd, action: "to-tickets", sessionId: "session-1" })).toMatchObject({ ok: false, code: "action_unavailable" });
-
-    // An unlinked Grilling run cannot start same-session to-tickets.
-    const unlinked = setup();
-    localDoc(unlinked.cwd);
-    const uid = await grillRunId(unlinked);
-    expect(await unlinked.service.action({ cwd: unlinked.cwd, action: "to-tickets", target: { kind: "grilling", sessionId: uid } })).toMatchObject({ ok: false, code: "action_unavailable" });
-    expect(unlinked.tui.prompts).toEqual([]);
+  it("allows publishing notes before to-spec and then starting to-spec with a clean Spec baseline", async () => {
+    const s = setup();
+    localDoc(s.cwd);
+    scratchSpec(s.cwd, "legacy");
+    const id = await grillRunId(s);
+    const target = { kind: "grilling" as const, sessionId: id };
+    const publish = await s.service.action({ cwd: s.cwd, action: "publish-notes", target });
+    expect(publish.ok && publish.result.run.actions).toEqual(["to-spec", "publish-notes"]);
+    const toSpec = await s.service.action({ cwd: s.cwd, action: "to-spec", target });
+    expect(toSpec.ok).toBe(true);
+    if (!toSpec.ok) return;
+    expect(toSpec.result.run).toMatchObject({ stage: "to-spec", expected: "new-spec", actions: [] });
+    expect(s.tui.workflows.get(id)).toMatchObject({ stage: "to-spec", expected: "new-spec", baseline: { specKeys: ["scratch:legacy"] } });
+    expect(s.tui.workflows.get(id)?.baseline).not.toHaveProperty("artifactPath");
+    expect(s.tui.prompts).toHaveLength(2);
+    scratchSpec(s.cwd, "login-flow");
+    const linked = await s.service.check(s.cwd, { refresh: "local" });
+    expect(linked.find((r) => r.sessionId === id)).toMatchObject({ linkedSpecKey: "scratch:login-flow", stage: "to-tickets" });
   });
 
   it("starts a new Session from the Spec row once the chain has exited before Tickets appear", async () => {
@@ -1074,14 +1237,14 @@ describe("Grilling same-session chain: to-spec -> to-tickets", () => {
     await restarted.service.start();
     expect(restarted.runsChanged).toEqual([]);
     const restored = await restarted.service.runs(s.cwd);
-    expect(restored[0]).toMatchObject({ sessionId: id, linkedSpecKey: "scratch:login-flow", stage: "to-tickets", expected: "none", actions: ["to-tickets", "publish-notes"] });
+    expect(restored[0]).toMatchObject({ sessionId: id, linkedSpecKey: "scratch:login-flow", stage: "to-tickets", expected: "none", actions: ["to-tickets"] });
     const toTickets = await restarted.service.action({ cwd: s.cwd, action: "to-tickets", target: { kind: "grilling", sessionId: id } });
     expect(toTickets.ok).toBe(true);
 
     // Restart while to-tickets is waiting for a Ticket: active expected run gets its monitor timer.
     const restarted2 = setup({ cwd: s.cwd, tui: s.tui });
     await restarted2.service.start();
-    expect([...restarted2.ft.intervals.values()].map((i) => i.ms)).toEqual([15_000]);
+    expect(restarted2.ft.intervals.size).toBe(0);
     scratchTicket(s.cwd, "login-flow", "01-new.md", "# 01: New\n");
     const done = await restarted2.service.check(s.cwd, { refresh: "local" });
     expect(done[0]).toMatchObject({ sessionId: id, status: "complete", linkedSpecKey: "scratch:login-flow" });

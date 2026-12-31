@@ -67,11 +67,9 @@ export function workErrorText(e: RequestError, fallback: Key): string {
       return t("app.work.error.ptyWriteFailed");
     case "session_not_found":
       return t("app.work.error.notFound");
-    case "claude_missing":
-    case "codex_missing":
-    case "pi_missing":
-      return t("app.work.error.cliMissing", { message: e.message });
     default:
+      // Adapter binary-missing errors are `<cli>_missing`; mapping the suffix keeps the UI independent of CLI names.
+      if (e.code?.endsWith("_missing")) return t("app.work.error.cliMissing", { message: e.message });
       return t(fallback, { message: e.message });
   }
 }

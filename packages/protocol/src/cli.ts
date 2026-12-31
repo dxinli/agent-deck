@@ -27,6 +27,7 @@ export const CLI_CAPABILITY_KEYS = [
   "imagePaste",
   "contextMeter",
   "promptDelivery",
+  "skillInvocation",
 ] as const;
 
 export type CliCapabilityKey = (typeof CLI_CAPABILITY_KEYS)[number];
@@ -52,6 +53,12 @@ export type CliCapabilitySupport = {
    * source.
    */
   contextMeterQuery?: true;
+  /**
+   * `skillInvocation`: how the CLI invokes an installed skill in a prompt: `${prefix}${skill} ${args}` (`/name` Claude,
+   * `/skill:name` Pi, `$name` Codex). The daemon builds Workflow prompts from this capability instead of branching on CLI
+   * names.
+   */
+  skillInvocationPrefix?: string;
 };
 
 export type CliCapabilities = Readonly<Record<CliCapabilityKey, CliCapabilitySupport>>;

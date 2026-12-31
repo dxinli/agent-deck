@@ -4,6 +4,7 @@
 import { statSync } from "node:fs";
 import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 import type {
+  CliCapabilities,
   CliName,
   SessionListItem,
   Settings,
@@ -23,22 +24,22 @@ import {
   WORKFLOW_ACTIONS,
   WORKFLOW_ACTIONS_SUPPORTED,
   availableWorkflowActions,
+  availableWorkflowRunActions,
   deriveWorkflowRunStatus,
   grillSlug,
   grillingArtifactPath,
-  grillingPrompt,
-  grillingPublishPrompt,
   isWorkflowInvokeActionId,
   isWorkflowRunActive,
   newWorkflowSpecs,
   newWorkflowTickets,
   pickNewestWorkflowSpec,
+  skillInvocationPrefix,
   workflowActionPrompt,
   workflowSessionName,
   type WorkflowRef,
 } from "@agent-deck/protocol";
 import type { GhRunner, OriginResolver } from "./work-tracker.ts";
-import { createWorkReader } from "./work-list.ts";
+import { createWorkReader, type WorkResolution } from "./work-list.ts";
 import { workflowActionCliFor } from "./project-overrides.ts";
 import { parseSettings } from "./settings.ts";
 
@@ -68,6 +69,8 @@ export type WorkflowDeps = {
   pollMs?: number;
   /** Current daemon settings (read per action so changes apply only to future actions). */
   settings?: () => Settings;
+  /** CLI adapter capability tables (skill invocation syntax is read from them, never branched on CLI names). */
+  cliCapabilities?: (cli: CliName) => CliCapabilities | undefined;
   timers?: WorkflowTimers;
   /** Run summaries changed for a Project: broadcast `workflow.runs`. */
   onRunsChanged?: (cwd: string, runs: WorkflowRunSummary[]) => void;
@@ -75,8 +78,9 @@ export type WorkflowDeps = {
   onWorkChanged?: (cwd: string) => void;
 };
 
-export type WorkflowActionInput = { cwd: string; action: string; target?: WorkflowTarget; topic?: string; sessionId?: string };
-export type WorkflowActionOutcome = { ok: true; result: WorkflowActionResult } | { ok: false; code: string; message: string };
+export type WorkflowActionInput = { cwd: string; action: string; target?: WorkflowTarget; topic?: string };
+type Failure = { ok: false; code: string; message: string };
+export type WorkflowActionOutcome = { ok: true; result: WorkflowActionResult } | Failure;
 
 export type WorkflowService = {
   action(input: WorkflowActionInput): Promise<WorkflowActionOutcome>;
@@ -94,6 +98,7 @@ export type WorkflowService = {
 export type RefreshMode = "full" | "local" | "cached";
 
 const DEFAULT_POLL_MS = 15_000;
+const isFailure = (v: unknown): v is Failure => !!v && typeof v === "object" && "ok" in v && (v as { ok?: unknown }).ok === false;
 const specKeyOf = (s: WorkSpecSummary): string => (s.source === "github" ? `github:${s.id}` : `scratch:${s.slug}`);
 const isMap = (s: WorkSpecSummary): boolean => s.source === "github" && s.map === true;
 const specItemOf = (s: WorkSpecSummary): WorkflowSpecItem =>
@@ -172,15 +177,16 @@ export function workflowArtifactFound(meta: WorkflowRunMeta, data: WorkListResul
   return false;
 }
 
+/** Shared pure availability for a run's same-session follow-ups (protocol helper, also used by the Work pane). */
 function followupActionsOf(meta: WorkflowRunMeta, sessionState: SessionListItem["state"]): WorkflowInvokeActionId[] {
-  if (meta.action !== "grill-with-docs" || sessionState !== "idle") return [];
-  const expected = expectedOf(meta);
-  const stage = meta.stage ?? "grill-with-docs";
-  const actions: WorkflowInvokeActionId[] = [];
-  if (!meta.linkedSpecKey && stage === "grill-with-docs") actions.push("to-spec");
-  if (meta.linkedSpecKey && stage === "to-tickets" && expected !== "new-ticket") actions.push("to-tickets");
-  actions.push("publish-notes");
-  return actions;
+  return availableWorkflowRunActions({
+    action: meta.action,
+    ...(meta.stage !== undefined && { stage: meta.stage }),
+    expected: expectedOf(meta),
+    ...(meta.linkedSpecKey !== undefined && { linkedSpecKey: meta.linkedSpecKey }),
+    ...(meta.slug !== undefined && { slug: meta.slug }),
+    sessionState,
+  });
 }
 
 /** Builds the run summary from metadata, the Session row and the current Work data. */
@@ -241,7 +247,12 @@ export function createWorkflowService(deps: WorkflowDeps): WorkflowService {
     return st;
   };
   const metasOf = (cwd: string) => deps.tui.workflowRuns().filter((r) => r.cwd === cwd);
-  const requiresData = (metas: { workflow: WorkflowRunMeta }[]) => metas.some((m) => expectedOf(m.workflow) !== "none");
+  /** Only runs expecting Spec/Ticket items need Work data; Grilling artifacts are checked from the file system and Work artifacts. */
+  const requiresData = (metas: { workflow: WorkflowRunMeta }[]) =>
+    metas.some((m) => {
+      const expected = expectedOf(m.workflow);
+      return expected === "new-spec" || expected === "new-ticket";
+    });
   const rowsById = () => new Map(deps.tui.list().map((r) => [r.id, r]));
 
   const buildRuns = (cwd: string, rows: ReadonlyMap<string, SessionListItem>, data: WorkListResult | undefined): WorkflowRunSummary[] => {
@@ -262,9 +273,13 @@ export function createWorkflowService(deps: WorkflowDeps): WorkflowService {
     st.timer = undefined;
   };
 
+  /** Polls GitHub only for active expected Spec/Ticket runs whose Project uses the GitHub tracker; local runs stay on fs.changed. */
   const syncTimer = (cwd: string, runs: WorkflowRunSummary[]) => {
     const st = stateOf(cwd);
-    const activeExpected = runs.some((r) => r.expected !== undefined && r.expected !== "none" && r.status !== "complete" && r.status !== "exited");
+    const github = st.snapshot?.tracker.kind === "github";
+    const activeExpected =
+      github &&
+      runs.some((r) => (r.expected === "new-spec" || r.expected === "new-ticket") && r.status !== "complete" && r.status !== "exited");
     if (stopped || !activeExpected) return clearTimer(st);
     if (st.timer !== undefined) return;
     st.timer = timers.setInterval(() => void check(cwd, { refresh: "full" }), pollMs);
@@ -299,6 +314,13 @@ export function createWorkflowService(deps: WorkflowDeps): WorkflowService {
     return data;
   };
 
+  const specBaselineOf = (data: WorkListResult): WorkflowBaseline => ({ specKeys: allSpecKeys(data), ...(data.fallback ? { partial: true } : {}) });
+  const launchBaselineOf = (data: WorkListResult, targetKey: string): WorkflowBaseline => ({
+    specKeys: allSpecKeys(data),
+    ticketIds: ticketIdsUnder(data, targetKey),
+    ...(data.fallback ? { partial: true } : {}),
+  });
+
   /**
    * Chain reconciliation driven only by Work data (never transcripts): associates a new Spec to a to-spec run and
    * recovers a partial baseline once the full tracker view is readable again (so recovering GitHub items are not "new").
@@ -318,10 +340,12 @@ export function createWorkflowService(deps: WorkflowDeps): WorkflowService {
           baseline.specKeys = allSpecKeys(data);
           baseline.ticketIds = key ? ticketIdsUnder(data, key) : [];
         }
-        next = Object.keys(baseline).length ? { ...meta, baseline } : (() => {
-          const { baseline: _b, ...without } = meta;
-          return without;
-        })();
+        next = Object.keys(baseline).length
+          ? { ...meta, baseline }
+          : (() => {
+              const { baseline: _b, ...without } = meta;
+              return without;
+            })();
       } else if (meta.action === "grill-with-docs" && !meta.linkedSpecKey && expected === "new-spec") {
         const newest = pickNewestWorkflowSpec(newWorkflowSpecs(meta.baseline, data.specs.map(specItemOf)));
         if (newest) {
@@ -351,8 +375,7 @@ export function createWorkflowService(deps: WorkflowDeps): WorkflowService {
     const st = stateOf(cwd);
     if (!metas.length) {
       clearTimer(st);
-      const key = JSON.stringify([]);
-      if (st.published !== undefined && st.published !== key) st.published = key;
+      publishIfChanged(cwd, [], st, true);
       return [];
     }
     const needs = requiresData(metas);
@@ -366,7 +389,8 @@ export function createWorkflowService(deps: WorkflowDeps): WorkflowService {
     } else data = work ?? st.snapshot;
     const list = buildRuns(cwd, rowsById(), data);
     syncTimer(cwd, list);
-    st.published = JSON.stringify(list);
+    // Any run change seen through work.list (e.g. a linked Spec or completed run) must reach clients too.
+    publishIfChanged(cwd, list, st, true);
     return list;
   };
 
@@ -375,13 +399,7 @@ export function createWorkflowService(deps: WorkflowDeps): WorkflowService {
     const st = stateOf(cwd);
     if (!metas.length) {
       clearTimer(st);
-      const key = JSON.stringify([]);
-      const changed = st.published !== undefined && st.published !== key;
-      st.published = key;
-      if (changed) {
-        deps.onWorkChanged?.(cwd);
-        deps.onRunsChanged?.(cwd, []);
-      }
+      publishIfChanged(cwd, [], st, true);
       return [];
     }
     const needs = requiresData(metas);
@@ -396,7 +414,7 @@ export function createWorkflowService(deps: WorkflowDeps): WorkflowService {
     return list;
   };
 
-  /** Serializes actions that target the same Spec/Ticket so two concurrent clicks cannot start two runs. */
+  /** Serializes actions that target the same Spec/Ticket/chain so two concurrent clicks cannot start two runs. */
   const withTargetLock = async <T>(key: string, fn: () => Promise<T>): Promise<T> => {
     const prev = targetLocks.get(key) ?? Promise.resolve();
     let release!: () => void;
@@ -412,7 +430,7 @@ export function createWorkflowService(deps: WorkflowDeps): WorkflowService {
     }
   };
 
-  const fail = (code: string, message: string): WorkflowActionOutcome => ({ ok: false, code, message });
+  const fail = (code: string, message: string): Failure => ({ ok: false, code, message });
 
   const publishRuns = (cwd: string, rows: ReadonlyMap<string, SessionListItem>, data: WorkListResult | undefined): WorkflowRunSummary[] => {
     const st = stateOf(cwd);
@@ -422,62 +440,144 @@ export function createWorkflowService(deps: WorkflowDeps): WorkflowService {
     return list;
   };
 
+  /** Publishes the updated run for a Session whose record just changed, returning the fresh list and run summary. */
+  const publishOne = (cwd: string, sessionId: string, meta: WorkflowRunMeta, row: SessionListItem, data: WorkListResult | undefined) => {
+    const st = stateOf(cwd);
+    const rows = rowsById();
+    if (!rows.has(sessionId)) rows.set(sessionId, row);
+    const list = publishRuns(cwd, rows, data);
+    const run = list.find((r) => r.sessionId === sessionId) ?? summaryOf({ sessionId, cwd, workflow: meta }, row, data);
+    return { list, run, snapshot: st.snapshot };
+  };
+
+  const cliCapabilitiesOf = (cli: CliName): CliCapabilities | undefined => deps.cliCapabilities?.(cli);
+  const sessionCliOf = (row: SessionListItem): CliName => row.cli ?? settingsOf().sessions.defaultCli;
+
+  /** Expands a catalog prompt template using the chosen CLI adapter's skill invocation prefix (data-driven). */
+  const promptFor = (action: WorkflowInvokeActionId, cli: CliName, vars: { ref?: WorkflowRef; topic?: string; slug?: string } = {}): string | Failure => {
+    const skillPrefix = skillInvocationPrefix(cliCapabilitiesOf(cli));
+    if (skillPrefix === undefined) return fail("action_unavailable", `CLI ${cli} does not declare a skill invocation syntax for ${action}`);
+    return workflowActionPrompt(action, { skillPrefix, ...vars });
+  };
+
+  const githubFailureOf = (resolved: WorkResolution, data: WorkListResult): Failure | undefined => {
+    if (resolved.tracker !== "github" || !data.fallback) return undefined;
+    const reason = data.tracker.kind === "github" ? data.tracker.reason : undefined;
+    return reason === "this Project has no origin remote" ? fail("tracker_unavailable", reason) : fail("gh_failed", reason ?? "the GitHub tracker failed");
+  };
+
+  /** Resolves and validates a Spec target key against the fresh Work data and tracker availability. */
+  const resolveSpecTarget = (data: WorkListResult, key: string, resolved: WorkResolution): { spec: WorkSpecSummary; ref: WorkflowRef } | Failure => {
+    if (key.startsWith("github:")) {
+      if (resolved.tracker !== "github") return fail("not_found", `no such GitHub spec: ${key.slice("github:".length)}`);
+      if (data.fallback && data.specs.filter((s) => s.source === "github").length === 0) return githubFailureOf(resolved, data) ?? fail("gh_failed", "the GitHub tracker failed");
+    }
+    const spec = data.specs.find((s) => specKeyOf(s) === key);
+    if (!spec) return fail("not_found", `no such spec: ${key}`);
+    if (isMap(spec)) return fail("action_unavailable", "wayfinder map rows are not Spec targets");
+    if (spec.status === "closed") return fail("target_closed", `the target Spec is closed: ${key}`);
+    return { spec, ref: spec.source === "github" ? { source: "github", id: spec.id } : { source: "local", path: `.scratch/${spec.slug}/spec.md` } };
+  };
+
+  /** Resolves and validates a Ticket target id against the fresh Work data and tracker availability. */
+  const resolveTicketTarget = (cwd: string, data: WorkListResult, id: string, resolved: WorkResolution): { ticket: WorkTicketSummary; ref: WorkflowRef } | Failure => {
+    const ticket = data.tickets.find((t) => t.id === id);
+    if (!ticket) {
+      const failure = githubFailureOf(resolved, data);
+      if (failure) return failure;
+      if (data.specs.some((s) => isMap(s) && s.source === "github" && s.id === id)) return fail("action_unavailable", "wayfinder map rows are not Ticket targets");
+      return fail("not_found", `no such ticket: ${id}`);
+    }
+    if (ticket.completed) return fail("target_closed", `the target Ticket is closed: ${id}`);
+    return { ticket, ref: ticket.source === "github" ? { source: "github", id: ticket.id } : { source: "local", path: localTicketPath(cwd, ticket) } };
+  };
+
+  /** Finds the Grilling run and Session row addressed by a same-session follow-up action. */
+  const findChainRun = (cwd: string, sessionId: string, action: WorkflowInvokeActionId): { meta: WorkflowRunMeta; row: SessionListItem } | Failure => {
+    const entry = metasOf(cwd).find((m) => m.sessionId === sessionId);
+    if (!entry) return fail("not_found", `no Grilling run for session: ${sessionId}`);
+    if (entry.workflow.action !== "grill-with-docs") return fail("action_unavailable", `${action} is not available for run ${entry.workflow.action}`);
+    const row = rowsById().get(sessionId);
+    if (!row) return fail("not_found", `no such Session: ${sessionId}`);
+    return { meta: entry.workflow, row };
+  };
+
+  const idleFailureOf = (row: SessionListItem, sessionId: string, verb: string): Failure | undefined => {
+    if (row.state === "exited") return fail("not_running", `the Session has exited: ${sessionId}`);
+    if (row.state !== "idle") return fail("session_not_idle", `the Session is ${row.state}; wait until it is idle ${verb}`);
+    return undefined;
+  };
+
+  const runAvailabilityFailure = (meta: WorkflowRunMeta, row: SessionListItem, action: WorkflowInvokeActionId, message: string): Failure | undefined => {
+    const actions = availableWorkflowRunActions({
+      action: meta.action,
+      ...(meta.stage !== undefined && { stage: meta.stage }),
+      expected: expectedOf(meta),
+      ...(meta.linkedSpecKey !== undefined && { linkedSpecKey: meta.linkedSpecKey }),
+      ...(meta.slug !== undefined && { slug: meta.slug }),
+      sessionState: row.state,
+    });
+    return actions.includes(action) ? undefined : fail("action_unavailable", message);
+  };
+
   /** Grilling is a targetless Workflow run; multiple can run in parallel and it never occupies a Spec target lock. */
   const runGrill = async (cwd: string, input: WorkflowActionInput): Promise<WorkflowActionOutcome> => {
     if (input.target !== undefined) return fail("bad_request", "Grill does not take a target");
     const topic = typeof input.topic === "string" ? input.topic.trim() : "";
     if (!topic || topic.length > 1000 || topic.includes("\0")) return fail("bad_request", "a topic is required (1 to 1000 characters)");
+    const cli = WORKFLOW_ACTIONS["grill-with-docs"].cli;
+    if (cli === "session") return fail("internal_error", "grill-with-docs must declare a fixed CLI");
     const startedAt = now();
     const slug = grillSlug(topic, new Date(startedAt));
-    const prompt = grillingPrompt(topic, slug);
-    const created = await deps.tui.create({ cwd, name: topic, cli: "claude", prompt });
+    const prompt = promptFor("grill-with-docs", cli, { topic, slug });
+    if (isFailure(prompt)) return prompt;
+    const created = await deps.tui.create({ cwd, name: topic, cli, prompt });
     if (!("session" in created)) return fail(created.code, created.message);
     const meta: WorkflowRunMeta = { action: "grill-with-docs", stage: "grill-with-docs", expected: "none", topic, slug, startedAt };
     if (!deps.tui.setWorkflow(created.session.id, meta)) return fail("internal_error", "the new Session vanished before its run metadata was saved");
     const st = stateOf(cwd);
-    const rows = rowsById();
-    if (!rows.has(created.session.id)) rows.set(created.session.id, created.session);
-    const list = publishRuns(cwd, rows, st.snapshot);
-    const run = list.find((r) => r.sessionId === created.session.id) ?? summaryOf({ sessionId: created.session.id, cwd, workflow: meta }, created.session, st.snapshot);
+    const { run } = publishOne(cwd, created.session.id, meta, created.session, st.snapshot);
     return { ok: true, result: { session: created.session, run, reused: false } };
   };
 
   /** Publish notes: sends the fixed HTML summary prompt to the same idle Grilling Session and baselines the Artifact mtime. */
   const runPublishNotes = async (cwd: string, input: WorkflowActionInput): Promise<WorkflowActionOutcome> => {
-    const targetSession = input.target?.kind === "grilling" ? input.target.sessionId : input.sessionId;
-    if (input.target !== undefined && input.target?.kind !== "grilling") return fail("bad_request", "publish-notes targets a Grilling run");
-    if (typeof targetSession !== "string" || !targetSession) return fail("bad_request", "publish-notes requires a Grilling Session target");
-    const entry = metasOf(cwd).find((m) => m.sessionId === targetSession);
-    if (!entry) return fail("not_found", `no Grilling run for session: ${targetSession}`);
-    if (entry.workflow.action !== "grill-with-docs") return fail("action_unavailable", `publish-notes is not available for run ${entry.workflow.action}`);
-    const rows = rowsById();
-    const row = rows.get(targetSession);
-    if (!row) return fail("not_found", `no such Session: ${targetSession}`);
-    const slug = entry.workflow.slug;
-    if (!slug) return fail("action_unavailable", "the Grilling run has no slug");
-    if (row.state === "exited") return fail("not_running", `the Session has exited: ${targetSession}`);
-    if (row.state !== "idle") return fail("session_not_idle", `the Session is ${row.state}; wait until it is idle before publishing notes`);
-    const rel = grillingArtifactPath(slug);
-    let existingMtime = 0;
-    try {
-      const stat = statSync(resolve(cwd, rel));
-      if (stat.isFile()) existingMtime = stat.mtimeMs;
-    } catch {}
-    const sent = deps.tui.sendPrompt(targetSession, grillingPublishPrompt(slug));
-    if (sent) return fail(sent.code, sent.message);
-    const meta: WorkflowRunMeta = {
-      ...entry.workflow,
-      expected: "grilling-artifact",
-      baseline: { ...(entry.workflow.baseline ?? {}), artifactPath: rel, artifactMtime: existingMtime },
-      startedAt: now(),
-    };
-    if (!deps.tui.setWorkflow(targetSession, meta)) return fail("internal_error", "the Session vanished before its run metadata was saved");
-    const st = stateOf(cwd);
-    const afterRows = rowsById();
-    if (!afterRows.has(targetSession)) afterRows.set(targetSession, row);
-    const list = publishRuns(cwd, afterRows, st.snapshot);
-    const run = list.find((r) => r.sessionId === targetSession) ?? summaryOf({ sessionId: targetSession, cwd, workflow: meta }, row, st.snapshot);
-    return { ok: true, result: { session: row, run, reused: false } };
+    if (input.target !== undefined && input.target.kind !== "grilling") return fail("bad_request", "publish-notes targets a Grilling run");
+    const targetSession = input.target?.kind === "grilling" ? input.target.sessionId : undefined;
+    if (!targetSession) return fail("bad_request", "publish-notes requires a Grilling Session target");
+    return withTargetLock(`${cwd}\0grilling:${targetSession}`, async (): Promise<WorkflowActionOutcome> => {
+      const found = findChainRun(cwd, targetSession, "publish-notes");
+      if (isFailure(found)) return found;
+      const { meta: previous, row } = found;
+      const slug = previous.slug;
+      if (!slug) return fail("action_unavailable", "the Grilling run has no slug");
+      const idleFailure = idleFailureOf(row, targetSession, "before publishing notes");
+      if (idleFailure) return idleFailure;
+      // publish-notes is only offered before the chain starts; it must never overwrite to-spec/to-tickets expected/baseline.
+      const unavailable = runAvailabilityFailure(previous, row, "publish-notes", "publish-notes is only available before the chain starts");
+      if (unavailable) return unavailable;
+      const cli = sessionCliOf(row);
+      const prompt = promptFor("publish-notes", cli, { slug });
+      if (isFailure(prompt)) return prompt;
+      const rel = grillingArtifactPath(slug);
+      let existingMtime = 0;
+      try {
+        const stat = statSync(resolve(cwd, rel));
+        if (stat.isFile()) existingMtime = stat.mtimeMs;
+      } catch {}
+      const sent = deps.tui.sendPrompt(targetSession, prompt);
+      if (sent) return fail(sent.code, sent.message);
+      const meta: WorkflowRunMeta = {
+        ...previous,
+        expected: "grilling-artifact",
+        baseline: { ...(previous.baseline ?? {}), artifactPath: rel, artifactMtime: existingMtime },
+        startedAt: now(),
+      };
+      if (!deps.tui.setWorkflow(targetSession, meta)) return fail("internal_error", "the Session vanished before its run metadata was saved");
+      const st = stateOf(cwd);
+      const { run } = publishOne(cwd, targetSession, meta, row, st.snapshot);
+      return { ok: true, result: { session: row, run, reused: false } };
+    });
   };
 
   /**
@@ -487,23 +587,22 @@ export function createWorkflowService(deps: WorkflowDeps): WorkflowService {
   const runToSpec = async (cwd: string, input: WorkflowActionInput): Promise<WorkflowActionOutcome> => {
     const target = input.target;
     if (target !== undefined && target.kind !== "grilling") return fail("action_unavailable", "to-spec targets a Grilling run");
-    const targetSession = target?.kind === "grilling" ? target.sessionId : input.sessionId;
-    if (typeof targetSession !== "string" || !targetSession) return fail("bad_request", "to-spec requires a Grilling Session target");
+    const targetSession = target?.kind === "grilling" ? target.sessionId : undefined;
+    if (!targetSession) return fail("bad_request", "to-spec requires a Grilling Session target");
     return withTargetLock(`${cwd}\0grilling:${targetSession}`, async (): Promise<WorkflowActionOutcome> => {
-      const checkRun = (): { meta: WorkflowRunMeta; row: SessionListItem } | WorkflowActionOutcome => {
-        const entry = metasOf(cwd).find((m) => m.sessionId === targetSession);
-        if (!entry) return fail("not_found", `no Grilling run for session: ${targetSession}`);
-        if (entry.workflow.action !== "grill-with-docs") return fail("action_unavailable", `to-spec is not available for run ${entry.workflow.action}`);
-        if (entry.workflow.linkedSpecKey) return fail("action_unavailable", "the Grilling run is already linked to a Spec");
-        if (entry.workflow.stage !== undefined && entry.workflow.stage !== "grill-with-docs") return fail("action_unavailable", "to-spec was already started for this run");
-        const row = rowsById().get(targetSession);
-        if (!row) return fail("not_found", `no such Session: ${targetSession}`);
-        if (row.state === "exited") return fail("not_running", `the Session has exited: ${targetSession}`);
-        if (row.state !== "idle") return fail("session_not_idle", `the Session is ${row.state}; wait until it is idle before running to-spec`);
-        return { meta: entry.workflow, row };
+      const checkRun = (): { meta: WorkflowRunMeta; row: SessionListItem } | Failure => {
+        const found = findChainRun(cwd, targetSession, "to-spec");
+        if (isFailure(found)) return found;
+        if (found.meta.linkedSpecKey) return fail("action_unavailable", "the Grilling run is already linked to a Spec");
+        if (found.meta.stage !== undefined && found.meta.stage !== "grill-with-docs") return fail("action_unavailable", "to-spec was already started for this run");
+        const idleFailure = idleFailureOf(found.row, targetSession, "before running to-spec");
+        if (idleFailure) return idleFailure;
+        const unavailable = runAvailabilityFailure(found.meta, found.row, "to-spec", "to-spec is not available for this run");
+        if (unavailable) return unavailable;
+        return found;
       };
       const before = checkRun();
-      if ("ok" in before) return before;
+      if (isFailure(before)) return before;
       const data = await reader.read(cwd, "all");
       const st = stateOf(cwd);
       st.snapshot = data;
@@ -511,21 +610,16 @@ export function createWorkflowService(deps: WorkflowDeps): WorkflowService {
       st.lastGithubAt = now();
       reconcile(cwd, data, true);
       const current = checkRun();
-      if ("ok" in current) return current;
+      if (isFailure(current)) return current;
       const { meta: previous, row } = current;
-      const prompt = workflowActionPrompt("to-spec", row.cli ?? "claude");
-      const sent = deps.tui.sendPrompt(targetSession!, prompt);
+      const prompt = promptFor("to-spec", sessionCliOf(row));
+      if (isFailure(prompt)) return prompt;
+      const sent = deps.tui.sendPrompt(targetSession, prompt);
       if (sent) return fail(sent.code, sent.message);
-      const { partial: _partial, ...restBaseline } = previous.baseline ?? {};
-      const baseline: WorkflowBaseline = { ...restBaseline, specKeys: allSpecKeys(data), ...(data.fallback ? { partial: true } : {}) };
-      const meta: WorkflowRunMeta = { ...previous, stage: "to-spec", expected: "new-spec", baseline, startedAt: now() };
-      if (!deps.tui.setWorkflow(targetSession!, meta)) return fail("internal_error", "the Session vanished before its run metadata was saved");
-      const afterRows = rowsById();
-      const sessionRow = afterRows.get(targetSession!) ?? row;
-      afterRows.set(targetSession!, sessionRow);
-      const list = publishRuns(cwd, afterRows, data);
-      const run = list.find((r) => r.sessionId === targetSession) ?? summaryOf({ sessionId: targetSession!, cwd, workflow: meta }, sessionRow, data);
-      return { ok: true, result: { session: sessionRow, run, reused: false } };
+      const meta: WorkflowRunMeta = { ...previous, stage: "to-spec", expected: "new-spec", baseline: specBaselineOf(data), startedAt: now() };
+      if (!deps.tui.setWorkflow(targetSession, meta)) return fail("internal_error", "the Session vanished before its run metadata was saved");
+      const { run } = publishOne(cwd, targetSession, meta, row, data);
+      return { ok: true, result: { session: row, run, reused: false } };
     });
   };
 
@@ -535,24 +629,23 @@ export function createWorkflowService(deps: WorkflowDeps): WorkflowService {
    */
   const runChainTickets = async (cwd: string, input: WorkflowActionInput): Promise<WorkflowActionOutcome> => {
     const target = input.target;
-    const targetSession = target?.kind === "grilling" ? target.sessionId : input.sessionId;
-    if (typeof targetSession !== "string" || !targetSession) return fail("bad_request", "to-tickets requires a Grilling Session target");
+    const targetSession = target?.kind === "grilling" ? target.sessionId : undefined;
+    if (!targetSession) return fail("bad_request", "to-tickets requires a Grilling Session target");
     return withTargetLock(`${cwd}\0grilling:${targetSession}`, async (): Promise<WorkflowActionOutcome> => {
-      const checkRun = (): { meta: WorkflowRunMeta; row: SessionListItem } | WorkflowActionOutcome => {
-        const entry = metasOf(cwd).find((m) => m.sessionId === targetSession);
-        if (!entry) return fail("not_found", `no Grilling run for session: ${targetSession}`);
-        if (entry.workflow.action !== "grill-with-docs") return fail("action_unavailable", `to-tickets is not available for run ${entry.workflow.action}`);
-        if (!entry.workflow.linkedSpecKey) return fail("action_unavailable", "to-tickets requires a linked Spec (run to-spec first)");
-        if (entry.workflow.stage !== undefined && entry.workflow.stage !== "to-tickets") return fail("action_unavailable", "to-tickets is not available at this stage");
-        if (expectedOf(entry.workflow) === "new-ticket") return fail("action_unavailable", "to-tickets was already started for this run");
-        const row = rowsById().get(targetSession);
-        if (!row) return fail("not_found", `no such Session: ${targetSession}`);
-        if (row.state === "exited") return fail("not_running", `the Session has exited: ${targetSession}`);
-        if (row.state !== "idle") return fail("session_not_idle", `the Session is ${row.state}; wait until it is idle before running to-tickets`);
-        return { meta: entry.workflow, row };
+      const checkRun = (): { meta: WorkflowRunMeta; row: SessionListItem } | Failure => {
+        const found = findChainRun(cwd, targetSession, "to-tickets");
+        if (isFailure(found)) return found;
+        if (!found.meta.linkedSpecKey) return fail("action_unavailable", "to-tickets requires a linked Spec (run to-spec first)");
+        if (found.meta.stage !== undefined && found.meta.stage !== "to-tickets") return fail("action_unavailable", "to-tickets is not available at this stage");
+        if (expectedOf(found.meta) === "new-ticket") return fail("action_unavailable", "to-tickets was already started for this run");
+        const idleFailure = idleFailureOf(found.row, targetSession, "before running to-tickets");
+        if (idleFailure) return idleFailure;
+        const unavailable = runAvailabilityFailure(found.meta, found.row, "to-tickets", "to-tickets is not available for this run");
+        if (unavailable) return unavailable;
+        return found;
       };
       const before = checkRun();
-      if ("ok" in before) return before;
+      if (isFailure(before)) return before;
       const data = await reader.read(cwd, "all");
       const st = stateOf(cwd);
       st.snapshot = data;
@@ -560,42 +653,20 @@ export function createWorkflowService(deps: WorkflowDeps): WorkflowService {
       st.lastGithubAt = now();
       reconcile(cwd, data, true);
       const current = checkRun();
-      if ("ok" in current) return current;
+      if (isFailure(current)) return current;
       const { meta: previous, row } = current;
       const linked = previous.linkedSpecKey!;
       const resolved = await reader.resolve(cwd);
-      const githubFailure = (): WorkflowActionOutcome | undefined => {
-        if (resolved.tracker !== "github" || !data.fallback) return undefined;
-        const reason = data.tracker.kind === "github" ? data.tracker.reason : undefined;
-        return reason === "this Project has no origin remote" ? fail("tracker_unavailable", reason) : fail("gh_failed", reason ?? "the GitHub tracker failed");
-      };
-      if (linked.startsWith("github:")) {
-        if (resolved.tracker !== "github") return fail("not_found", `no such GitHub spec: ${linked.slice("github:".length)}`);
-        if (data.fallback && data.specs.filter((s) => s.source === "github").length === 0) return githubFailure() ?? fail("gh_failed", "the GitHub tracker failed");
-      }
-      const spec = data.specs.find((s) => specKeyOf(s) === linked);
-      if (!spec) return fail("not_found", `no such spec: ${linked}`);
-      if (isMap(spec)) return fail("action_unavailable", "wayfinder map rows are not Spec targets");
-      if (spec.status === "closed") return fail("target_closed", `the target Spec is closed: ${linked}`);
-      const ref: WorkflowRef = spec.source === "github" ? { source: "github", id: spec.id } : { source: "local", path: `.scratch/${spec.slug}/spec.md` };
-      const prompt = workflowActionPrompt("to-tickets", row.cli ?? "claude", ref);
-      const sent = deps.tui.sendPrompt(targetSession!, prompt);
+      const specResolved = resolveSpecTarget(data, linked, resolved);
+      if (isFailure(specResolved)) return specResolved;
+      const prompt = promptFor("to-tickets", sessionCliOf(row), { ref: specResolved.ref });
+      if (isFailure(prompt)) return prompt;
+      const sent = deps.tui.sendPrompt(targetSession, prompt);
       if (sent) return fail(sent.code, sent.message);
-      const { partial: _partial, ...restBaseline } = previous.baseline ?? {};
-      const baseline: WorkflowBaseline = {
-        ...restBaseline,
-        specKeys: allSpecKeys(data),
-        ticketIds: ticketIdsUnder(data, linked),
-        ...(data.fallback ? { partial: true } : {}),
-      };
-      const meta: WorkflowRunMeta = { ...previous, stage: "to-tickets", expected: "new-ticket", baseline, startedAt: now() };
-      if (!deps.tui.setWorkflow(targetSession!, meta)) return fail("internal_error", "the Session vanished before its run metadata was saved");
-      const afterRows = rowsById();
-      const sessionRow = afterRows.get(targetSession!) ?? row;
-      afterRows.set(targetSession!, sessionRow);
-      const list = publishRuns(cwd, afterRows, data);
-      const run = list.find((r) => r.sessionId === targetSession) ?? summaryOf({ sessionId: targetSession!, cwd, workflow: meta }, sessionRow, data);
-      return { ok: true, result: { session: sessionRow, run, reused: false } };
+      const meta: WorkflowRunMeta = { ...previous, stage: "to-tickets", expected: "new-ticket", baseline: launchBaselineOf(data, linked), startedAt: now() };
+      if (!deps.tui.setWorkflow(targetSession, meta)) return fail("internal_error", "the Session vanished before its run metadata was saved");
+      const { run } = publishOne(cwd, targetSession, meta, row, data);
+      return { ok: true, result: { session: row, run, reused: false } };
     });
   };
 
@@ -607,7 +678,7 @@ export function createWorkflowService(deps: WorkflowDeps): WorkflowService {
     const action = input.action;
     if (action === "publish-notes") return runPublishNotes(cwd, input);
     if (action === "to-spec") return runToSpec(cwd, input);
-    if (action === "to-tickets" && (input.target?.kind === "grilling" || (input.target === undefined && typeof input.sessionId === "string"))) return runChainTickets(cwd, input);
+    if (action === "to-tickets" && input.target?.kind === "grilling") return runChainTickets(cwd, input);
     if (!WORKFLOW_ACTIONS_SUPPORTED.includes(action)) return fail("action_unavailable", `workflow action ${action} is not available`);
     const def = WORKFLOW_ACTIONS[action];
     if (action === "grill-with-docs") return runGrill(cwd, input);
@@ -648,58 +719,33 @@ export function createWorkflowService(deps: WorkflowDeps): WorkflowService {
         const found = workflowArtifactFound(meta, data, cwd);
         if (!isWorkflowRunActive({ expected, artifactFound: found, sessionState: row.state })) continue;
         // Target lock: any action on a target with an active run opens that Session instead of creating a second run.
-        st.snapshot = data;
-        st.lastGithubAt = now();
-        const list = buildRuns(cwd, rows, data);
-        syncTimer(cwd, list);
-        st.published = JSON.stringify(list);
-        return { ok: true, result: { session: row, run: summaryOf(entry, row, data), reused: true } };
+        const list = publishRuns(cwd, rows, data);
+        const run = list.find((r) => r.sessionId === entry.sessionId) ?? summaryOf(entry, row, data);
+        return { ok: true, result: { session: row, run, reused: true } };
       }
-      st.snapshot = data;
-      st.lastGithubAt = now();
 
       const resolved = await reader.resolve(cwd);
-      const githubFailure = (): WorkflowActionOutcome | undefined => {
-        if (resolved.tracker !== "github" || !data.fallback) return undefined;
-        const reason = data.tracker.kind === "github" ? data.tracker.reason : undefined;
-        return reason === "this Project has no origin remote" ? fail("tracker_unavailable", reason) : fail("gh_failed", reason ?? "the GitHub tracker failed");
-      };
-
       let ref: WorkflowRef;
       if (specTarget) {
-        const key = specTarget.key;
-        if (key.startsWith("github:")) {
-          if (resolved.tracker !== "github") return fail("not_found", `no such GitHub spec: ${key.slice("github:".length)}`);
-          const githubSpecs = data.specs.filter((s) => s.source === "github");
-          if (data.fallback && githubSpecs.length === 0) return githubFailure() ?? fail("gh_failed", "the GitHub tracker failed");
-        }
-        const spec = data.specs.find((s) => specKeyOf(s) === key);
-        if (!spec) return fail("not_found", `no such spec: ${key}`);
-        if (isMap(spec)) return fail("action_unavailable", "wayfinder map rows are not Spec targets");
-        if (spec.status === "closed") return fail("target_closed", `the target Spec is closed: ${key}`);
-        const hasTickets = data.tickets.some((t) => t.parentKey === key);
+        const specResolved = resolveSpecTarget(data, specTarget.key, resolved);
+        if (isFailure(specResolved)) return specResolved;
+        const hasTickets = data.tickets.some((t) => t.parentKey === specTarget.key);
         const available = availableWorkflowActions({ kind: "spec", open: true, hasTickets }).some((a) => a.id === action);
         if (!available) return fail("action_unavailable", `workflow action ${action} is not available for this Spec`);
-        ref = spec.source === "github" ? { source: "github", id: spec.id } : { source: "local", path: `.scratch/${spec.slug}/spec.md` };
+        ref = specResolved.ref;
       } else {
-        const id = ticketTarget!.id;
-        const ticket = data.tickets.find((t) => t.id === id);
-        if (!ticket) {
-          const failure = githubFailure();
-          if (failure) return failure;
-          if (data.specs.some((s) => isMap(s) && s.source === "github" && s.id === id)) return fail("action_unavailable", "wayfinder map rows are not Ticket targets");
-          return fail("not_found", `no such ticket: ${id}`);
-        }
-        if (ticket.completed) return fail("target_closed", `the target Ticket is closed: ${id}`);
+        const ticketResolved = resolveTicketTarget(cwd, data, ticketTarget!.id, resolved);
+        if (isFailure(ticketResolved)) return ticketResolved;
         const available = availableWorkflowActions({ kind: "ticket", open: true }).some((a) => a.id === action);
         if (!available) return fail("action_unavailable", `workflow action ${action} is not available for this Ticket`);
-        ref = ticket.source === "github" ? { source: "github", id: ticket.id } : { source: "local", path: localTicketPath(cwd, ticket) };
+        ref = ticketResolved.ref;
       }
 
       const cliChoice = workflowActionCliFor(settingsOf(), cwd, action);
       if (cliChoice === "session") return fail("action_unavailable", `workflow action ${action} needs a Session context`);
       const cli: CliName = cliChoice;
-      const prompt = workflowActionPrompt(def, cli, ref);
+      const prompt = promptFor(def.id, cli, { ref });
+      if (isFailure(prompt)) return prompt;
       const name = workflowSessionName(action, ref);
       const meta: WorkflowRunMeta = {
         action,
@@ -707,25 +753,14 @@ export function createWorkflowService(deps: WorkflowDeps): WorkflowService {
         target: specTarget ?? ticketTarget!,
         targetKey,
         expected: def.expectedArtifact,
-        ...(def.expectedArtifact !== "none" && {
-          baseline: {
-            specKeys: data.specs.filter((s) => !isMap(s)).map(specKeyOf),
-            ticketIds: data.tickets.filter((t) => t.parentKey === targetKey).map((t) => t.id),
-            ...(data.fallback ? { partial: true } : {}),
-          },
-        }),
+        ...(def.expectedArtifact !== "none" && { baseline: launchBaselineOf(data, targetKey) }),
         startedAt: now(),
       };
       const created = await deps.tui.create({ cwd, name, cli, prompt });
       if (!("session" in created)) return fail(created.code, created.message);
       // The snapshot is already set, so a synchronous workflow event from setWorkflow sees current data.
       if (!deps.tui.setWorkflow(created.session.id, meta)) return fail("internal_error", "the new Session vanished before its run metadata was saved");
-      const afterRows = rowsById();
-      if (!afterRows.has(created.session.id)) afterRows.set(created.session.id, created.session);
-      const list = buildRuns(cwd, afterRows, data);
-      syncTimer(cwd, list);
-      publishIfChanged(cwd, list, st, true);
-      const run = list.find((r) => r.sessionId === created.session.id) ?? summaryOf({ sessionId: created.session.id, cwd, workflow: meta }, created.session, data);
+      const { run } = publishOne(cwd, created.session.id, meta, created.session, data);
       return { ok: true, result: { session: created.session, run, reused: false } };
     });
   };

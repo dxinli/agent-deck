@@ -107,6 +107,7 @@ const BASE_CAPABILITIES: CliCapabilities = {
   imagePaste: { supported: true, daemonImageAttach: true },
   commitMessage: { supported: true, commitMessageModelAliases: false },
   contextMeter: { supported: true, contextMeterQuery: true },
+  skillInvocation: { supported: true, skillInvocationPrefix: "/skill:" },
 };
 
 /** Pi's launch command: interactive TUI in the recorded cwd; new passes `--session-id`, resume passes `--session`. The

@@ -208,8 +208,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "artifact.list"; cwd: string }
   /** Aggregated Work pane list: Specs, Tickets, explicit parent relations, Artifacts summary, tracker state and this Project's Workflow runs, with no bodies. `filter` defaults to `open`; GitHub closed issues are only fetched for `closed` and `all`. `fresh` bypasses the short-lived daemon cache. Reply WorkListResult. Errors: bad_request, path_not_allowed, not_found. */
   | { type: "work.list"; cwd: string; filter?: WorkFilter; fresh?: boolean }
-  /** Starts (or reuses) a Workflow run from a Work pane action: validates the target and action, chooses the CLI, creates a TUI Session in `cwd` with the skill prompt delivered after CLI readiness, or opens the existing active run for the same target. Grilling (`grill-with-docs`) is targetless and takes a required `topic`; same-session follow-ups (`publish-notes`, `to-spec`, and `to-tickets` on a linked Grilling chain) address a Grilling run by `target: { kind: "grilling", sessionId }` or `sessionId`; `to-tickets` with a Spec target starts a new run or reuses the active linked chain run. Reply WorkflowActionResult. Errors: bad_request, path_not_allowed, not_found, target_closed, action_unavailable, prompt_delivery_unsupported, tracker_unavailable, gh_failed, session_not_idle, not_running, input_backlog, pty_write_failed, plus the CLI/tmux failures of `tui.create`. Hub only. */
-  | { type: "workflow.action"; cwd: string; action: WorkflowInvokeActionId; target?: WorkflowTarget; topic?: string; sessionId?: string }
+  /** Starts (or reuses) a Workflow run from a Work pane action: validates the target and action, chooses the CLI, creates a TUI Session in `cwd` with the skill prompt delivered after CLI readiness, or opens the existing active run for the same target. Grilling (`grill-with-docs`) is targetless and takes a required `topic`; same-session follow-ups (`publish-notes`, `to-spec`, and `to-tickets` on a linked Grilling chain) address a Grilling run by `target: { kind: "grilling", sessionId }`; `to-tickets` with a Spec target starts a new run or reuses the active linked chain run. Reply WorkflowActionResult. Errors: bad_request, path_not_allowed, not_found, target_closed, action_unavailable, prompt_delivery_unsupported, tracker_unavailable, gh_failed, session_not_idle, not_running, input_backlog, pty_write_failed, plus the CLI/tmux failures of `tui.create`. Hub only. */
+  | { type: "workflow.action"; cwd: string; action: WorkflowInvokeActionId; target?: WorkflowTarget; topic?: string }
   /** Reply `{settings}`. */
   | { type: "settings.get" }
   /** Sets only the fields in `patch`; reply `{settings}`, error `bad_settings` for an invalid value. Broadcasts `settings_changed`. */
@@ -1123,6 +1123,9 @@ export const TUI_TRANSCRIPT_IMAGE_BUDGET = 4 * 1024 * 1024;
 export const MAX_TERMINAL_INPUT_BYTES = 64 * 1024;
 /** Largest `tui.create` initial prompt (characters); delivered after CLI readiness, never as a launch argument. */
 export const MAX_TUI_PROMPT_CHARS = 16_000;
+/** Validation rule and message shared by `tui.create`'s and same-session follow-up prompts. */
+export const TUI_PROMPT_RULE = `prompt must be a non-empty string of at most ${MAX_TUI_PROMPT_CHARS} characters`;
+export const isValidTuiPrompt = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= MAX_TUI_PROMPT_CHARS && !v.includes("\0");
 /**
  * `branch`: short commit hash on a detached HEAD. `added`/`removed`: lines changed in tracked files against HEAD.
  * `refs`: opaque stamp of the repository's refs (file stats of HEAD, packed-refs, refs folders, worktree HEADs); changes when a branch, tag, HEAD or packed refs change. Compare for equality only.

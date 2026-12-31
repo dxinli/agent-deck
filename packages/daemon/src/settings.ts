@@ -2,7 +2,7 @@
 // A new setting = a field in `Settings`, `DEFAULTS` and `CHECKS`; the store, the wire messages and the dialog's patch need no change.
 import { isAbsolute } from "node:path";
 import { createJsonFile } from "./json-file.ts";
-import { parseEditorCommand, PROJECT_OVERRIDES_SIDES_MAX, APP_ICON_MAX, COMMIT_INSTRUCTION_MAX, AUTO_REPOSITORY_DETECTION, DEFAULT_BRANCH_TEMPLATE, DEFAULT_PULL_REQUEST_TEMPLATE, PULL_REQUEST_TEMPLATE_MAX, jiraUrlProblem, LABEL_EMOJI_MAX, LABEL_ENTRIES_MAX, LABEL_ICON_MAX, LABEL_NAME_MAX, CLI_NAMES, WORKFLOW_DEFAULT_CLIS, isCliName, isCommitMessageFormat, type ProjectOverrides, type Settings, type SettingsPatch } from "@agent-deck/protocol";
+import { parseEditorCommand, PROJECT_OVERRIDES_SIDES_MAX, APP_ICON_MAX, COMMIT_INSTRUCTION_MAX, AUTO_REPOSITORY_DETECTION, DEFAULT_BRANCH_TEMPLATE, DEFAULT_PULL_REQUEST_TEMPLATE, PULL_REQUEST_TEMPLATE_MAX, jiraUrlProblem, LABEL_EMOJI_MAX, LABEL_ENTRIES_MAX, LABEL_ICON_MAX, LABEL_NAME_MAX, CLI_NAMES, WORKFLOW_ACTIONS, WORKFLOW_CLI_ACTIONS, WORKFLOW_CLI_FIELDS, WORKFLOW_CLI_FIELD_LIST, WORKFLOW_DEFAULT_CLIS, isCliName, isCommitMessageFormat, type ProjectOverrides, type Settings, type SettingsPatch, type WorkflowCliField } from "@agent-deck/protocol";
 
 export const DEFAULTS: Settings = { notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, claude: { account: "" }, codex: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: DEFAULT_BRANCH_TEMPLATE, jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageModel: "haiku", commitMessageFormat: "off", pullRequestTemplate: DEFAULT_PULL_REQUEST_TEMPLATE }, sessions: { defaultCli: "claude" }, workflow: { ...WORKFLOW_DEFAULT_CLIS }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, projects: { overrides: {} }, editor: { command: "", name: "" }, app: { icon: "", name: "" } };
 
@@ -60,11 +60,13 @@ const overrideText = (c: Check) => (v: unknown) => v !== "" && c.valid(v);
 const overridesOk = (o: unknown): o is ProjectOverrides => {
   if (!isObj(o)) return false;
   const fields: Record<string, (v: unknown) => boolean> = { account: CHECKS.claude.account.valid, cli: CHECKS.sessions.defaultCli.valid };
+  const workflow: Record<string, (v: unknown) => boolean> = {};
+  for (const field of WORKFLOW_CLI_FIELD_LIST) workflow[field] = overrideText(CHECKS.workflow[field]);
   const groups: Record<string, Record<string, (v: unknown) => boolean>> = {
     commitMessage: { model: overrideText(CHECKS.git.commitMessageModel), format: overrideText(CHECKS.git.commitMessageFormat) },
     history: { enabled: CHECKS.history.enabled.valid },
     jira: { url: overrideText({ ...CHECKS.jira.url, valid: CHECKS.jira.url.patch ?? CHECKS.jira.url.valid }), email: overrideText(CHECKS.jira.email), jql: overrideText(CHECKS.jira.jql), template: overrideText(CHECKS.jira.template) },
-    workflow: { toTickets: overrideText(CHECKS.workflow.toTickets), implementSpec: overrideText(CHECKS.workflow.implementSpec), implement: overrideText(CHECKS.workflow.implement) },
+    workflow,
   };
   return Object.entries(o).every(([k, v]) => {
     if (v === undefined) return true;
@@ -119,7 +121,7 @@ function storedOverride(o: unknown): ProjectOverrides | undefined {
   }
   if (isObj(o.workflow)) {
     const workflow: Record<string, unknown> = {};
-    for (const k of ["toTickets", "implementSpec", "implement"] as const) {
+    for (const k of WORKFLOW_CLI_FIELD_LIST) {
       const v = o.workflow[k];
       if (v !== undefined && overrideText(CHECKS.workflow[k])(v)) workflow[k] = v;
     }
@@ -164,6 +166,12 @@ const overrides = (label: string): Check => ({
 });
 const intIn = (label: string, min: number, max: number): Check => ({ valid: (v) => Number.isInteger(v) && (v as number) >= min && (v as number) <= max, label, rule: `a whole number from ${min} to ${max}` });
 /** Per field: is `v` valid. A stored field that fails falls back to its default; a patched one is refused with "<label> must be <rule>". */
+const workflowChecks = Object.fromEntries(
+  WORKFLOW_CLI_ACTIONS.map((action) => {
+    const field = WORKFLOW_CLI_FIELDS[action];
+    return [field, { valid: isCliName, label: `${WORKFLOW_ACTIONS[action].label} CLI`, rule: `one of ${CLI_NAMES.join(", ")}` }];
+  }),
+) as unknown as { [K in WorkflowCliField]: Check };
 const CHECKS: { [S in keyof Settings]: { [K in keyof Settings[S]]: Check } } = {
   notifications: { desktop: bool("Desktop notifications") },
   power: { keepAwake: bool("Keep computer awake") },
@@ -178,11 +186,7 @@ const CHECKS: { [S in keyof Settings]: { [K in keyof Settings[S]]: Check } } = {
     jql: { valid: (v) => typeof v === "string" && v.length <= 2000 && !/[\0-\x08\x0b-\x1f]/.test(v), label: "Ticket filter", rule: "JQL of at most 2000 characters" },
   },
   sessions: { defaultCli: { valid: isCliName, label: "Default CLI", rule: `one of ${CLI_NAMES.join(", ")}` } },
-  workflow: {
-    toTickets: { valid: isCliName, label: "To-tickets CLI", rule: `one of ${CLI_NAMES.join(", ")}` },
-    implementSpec: { valid: isCliName, label: "implement-spec CLI", rule: `one of ${CLI_NAMES.join(", ")}` },
-    implement: { valid: isCliName, label: "implement CLI", rule: `one of ${CLI_NAMES.join(", ")}` },
-  },
+  workflow: workflowChecks,
   git: {
     autoRepositoryDetection: { valid: (v) => (AUTO_REPOSITORY_DETECTION as readonly unknown[]).includes(v), label: "Auto repository detection", rule: `one of ${AUTO_REPOSITORY_DETECTION.join(", ")}` },
     repositoryScanIgnoredFolders: strings("Repository scan ignored folders", (s) => !/[\\/]/.test(s), "at most 50 folder names (no / or \\) of at most 260 characters"),

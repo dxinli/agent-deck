@@ -1228,10 +1228,10 @@ describe("workflow.action and Work list runs", () => {
     expect(await call("workflow.action", { cwd, action: "implement-spec", target })).toMatchObject({ ok: false, code: "action_unavailable" });
     // Grilling topics and same-session targets are forwarded to the Workflow service unchanged.
     expect(await call("workflow.action", { cwd, action: "grill-with-docs", topic: "Login Flow" })).toMatchObject({ ok: false, code: "action_unavailable" });
-    expect(await call("workflow.action", { cwd, action: "publish-notes", target: { kind: "grilling", sessionId: "s-1" }, sessionId: "s-1" })).toMatchObject({ ok: false, code: "action_unavailable" });
+    expect(await call("workflow.action", { cwd, action: "publish-notes", target: { kind: "grilling", sessionId: "s-1" } })).toMatchObject({ ok: false, code: "action_unavailable" });
     expect(calls.slice(-2)).toEqual([
       { cwd, action: "grill-with-docs", topic: "Login Flow" },
-      { cwd, action: "publish-notes", target: { kind: "grilling", sessionId: "s-1" }, sessionId: "s-1" },
+      { cwd, action: "publish-notes", target: { kind: "grilling", sessionId: "s-1" } },
     ]);
 
     const fresh = await call<WorkListResult>("work.list", { cwd });
