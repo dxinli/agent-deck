@@ -17,6 +17,7 @@
   import { canOpenSide, externalEntries, externalHow, isExternalId, isSshSide } from "@web/open-external-menu.ts";
   import { baseName, inDir, isWinPath, joinPath, relPath } from "@web/paths.ts";
   import { count, offer, tipOpenInFileManager } from "@web/recommendations.ts";
+  import { withSide } from "@web/side-client.ts";
   import { reopenMenu } from "@web/rec-highlight.ts";
   import { setRepoChoice, type RepoList } from "@web/repo-choice.ts";
   import { ITEM, POPUP } from "@web/session-action.ts";
@@ -85,7 +86,7 @@
     onFilter?: (active: boolean) => void;
   };
   let {
-    client,
+    client: rawClient,
     cwd,
     side = LOCAL_SIDE,
     sideLabel,
@@ -109,6 +110,9 @@
     handleRef,
     onFilter,
   }: Props = $props();
+
+  /** Every request of this tree names its Side explicitly (ADR 0046); the Hub-local tree keeps the plain client. */
+  const client = $derived(withSide(rawClient, side));
 
   /** Commands that move focus themselves (an input, a dialog, the editor): the menu does not return it to the row. */
   const MOVES_FOCUS = new Set<TreeCommand>(["open", "changes", "repoChanges", "repoGraph", "mention", "rename", "duplicate", "delete", "newFile", "newFolder"]);

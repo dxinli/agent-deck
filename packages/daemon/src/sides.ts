@@ -832,6 +832,8 @@ export function createSides(opts: {
   const sessionSide = new Map<string, string>();
   const terminalSide = new Map<string, string>();
   const cwdSide = new Map<string, string>();
+  /** Every Side that has claimed one exact cwd: more than one owner makes path routing ambiguous (ADR 0046). */
+  const cwdOwners = new Map<string, Set<string>>();
   /** Permission and question request ID -> the side that raised it; shared by every connection, so a reconnect still answers it. Bounded; a side's entries go when it exits. */
   const requestSide = new Map<string, string>();
   /** Each side's request IDs, oldest first: the cap is per side, so a side cannot push another side's request out. */
@@ -1320,14 +1322,32 @@ export function createSides(opts: {
   /** Records that side `id` has cwd `p`; refused (false) when `p` is not canonical or is a local folder. */
   function claimCwd(id: string, p: unknown): boolean {
     if (typeof p !== "string" || !canonical(p) || localFolder(p)) return false;
+    const owners = cwdOwners.get(p) ?? new Set<string>();
+    if (owners.has(LOCAL_SIDE)) return false;
+    owners.add(id);
+    cwdOwners.set(p, owners);
     cwdSide.set(p, id);
     return true;
   }
   /** `p` is local (POSIX hub): side entries that are its parents or sub-folders go back to local. */
   function markLocal(p: unknown) {
     if (!opts.posixLocal || typeof p !== "string" || !p.startsWith("/")) return;
-    for (const [c, s] of cwdSide) if (s !== LOCAL_SIDE && (within(c, p) || within(p, c))) cwdSide.delete(c);
+    for (const [c, s] of [...cwdSide]) if (s !== LOCAL_SIDE && (within(c, p) || within(p, c))) (cwdSide.delete(c), cwdOwners.delete(c));
+    cwdOwners.set(p, new Set([LOCAL_SIDE]));
     cwdSide.set(p, LOCAL_SIDE);
+  }
+  /** Drops one Side from every cwd claim (Remove Side, Self filtering): a path another Side also claimed stays with that Side. */
+  function dropCwdOwner(id: string) {
+    for (const [p, owners] of [...cwdOwners]) {
+      if (!owners.delete(id)) continue;
+      if (owners.size === 0) cwdOwners.delete(p);
+      else if (owners.size === 1) cwdSide.set(p, [...owners][0]!);
+    }
+    for (const [c, owner] of [...cwdSide]) if (owner === id) {
+      const owners = cwdOwners.get(c);
+      if (owners?.size) cwdSide.set(c, [...owners][0]!);
+      else cwdSide.delete(c);
+    }
   }
 
   /**
@@ -1345,18 +1365,38 @@ export function createSides(opts: {
   }
 
   /**
-   * Side of a path: a Windows path is local; a POSIX path belongs to the side of the longest known cwd containing it (on a
-   * POSIX hub the local list's cwds count too: "local"), else to the only ready side. ponytail: the same POSIX path in two
-   * sides goes to the one learned last, and a bind mount at the same path on the host and in a container goes to local on a
-   * POSIX hub; carry the side in every request if that matters.
+   * Side of a path (legacy fallback when a request carries no explicit `side`): a Windows path is local; a POSIX path belongs
+   * to the side of the longest known cwd containing it, else to the side of the known cwds inside it when they all belong to one
+   * side (a repository root above a session cwd), else to the only ready side. A path claimed by more than one Side is ambiguous
+   * (`conflict`) rather than going to whichever Side was learned last; new requests carry their side explicitly (ADR 0046).
    */
-  function pathSide(p: unknown): string | undefined {
-    if (typeof p !== "string" || !p.startsWith("/")) return undefined;
-    let best: [string, string] | undefined;
-    for (const [cwd, id] of cwdSide) if (within(p, cwd) && (!best || cwd.length > best[0].length)) best = [cwd, id];
-    if (best || opts.posixLocal) return best?.[1];
+  function pathLookup(p: unknown): { side?: string; conflict: boolean } {
+    if (typeof p !== "string" || !p.startsWith("/")) return { conflict: false };
+    const ownersOf = (key: string, fallback: string) => cwdOwners.get(key) ?? new Set([fallback]);
+    let best: string | undefined;
+    let bestLen = -1;
+    for (const cwd of cwdSide.keys()) if (within(p, cwd) && cwd.length > bestLen) (best = cwd), (bestLen = cwd.length);
+    if (best !== undefined) {
+      const owners = ownersOf(best, cwdSide.get(best)!);
+      return owners.size > 1 ? { conflict: true } : { side: [...owners][0]!, conflict: false };
+    }
+    const inside = new Set<string>();
+    for (const [cwd, id] of cwdSide) {
+      if (!within(cwd, p)) continue;
+      for (const owner of ownersOf(cwd, id)) inside.add(owner);
+    }
+    if (inside.size > 1) return { conflict: true };
+    if (inside.size === 1) return { side: [...inside][0]!, conflict: false };
+    if (opts.posixLocal) return { conflict: false };
     const ready = [...sides.values()].filter((s) => s.state === "ready");
-    return ready.length === 1 ? ready[0]!.id : undefined;
+    return { side: ready.length === 1 ? ready[0]!.id : undefined, conflict: false };
+  }
+  function pathSide(p: unknown): string | undefined {
+    const r = pathLookup(p);
+    return r.conflict ? undefined : r.side;
+  }
+  function pathConflict(p: unknown): boolean {
+    return pathLookup(p).conflict;
   }
 
   /** One check per side at a time: a second request gets the running one's answer. */
@@ -1535,7 +1575,7 @@ export function createSides(opts: {
             Object.assign(s, { state: "off" as const, proc: undefined, starting: undefined });
             delete s.message;
           }
-          for (const [key, owner] of [...cwdSide]) if (owner === id) cwdSide.delete(key);
+          dropCwdOwner(id);
           for (const [key, owner] of [...sessionSide]) if (owner === id) sessionSide.delete(key);
           for (const [key, owner] of [...terminalSide]) if (owner === id) terminalSide.delete(key);
           routers.forEach((r) => r.detach(id));
@@ -1621,7 +1661,7 @@ export function createSides(opts: {
       clashed.delete(id);
       for (const [key, owner] of [...sessionSide]) if (owner === id) sessionSide.delete(key);
       for (const [key, owner] of [...terminalSide]) if (owner === id) terminalSide.delete(key);
-      for (const [key, owner] of [...cwdSide]) if (owner === id) cwdSide.delete(key);
+      dropCwdOwner(id);
       dynamic.delete(id);
       discovered.delete(id);
       if (!staticIds.has(id)) sides.delete(id);
@@ -1685,6 +1725,7 @@ export function createSides(opts: {
     claimCwd,
     markLocal,
     pathSide,
+    pathConflict,
     onChange(l: () => void) {
       changeListeners.add(l);
       return () => void changeListeners.delete(l);
@@ -2329,7 +2370,15 @@ export function createRouter(opts: {
     "settings.project": settingsChange,
   };
 
-  /** `fanOut` class: the router splits `push.focus` and `fs.watch` over the Hub and every ready side. */
+  /** The `unknown_side` (and, with `ready`, `side_not_ready`) error of a request that names a side explicitly, or undefined when it can be served. */
+  const explicitError = (msg: Msg, side: string, ready = false): ServerMessage | undefined => {
+    if (side === LOCAL_SIDE) return undefined;
+    if (!sides.has(side)) return { type: "error", reqId: msg.reqId, code: "unknown_side", message: `no such side: ${side}` };
+    if (ready && !conns.has(side)) return { type: "error", reqId: msg.reqId, code: "side_not_ready", message: `${sides.list().find((s) => s.id === side)?.label ?? side} is not running.` };
+    return undefined;
+  };
+
+  /** `fanOut` class: the router splits `push.focus` and `fs.watch` over the Hub and every ready side. An explicit `side` on `fs.watch` sends its paths to that node only. */
   async function fanOut(msg: Msg) {
     switch (msg.type) {
       case "push.focus":
@@ -2342,6 +2391,15 @@ export function createRouter(opts: {
         return opts.local(msg);
       case "fs.watch": {
         if (!Array.isArray(msg.paths)) return opts.local(msg);
+        const explicit = typeof msg.side === "string" && msg.side !== "" ? msg.side : undefined;
+        if (explicit !== undefined) {
+          const bad = explicitError(msg, explicit);
+          if (bad) return send(bad);
+          if (explicit === LOCAL_SIDE) return opts.local(msg);
+          const { side: _side, ...rest } = msg;
+          return forward(explicit, rest as ClientMessage);
+        }
+        for (const p of msg.paths as unknown[]) if (sides.pathConflict(p)) return send({ type: "error", reqId: msg.reqId, code: "side_conflict", message: "more than one side has this path" });
         const by = new Map<string, string[]>(all().map((id) => [id, []]));
         for (const p of msg.paths as unknown[]) by.get(sides.pathSide(p) ?? LOCAL_SIDE)?.push(p as string);
         const answers = await Promise.all([...by].map(([id, paths]) => call(id, { ...msg, paths } as ClientMessage)));
@@ -2368,18 +2426,22 @@ export function createRouter(opts: {
         return send(answer);
       }
       default: {
-        if (route.by === "named" && typeof msg.side === "string" && msg.side !== "" && msg.side !== LOCAL_SIDE && !sides.has(msg.side))
-          return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `no such side: ${msg.side}` });
-        // A forwardable route honours an explicit side first (ADR 0046): an unknown Side is refused, never routed by path to the Hub.
-        if (route.by !== "explicit" && route.by !== "named" && typeof msg.side === "string" && msg.side !== "" && msg.side !== LOCAL_SIDE && !sides.has(msg.side))
-          return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `no such side: ${msg.side}` });
-        let id: string | null;
+        const explicitSide = typeof msg.side === "string" && msg.side !== "" ? msg.side : undefined;
         if (route.by === "explicit") {
-          if (typeof msg.side !== "string" || msg.side === "") return send({ type: "error", reqId: msg.reqId, code: "bad_request", message: "this request must name a Side explicitly" });
-          if (msg.side !== LOCAL_SIDE && !sides.has(msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `no such side: ${msg.side}` });
-          if (msg.side !== LOCAL_SIDE && !conns.has(msg.side)) return send({ type: "error", reqId: msg.reqId, code: "side_not_ready", message: `${sides.list().find((s) => s.id === msg.side)?.label ?? msg.side} is not running.` });
-          id = msg.side;
-        } else {
+          if (explicitSide === undefined) return send({ type: "error", reqId: msg.reqId, code: "bad_request", message: "this request must name a Side explicitly" });
+          const bad = explicitError(msg, explicitSide, true);
+          if (bad) return send(bad);
+        } else if (explicitSide !== undefined) {
+          // A named side is authoritative in every forwardable class: an unknown side never falls back to path or the Hub. A known but
+          // offline side reaches its route so hub-side checks can still refuse it, then forward/call answers `side_not_ready`.
+          const bad = explicitError(msg, explicitSide);
+          if (bad) return send(bad);
+        }
+        if (explicitSide === undefined && (route.by === "path" || (route.by === "sessionOrPath" && typeof msg.sessionId !== "string")) && sides.pathConflict(msg.cwd ?? msg.path))
+          return send({ type: "error", reqId: msg.reqId, code: "side_conflict", message: "more than one side has this path" });
+        let id: string | null;
+        if (route.by === "explicit") id = explicitSide!;
+        else {
           id = await target(msg, route.by);
           if (id === null) return send(sideConflict(msg.reqId));
         }

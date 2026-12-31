@@ -21,7 +21,7 @@ const REMOTE: GitBranchInfo = {
   rebase: ["-c", "core.fsmonitor=false", "rebase", "refs/remotes/origin/feature"],
 };
 
-function mount() {
+function mount(side?: string) {
   const sent: { type: string; ref?: string }[] = [];
   const request = vi.fn(async (m: { type: string; ref?: string }) => {
     sent.push(m);
@@ -33,6 +33,7 @@ function mount() {
   view = render(BranchPopup as never, {
     client,
     cwd: "/p",
+    ...(side && { side }),
     busy: false,
     onRun: vi.fn(),
     branches: BRANCHES,
@@ -106,4 +107,17 @@ it("merge picker lists Local and Remote groups, both collapsible, and merges a p
   await vi.waitFor(() => expect(q("git-merge-dialog")).not.toBeNull());
   expect(sent.some((m) => m.type === "git.branch" && m.ref === REMOTE.ref)).toBe(true);
   expect(q("git-command")!.textContent).toContain("merge --no-edit origin/feature");
+});
+
+it("a Side branch popup sends git.branch with its explicit Side", async () => {
+  const { sent } = mount("wsl:Ubuntu");
+  await settle();
+  askPanel({ kind: "branch", action: "merge" });
+  await new Promise((r) => setTimeout(r, 10));
+  await settle();
+  await click(group("remoteGroup"));
+  const remoteFeature = kinds("remote").find((r) => r.textContent?.trim() === "origin/feature")!;
+  await click(remoteFeature);
+  await vi.waitFor(() => expect(q("git-merge-dialog")).not.toBeNull());
+  expect(sent.find((m) => m.type === "git.branch")).toMatchObject({ side: "wsl:Ubuntu", ref: REMOTE.ref });
 });

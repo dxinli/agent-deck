@@ -16,12 +16,12 @@ const STASHES = [
 ];
 const rowsOf = () => [...document.querySelectorAll<HTMLElement>("[data-testid=stash-row]")];
 
-async function setup(open = true) {
+async function setup(open = true, side?: string) {
   const request = vi.fn(async () => ({ stashes: STASHES }));
   const onRun = vi.fn();
   const client = { request } as unknown as ReturnType<typeof connect>;
   view?.unmount();
-  view = render(StashSection, { client, cwd: "/p", version: 0, busy: false, onRun, open });
+  view = render(StashSection, { client, cwd: "/p", ...(side && { side }), version: 0, busy: false, onRun, open });
   await settle();
   return { request, onRun };
 }
@@ -81,4 +81,9 @@ it("GH-722: the first stash drop confirm shows the Local history hint, the secon
   expect(q("rec-local-history"), "once ever").toBeNull();
   localStorage.clear();
   resetPageForTests();
+});
+
+it("a Side stash section loads git.stashList with its explicit Side", async () => {
+  const c = await setup(true, "wsl:Ubuntu");
+  expect(c.request).toHaveBeenCalledWith({ type: "git.stashList", cwd: "/p", side: "wsl:Ubuntu" });
 });

@@ -10,6 +10,7 @@ import { baseName, inDir } from "./paths.ts";
 import { editorKey, editorKeyParts } from "./pane-ref.ts";
 import { diskChanged, dropTabs, goneTab, isDirty, isMarkdown, mediaKind, movedPath, moveTabs, opened, openedMedia, pin, placeTab, readFailure, reload, restoredTab, saveBase, saved, type EditorTransport, type Tab } from "./files.ts";
 import { loadSaved, toSaved, writeSaved, type EditorStorage, type SavedDrafts, type SavedTab } from "./editor-persist.ts";
+import { withSide } from "./side-client.ts";
 
 type Client = ReturnType<typeof connect>;
 
@@ -118,6 +119,8 @@ export function createEditorStore(getClient: () => Client | undefined, storage: 
     if (!c) throw new Error("disconnected");
     return c;
   };
+  /** The client for a tab's Side: fs.* requests name it explicitly (ADR 0046); Hub-local tabs keep the plain client. */
+  const clientFor = (side: string) => withSide(client(), side);
   const prune = () => {
     for (const p of [...parked.keys()]) if (!state.tabs[p]) parked.delete(p);
   };
@@ -133,12 +136,12 @@ export function createEditorStore(getClient: () => Client | undefined, storage: 
   /** `draft`: a saved draft of the file (GH-366). A machine tab only ever uses `machine.read`; it never asks for `fs.media`. */
   const readTab = async (path: string, side: string, transport: EditorTransport, draft?: Pending["draft"]) => {
     if (transport === "machine") {
-      const r = await client().request<MachineReadResult>({ type: "machine.read", side, path });
+      const r = await clientFor(side).request<MachineReadResult>({ type: "machine.read", side, path });
       return machineTab(path, side, r, draft);
     }
     return mediaKind(path)
-      ? openedMedia(path, await client().request<FsMediaResult>({ type: "fs.media", path }), side, "fs")
-      : restoredTab(path, await client().request<FsReadResult>({ type: "fs.read", path }), draft, side, "fs");
+      ? openedMedia(path, await clientFor(side).request<FsMediaResult>({ type: "fs.media", path }), side, "fs")
+      : restoredTab(path, await clientFor(side).request<FsReadResult>({ type: "fs.read", path }), draft, side, "fs");
   };
 
   /** A saved entry read back: the tab, "keep" (disconnected: try again), or undefined (dropped). */
@@ -207,8 +210,8 @@ export function createEditorStore(getClient: () => Client | undefined, storage: 
     if (!current || current.transport === "machine") return;
     try {
       const tab = toText
-        ? opened(current.path, await client().request<FsReadResult>({ type: "fs.read", path: current.path }), current.side, "fs")
-        : openedMedia(current.path, await client().request<FsMediaResult>({ type: "fs.media", path: current.path }), current.side, "fs");
+        ? opened(current.path, await clientFor(current.side).request<FsReadResult>({ type: "fs.read", path: current.path }), current.side, "fs")
+        : openedMedia(current.path, await clientFor(current.side).request<FsMediaResult>({ type: "fs.media", path: current.path }), current.side, "fs");
       parked.delete(key);
       setTabs((ts) => (ts[key] ? { ...ts, [key]: ts[key]!.outside ? { ...tab, outside: true } : tab } : ts));
     } catch (e) {
@@ -222,7 +225,7 @@ export function createEditorStore(getClient: () => Client | undefined, storage: 
     if (!current) return;
     try {
       if (current.transport === "machine") {
-        const r = await client().request<MachineReadResult>({ type: "machine.read", side: current.side, path: current.path });
+        const r = await clientFor(current.side).request<MachineReadResult>({ type: "machine.read", side: current.side, path: current.path });
         const before = current.draft;
         update(key, (t) => {
           let next = diskChanged(t, r);
@@ -233,10 +236,10 @@ export function createEditorStore(getClient: () => Client | undefined, storage: 
         return;
       }
       if (current.media) {
-        const m = await client().request<FsMediaResult>({ type: "fs.media", path: current.path });
+        const m = await clientFor(current.side).request<FsMediaResult>({ type: "fs.media", path: current.path });
         return update(key, (t) => ({ ...t, media: m, mtime: m.mtime, error: undefined, notice: undefined }));
       }
-      const r = await client().request<FsReadResult>({ type: "fs.read", path: current.path });
+      const r = await clientFor(current.side).request<FsReadResult>({ type: "fs.read", path: current.path });
       const before = current.draft;
       update(key, (t) => diskChanged(t, r));
       // The draft was replaced by the disk version: a parked state would hold the old document.
@@ -276,7 +279,7 @@ export function createEditorStore(getClient: () => Client | undefined, storage: 
       } else {
         const timer = setTimeout(() => set((s) => ({ ...s, loading: key })), 150);
         try {
-          const r = await client().request<MachineReadResult>({ type: "machine.read", side, path });
+          const r = await clientFor(side).request<MachineReadResult>({ type: "machine.read", side, path });
           const before = existing.draft;
           const upgraded: Tab = (() => {
             let t: Tab = { ...existing, transport: "machine", media: undefined, error: undefined };
@@ -361,28 +364,28 @@ export function createEditorStore(getClient: () => Client | undefined, storage: 
         // A deleted file (restored draft): create it, then write without a base version. If it came back meanwhile, its content meets the draft as a conflict.
         if (t.gone) {
           try {
-            await client().request({ type: "machine.create", side: t.side, path: t.path });
+            await clientFor(t.side).request({ type: "machine.create", side: t.side, path: t.path });
           } catch (e) {
             if ((e as RequestError).code !== "exists") throw e;
             update(key, (cur) => ({ ...cur, gone: undefined, error: undefined }));
             return void refresh(key);
           }
         }
-        const r = await client().request<FsWriteResult>({ type: "machine.write", side: t.side, path: t.path, content, baseMtime: t.gone ? undefined : saveBase(t, overwrite) });
+        const r = await clientFor(t.side).request<FsWriteResult>({ type: "machine.write", side: t.side, path: t.path, content, baseMtime: t.gone ? undefined : saveBase(t, overwrite) });
         update(key, (cur) => pin(saved({ ...cur, gone: undefined }, content, r.mtime)));
         return;
       }
       // A deleted file (restored draft): create it, then write without a base version. If it came back meanwhile, its content meets the draft as a conflict.
       if (t.gone) {
         try {
-          await client().request({ type: "fs.create", path: t.path });
+          await clientFor(t.side).request({ type: "fs.create", path: t.path });
         } catch (e) {
           if ((e as RequestError).code !== "exists") throw e;
           update(key, (cur) => ({ ...cur, gone: undefined, error: undefined }));
           return void refresh(key);
         }
       }
-      const r = await client().request<FsWriteResult>({ type: "fs.write", path: t.path, content, baseMtime: t.gone ? undefined : saveBase(t, overwrite) });
+      const r = await clientFor(t.side).request<FsWriteResult>({ type: "fs.write", path: t.path, content, baseMtime: t.gone ? undefined : saveBase(t, overwrite) });
       update(key, (cur) => pin(saved({ ...cur, gone: undefined }, content, r.mtime)));
       set((s) => ({ ...s, gitNudge: s.gitNudge + 1 }));
     } catch (e) {

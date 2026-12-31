@@ -3,8 +3,9 @@
   import { untrack } from "svelte";
   import SparklesIcon from "@lucide/svelte/icons/sparkles";
   import SquareIcon from "@lucide/svelte/icons/square";
-  import { validateCommitMessage, type GitBranchInfo, type GitBranchResult, type GitCommitMessageResult, type GitCommitResult, type GitLogResult } from "@agent-deck/protocol";
+  import { LOCAL_SIDE, validateCommitMessage, type GitBranchInfo, type GitBranchResult, type GitCommitMessageResult, type GitCommitResult, type GitLogResult } from "@agent-deck/protocol";
   import type { connect } from "@web/client.ts";
+  import { withSide } from "@web/side-client.ts";
   import { COMMIT_ASK_EVENT, takeCommitAsk } from "@web/commit-ask.ts";
   import { commitGeneratorOf } from "@web/commit-generator.ts";
   import { commitPaths } from "@web/git-changes.ts";
@@ -26,6 +27,8 @@
 
   type Props = {
     client: Client;
+    /** The Side of the pane (ADR 0046): requests name it explicitly. */
+    side?: string;
     /** The repository the commit goes to. */
     cwd: string;
     exact?: boolean;
@@ -46,7 +49,8 @@
     /** Why commit message generation is unavailable for the session's CLI (GH-54); undefined = available. */
     generateGap?: string;
   };
-  let { client, cwd, exact, repoName, project, rows, checked, onChecked, base, onCommitted, onRollback, generateGap }: Props = $props();
+  let { client: rawClient, cwd, side = LOCAL_SIDE, exact, repoName, project, rows, checked, onChecked, base, onCommitted, onRollback, generateGap }: Props = $props();
+  const client = $derived(withSide(rawClient, side));
 
   const op = remoteOp(() => cwd);
   const running = $derived(op.current.running);
