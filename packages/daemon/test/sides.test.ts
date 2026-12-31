@@ -51,7 +51,7 @@ function inProcessSide(root = wslRoot, session = sideSession, onDaemon?: (d: Ret
   stdin.on("data", (d) => void sideFrames.push(String(d)));
   const stdout = new PassThrough();
   const exit = new EventEmitter();
-  const host = runSide({ ready: { schema: [1, 1], version: "1.0.0", startedBy: "attach" }, input: stdin, output: stdout, accept: side.accept, onEnd: () => exit.emit("exit", 0) });
+  const host = runSide({ ready: { schema: [2, 2], version: "1.0.0", startedBy: "attach" }, input: stdin, output: stdout, accept: side.accept, onEnd: () => exit.emit("exit", 0) });
   sidePush = host.push;
   return { stdin, stdout, stderr: new PassThrough(), kill: () => stdin.end(), on: (e, l) => exit.on(e, l) };
 }
@@ -848,7 +848,7 @@ describe("a side's running frames (GH-523)", () => {
   it("drive anyRunning and onRunning; its exit clears it", async () => {
     const stdout = new PassThrough();
     const exit = new EventEmitter();
-    stdout.write(JSON.stringify({ ready: true, schema: [1, 1], version: "1.0.0" }) + "\n");
+    stdout.write(JSON.stringify({ ready: true, schema: [2, 2], version: "1.0.0" }) + "\n");
     const proc: SideProcess = { stdin: new PassThrough(), stdout, stderr: new PassThrough(), kill: () => {}, on: (e, l) => exit.on(e, l) };
     const s = createSides({ targets: [wslSide("Ubuntu")], restartMs: [], spawn: async () => proc });
     const heard = vi.fn();
@@ -955,7 +955,7 @@ function scriptedSide(answer: (m: { type: string }) => unknown): SideProcess {
       if (f.m) stdout.write(JSON.stringify({ c: f.c, m: { type: "reply", reqId: f.m.reqId, result: answer(f.m) } }) + "\n");
     }
   });
-  stdout.write(JSON.stringify({ ready: true, schema: [1, 1], version: "1.0.0" }) + "\n");
+  stdout.write(JSON.stringify({ ready: true, schema: [2, 2], version: "1.0.0" }) + "\n");
   return { stdin, stdout, stderr: new PassThrough(), kill: () => {}, on: (e, l) => exit.on(e, l) };
 }
 
@@ -996,7 +996,7 @@ describe("local cwds on a POSIX hub", () => {
     const s = createSides({ targets: [], localLabel: "Linux", posixLocal: true, discoverMs: 0, discover: async () => [dockerSide("dev")], spawn: () => {
       // A side that is ready and never answers.
       const stdout = new PassThrough();
-      stdout.write(JSON.stringify({ ready: true, schema: [1, 1], version: "1.0.0" }) + "\n");
+      stdout.write(JSON.stringify({ ready: true, schema: [2, 2], version: "1.0.0" }) + "\n");
       return { stdin: new PassThrough(), stdout, stderr: new PassThrough(), kill: () => {}, on: () => {} } as unknown as SideProcess;
     } });
     await s.refresh();
@@ -1038,7 +1038,7 @@ describe("git frames", () => {
     const stdin = new PassThrough();
     const stdout = new PassThrough();
     const exit = new EventEmitter();
-    runSide({ ready: { schema: [1, 1], version: "1.0.0" },  input: stdin, output: stdout, accept: () => {}, ...(git && { git: git as never }) });
+    runSide({ ready: { schema: [2, 2], version: "1.0.0" },  input: stdin, output: stdout, accept: () => {}, ...(git && { git: git as never }) });
     return { proc: { stdin, stdout, stderr: new PassThrough(), kill: () => exit.emit("exit", 0), on: (e: "exit", l: (c: number | null) => void) => exit.on(e, l) } satisfies SideProcess, exit };
   };
 
@@ -1109,7 +1109,7 @@ describe("git frames", () => {
     const proc = { stdin, stdout, stderr: new PassThrough(), kill: () => exit.emit("exit", 0), on: (e: "exit", l: (c: number | null) => void) => exit.on(e, l) } satisfies SideProcess;
     const s = createSides({ targets: [wslSide("Ubuntu")], restartMs: [], spawn: async () => proc });
     const started = s.start("wsl:Ubuntu");
-    stdout.write(JSON.stringify({ ready: true, schema: [1, 1], version: "1.0.0" }) + "\n");
+    stdout.write(JSON.stringify({ ready: true, schema: [2, 2], version: "1.0.0" }) + "\n");
     await started;
     await expect(s.git("wsl:Ubuntu", { cwd: "/", args: ["fetch"], env: {}, killTree: true })).rejects.toMatchObject({ message: expect.stringMatching(/older version/) });
     s.close();

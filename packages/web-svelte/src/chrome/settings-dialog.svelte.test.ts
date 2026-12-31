@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PULL_REQUEST_TEMPLATE_MAX, type Settings } from "@agent-deck/protocol";
+import { PULL_REQUEST_TEMPLATE_MAX, type Settings, type SideDiscoveryResult, type SideInfo } from "@agent-deck/protocol";
 import type { Request } from "@web/client.ts";
 import { TEST_CAPABILITIES, TEST_CLI_CAPABILITIES } from "@web/test-fixtures.ts";
 import SettingsDialog from "./settings-dialog.svelte";
@@ -31,13 +31,17 @@ const SETTINGS = {
   app: { icon: "", name: "" },
 } as unknown as Settings;
 
-type Extra = { project?: { cwd: string; name: string }; overrides?: Settings["projects"]["overrides"]; onProjectSettings?: () => void; cliCapabilities?: typeof TEST_CLI_CAPABILITIES; defaultCli?: "claude" | "codex"; tabAutoClose?: "off" | "1h" | "1d" };
-async function render({ project, overrides, onProjectSettings, cliCapabilities, defaultCli, tabAutoClose }: Extra = {}) {
+type Extra = { project?: { cwd: string; name: string }; overrides?: Settings["projects"]["overrides"]; onProjectSettings?: () => void; cliCapabilities?: typeof TEST_CLI_CAPABILITIES; defaultCli?: "claude" | "codex"; tabAutoClose?: "off" | "1h" | "1d"; sides?: SideInfo[]; reply?: (msg: Request) => unknown };
+async function render({ project, overrides, onProjectSettings, cliCapabilities, defaultCli, tabAutoClose, sides, reply }: Extra = {}) {
   localStorage.removeItem("agent-deck.settingsGroup");
   let settings = { ...SETTINGS, ...(defaultCli && { sessions: { defaultCli } }), projects: { overrides: overrides ?? {} } } as Settings;
   const calls: Request[] = [];
   const request = vi.fn(async (msg: Request) => {
     calls.push(msg);
+    if (reply) {
+      const r = reply(msg);
+      if (r !== undefined) return r;
+    }
     if (msg.type === "settings.set") {
       const patch = msg.patch as Record<string, object>;
       settings = Object.fromEntries(Object.entries(settings).map(([k, v]) => [k, patch[k] ? { ...(v as object), ...patch[k] } : v])) as unknown as Settings;
@@ -45,7 +49,7 @@ async function render({ project, overrides, onProjectSettings, cliCapabilities, 
     if (msg.type === "perf.report") return { daemon: { pid: 1, since: 0, monitor: true, eld: { resolutionMs: 50 }, elu: 0, handlers: {}, spans: {}, children: {}, memory: [], worst: [], cost: { ownMs: 0, wallMs: 0 } } };
     return { settings, daemon: { host: "box" }, claudeAccounts: [], codexAccounts: [{ id: "cx1", name: "Codex Work" }] };
   });
-  const props = $state({ open: true, changed: 0, request: request as never, onClose: () => {}, project, onProjectSettings, ...(cliCapabilities && { cliCapabilities }), ...(tabAutoClose && { tabAutoClose, onTabAutoClose: () => {} }) });
+  const props = $state({ open: true, changed: 0, request: request as never, onClose: () => {}, project, onProjectSettings, ...(sides && { sides }), ...(cliCapabilities && { cliCapabilities }), ...(tabAutoClose && { tabAutoClose, onTabAutoClose: () => {} }) });
   app = mount(SettingsDialog, { target: document.body, props });
   await vi.waitFor(() => expect(calls.some((c) => c.type === "settings.get")).toBe(true));
   await Promise.resolve();
@@ -243,5 +247,98 @@ describe("Settings dialog", () => {
     pick("files");
     q("settings-history-enabled-overridden-open")!.click();
     expect(onProjectSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("Settings › Sides Add Side probes once when opened, refreshes on demand, shows agent-deck and switchable aliases", async () => {
+    let discovers = 0;
+    const fingerprint = (c: string) => c.repeat(64);
+    const first: SideDiscoveryResult = {
+      candidates: [
+        {
+          id: "docker:dev",
+          kind: "docker",
+          name: "dev",
+          label: "Docker: dev",
+          aliases: [
+            { id: "docker:dev", kind: "docker", name: "dev", label: "Docker: dev" },
+            { id: "ssh:devbox", kind: "ssh", name: "devbox", label: "SSH: devbox" },
+          ],
+          fingerprint: fingerprint("f"),
+          platform: "linux",
+          hostname: "devbox",
+          agentDeck: { version: "1.2.3", schema: [2, 2], compatible: true },
+        },
+        {
+          id: "ssh:plain",
+          kind: "ssh",
+          name: "plain",
+          label: "SSH: plain",
+          aliases: [{ id: "ssh:plain", kind: "ssh", name: "plain", label: "SSH: plain" }],
+          fingerprint: fingerprint("e"),
+          platform: "linux",
+          hostname: "plainbox",
+        },
+      ],
+    };
+    const second: SideDiscoveryResult = { candidates: [first.candidates[1]!] };
+    const { q, pick, calls } = await render({ sides: [{ id: "local", label: "Linux", state: "ready" }], reply: (m) => (m.type === "side.discover" ? (++discovers === 1 ? first : second) : undefined) });
+    pick("sides");
+    expect(q("add-side-panel")).toBeNull();
+    q("add-side-toggle")!.click();
+    await vi.waitFor(() => expect(q("side-candidate-docker:dev")).not.toBeNull());
+    expect(calls.filter((c) => c.type === "side.discover")).toHaveLength(1);
+    expect(q("side-candidate-ssh:plain")).not.toBeNull();
+    expect(q("side-candidate-name")!.textContent).toBe("Docker: dev");
+    expect(q("side-candidate-host")!.textContent).toContain("devbox");
+    const decks = [...document.querySelectorAll<HTMLElement>('[data-testid="side-candidate-agentdeck"]')];
+    expect(decks.map((d) => d.dataset.agentdeck)).toEqual(["running", "none"]);
+    expect(decks[0]!.textContent).toContain("Agent Deck running (1.2.3)");
+    expect(decks[1]!.textContent).toContain("No Agent Deck running");
+    // The merged candidate's alias is switchable.
+    q("side-candidate-alias-ssh:devbox")!.click();
+    flushSync();
+    expect(q("side-candidate-ssh:devbox")).not.toBeNull();
+    expect(q("side-candidate-name")!.textContent).toBe("SSH: devbox");
+    expect(q("side-candidate-alias-ssh:devbox")!.getAttribute("aria-pressed")).toBe("true");
+    // No background probing: still one request while the panel stays open.
+    await new Promise((r) => setTimeout(r, 30));
+    expect(calls.filter((c) => c.type === "side.discover")).toHaveLength(1);
+    // Refresh probes again and replaces the list.
+    q("add-side-refresh")!.click();
+    await vi.waitFor(() => expect(q("side-candidate-docker:dev")).toBeNull());
+    expect(calls.filter((c) => c.type === "side.discover")).toHaveLength(2);
+    expect(q("side-candidate-ssh:plain")).not.toBeNull();
+    // Closing and reopening the panel probes once more.
+    q("add-side-toggle")!.click();
+    flushSync();
+    expect(q("add-side-panel")).toBeNull();
+    q("add-side-toggle")!.click();
+    await vi.waitFor(() => expect(calls.filter((c) => c.type === "side.discover")).toHaveLength(3));
+  });
+
+  it("Settings › Sides Add Side offers the Add SSH host entry and reports a discovery failure", async () => {
+    let fail = true;
+    const { q, pick, calls } = await render({
+      sides: [{ id: "local", label: "Linux", state: "ready" }],
+      reply: (m) => {
+        if (m.type === "side.discover") return fail ? Promise.reject(new Error("older daemon")) : { candidates: [] };
+        if (m.type === "ssh.add") return { side: "ssh:added" };
+        return undefined;
+      },
+    });
+    pick("sides");
+    q("add-side-toggle")!.click();
+    await vi.waitFor(() => expect(q("add-side-error")?.textContent).toContain("older daemon"));
+    expect(q("add-ssh-host")).not.toBeNull();
+    fail = false;
+    q("add-ssh-host")!.click();
+    flushSync();
+    expect(q("add-ssh-host-dialog")).not.toBeNull();
+    const input = q("add-ssh-host-command") as HTMLInputElement;
+    type(input, "ssh me@newbox");
+    q("add-ssh-host-submit")!.click();
+    await vi.waitFor(() => expect(calls.some((c) => c.type === "ssh.add" && (c as { command?: string }).command === "ssh me@newbox")).toBe(true));
+    await vi.waitFor(() => expect(calls.filter((c) => c.type === "side.discover")).toHaveLength(2));
+    await vi.waitFor(() => expect(q("add-side-empty")).not.toBeNull());
   });
 });

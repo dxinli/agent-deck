@@ -284,7 +284,7 @@ describe("checkSshSide", () => {
       expect(args.slice(args.indexOf("-F"), args.indexOf("--"))).toEqual(["-F", "/s/cfg"]);
     }
     {
-      const hub = Buffer.from(JSON.stringify({ port: 1, pid: 2, version: "1.2.1", startedAt: "x", attach: "/s", schema: [1, 1], exec: ["/n", "/c.js"] })).toString("base64");
+      const hub = Buffer.from(JSON.stringify({ port: 1, pid: 2, version: "1.2.1", startedAt: "x", attach: "/s", schema: [2, 2], exec: ["/n", "/c.js"] })).toString("base64");
       const c = await check({ code: 0, stdout: `AGENT_DECK_CHECK installed=none\nAGENT_DECK_CHECK os=Linux\nAGENT_DECK_CHECK hub=${hub}\n` });
       expect(c).toMatchObject({ verdict: "installed", facts: { hub: { version: "1.2.1" } } });
     }

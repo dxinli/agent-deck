@@ -12,7 +12,7 @@ import { homedir } from "node:os";
 import { join, posix } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { perf, type PerfSpanHandle } from "./perf.ts";
-import { CHUNK_BYTES, LOCAL_SIDE, NODE_MIN, NODE_MIN_MAJOR, TRANSFER_MAX_BYTES, TRANSFER_MAX_ENTRIES, type ClientMessage, type FsChunkResult, type FsWalkResult, type MachineInfo, type PushPayload, type ServerMessage, type SettingsResult, type Settings, type SideCheck, type SideCheckFacts, type SideCheckReason, type SshAddResult, type DockerState, type SideInfo, type SidePhase, type SideSetup } from "@agent-deck/protocol";
+import { CHUNK_BYTES, LOCAL_SIDE, NODE_MIN, NODE_MIN_MAJOR, TRANSFER_MAX_BYTES, TRANSFER_MAX_ENTRIES, type ClientMessage, type FsChunkResult, type FsWalkResult, type MachineInfo, type PushPayload, type ServerMessage, type SettingsResult, type Settings, type SideCheck, type SideCheckFacts, type SideCheckReason, type SideDiscoveryResult, type SshAddResult, type DockerState, type SideInfo, type SidePhase, type SideSetup } from "@agent-deck/protocol";
 import type { BundleSource, Exec } from "./docker-side.ts";
 import type { GitRunOptions, GitRunOutput, GitRunner } from "./git-runner.ts";
 import { SideGone } from "./wsl-git.ts";
@@ -20,6 +20,7 @@ import { kindOf, nameOf, NOUN, sideTarget, startOptIn } from "./side-kinds.ts";
 import { archOf, isDarwin, safeKey, type BundleTarget } from "./side-bundle.ts";
 import { bundleParts, installMethodOf, NVM_LINE, parseTarget, sideBuild, TARGET_PROBE_LINES, TARGET_PROBE_LINES_POSIX, USABLE_NODE_FN, VER_FN, type ContainerTarget } from "./side-bundle.ts";
 import { HUB_PROBE, parseHub } from "./hub-probe.ts";
+import { discoverSideCandidates, handshakeCandidate, localFingerprint, type SideHandshakeResult } from "./side-handshake.ts";
 import { MEDIA_PIECE_TIMEOUT_MS } from "./media.ts";
 import type { Push } from "./push.ts";
 import { logPrefix, MAX_SIDE_LINE_CHARS, parseSideFrame, schemaOverlap, SIDE_SCHEMA, type Schema } from "./side-frame.ts";
@@ -621,6 +622,12 @@ export function createSides(opts: {
   addSshHost?: (command: string, alias?: string) => string;
   /** Read-only look at a side that is not running (`side.check`); this agent-deck's build key is `key`. */
   check?: (id: string) => Promise<SideCheck>;
+  /** Settings Side discovery (ADR-0046): raw candidates probed on demand by `side.discover`; never added to the normal side list. */
+  candidates?: () => Promise<SideTarget[]>;
+  /** Read-only handshake of a candidate id (ADR-0046); undefined when unreachable. Default: the built-in read-only probe. */
+  handshake?: (id: string) => Promise<SideHandshakeResult | undefined>;
+  /** This Hub's machine fingerprint for Self filtering; default: digest of the Hub's own platform, hostname and machine id. */
+  selfFingerprint?: () => Promise<string | undefined>;
   key?: () => string;
   /** Longest a check may take (default 30 s: a stopped WSL distro boots). */
   checkMs?: number;
@@ -665,6 +672,8 @@ export function createSides(opts: {
   maxLineChars?: number;
 }) {
   const sides = new Map<string, Side>(opts.targets.map((t) => [t.id, { ...t, state: "off", conns: new Map(), gits: new Map() }]));
+  /** Candidates identified as Self (ADR-0046): never listed, started or managed as a Side. */
+  const selfSides = new Set<string>();
   const localDirs = (opts.localDirs ?? (opts.posixLocal ? [homedir()] : [])).map((p) => posix.normalize(p).replace(/(.)\/+$/, "$1")).filter(canonical);
   const routers = new Set<Router>();
   const changeListeners = new Set<() => void>();
@@ -1237,15 +1246,53 @@ export function createSides(opts: {
   const missingRow = (id: string): SideInfo => ({ id, label: sideTarget(kindOf(id) ?? "wsl", nameOf(id)).label, state: "off", missing: true, autoStart: true });
 
   return {
-    /** Every side, local first. */
+    /** Every side, local first. Self candidates are never listed. */
     list: (): SideInfo[] => [
       { id: LOCAL_SIDE, label: opts.localLabel ?? "Windows", state: "ready", ...(opts.localMachine && { machine: opts.localMachine }) },
-      ...[...sides.values()].map(({ id, label, state, message, phase, bundle, fallback, nodeNote, update, updatePending, mismatch, machine }) => ({ id, label, state, ...(machine && { machine }), ...(message && { message }), ...(mismatch && { mismatch }), ...(phase && state === "starting" && { phase }), ...(bundle && state === "starting" && { bundle }), ...(fallback && (state === "starting" || state === "error" || (state === "off" && update)) && { fallback }), ...(nodeNote && state === "starting" && { nodeNote }), ...(saved.has(id) && { autoStart: true as const }), ...(updatePending && state === "ready" && { updatePending: true as const }), ...(saved.get(id)?.update === false && { autoUpdate: false as const }), ...(update && state === "off" && { update: true as const }) })),
-      ...[...saved.keys()].filter((id) => !sides.has(id)).map(missingRow),
+      ...[...sides.values()].filter((s) => !selfSides.has(s.id)).map(({ id, label, state, message, phase, bundle, fallback, nodeNote, update, updatePending, mismatch, machine }) => ({ id, label, state, ...(machine && { machine }), ...(message && { message }), ...(mismatch && { mismatch }), ...(phase && state === "starting" && { phase }), ...(bundle && state === "starting" && { bundle }), ...(fallback && (state === "starting" || state === "error" || (state === "off" && update)) && { fallback }), ...(nodeNote && state === "starting" && { nodeNote }), ...(saved.has(id) && { autoStart: true as const }), ...(updatePending && state === "ready" && { updatePending: true as const }), ...(saved.get(id)?.update === false && { autoUpdate: false as const }), ...(update && state === "off" && { update: true as const }) })),
+      ...[...saved.keys()].filter((id) => !sides.has(id) && !selfSides.has(id)).map(missingRow),
     ],
+    /** Settings-only discovery (ADR-0046): read-only handshake; drops failures/Self, merges equal fingerprints, clears saved Self records. */
+    async discoverCandidates(): Promise<SideDiscoveryResult> {
+      const { candidates, selfIds } = await discoverSideCandidates({
+        sources: opts.candidates ?? (() => Promise.resolve([])),
+        handshake: opts.handshake ?? ((id: string) => handshakeCandidate(id)),
+        selfFingerprint: opts.selfFingerprint ?? (() => localFingerprint()),
+      });
+      if (selfIds.length) {
+        let dirty = false;
+        for (const id of selfIds) {
+          selfSides.add(id);
+          if (saved.delete(id)) dirty = true;
+          attached.delete(id);
+          if (lists.delete(id)) (sigs.delete(id), (dirty = true));
+          clearTimeout(timers.get(id));
+          timers.delete(id);
+          const s = sides.get(id);
+          if (s) {
+            clearInterval(s.beat);
+            if (s.state === "ready" && s.proc) s.proc.kill();
+            delete s.lost;
+            delete s.updatingRemote;
+            delete s.updatePending;
+            s.conns.clear();
+            Object.assign(s, { state: "off" as const, proc: undefined, starting: undefined });
+            delete s.message;
+          }
+          for (const [key, owner] of [...cwdSide]) if (owner === id) cwdSide.delete(key);
+          for (const [key, owner] of [...sessionSide]) if (owner === id) sessionSide.delete(key);
+          for (const [key, owner] of [...terminalSide]) if (owner === id) terminalSide.delete(key);
+          routers.forEach((r) => r.detach(id));
+        }
+        opts.attached?.write([...attached]);
+        if (dirty) (persist(), writeCache());
+        changed();
+      }
+      return { candidates };
+    },
     /** "Start with Agent Deck" / "Update automatically" (side.prefs). False: no such side. Turning start on starts nothing now. */
     prefs(id: string, p: { start?: boolean; update?: boolean }): boolean {
-      if (!sides.has(id) && !saved.has(id)) return false;
+      if (selfSides.has(id) || (!sides.has(id) && !saved.has(id))) return false;
       if (p.start === false) {
         saved.delete(id);
         // A restart waiting for its timer shows `starting`: with the timer gone the side is off.
@@ -1276,7 +1323,7 @@ export function createSides(opts: {
     /** Last lists of the saved sides that are not ready. */
     cached: (): [string, unknown][] => [...lists].filter(([id]) => saved.has(id) && sides.get(id)?.state !== "ready").map(([id, j]) => [id, JSON.parse(j)]),
     docker: () => opts.dockerState?.(),
-    has: (id: string) => sides.has(id),
+    has: (id: string) => sides.has(id) && !selfSides.has(id),
     /** The Hub there was started by an attach (ADR 0023): only such a Hub gets this Hub's settings; a Hub the user started keeps its own. */
     attachStarted: (id: string) => sides.get(id)?.startedBy === "attach",
     check,
@@ -1829,6 +1876,14 @@ export function createRouter(opts: {
       // Read-only and the hub's own: never forwarded to a side.
       if (typeof msg.side !== "string" || !sides.has(msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `unknown side ${String(msg.side)}` });
       return send({ type: "reply", reqId: msg.reqId, result: await sides.check(msg.side) });
+    },
+    "side.discover": async (msg) => {
+      // Settings-only and strictly read-only (ADR-0046): never forwarded to a side and never fills the normal side list.
+      try {
+        return send({ type: "reply", reqId: msg.reqId, result: await sides.discoverCandidates() });
+      } catch (e) {
+        return send({ type: "error", reqId: msg.reqId, code: "side_discover_failed", message: (e as Error).message });
+      }
     },
     // A change of one Project (`settings.project`) syncs like a whole patch: each Side gets its own entries from the Hub's merged settings.
     "settings.set": settingsChange,

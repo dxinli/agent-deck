@@ -11,13 +11,13 @@ import type { PushPayload, ServerMessage } from "@agent-deck/protocol";
  */
 export const MAX_SIDE_LINE_CHARS = 128 * 1024 * 1024;
 
-/** The range `[min, max]` of side frame schemas this build speaks (ADR 0023: the contract between independently updated Hubs). Bump `max` when a frame is added, `min` when one is dropped. */
+/** The range `[min, max]` of side frame schemas this build speaks (ADR 0023 / ADR 0046: the contract between independently updated Hubs). Bump `max` when a frame is added, `min` when one is dropped. */
 export type Schema = readonly [number, number];
 // shortcut: AGENT_DECK_TEST_SCHEMA="min,max" is a test hook (e2e: a Hub of an incompatible schema); no other use.
 const testSchema = /^(\d+),(\d+)$/.exec(process.env.AGENT_DECK_TEST_SCHEMA ?? "");
-// The ready frame may carry the Side's machine facts (platform, HOME, roots; ADR 0015): an optional additive field, so
-// the schema range stays [1, 1] (older peers strip the unknown key and the Hub falls back when `machine` is absent).
-export const SIDE_SCHEMA: Schema = testSchema ? [Number(testSchema[1]), Number(testSchema[2])] : [1, 1];
+// ADR-0046: the Side frame schema is [2, 2] as the baseline for Side full support (Side sessions, explicit side routing, media proxy).
+// Old [1, x] Sides are not supported (Settings shows they need an update; no downgrade branch).
+export const SIDE_SCHEMA: Schema = testSchema ? [Number(testSchema[1]), Number(testSchema[2])] : [2, 2];
 export const schemaOverlap = (a: Schema, b: Schema) => a[0] <= b[1] && b[0] <= a[1];
 
 export type SideMachine = { platform: "linux" | "darwin" | "win32" | "other"; home?: string; roots: string[] };

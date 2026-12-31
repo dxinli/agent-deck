@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // Palette, quick open and prefix hint of the whole shell (reduced port of packages/web/src/app.test.tsx 134-297). Not run by the slice author.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SessionListItem } from "@agent-deck/protocol";
+import type { SessionListItem, SideCandidate, SideInfo } from "@agent-deck/protocol";
 import { TEST_CLI_CAPABILITIES, TEST_CLI_FIELDS, TEST_GAP_CAPABILITIES } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
 import { press, renderApp, replies, resetFakeDaemon, resize, sent, settle } from "./app-test-utils.svelte.ts";
@@ -143,6 +143,49 @@ describe("commands", () => {
     document.querySelector<HTMLElement>('[data-testid="open-settings"]')!.click();
     await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull(), { timeout: 5000 });
   });
+
+  it("Side candidates from Settings › Sides discovery stay in Settings, not in the normal Side selector", async () => {
+    const candidate: SideCandidate = {
+      id: "ssh:glean",
+      kind: "ssh",
+      name: "glean",
+      label: "SSH: glean",
+      aliases: [{ id: "ssh:glean", kind: "ssh", name: "glean", label: "SSH: glean" }],
+      fingerprint: "f".repeat(64),
+      platform: "linux",
+      hostname: "gleanbox",
+      agentDeck: { version: "1.2.3", schema: [2, 2], compatible: true },
+    };
+    const local: SideInfo = { id: "local", label: "Linux", state: "ready" };
+    const configured: SideInfo = { id: "ssh:box", label: "SSH: box", state: "ready" };
+    replies["session.list"] = { sessions: [item(A, "Alpha")], projects: ["/p/demo"], sides: [local, configured], cwdSides: {}, ssh: true };
+    replies["side.discover"] = { candidates: [candidate] };
+    replies["settings.get"] = { settings: {}, daemon: { host: "box" } };
+    replies["fs.list"] = { entries: [] };
+    page.unmount();
+    location.hash = `#${A}`;
+    page = renderApp();
+    await settle();
+    document.querySelector<HTMLElement>('[data-testid="open-settings"]')!.click();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="settings-dialog"]')).not.toBeNull(), { timeout: 10000 });
+    document.querySelector<HTMLElement>('[data-testid="settings-group-sides"]')!.click();
+    await settle();
+    document.querySelector<HTMLElement>('[data-testid="add-side-toggle"]')!.click();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="side-candidate-ssh:glean"]')).not.toBeNull(), { timeout: 5000 });
+    expect(document.querySelector('[data-testid="side-candidate-ssh:glean"]')!.textContent).toContain("Agent Deck running (1.2.3)");
+    expect(sent.filter((m) => m.type === "side.discover")).toHaveLength(1);
+    // Close Settings and open Open project: only the configured Side (from session.list) is part of the normal selector.
+    const close = [...document.querySelectorAll<HTMLElement>('[data-testid="settings-dialog"] button')].find((b) => b.getAttribute("aria-label") === "Close dialog");
+    close!.click();
+    await settle();
+    expect(document.querySelector('[data-testid="settings-dialog"]')).toBeNull();
+    document.querySelector<HTMLElement>('[data-testid="open-project"]')!.click();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="open-project-dialog"]')).not.toBeNull(), { timeout: 10000 });
+    await settle();
+    const dialogText = document.querySelector('[data-testid="open-project-dialog"]')!.textContent ?? "";
+    expect(dialogText).not.toContain("glean");
+    expect(document.querySelector('[data-testid="side-chooser"]')).not.toBeNull();
+  }, 20_000);
 
   it("a CLI without config dialogs shows them disabled in the palette with the reason, and opens none (GH-54)", async () => {
     replies["session.list"] = { sessions: [{ ...item(A, "Alpha"), cli: "codex", capabilities: TEST_GAP_CAPABILITIES }], projects: ["/p/demo"] };

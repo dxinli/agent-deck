@@ -1709,7 +1709,7 @@ describe("Remote browser Databases handoff", () => {
           }
         }
       });
-      stdout.write(JSON.stringify({ ready: true, schema: [1, 1], version: "1.0.0" }) + "\n");
+      stdout.write(JSON.stringify({ ready: true, schema: [2, 2], version: "1.0.0" }) + "\n");
       return { stdin, stdout, stderr: new PassThrough(), kill: () => {}, on: (event, listener) => exit.on(event, listener) };
     };
     const side = createSides({ targets: [wslSide("Ubuntu")], spawn, discoverMs: 0, discover: async () => [], posixLocal: true });

@@ -1,5 +1,6 @@
 // @module-tag contract
 // GH-549 / ADR 0023: the Side wire protocol. The frame lines below are pinned: a Hub reads every frame an attach server writes, and an attach server understands every line a Hub writes.
+import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { parseSideFrame, schemaOverlap } from "../src/side-frame.ts";
@@ -64,7 +65,7 @@ describe("an attach server serves the lines a Hub writes", () => {
     const sent: string[] = [];
     stdin.on("data", (b) => sent.push(...String(b).split("\n").filter(Boolean)));
     const stdout = new PassThrough();
-    stdout.write('{"ready":true,"killTree":true,"hb":true,"build":"old","schema":[1,1],"version":"1.1.0"}\n{"running":false}\n');
+    stdout.write('{"ready":true,"killTree":true,"hb":true,"build":"old","schema":[2,2],"version":"1.1.0"}\n{"running":false}\n');
     const proc: SideProcess = { stdin, stdout, stderr: new PassThrough(), kill: () => {}, on: () => {} };
     vi.useFakeTimers();
     try {
@@ -77,7 +78,7 @@ describe("an attach server serves the lines a Hub writes", () => {
       await vi.advanceTimersByTimeAsync(2_000); // heartbeats
       const shapes = new Set(sent.map((l) => JSON.stringify(Object.keys(JSON.parse(l)).sort())));
       expect([...shapes].every((x) => SHAPES.includes(x)), [...shapes].join(" ")).toBe(true);
-      expect(sent[0]).toBe('{"hello":{"schema":[1,1]}}');
+      expect(sent[0]).toBe('{"hello":{"schema":[2,2]}}');
       sides.close();
     } finally {
       vi.useRealTimers();
@@ -94,7 +95,29 @@ it("schemaOverlap: ranges that share a number overlap", () => {
   expect(schemaOverlap([3, 4], [1, 2])).toBe(false);
 });
 
-const mismatch = (remoteOlder: boolean) => ({ local: "1.2.0", remote: "1.0.0", localSchema: [1, 1] as [number, number], remoteOlder });
+describe("schema [2, 2] baseline (ADR-0046)", () => {
+  function readyProc(schema: [number, number], version: string): SideProcess {
+    const exit = new EventEmitter();
+    const stdout = new PassThrough();
+    const proc = { stdin: new PassThrough(), stdout, stderr: new PassThrough(), kill: () => exit.emit("exit", 0), on: (e: "exit", l: (c: number | null) => void) => exit.on(e, l) } as SideProcess;
+    setTimeout(() => stdout.write(JSON.stringify({ ready: true, schema, version }) + "\n"), 1);
+    return proc;
+  }
+  it("an old [1, x] Side shows the update-there mismatch; a newer Side means updating this Hub", async () => {
+    for (const [schema, version, remoteOlder] of [
+      [[1, 1], "1.1.0", true],
+      [[3, 3], "3.0.0", false],
+    ] as const) {
+      const sides = createSides({ targets: [sideTarget("ssh", "box")], spawn: () => readyProc([...schema] as [number, number], version), key: () => "2.0.0", version: "2.0.0" });
+      await expect(sides.start("ssh:box")).rejects.toThrow(remoteOlder ? "Update it there; it attaches by itself afterwards." : "Update this Agent Deck.");
+      const row = sides.list().find((s) => s.id === "ssh:box")!;
+      expect(row).toMatchObject({ state: "error", mismatch: { local: "2.0.0", remote: version, localSchema: [2, 2], remoteSchema: [...schema], remoteOlder } });
+      sides.close();
+    }
+  });
+});
+
+const mismatch = (remoteOlder: boolean) => ({ local: "1.2.0", remote: "1.0.0", localSchema: [2, 2] as [number, number], remoteOlder });
 it("mismatchMessage: an older remote is updated there, a newer remote means updating this Hub", () => {
   expect(mismatchMessage("SSH: box", mismatch(true))).toBe("SSH: box runs Agent Deck 1.0.0, this is 1.2.0: they cannot work together. Update it there; it attaches by itself afterwards.");
   expect(mismatchMessage("SSH: box", mismatch(false))).toBe("SSH: box runs Agent Deck 1.0.0, newer than this 1.2.0: they cannot work together. Update this Agent Deck.");
