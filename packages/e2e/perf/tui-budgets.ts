@@ -55,36 +55,60 @@ export const numberAt = (value: unknown, path: readonly string[]): number | unde
   return typeof cur === "number" && Number.isFinite(cur) ? cur : undefined;
 };
 
-/** Extract the flat metric map of a report/baseline (supports the legacy suite-a report shape as fallback). */
+const USER_TIMING_METRIC_PREFIX = "ut.";
+
+export type UserTimingSummary = { n: number; p50: number; p95: number; max: number };
+export type UserTimingReport = Record<string, UserTimingSummary>;
+
+const isUserTimingSummary = (value: unknown): value is UserTimingSummary => {
+  if (!value || typeof value !== "object") return false;
+  const v = value as Record<string, unknown>;
+  return ["n", "p50", "p95", "max"].every((k) => typeof v[k] === "number" && Number.isFinite(v[k]));
+};
+
+/** Flatten a report's `userTiming` summaries into additive gate metrics (`ut.<measure>.p50/p95/max`). */
+export function userTimingMetrics(value: unknown): MetricMap {
+  const out: MetricMap = {};
+  const ut = value && typeof value === "object" ? (value as { userTiming?: unknown }).userTiming : undefined;
+  if (!ut || typeof ut !== "object") return out;
+  for (const [name, summary] of Object.entries(ut as Record<string, unknown>)) {
+    if (!isUserTimingSummary(summary)) continue;
+    out[`${USER_TIMING_METRIC_PREFIX}${name}.p50`] = summary.p50;
+    out[`${USER_TIMING_METRIC_PREFIX}${name}.p95`] = summary.p95;
+    out[`${USER_TIMING_METRIC_PREFIX}${name}.max`] = summary.max;
+  }
+  return out;
+}
+
+/** Extract the flat metric map of a report/baseline (supports the legacy suite-a report shape as fallback, and
+ *  appends the additive User Timing metrics when the report/baseline carries them). */
 export function metricsOf(value: unknown): MetricMap {
   const out: MetricMap = {};
   if (!value || typeof value !== "object") return out;
   const m = (value as { metrics?: unknown }).metrics;
   if (m && typeof m === "object") {
     for (const [k, v] of Object.entries(m as Record<string, unknown>)) if (typeof v === "number" && Number.isFinite(v)) out[k] = v;
-    return out;
+  } else {
+    const legacy: [string, readonly string[]][] = [
+      ["a.keyToEchoP95", ["budgets", "median", "keyToEchoP95"]],
+      ["a.keyToEchoUnderLoadP95", ["budgets", "median", "keyToEchoUnderLoadP95"]],
+      ["a.keyToEchoPaintedP95", ["budgets", "median", "keyToEchoPaintedP95"]],
+      ["a.outputToPaintP95", ["budgets", "median", "outputToPaintP95"]],
+      ["a.reconnectWorst", ["reconnect", "worstFromOfflineMs"]],
+      ["a.replayWorst", ["replay", "worstAttachToFirstScreenMs"]],
+      ["a.burstElapsed", ["extras", "burst", "elapsedMs"]],
+      ["a.phoneOutputToPaintP95", ["extras", "phone", "outputToPaintP95"]],
+    ];
+    for (const [key, path] of legacy) {
+      const v = numberAt(value, path);
+      if (v !== undefined) out[key] = v;
+    }
   }
-  const legacy: [string, readonly string[]][] = [
-    ["a.keyToEchoP95", ["budgets", "median", "keyToEchoP95"]],
-    ["a.keyToEchoUnderLoadP95", ["budgets", "median", "keyToEchoUnderLoadP95"]],
-    ["a.keyToEchoPaintedP95", ["budgets", "median", "keyToEchoPaintedP95"]],
-    ["a.outputToPaintP95", ["budgets", "median", "outputToPaintP95"]],
-    ["a.reconnectWorst", ["reconnect", "worstFromOfflineMs"]],
-    ["a.replayWorst", ["replay", "worstAttachToFirstScreenMs"]],
-    ["a.burstElapsed", ["extras", "burst", "elapsedMs"]],
-    ["a.phoneOutputToPaintP95", ["extras", "phone", "outputToPaintP95"]],
-  ];
-  for (const [key, path] of legacy) {
-    const v = numberAt(value, path);
-    if (v !== undefined) out[key] = v;
-  }
+  Object.assign(out, userTimingMetrics(value));
   return out;
 }
 
-export type UserTimingSummary = { n: number; p50: number; p95: number; max: number };
-export type UserTimingReport = Record<string, UserTimingSummary>;
-
-/** Summarize standard User Timing measure entries by name into p50/p95/max (additive report section, not a gate input). */
+/** Summarize standard User Timing measure entries by name into p50/p95/max (additive report/gate section). */
 export function summarizeUserTiming(entries: readonly unknown[]): UserTimingReport {
   const buckets = new Map<string, number[]>();
   for (const raw of entries) {
@@ -100,6 +124,27 @@ export function summarizeUserTiming(entries: readonly unknown[]): UserTimingRepo
     const values = buckets.get(name)!.slice().sort((a, b) => a - b);
     const at = (q: number) => values[Math.min(values.length - 1, Math.floor(q * values.length))]!;
     out[name] = { n: values.length, p50: round(at(0.5)), p95: round(at(0.95)), max: round(values[values.length - 1]!) };
+  }
+  return out;
+}
+
+/** Aggregate per-run User Timing summaries across runs deterministically with median semantics: only measures present
+ *  in every run are kept; n is the rounded median sample count and p50/p95/max are the medians across runs. */
+export function aggregateUserTiming(runs: readonly (UserTimingReport | undefined | null)[]): UserTimingReport {
+  const present = runs.filter((r): r is UserTimingReport => !!r && typeof r === "object");
+  if (!present.length) return {};
+  const names = new Set<string>();
+  for (const report of present) for (const [name, summary] of Object.entries(report)) if (isUserTimingSummary(summary)) names.add(name);
+  const out: UserTimingReport = {};
+  for (const name of [...names].sort()) {
+    const summaries = present.map((report) => report[name]).filter(isUserTimingSummary);
+    if (summaries.length !== present.length) continue;
+    out[name] = {
+      n: Math.round(medianOf(summaries.map((x) => x.n))),
+      p50: round(medianOf(summaries.map((x) => x.p50))),
+      p95: round(medianOf(summaries.map((x) => x.p95))),
+      max: round(medianOf(summaries.map((x) => x.max))),
+    };
   }
   return out;
 }
@@ -125,14 +170,18 @@ export async function collectPageUserTiming(page: Page): Promise<UserTimingRepor
   return summarizeUserTiming(Array.isArray(entries) ? entries : []);
 }
 
-/** Compare current metrics against baseline metrics: >10% regression fails, >5% warns. Missing baseline metrics are skipped; a missing current metric for an existing baseline metric fails. */
+/** Compare current metrics against baseline metrics: >10% regression fails, >5% warns. Missing baseline metrics are skipped; a missing current metric for an existing baseline metric fails. Additive User Timing metrics are compared when the baseline contains them (and the active suite filter covers the baseline's suites). */
 export function compareGate(current: unknown, baseline: unknown, activeSuites?: Iterable<string>): GateResult {
   const curMap = metricsOf(current);
   const baseMap = metricsOf(baseline);
   const active = activeSuites ? new Set(activeSuites) : undefined;
+  const baselineSuites = baseline && typeof baseline === "object" && Array.isArray((baseline as { suites?: unknown }).suites) ? ((baseline as { suites: unknown[] }).suites.filter((x): x is string => typeof x === "string") as string[]) : undefined;
+  const compareUserTiming = !active || !baselineSuites || baselineSuites.every((s) => active.has(s));
   const checks: GateCheck[] = [];
   for (const key of Object.keys(baseMap).sort()) {
-    if (active && !active.has(key.split(".")[0]!)) continue;
+    if (key.startsWith(USER_TIMING_METRIC_PREFIX)) {
+      if (!compareUserTiming) continue;
+    } else if (active && !active.has(key.split(".")[0]!)) continue;
     const base = baseMap[key]!;
     if (!(base > 0)) continue;
     const cur = curMap[key];
@@ -296,7 +345,36 @@ export function selfCheck(): number {
     console.error("self-check failed: >50ms tasks in consecutive phases did not fail", ltConsecutive);
     return 1;
   }
-  console.log("self-check: PASS (relative 11% fails / 7% warns / missing current fails / missing baseline skipped; memory 6-10 vs 1-5 +11% fails, monotonic <=10% fails, stable passes; long task isolated warns, sustained and consecutive fail)");
+  // User Timing: additive gate metrics are compared only when the baseline carries them, and multi-run aggregation is median-based.
+  const utName = "agent-deck:terminal:attach";
+  const utBase = { metrics: { "a.keyToEchoP95": 10 }, userTiming: { [utName]: { n: 12, p50: 4, p95: 8, max: 12 } } };
+  const utSame = { metrics: { ...utBase.metrics }, userTiming: { [utName]: { n: 12, p50: 4, p95: 8, max: 12 } } };
+  const utPass = compareGate(utSame, utBase, ["a"]);
+  if (utPass.status !== "PASS" || utPass.failures.length || utPass.warnings.length) {
+    console.error("self-check failed: identical user timing did not pass cleanly", utPass);
+    return 1;
+  }
+  const utRegressed = { metrics: { ...utBase.metrics }, userTiming: { [utName]: { n: 12, p50: 4, p95: 9, max: 12 } } };
+  const utFail = compareGate(utRegressed, utBase, ["a"]);
+  if (utFail.status !== "FAIL" || !utFail.failures.some((f) => f.metric.startsWith(`${USER_TIMING_METRIC_PREFIX}${utName}.`) && f.metric.endsWith(".p95"))) {
+    console.error("self-check failed: User Timing >10% regression did not fail the gate", utFail);
+    return 1;
+  }
+  const utExtra = compareGate(utSame, { metrics: { "a.keyToEchoP95": 10 } }, ["a"]);
+  if (utExtra.status !== "PASS" || utExtra.checks.length !== 1) {
+    console.error("self-check failed: User Timing metrics without a baseline entry were not skipped", utExtra);
+    return 1;
+  }
+  const utAgg = aggregateUserTiming([
+    { [utName]: { n: 10, p50: 2, p95: 8, max: 10 } },
+    { [utName]: { n: 12, p50: 4, p95: 12, max: 14 } },
+    { [utName]: { n: 14, p50: 6, p95: 10, max: 16 } },
+  ]);
+  if (utAgg[utName]?.n !== 12 || utAgg[utName]?.p50 !== 4 || utAgg[utName]?.p95 !== 10 || utAgg[utName]?.max !== 14) {
+    console.error("self-check failed: multi-run User Timing aggregation did not use medians", utAgg);
+    return 1;
+  }
+  console.log("self-check: PASS (relative 11% fails / 7% warns / missing current fails / missing baseline skipped; memory 6-10 vs 1-5 +11% fails, monotonic <=10% fails, stable passes; long task isolated warns, sustained and consecutive fail; User Timing regression fails, absent baseline skipped, median aggregation deterministic)");
   return 0;
 }
 
@@ -1649,6 +1727,7 @@ function mergeBaseline(existing: unknown, current: Record<string, unknown>): Rec
     metrics: mergeMap(e.metrics, current.metrics, true),
     memory: mergeMap(e.memory, current.memory),
     longTasks: mergeMap(e.longTasks, current.longTasks),
+    userTiming: mergeMap(e.userTiming, current.userTiming),
   };
 }
 
@@ -1691,16 +1770,12 @@ async function dispatcherMain(argv: readonly string[]): Promise<number> {
   const memory: Record<string, MemoryWindowReport> = {};
   const longTasks: Record<string, LongTaskReport> = {};
   const details: Record<string, unknown> = {};
-  const userTiming: UserTimingReport = {};
+  const userTimingGroups: UserTimingReport[] = [];
   const runsData: Record<string, unknown> = {};
   let browserVersion: string | undefined;
   const collectBrowser = (r: Record<string, unknown>) => {
     const b = r.browser as { version?: unknown } | undefined;
     if (typeof b?.version === "string" && !browserVersion) browserVersion = b.version;
-  };
-  const mergeUserTiming = (r: Record<string, unknown>) => {
-    const ut = r.userTiming;
-    if (ut && typeof ut === "object") Object.assign(userTiming, ut as UserTimingReport);
   };
   const failChild = (what: string, r: { code: number | null; signal: string | null }) => {
     console.error(`test:perf: ${what} failed (exit ${r.code}, signal ${r.signal})`);
@@ -1726,7 +1801,10 @@ async function dispatcherMain(argv: readonly string[]): Promise<number> {
     }
     const report = JSON.parse(readFileSync(reportPath, "utf8")) as Record<string, unknown>;
     collectBrowser(report);
-    mergeUserTiming(report);
+    {
+      const ut = report.userTiming;
+      if (ut && typeof ut === "object") userTimingGroups.push(ut as UserTimingReport);
+    }
     Object.assign(metrics, Object.fromEntries(Object.entries(metricsOf(report)).filter(([k]) => k.startsWith("a."))));
     const mem = aggregateMemorySuite("a", [report]);
     if (mem) memory.a = mem;
@@ -1756,8 +1834,11 @@ async function dispatcherMain(argv: readonly string[]): Promise<number> {
       }
       const report = JSON.parse(readFileSync(reportPath, "utf8")) as Record<string, unknown>;
       collectBrowser(report);
-      mergeUserTiming(report);
       reports.push(report);
+    }
+    {
+      const ut = aggregateUserTiming(reports.map((r) => r.userTiming as UserTimingReport | undefined));
+      if (Object.keys(ut).length) userTimingGroups.push(ut);
     }
     const agg = aggregateWorkerRuns(reports, bcd);
     Object.assign(metrics, agg.metrics);
@@ -1786,8 +1867,11 @@ async function dispatcherMain(argv: readonly string[]): Promise<number> {
       }
       const report = JSON.parse(readFileSync(reportPath, "utf8")) as Record<string, unknown>;
       collectBrowser(report);
-      mergeUserTiming(report);
       reports.push(report);
+    }
+    {
+      const ut = aggregateUserTiming(reports.map((r) => r.userTiming as UserTimingReport | undefined));
+      if (Object.keys(ut).length) userTimingGroups.push(ut);
     }
     const agg = aggregateWorkerRuns(reports, ["e"]);
     Object.assign(metrics, agg.metrics);
@@ -1797,6 +1881,7 @@ async function dispatcherMain(argv: readonly string[]): Promise<number> {
     runsData.e = reports.map((r) => ({ topology: r.topology, broadcast: r.broadcast, rtt: r.rtt, daemons: r.daemons, hookChain: r.hookChain }));
   }
 
+  const userTiming = aggregateUserTiming(userTimingGroups);
   const env = collectEnvMeta();
   const meta = {
     label: opt.label,

@@ -3,8 +3,7 @@
 // and reload cursors. No Svelte runes, no DOM, no timers: the store keeps the `$state.raw` snapshot and calls these.
 import type { Part } from "@agent-deck/protocol";
 
-// Lightweight standard User Timing instrumentation (ADR-0050 §8): stable prefixed names, no serialization or
-// per-call string building, guarded when the Performance API is unavailable and never throwing into the caller.
+import { finishTiming, markTiming } from "./user-timing.ts";
 const TIMING_RESET = "agent-deck:transcript:reset";
 const TIMING_RESET_START = "agent-deck:transcript:reset-start";
 const TIMING_RESET_END = "agent-deck:transcript:reset-end";
@@ -14,21 +13,6 @@ const TIMING_MERGE_END = "agent-deck:transcript:merge-end";
 const TIMING_EVICT = "agent-deck:transcript:evict";
 const TIMING_EVICT_START = "agent-deck:transcript:evict-start";
 const TIMING_EVICT_END = "agent-deck:transcript:evict-end";
-
-const markTiming = (name: string): void => {
-  if (typeof performance === "undefined" || typeof performance.mark !== "function") return;
-  try {
-    performance.mark(name);
-  } catch {}
-};
-
-const finishTiming = (name: string, startMark: string, endMark: string): void => {
-  markTiming(endMark);
-  if (typeof performance === "undefined" || typeof performance.measure !== "function") return;
-  try {
-    performance.measure(name, startMark, endMark);
-  } catch {}
-};
 
 /** Default number of loaded parts kept in memory before evicting far pages (numeric, configurable by the caller). */
 export const DEFAULT_MAX_LOADED_TRANSCRIPT_PARTS = 5000;

@@ -23,14 +23,22 @@ export { initialHookState };
 /** Whether a parent Turn is unsettled: the turn flag is set or a permission card is open. */
 export const hookTurnActive = (s: HookLiveState): boolean => s.turn === true || s.card !== undefined;
 
-/** Whether the Session is idle at its prompt (the one predicate for prompt gating and idle settlement). */
-export const hookIdleAtPrompt = (s: HookLiveState): boolean => s.live === "idle" && !hookTurnActive(s);
+/** The derived turn phase shared by prompt gating and idle settlement. */
+export type HookTurnPhase = "at_prompt" | "idle_fallback" | "turn_running" | "other";
 
-/** Whether a CLI-turn is in flight (live `running` with an unsettled parent turn): the CLI's own idle status may settle it. */
-export const hookTurnRunning = (s: HookLiveState): boolean => s.live === "running" && hookTurnActive(s);
+/** The single derived predicate the manager's prompt gate (`at_prompt`) and both idle settlements (`idle_fallback`,
+ *  `turn_running`) read, so they can never draw opposite conclusions from different fields. */
+export const hookTurnPhase = (s: HookLiveState): HookTurnPhase =>
+  s.live === "idle" && !hookTurnActive(s) ? "at_prompt" : s.live === "running" ? (hookTurnActive(s) ? "turn_running" : "idle_fallback") : "other";
 
-/** Whether a running pane never established a turn (no-hook/legacy fallback): the idle timer may drop it to idle at its prompt. */
-export const hookIdleFallback = (s: HookLiveState): boolean => s.live === "running" && !hookTurnActive(s);
+/** Whether the Session is idle at its prompt (derived from `hookTurnPhase`). */
+export const hookIdleAtPrompt = (s: HookLiveState): boolean => hookTurnPhase(s) === "at_prompt";
+
+/** Whether a CLI-turn is in flight (derived from `hookTurnPhase`): the CLI's own idle status may settle it. */
+export const hookTurnRunning = (s: HookLiveState): boolean => hookTurnPhase(s) === "turn_running";
+
+/** Whether a running pane never established a turn (derived from `hookTurnPhase`): the idle timer may drop it to idle at its prompt. */
+export const hookIdleFallback = (s: HookLiveState): boolean => hookTurnPhase(s) === "idle_fallback";
 
 /** The settled idle state of a finished or abandoned turn, keeping the stopped prompt guard when requested. */
 export const hookSettleIdle = (s: HookLiveState, rememberPrompt = false): HookLiveState => ({

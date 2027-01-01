@@ -945,7 +945,7 @@ describe("keyed lifecycle mutex (ADR-0051 §3)", () => {
     return { promise, resolve, reject };
   };
 
-  it("same TUI session lifecycle actions are busy while another session's action completes in parallel", async () => {
+  it("same TUI session lifecycle actions queue while another session's action completes in parallel", async () => {
     const ids: string[] = [];
     const entered = makeGate();
     const gate = makeGate();
@@ -971,20 +971,66 @@ describe("keyed lifecycle mutex (ADR-0051 §3)", () => {
     writeTranscript(projectsDir, REAL, (b as { session: { cliSessionId: string } }).session.cliSessionId);
     const deleting = mgr.delete(idA);
     await entered.promise;
-    expect(await mgr.closeSession(idA)).toMatchObject({ code: "busy" });
-    expect(await mgr.restart(idA)).toMatchObject({ code: "busy" });
-    expect(await mgr.delete(idA)).toMatchObject({ code: "busy" });
-    // A different TUI session key is not blocked by the in-flight delete.
-    const closedB = await mgr.closeSession(idB);
-    expect(closedB).toMatchObject({ session: { id: idB, state: "exited" } });
+    let queuedSettled = 0;
+    const track = <T>(p: Promise<T>) => (p.then(() => queuedSettled++), p);
+    const closeA = track(mgr.closeSession(idA));
+    const restartA = track(mgr.restart(idA));
+    const deleteA = track(mgr.delete(idA));
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    // Every action on the held tui:<idA> key waits for the delete; a different key still runs in parallel.
+    expect(queuedSettled).toBe(0);
+    expect(await mgr.closeSession(idB)).toMatchObject({ session: { id: idB, state: "exited" } });
     gate.resolve();
     expect(await deleting).toBeUndefined();
+    // Queued actions run strictly after the delete, against the now-gone record.
+    expect(await closeA).toMatchObject({ code: "session_not_found" });
+    expect(await restartA).toMatchObject({ code: "session_not_found" });
+    expect(await deleteA).toMatchObject({ code: "session_not_found" });
     expect(mgr.list().map((r) => r.id)).toEqual([idB]);
     const rows = JSON.parse(readFileSync(join(dir, "tui-sessions.json"), "utf8")).sessions as { sessionId: string; state: string }[];
     expect(rows).toEqual([expect.objectContaining({ sessionId: idB, state: "exited" })]);
   });
 
-  it("explicit CLI conversation adoption is keyed by cli:<id>: a concurrent resume or delete is busy, another session creates in parallel", async () => {
+  it("same-key close, restart and delete queue in order and never overlap", async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "tui-mutex-order-projects-"));
+    const entered = makeGate();
+    const gate = makeGate();
+    let targetId: string | undefined;
+    let gateKill = true;
+    const run: TmuxRunner = async (argv) => {
+      if (argv[1] === "-V") return { status: 0, stdout: "tmux 3.4\n", stderr: "" };
+      if (argv.includes("kill-session") && gateKill && targetId && argv[argv.indexOf("-t") + 1] === tmuxNameOf(targetId)) {
+        gateKill = false;
+        entered.resolve();
+        await gate.promise;
+      }
+      return { status: 0, stdout: "", stderr: "" };
+    };
+    const { mgr } = setup({ run, projectsDir });
+    const created = await mgr.create({ cwd: REAL, name: "order" });
+    const session = (created as { session: { id: string; cliSessionId: string } }).session;
+    targetId = session.id;
+    writeTranscript(projectsDir, REAL, session.cliSessionId);
+    const closing = mgr.closeSession(session.id);
+    await entered.promise;
+    let settled = 0;
+    const restarting = mgr.restart(session.id);
+    const deleting = mgr.delete(session.id);
+    restarting.then(() => settled++);
+    deleting.then(() => settled++);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(settled).toBe(0);
+    gate.resolve();
+    expect(await closing).toMatchObject({ session: { id: session.id, state: "exited" } });
+    expect(await restarting).toMatchObject({ session: { id: session.id, state: "idle" }, resumed: true });
+    expect(await deleting).toBeUndefined();
+    expect(mgr.list()).toEqual([]);
+  });
+
+  it("explicit CLI conversation adoption is keyed by cli:<id>: a concurrent resume waits, an external delete queues, and another session creates in parallel", async () => {
     const projectsDir = mkdtempSync(join(tmpdir(), "tui-mutex-cli-projects-"));
     const resume = "aaaaaaaa-1111-2222-3333-444444444444";
     writeTranscript(projectsDir, REAL, resume);
@@ -1003,12 +1049,23 @@ describe("keyed lifecycle mutex (ADR-0051 §3)", () => {
     const { mgr } = setup({ run, projectsDir });
     const pending = mgr.create({ cwd: REAL, name: "resume", resumeSessionId: resume });
     await entered.promise;
-    expect(await mgr.create({ cwd: REAL, name: "dup", resumeSessionId: resume })).toMatchObject({ code: "busy" });
-    expect(await mgr.delete(resume)).toMatchObject({ code: "busy" });
-    // A fresh session uses its own TUI/CLI keys and completes while the resume is still in flight.
+    let dupSettled = false;
+    let deleteSettled = false;
+    const dup = mgr.create({ cwd: REAL, name: "dup", resumeSessionId: resume });
+    dup.then(() => (dupSettled = true));
+    const del = mgr.delete(resume);
+    del.then(() => (deleteSettled = true));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(dupSettled).toBe(false);
+    expect(deleteSettled).toBe(false);
+    // A fresh session uses its own TUI key and completes while the resume is still in flight.
     expect(await mgr.create({ cwd: REAL, name: "fresh" })).toHaveProperty("session");
     gate.resolve();
     expect(await pending).toMatchObject({ session: { cliSessionId: resume } });
+    expect(await dup).toMatchObject({ code: "session_owned" });
+    await del;
+    expect(deleteSettled).toBe(true);
   });
 
   it("structural create/close/restart/delete are persisted before each promise resolves", async () => {

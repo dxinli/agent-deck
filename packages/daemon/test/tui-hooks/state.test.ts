@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { CLI_HOOK_EVENT_KINDS, type CliHookEventKind } from "../../src/cli/adapter.ts";
 import type { TuiHookEvent } from "../../src/tui-hooks/events.ts";
-import { expireCard, hookIdleAtPrompt, hookIdleFallback, hookSettleIdle, hookTurnRunning, initialHookState, reduce, type HookLiveState } from "../../src/tui-hooks/state.ts";
+import { expireCard, hookIdleAtPrompt, hookIdleFallback, hookSettleIdle, hookTurnPhase, hookTurnRunning, initialHookState, reduce, type HookLiveState } from "../../src/tui-hooks/state.ts";
 
 // The hook→state reducer (GH-7 plan §2.3): pure, idempotent, out-of-order safe. It derives the runtime base state
 // (`running` / `needs_input` / `idle`) plus one display-only permission card; `attached` is never part of it. It does
@@ -260,11 +260,13 @@ const expectInvariant = (s: HookLiveState) => {
 describe("derived idle settlement predicates", () => {
   it("classifies running/idle turns from the shared live/turn/card predicate and settles idle consistently", () => {
     const idle = initialHookState();
+    expect(hookTurnPhase(idle)).toBe("at_prompt");
     expect(hookIdleAtPrompt(idle)).toBe(true);
     expect(hookTurnRunning(idle)).toBe(false);
     expect(hookIdleFallback(idle)).toBe(false);
 
     const running = run(idle, ev("UserPromptSubmit", { promptId: "p7" })).next;
+    expect(hookTurnPhase(running)).toBe("turn_running");
     expect(hookIdleAtPrompt(running)).toBe(false);
     expect(hookTurnRunning(running)).toBe(true);
     expect(hookIdleFallback(running)).toBe(false);
@@ -273,11 +275,13 @@ describe("derived idle settlement predicates", () => {
     expect(hookIdleAtPrompt(settled)).toBe(true);
 
     const card = run(idle, ev("PermissionRequest", { toolName: "Bash", summary: "Bash: x" })).next;
+    expect(hookTurnPhase(card)).toBe("other");
     expect(hookIdleAtPrompt(card)).toBe(false);
     expect(hookTurnRunning(card)).toBe(false);
     expect(hookIdleFallback(card)).toBe(false);
 
     const fallback: HookLiveState = { live: "running", turn: false, activity: "started" };
+    expect(hookTurnPhase(fallback)).toBe("idle_fallback");
     expect(hookIdleFallback(fallback)).toBe(true);
     expect(hookTurnRunning(fallback)).toBe(false);
     expect(hookSettleIdle(fallback)).toMatchObject({ live: "idle", turn: false, activity: undefined });

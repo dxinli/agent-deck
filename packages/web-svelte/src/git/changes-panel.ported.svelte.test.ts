@@ -1465,3 +1465,101 @@ it("a burst of fs.changed events for a listed file merges git.diff into one read
   expect(gitCalls(client, "git.diff")).toHaveLength(before + 1);
   expect(gitCalls(client, "git.diff").at(-1)!.fresh).toBeUndefined();
 });
+
+// ---- Restored live git-diff behavior (the dead session-view branch was removed by ADR-0054 §4) ----
+it("badges an existing empty file M (empty before, new content), not A", async () => {
+  saveDiffMode("uncommitted");
+  const git = { status: REPO, diff: D([{ status: "M", path: "e.ts", added: 1, removed: 0 }]), at: { [`${BASE}:e.ts`]: "" } };
+  const client = fakeClient({ "/p/e.ts": "x\n" }, git);
+  root.render(panel(client)); await settle();
+  await flush();
+  expect(rows()).toEqual(["Modified e.ts, +1 -0"]);
+  expect(el.querySelector("[data-testid=file-diff-header] [data-testid=change-badge]")!.textContent!.trim()).toBe("M");
+});
+
+it("says a file with zero net change has no changes instead of an empty diff", async () => {
+  saveDiffMode("uncommitted");
+  const git = { status: REPO, diff: D([{ status: "M", path: "a.ts", added: 0, removed: 0 }]), at: { [`${BASE}:a.ts`]: "a\n" } };
+  const client = fakeClient({ "/p/a.ts": "a\n" }, git);
+  root.render(panel(client)); await settle();
+  await flush();
+  const body = el.querySelector("[data-testid=file-diff]")!;
+  expect(body.textContent).toContain("No content changes");
+  expect(body.querySelector("[data-testid=diff-loading]")).toBeNull();
+  expect(body.querySelector("diffs-container")).toBeNull();
+});
+
+it("a file that was binary, too large or not UTF-8 before the base commit shows its state on the before side, not garbled text", async () => {
+  saveDiffMode("uncommitted");
+  const before: Record<string, { code: string; size?: number }> = {
+    "a.zip": { code: "binary", size: 2048 },
+    "photo.dat": { code: "binary", size: 4096 },
+    "u16.txt": { code: "not_utf8", size: 10 },
+    "big.log": { code: "too_large", size: 5 * 1024 ** 2 },
+  };
+  const git = { status: REPO, diff: D(Object.keys(before).map((path) => ({ status: "M" as const, path, added: 1, removed: 1 }))) };
+  const files = Object.fromEntries(Object.keys(before).map((p) => [`/p/${p}`, "now text\n"]));
+  const client = fakeClient(files, git);
+  (client.request as unknown as ReturnType<typeof vi.fn>).mockImplementation((async (m: { type: string; path: string }) => {
+    if (m.type === "git.status") return { status: REPO };
+    if (m.type === "git.diff") return { diff: git.diff };
+    if (m.type === "git.operation") return { operation: null };
+    if (m.type === "git.log") return { log: { commits: [], more: false, branches: [] } };
+    if (m.type === "git.fileAt") {
+      const f = before[m.path];
+      if (f) throw Object.assign(new Error(`${f.code} file: ${m.path}`), f);
+      return { content: "now text\n" };
+    }
+    return { content: "now text\n", mtime: 1 };
+  }) as never);
+  root.render(panel(client)); await settle();
+  await flush();
+  for (const [path, text] of [["a.zip", "Binary file, not shown"], ["photo.dat", "Binary file, not shown"], ["u16.txt", "File is not UTF-8 text, not shown"], ["big.log", "File too large to show"]]) {
+    await (el.querySelector<HTMLButtonElement>(`[data-testid=changed-file][aria-label*="${path}"]`)!.click(), undefined); await settle();
+    await flush();
+    expect(el.querySelector("[data-testid=file-diff]")!.textContent).toContain(text);
+    expect(el.querySelector("[data-testid=file-diff] [data-testid=diff-loading]")).toBeNull();
+  }
+});
+
+it("a file outside the session cwd has no Open in editor and keeps its absolute path in the header", async () => {
+  saveDiffMode("uncommitted");
+  const git = { status: null, diff: D([{ status: "M", path: "b.ts", added: 1, removed: 1 }], { prefix: "../q" }), at: { [`${BASE}:b.ts`]: "b = 1\n" } };
+  const client = fakeClient({ "/q/b.ts": "b = 2\n" }, git);
+  root.render(panel(client, { cwd: "/p", repos: R([own("/q")], "/p") })); await settle();
+  await flush();
+  expect(el.querySelector("[data-testid=open-in-editor]")).toBeNull();
+  const header = el.querySelector("[data-testid=file-diff-header]")!;
+  expect(header.textContent).toContain("b.ts");
+});
+
+it("the first git.diff and a mode switch are not fresh; an explicit Refresh is fresh", async () => {
+  saveDiffMode("uncommitted");
+  const client = fakeClient({}, { status: REPO, diff: D([]) });
+  root.render(panel(client)); await settle();
+  await flush();
+  expect(gitCalls(client, "git.diff").map((c) => (c as { fresh?: boolean }).fresh)).toEqual([undefined]);
+  await openSelect("diff-mode");
+  await pickItem(optionById("diff-mode-branch"));
+  await flush();
+  expect(gitCalls(client, "git.diff").map((c) => (c as { fresh?: boolean }).fresh)).toEqual([undefined, undefined]);
+  el.querySelector<HTMLButtonElement>("[data-testid=changes-refresh]")!.click(); await settle();
+  await flush();
+  expect(gitCalls(client, "git.diff").map((c) => (c as { fresh?: boolean }).fresh)).toEqual([undefined, undefined, true]);
+});
+
+it("below md: the mode select's 44px row holds no Reload button, the count sits in a second row, and the dead scope UI renders nowhere", async () => {
+  narrow = true;
+  saveDiffMode("uncommitted");
+  const git = { status: REPO, diff: D([{ status: "M", path: "a.ts", added: 1, removed: 1 }]), at: { [`${BASE}:a.ts`]: "a = 1\n" } };
+  const client = fakeClient({ "/p/a.ts": "a = 2\n" }, git);
+  root.render(panel(client)); await settle();
+  await flush();
+  expect(mode().className).toContain("h-11");
+  const first = mode().parentElement!;
+  expect(first.querySelector("button[aria-label='Reload from disk']")).toBeNull();
+  expect(first.textContent).not.toContain("1 file");
+  expect(el.textContent).toContain("1 file");
+  expect(el.querySelector("[data-testid=diff-scope-project]")).toBeNull();
+  expect(el.querySelector("[data-testid=diff-scope-all]")).toBeNull();
+});

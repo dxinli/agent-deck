@@ -9,7 +9,7 @@
 // every runtime listener (tui.detach, WS close cleanup, session close).
 //
 // Each claim also carries a bounded held-byte window for output/resize frames buffered while the screen snapshot is
-// read (default 4 MiB, ADR-0052 §4). The window latches `overflowed` without growing past its budget; ticket 226
+// read (default 4 MiB, ADR-0052 §4). The window latches `overflowed` without growing past its budget; the manager
 // consumes that flag to suspend the listener and send the reset frame. Nothing in this module performs I/O, calls a
 // callback or schedules a timer: it only computes state and returns the entries the caller must detach.
 import { Buffer } from "node:buffer";

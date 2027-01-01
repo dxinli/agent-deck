@@ -166,7 +166,7 @@ it("an attach failure enters backingOff, waits for a trigger, and manual retry/r
   expect(c.state.phase).toBe("attaching");
   expect(c.send({ type: "attachFailed", seq: 2 })).toEqual([]);
   expect(c.state.phase).toBe("backingOff");
-  // The reset event (slow-listener recovery, ticket 226) uses the same single attach path.
+  // The reset event (slow-listener recovery) uses the same single attach path.
   expect(c.send({ type: "reset" })).toEqual([{ type: "attach", seq: 3 }]);
   expect(c.state.phase).toBe("attaching");
   expect(c.send({ type: "attachFailed", seq: 3 })).toEqual([]);

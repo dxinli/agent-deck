@@ -291,7 +291,7 @@ it("Uncommitted: a folder checkbox checks every file under it, shows mixed as in
   expect([box("/p/src/a.ts").checked, box("/p/src/b.ts").checked]).toEqual([false, false]);
 });
 
-it("a git default in a non-git cwd falls back to the empty session view and says why", async () => {
+it("a git default in a non-git cwd falls back to session changes and says why", async () => {
   saveDiffMode("uncommitted");
   await show(fakeClient({ "/p/a.ts": "a = 2\n" }));
   expect(q("changes-not-git")!.textContent!.trim()).toBe("Not a git repository: showing session changes.");
@@ -511,4 +511,30 @@ it("a 1s burst of 50 fs.changed frames merges Changes git.diff into 100 ms windo
     vi.useRealTimers();
     vi.unstubAllGlobals();
   }
+});
+
+it("re-reads the changed file when it changes one more time (live)", async () => {
+  saveDiffMode("uncommitted");
+  const disk: Record<string, string> = { "/p/a.ts": "a = 2\n" };
+  const git = { status: REPO, diff: D([{ status: "M", path: "a.ts" }]), at: { [`${BASE}:a.ts`]: "a = 1\n" } };
+  const client = fakeClient(disk, git);
+  await show(client);
+  expect(rows()).toEqual(["Modified a.ts, +1 -1"]);
+  disk["/p/a.ts"] = "a = 2\nc\n";
+  client.changed("/p/a.ts");
+  await vi.waitFor(() => expect(rows()).toEqual(["Modified a.ts, +2 -1"]), { timeout: 1000 });
+});
+
+it("a changed active file reads only that file, not every changed file", { tags: ["regression"] }, async () => {
+  saveDiffMode("uncommitted");
+  const git = { status: REPO, diff: D([{ status: "M", path: "a.ts", added: 1, removed: 1 }, { status: "M", path: "b.ts", added: 1, removed: 1 }]), at: { [`${BASE}:a.ts`]: "a = 1\n", [`${BASE}:b.ts`]: "b = 1\n" } };
+  const client = fakeClient({ "/p/a.ts": "a = 2\n", "/p/b.ts": "b = 2\n" }, git);
+  await show(client);
+  const reads = () => gitCalls(client, "fs.read").map((m) => m.path);
+  expect(reads()).toEqual(["/p/a.ts"]);
+  // A new result for the active file A reads A only (the other changed file is not on screen / not read).
+  client.changed("/p/a.ts");
+  await vi.waitFor(() => expect(reads()).toEqual(["/p/a.ts", "/p/a.ts"]), { timeout: 1000 });
+  await click(document.querySelectorAll("[data-testid=changed-file]")[1]);
+  await vi.waitFor(() => expect(reads()).toEqual(["/p/a.ts", "/p/a.ts", "/p/b.ts"]), { timeout: 1000 });
 });

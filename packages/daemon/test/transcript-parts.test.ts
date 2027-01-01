@@ -28,7 +28,7 @@ describe("PartWindow", () => {
     expect(w.get("p199")?.id).toBe("p199");
   });
 
-  it("shrinks seen with the window and uses the source offset watermark to reject re-read evicted pages", () => {
+  it("shrinks seen with the window and uses the source offset watermark to reject re-read evicted pages", { tags: ["regression"] }, () => {
     const w = new PartWindow(4, Number.POSITIVE_INFINITY, 1);
     for (let i = 0; i < 10; i++) w.add(text(`p${i}`), i * 10);
     expect(w.length).toBe(4);
