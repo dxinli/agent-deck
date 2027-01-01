@@ -2,21 +2,23 @@
   import type { ContextUsage, TuiTranscriptMediaResult } from "@agent-deck/protocol";
   import { tick as nextTick } from "svelte";
   import type { Client } from "@/files/terminal-panel.types.ts";
-  import { MediaContext } from "@/lib/context";
+  import { MediaContext, TranscriptSessionContext } from "@/lib/context";
   import { t } from "@/lib/runes/i18n.svelte";
   import ContextGroup from "@/transcript/tool-card-context-group.svelte";
   import PartView from "@/transcript/timeline-part-view.svelte";
   import { resultOf, timelineKey } from "@/transcript/timeline.ts";
   import VirtualTimeline from "@/transcript/virtual-timeline.svelte";
   import { timeline, type TimelineItem } from "@web/store.ts";
+  import { DEFAULT_TRANSCRIPT_REFRESH_COALESCE_MS } from "@web/transcript-window.ts";
   import TurnNavigator from "./turn-navigator.svelte";
   import { TuiTranscript } from "./tui-transcript.svelte.ts";
 
   /** The read-only Transcript view of a TUI Session (GH-7 plan §2.6, DESIGN §9): request/reply pages from the
    *  transcript file, the images of human prompts inside their messages, the shared timeline renderers and the Turn
    *  navigator. It has no composer, no permission buttons and no SDK subscription: the terminal owns the conversation
-   *  (C1/C13). `tick` is the transcript.changed counter; a change refetches and merges (or refreshes the navigator
-   *  while a detached anchor window is shown). */
+   *  (C1/C13). `tick` is the transcript.changed counter; a visible change coalesces into one ≤100 ms round of
+   *  `tui.transcript` + `tui.transcriptPrompts` (in-flight deduped, stale replies dropped); a hidden panel only records
+   *  dirty and catches up immediately once on becoming visible. */
   interface Props {
     client: Client;
     sessionId: string;
@@ -24,13 +26,22 @@
     tick: number;
     /** An external TUI row: the daemon reads the transcript from this cwd (no record). */
     cwd?: string;
+    /** External terminal conversation: poll the transcript file every 3 s while pane and document are visible. */
+    poll?: boolean;
+    /** Whether the panel is actually visible (tab shown and the Transcript view active). Hidden: dirty marker only. */
+    visible?: boolean;
     /** The pane's shared latest context usage (tui.context), so the header and this view show the same value; when
      *  absent (an older daemon without tui.context), the Transcript's own usage stays the source. */
     contextUsage?: ContextUsage;
     /** Reports the Transcript's own context usage up to the Session header (the separate Transcript header is gone). */
     onContextUsage?: (usage: ContextUsage | undefined) => void;
   }
-  let { client, sessionId, tick, cwd, contextUsage, onContextUsage }: Props = $props();
+  let { client, sessionId, tick, cwd, poll = false, visible = true, contextUsage, onContextUsage }: Props = $props();
+  TranscriptSessionContext.set({
+    get current() {
+      return sessionId;
+    },
+  });
   const store = new TuiTranscript();
   const view = $derived(store.view);
   const items = $derived(timeline(view));
@@ -45,28 +56,169 @@
   MediaContext.set((partId, index) =>
     client
       .request<TuiTranscriptMediaResult>({ type: "tui.transcriptMedia", sessionId, partId, index, ...(cwd !== undefined && { cwd }) })
-      .then((r) => r.url),
+      .then((r) => ({ url: r.url, bytes: r.size })),
   );
-  // Load on mount and on every transcript.changed; a tick after the first merges (the user may have scrolled up).
-  let loadedKey = "";
+
+  const COALESCE_MS = DEFAULT_TRANSCRIPT_REFRESH_COALESCE_MS;
+  let docVisible = $state<boolean>(typeof document === "undefined" ? true : document.visibilityState === "visible");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let queued = false;
+  let inFlight: Promise<void> | undefined;
+  let inFlightGen = 0;
+  let roundAgain = false;
+  let dirty = true;
+  let loadedSession = "";
+
+  const clearTimer = () => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  };
+  const cancelRound = () => {
+    clearTimer();
+    queued = false;
+    inFlightGen++;
+    inFlight = undefined;
+    roundAgain = false;
+    store.cancelPending();
+  };
+  const runRound = () => {
+    timer = undefined;
+    if (!visible || !sessionId) return;
+    dirty = false;
+    const mySession = sessionId;
+    const myTick = tick;
+    const myCwd = cwd;
+    const myClient = client;
+    const gen = ++inFlightGen;
+    const load = store.load(myClient, mySession, { merge: myTick > 0, cwd: myCwd });
+    const prompts = store.loadPrompts(myClient, mySession, { cwd: myCwd });
+    inFlight = Promise.all([load, prompts])
+      .then(
+        () => undefined,
+        () => undefined,
+      )
+      .finally(() => {
+        if (inFlightGen !== gen) return;
+        inFlight = undefined;
+        if (roundAgain) {
+          roundAgain = false;
+          if (visible) scheduleRound(0);
+        }
+      });
+  };
+  const scheduleRound = (delayMs: number) => {
+    if (!visible) {
+      dirty = true;
+      return;
+    }
+    if (inFlight) {
+      dirty = true;
+      roundAgain = true;
+      return;
+    }
+    if (delayMs <= 0) {
+      if (!dirty || queued) return;
+      clearTimer();
+      queued = true;
+      queueMicrotask(() => {
+        queued = false;
+        if (!visible || !sessionId) return;
+        if (inFlight) {
+          dirty = true;
+          roundAgain = true;
+          return;
+        }
+        runRound();
+      });
+      return;
+    }
+    if (timer !== undefined || queued) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (!visible || !sessionId) return;
+      if (inFlight) {
+        dirty = true;
+        roundAgain = true;
+        return;
+      }
+      runRound();
+    }, delayMs);
+  };
+
+  // Session, visibility and tick changes: hidden only marks dirty; becoming visible immediately catches up once;
+  // visible tick changes coalesce into one ≤100 ms window.
+  let lastVisible = false;
+  let lastTick = 0;
+  let lastCwd: string | undefined;
   $effect(() => {
-    const key = `${sessionId}:${tick}`;
-    if (key === loadedKey) return;
-    loadedKey = key;
-    void store.load(client, sessionId, { merge: tick > 0, cwd });
-    void store.loadPrompts(client, sessionId, { cwd });
+    const sid = sessionId;
+    const shown = visible && (!poll || docVisible);
+    const tickNow = tick;
+    const cwdNow = cwd;
+    void client;
+    if (sid !== loadedSession) {
+      loadedSession = sid;
+      cancelRound();
+      store.reset(sid);
+      lastVisible = shown;
+      lastTick = tickNow;
+      lastCwd = cwdNow;
+      dirty = true;
+      if (shown) scheduleRound(0);
+      return;
+    }
+    const visibilityChanged = shown !== lastVisible;
+    const tickChanged = tickNow !== lastTick;
+    const cwdChanged = cwdNow !== lastCwd;
+    lastVisible = shown;
+    lastTick = tickNow;
+    lastCwd = cwdNow;
+    if (!shown) {
+      if (visibilityChanged || tickChanged || cwdChanged) dirty = true;
+      if (visibilityChanged) cancelRound();
+      return;
+    }
+    if (visibilityChanged || cwdChanged) {
+      dirty = true;
+      scheduleRound(0);
+      return;
+    }
+    if (tickChanged) {
+      dirty = true;
+      scheduleRound(COALESCE_MS);
+    }
   });
+  $effect(() => () => cancelRound());
+
   /** An external row has no agent-deck record, so the daemon polls no transcript for it: refresh the newest page and
-   *  the navigator while the terminal keeps writing (a reader scrolled up stays where it is). */
+   *  the navigator while the terminal keeps writing (a reader scrolled up stays where it is). Paused while the pane
+   *  or the document is hidden; returning visible immediately fetches once and restarts one single interval. */
   const EXTERNAL_POLL_MS = 3000;
   $effect(() => {
-    if (cwd === undefined) return;
-    const timer = setInterval(() => {
-      if (document.visibilityState !== "visible" || store.loading || store.loadingOlder || store.loadingNewer) return;
-      void store.load(client, sessionId, { merge: true, cwd });
-      void store.loadPrompts(client, sessionId, { cwd });
+    if (!poll || typeof document === "undefined") return;
+    const sync = () => (docVisible = document.visibilityState === "visible");
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => document.removeEventListener("visibilitychange", sync);
+  });
+  $effect(() => {
+    if (!poll) return;
+    const shown = visible;
+    const doc = docVisible;
+    const sid = sessionId;
+    const cl = client;
+    if (!shown || !doc) return;
+    dirty = true;
+    scheduleRound(0);
+    const pollTimer = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      if (store.loading || store.loadingOlder || store.loadingNewer) return;
+      void store.load(cl, sid, { merge: true, cwd });
+      void store.loadPrompts(cl, sid, { cwd });
     }, EXTERNAL_POLL_MS);
-    return () => clearInterval(timer);
+    return () => clearInterval(pollTimer);
   });
 
   let reveal = $state<{ key: string } | undefined>();
@@ -136,6 +288,7 @@
           loadingNewer={store.loadingNewer}
           {markerKeys}
           onActiveMarker={(k) => (activeAnchorId = k)}
+          onViewportAnchor={(k) => store.setViewportAnchor(k)}
           highlightKey={highlightId}
           {reveal}
           hasNewer={store.newer !== undefined}

@@ -1,9 +1,9 @@
 // @module-tag contract
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CODEX_MISSING_HINT, codexBin, findCodexBin } from "../../src/codex-bin.ts";
 import { codexStartCommand, createCodexAdapter, meetsCodexBaseline } from "../../src/cli/codex.ts";
 import type { CliVersionRun } from "../../src/cli/adapter.ts";
@@ -174,6 +174,91 @@ describe("Codex rollouts, titles and holders", () => {
     expect(await adapter.transcript.info(ID, { cwd })).toMatchObject({ summary: "Indexed title" });
   });
 
+  it("reuses the parsed session_index titles without re-reading an unchanged index file", async () => {
+    const home = temp("codex-index-");
+    const cwd = temp("codex-index-cwd-");
+    const file = writeRollout(home, ID, cwd, { firstPrompt: "Fallback prompt" });
+    const index = join(home, "session_index.jsonl");
+    writeFileSync(index, JSON.stringify({ id: ID, thread_name: "First title" }) + "\n");
+    let indexStats = 0;
+    let indexReads = 0;
+    const adapter = createCodexAdapter({
+      codexHome: home,
+      fs: {
+        statSync: (p) => {
+          if (p === index) indexStats++;
+          return statSync(p);
+        },
+        readFileSync: (p, encoding) => {
+          if (p === index) indexReads++;
+          return readFileSync(p, encoding);
+        },
+      },
+    });
+    for (let i = 0; i < 4; i++) expect(await adapter.transcript.info(ID, { cwd })).toMatchObject({ summary: "First title" });
+    expect(indexReads).toBe(1);
+    expect(indexStats).toBeGreaterThanOrEqual(4);
+    const reader = adapter.transcript.reader!;
+    expect(await reader.title({ file, id: ID, cwd })).toBe("First title");
+    expect(await reader.title({ file, id: ID, cwd })).toBe("First title");
+    expect(indexReads).toBe(1);
+    expect(indexStats).toBeGreaterThanOrEqual(6);
+
+    // A changed fingerprint reloads the index and serves the new title; unchanged queries reuse that map too.
+    writeFileSync(index, JSON.stringify({ id: ID, thread_name: "Renamed index title" }) + "\n");
+    expect(await adapter.transcript.info(ID, { cwd })).toMatchObject({ summary: "Renamed index title" });
+    expect(indexReads).toBe(2);
+    expect(await reader.title({ file, id: ID, cwd })).toBe("Renamed index title");
+    expect(indexReads).toBe(2);
+  });
+
+  it("caches a located rollout path and backs off unknown ids for 5s", async () => {
+    const home = temp("codex-locate-");
+    const cwd = temp("codex-locate-cwd-");
+    const sessionsDir = join(home, "sessions");
+    const file = writeRollout(home, ID, cwd, { firstPrompt: "hi" });
+    const missing = "ffffffff-1111-2222-3333-444444444444";
+    let clock = 10_000;
+    let scans = 0;
+    const adapter = createCodexAdapter({
+      codexHome: home,
+      now: () => clock,
+      fs: {
+        readdirSync: ((p: string, o?: { withFileTypes?: boolean }) => {
+          if (p === sessionsDir) scans++;
+          return o?.withFileTypes ? readdirSync(p, { withFileTypes: true }) : readdirSync(p);
+        }) as never,
+      },
+    });
+    expect(adapter.transcript.file(cwd, ID)).toBe(file);
+    const afterKnown = scans;
+    expect(afterKnown).toBeGreaterThan(0);
+    expect(adapter.transcript.file(cwd, ID)).toBe(file);
+    expect(adapter.transcript.exists(cwd, ID)).toBe(true);
+    expect(scans).toBe(afterKnown);
+
+    expect(adapter.transcript.file(cwd, missing)).toBeUndefined();
+    const afterMissing = scans;
+    expect(afterMissing).toBe(afterKnown + 1);
+    clock += 4_999;
+    expect(adapter.transcript.file(cwd, missing)).toBeUndefined();
+    expect(adapter.transcript.exists(cwd, missing)).toBe(false);
+    expect(scans).toBe(afterMissing);
+
+    const late = writeRollout(home, missing, cwd, { firstPrompt: "late" });
+    clock += 1;
+    expect(adapter.transcript.file(cwd, missing)).toBe(late);
+    const afterLate = scans;
+    expect(afterLate).toBe(afterMissing + 1);
+    expect(adapter.transcript.file(cwd, missing)).toBe(late);
+    expect(scans).toBe(afterLate);
+
+    // A vanished cached path invalidates and rescans instead of sticking to a removed file.
+    rmSync(late);
+    expect(adapter.transcript.file(cwd, missing)).toBeUndefined();
+    expect(scans).toBe(afterLate + 1);
+  });
+
   it("lists, stamps, patches and owns compressed .jsonl.zst rollouts, ignoring corrupt compressed files", async () => {
     const home = temp("codex-home-");
     const cwd = temp("codex-cwd-");
@@ -266,7 +351,7 @@ describe("Codex rollouts, titles and holders", () => {
     } finally {
       await stopHolder(holder);
     }
-    expect(adapter.liveHolders().size).toBe(0);
+    await vi.waitFor(() => expect(adapter.liveHolders().size).toBe(0), { timeout: 2_000 });
     expect(existsSync(missing)).toBe(false);
   });
 
@@ -281,8 +366,85 @@ describe("Codex rollouts, titles and holders", () => {
     const ino = statSync(lock).ino;
     const table = join(home, "proc-locks");
     writeFileSync(table, `1: FLOCK  ADVISORY  WRITE 4321 00:1a:${ino} 0 EOF\n2: POSIX  ADVISORY  WRITE 4322 00:1a:${ino + 1} 0 EOF\n`);
-    const adapter = createCodexAdapter({ codexHome: home, procLocksPath: table });
+    let tableReads = 0;
+    const adapter = createCodexAdapter({
+      codexHome: home,
+      procLocksPath: table,
+      fs: {
+        readFileSync: (p, encoding) => {
+          if (p === table) tableReads++;
+          return readFileSync(p, encoding);
+        },
+      },
+    });
     expect(adapter.liveHolders().get(ID)).toEqual({ sdk: false });
+    expect(tableReads).toBe(1);
+    expect(adapter.liveHolders().get(ID)).toEqual({ sdk: false });
+    expect(tableReads).toBe(2);
+  });
+
+  it("probes the holder fallback asynchronously in bounded batches and serves a coalesced snapshot", async () => {
+    const home = temp("codex-holders-async-");
+    const locksDir = join(home, "thread-writer-locks");
+    mkdirSync(locksDir, { recursive: true });
+    const ids = [ID, ID2, CHILD, "dddddddd-1111-2222-3333-444444444444", "eeeeeeee-1111-2222-3333-444444444444", "ffffffff-1111-2222-3333-444444444444"];
+    for (const id of ids) writeFileSync(join(locksDir, `${id}.lock`), "");
+    let active = 0;
+    let maxActive = 0;
+    let probes = 0;
+    const adapter = createCodexAdapter({
+      codexHome: home,
+      procLocksPath: join(home, "missing-proc-locks"),
+      now: () => 1_000,
+      flockTimeoutMs: 500,
+      flock: async (path) => {
+        probes++;
+        active++;
+        maxActive = Math.max(maxActive, active);
+        await new Promise((r) => setTimeout(r, 15));
+        active--;
+        return path.endsWith(`${ID}.lock`);
+      },
+    });
+    expect(adapter.liveHolders().size).toBe(0);
+    adapter.liveHolders();
+    adapter.liveHolders();
+    await vi.waitFor(() => expect(adapter.liveHolders().get(ID)).toEqual({ sdk: false }), { timeout: 500 });
+    expect(adapter.liveHolders().get(ID2)).toBeUndefined();
+    expect(probes).toBe(ids.length);
+    expect(maxActive).toBeLessThanOrEqual(4);
+    expect(maxActive).toBeGreaterThan(1);
+    expect(await adapter.transcript.probe!.heldBy("/cwd", ID)).toBe(true);
+    expect(probes).toBe(ids.length);
+  });
+
+  it("times out a hanging flock fallback probe without wedging the snapshot", async () => {
+    const home = temp("codex-holders-timeout-");
+    const locksDir = join(home, "thread-writer-locks");
+    mkdirSync(locksDir, { recursive: true });
+    writeFileSync(join(locksDir, `${ID2}.lock`), "");
+    let clock = 1_000;
+    let hang = true;
+    let calls = 0;
+    const adapter = createCodexAdapter({
+      codexHome: home,
+      procLocksPath: join(home, "missing-proc-locks"),
+      now: () => clock,
+      flockTimeoutMs: 20,
+      flock: async (path) => {
+        calls++;
+        if (hang) return new Promise(() => {});
+        return path.endsWith(`${ID2}.lock`);
+      },
+    });
+    adapter.liveHolders();
+    await new Promise((r) => setTimeout(r, 60));
+    expect(adapter.liveHolders().size).toBe(0);
+    clock += 150;
+    hang = false;
+    adapter.liveHolders();
+    await vi.waitFor(() => expect(adapter.liveHolders().get(ID2)).toEqual({ sdk: false }), { timeout: 500 });
+    expect(calls).toBe(2);
   });
 
   it("discovers a new conversation first from the lock file, then from its rollout, and follows a /clear to the new id", async () => {
@@ -333,7 +495,8 @@ describe("Codex rollouts, titles and holders", () => {
     const home = temp("codex-home-");
     const cwd = temp("codex-cwd-");
     const other = temp("codex-other-");
-    const adapter = createCodexAdapter({ codexHome: home });
+    let clock = 1_000_000;
+    const adapter = createCodexAdapter({ codexHome: home, now: () => clock });
     const rt = { cwd, stored: ID, fresh: false, createdAt: 1_000_000, newId: () => ID2 };
     expect(await adapter.transcript.resumeTarget({ ...rt, fresh: true })).toEqual({ cliSessionId: ID2, resumed: false, reason: "fresh" });
     expect(await adapter.transcript.resumeTarget(rt)).toEqual({ cliSessionId: ID2, resumed: false, reason: "no-file" });
@@ -346,7 +509,9 @@ describe("Codex rollouts, titles and holders", () => {
     writeRollout(home, ID2, other);
     expect(await adapter.transcript.resumeTarget({ ...rt, cwd: other, stored: undefined })).toMatchObject({ cliSessionId: ID2, resumed: true, reason: "newest" });
     const empty = temp("codex-empty-");
-    // The stored id's rollout lives under another cwd (the record moved directories): still resolvable by id.
+    // The stored id's rollout lives under another cwd (the record moved directories): still resolvable by id once the
+    // 5s negative lookup window expires.
+    clock += 5_000;
     expect(await adapter.transcript.resumeTarget({ ...rt, cwd: empty, stored: ID })).toEqual({ cliSessionId: ID, resumed: true, reason: "stored" });
     // A stored id with no rollout anywhere reports no-file (a fresh id, never --resume <unknown>).
     const missing = "ffffffff-1111-2222-3333-444444444444";

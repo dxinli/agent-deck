@@ -6,7 +6,7 @@
   import type { MarkdownPlugins } from "@web/markdown-plugins";
   import { backslashMathToDollars, markdownNeeds } from "@web/markdown-plugins";
   import { cn } from "@web/lib/utils";
-  import { AddonsContext, DetailsStreamingContext, VisualizeContext } from "@/lib/context";
+  import { AddonsContext, DetailsScopeContext, DetailsStreamingContext, VisualizeContext } from "@/lib/context";
   import { dark } from "@/lib/runes/theme.svelte";
   import MarkdownBlock from "./markdown-block.svelte";
   import MarkdownPlaceholders from "./markdown-placeholders.svelte";
@@ -43,6 +43,8 @@
   // Fences an addon draws (GH-516): its renderer is checked before mermaid and the code plugin. The built-in `visualize` renderer (GH-690) goes first.
   const addons = AddonsContext.get();
   const visualizeOn = VisualizeContext.get();
+  const detailsScopeRef = DetailsScopeContext.get();
+  const detailsScope = $derived(detailsScopeRef?.current);
   // Mermaid draws with its own palette: without the dark theme its lines vanish on a dark background.
   const isDark = dark();
   const mermaid = $derived({ config: { theme: isDark.current ? ("dark" as const) : ("default" as const) } });
@@ -129,6 +131,6 @@
 
 <div class={cn(ROOT, "w-full [&>*:first-child]:mt-0 [&>*:last-child]:mb-0", className)}>
   {#each blocks as block, i (i)}
-    <MarkdownBlock content={block} {remark} {rehype} isIncomplete={isAnimating && i === blocks.length - 1 && isCodeFenceIncomplete(block)} />
+    <MarkdownBlock content={block} {remark} {rehype} isIncomplete={isAnimating && i === blocks.length - 1 && isCodeFenceIncomplete(block)} {detailsScope} detailsBlock={i} />
   {/each}
 </div>

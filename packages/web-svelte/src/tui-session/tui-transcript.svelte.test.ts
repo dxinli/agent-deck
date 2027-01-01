@@ -1,6 +1,7 @@
 // @module-tag user-visible
 import { describe, expect, it, vi } from "vitest";
 import type { Client } from "@/files/terminal-panel.types.ts";
+import { timeline } from "@web/store.ts";
 import { TuiTranscript } from "./tui-transcript.svelte.ts";
 
 // The TUI transcript store (GH-7 plan §2.6): request/reply pages from tui.transcript, the newest-page merge on
@@ -184,6 +185,114 @@ describe("TuiTranscript", () => {
     };
     await store.load(client, "s1", { merge: true });
     expect(store.parts.map((p) => p.id)).toEqual(["u1", "a1", "u2", "a2", "a4", "u5"]);
+  });
+
+  it("preserves object references for unchanged same-id parts across a merge while replacing changed ones", async () => {
+    const pages: Record<string, { parts: unknown[]; older?: string; transcriptId?: string }> = {
+      newest: { parts: [user("u1", "one"), assistant("a1", "alpha")], older: "u1", transcriptId: "A" },
+    };
+    const { client } = fake(pages);
+    const store = new TuiTranscript();
+    await store.load(client, "s1");
+    const heldU1 = store.parts[0];
+    const heldA1 = store.parts[1];
+    pages.newest = { parts: [user("u1", "one"), assistant("a1", "alpha edited"), user("u3", "three")], older: "u1", transcriptId: "A" };
+    await store.load(client, "s1", { merge: true });
+    expect(store.parts.map((p) => p.id)).toEqual(["u1", "a1", "u3"]);
+    expect(store.parts[0]).toBe(heldU1);
+    expect(store.parts[1]).not.toBe(heldA1);
+    expect(store.parts[1]).toMatchObject({ id: "a1", text: "alpha edited" });
+    expect(store.view.parts.get("u1")).toBe(heldU1);
+  });
+
+  it("evicts farthest old pages only past the configurable window, keeps parts and view index bounded, and reloads an evicted boundary with its cursor", async () => {
+    const part = (id: string) => user(id, `text ${id}`);
+    const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => part(`p${from + i}`));
+    const pageRequests: { anchor?: string; after?: string; before?: string }[] = [];
+    const pages: Record<string, { parts: unknown[]; older?: string; transcriptId?: string }> = {
+      newest: { parts: range(201, 300), older: "p201" },
+      p201: { parts: range(101, 200), older: "p101" },
+      p101: { parts: range(1, 100) },
+      anchor201: { parts: range(201, 300), transcriptId: "A" },
+    };
+    const client = {
+      request: vi.fn(async (m: { type: string; before?: string; anchor?: string; after?: string }) => {
+        if (m.type !== "tui.transcript") return { epoch: "e1", reset: true, prompts: [] };
+        pageRequests.push({ ...(m.before !== undefined && { before: m.before }), ...(m.anchor !== undefined && { anchor: m.anchor }), ...(m.after !== undefined && { after: m.after }) });
+        if (m.anchor) return pages.anchor201!;
+        return pages[m.before ?? "newest"] ?? { parts: [], transcriptId: "A" };
+      }),
+    } as unknown as Client;
+    const store = new TuiTranscript({ maxLoadedTranscriptParts: 250 });
+    await store.load(client, "s1");
+    await store.olderPage(client);
+    // 200 loaded parts <= 250: nothing evicted and the older cursor still pages further back.
+    expect(store.parts).toHaveLength(200);
+    expect(store.older).toBe("p101");
+    // The user is reading the oldest loaded page when one more page prepends: the farthest (newest) page is evicted.
+    store.setViewportAnchor("p101");
+    await store.olderPage(client);
+    expect(store.parts.length).toBeLessThanOrEqual(250);
+    expect(store.parts.map((p) => p.id)).toEqual([...range(1, 100), ...range(101, 200)].map((p) => p.id));
+    expect(store.view.parts.size).toBe(store.parts.length);
+    expect(store.view.parts.has("p201")).toBe(false);
+    expect(store.newer).toBeTruthy();
+    // Scrolling down past the evicted boundary reloads the newest page through its cursor, with no duplicate ids.
+    store.setViewportAnchor("p200");
+    await store.newerPage(client);
+    expect(store.parts.length).toBeLessThanOrEqual(250);
+    const ids = store.parts.map((p) => p.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toContain("p201");
+    expect(store.view.parts.size).toBe(store.parts.length);
+    expect(pageRequests.some((r) => r.anchor === "p201" || r.after !== undefined)).toBe(true);
+  });
+
+  it("keeps the default 5,000-part window bounded and synchronized with the view index", async () => {
+    const part = (id: string) => user(id, id);
+    const pages: Record<string, { parts: unknown[]; older?: string }> = {
+      newest: { parts: Array.from({ length: 100 }, (_, i) => part(`p${5001 + i}`)), older: "p5001" },
+    };
+    // Requesting `before: pX` (X = a page's first part id) returns the 100 parts before pX; it is the page's older cursor.
+    for (let n = 49; n >= 0; n--) {
+      const from = n * 100 + 1;
+      const to = from + 99;
+      pages[`p${(n + 1) * 100 + 1}`] = {
+        parts: Array.from({ length: 100 }, (_, i) => part(`p${from + i}`)),
+        ...(n > 0 ? { older: `p${from}` } : {}),
+      };
+    }
+    const client = {
+      request: vi.fn(async (m: { type: string; before?: string }) => {
+        if (m.type !== "tui.transcript") return { epoch: "e1", reset: true, prompts: [] };
+        if (!m.before) return pages.newest!;
+        return pages[m.before] ?? { parts: [] };
+      }),
+    } as unknown as Client;
+    const store = new TuiTranscript();
+    await store.load(client, "s1");
+    for (let i = 0; i < 50 && store.older; i++) await store.olderPage(client);
+    expect(store.parts.length).toBeLessThanOrEqual(5000);
+    expect(store.parts.length).toBe(5000);
+    expect(store.view.parts.size).toBe(5000);
+    expect(new Set(store.parts.map((p) => p.id)).size).toBe(5000);
+  });
+
+  it("reuses the unchanged timeline item prefix across an append merge (lineage memo)", async () => {
+    const pages: Record<string, { parts: unknown[]; older?: string; transcriptId?: string }> = {
+      newest: { parts: [user("u1", "one"), assistant("a1", "reply")], older: "u1", transcriptId: "A" },
+    };
+    const { client } = fake(pages);
+    const store = new TuiTranscript();
+    await store.load(client, "s1");
+    const before = timeline(store.view);
+    pages.newest = { parts: [user("u1", "one"), assistant("a1", "reply"), user("u2", "two")], older: "u1", transcriptId: "A" };
+    await store.load(client, "s1", { merge: true });
+    const after = timeline(store.view);
+    expect(after).toHaveLength(3);
+    expect(after[0]).toBe(before[0]);
+    expect(after[1]).toBe(before[1]);
+    expect(after[2]).toMatchObject({ kind: "part", part: { id: "u2" } });
   });
 
   it("only ever requests tui.transcript (no session.subscribe, no event feed)", async () => {
