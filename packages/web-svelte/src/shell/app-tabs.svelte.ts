@@ -142,9 +142,6 @@ export function createTabs(app: App): TabsSlice {
     return next;
   }
 
-  const dirtyFileCount = (_ids: string[]) => 0;
-  const askDirtyFiles = (ids: string[]) => ids;
-
   function closeFromList(id: string) {
     const title = tabLabel(id);
     const wasActive = app.ws.store.get().active === id;
@@ -163,8 +160,7 @@ export function createTabs(app: App): TabsSlice {
     });
   }
 
-  function closeGroup(ids: string[], asked = false) {
-    if (!asked) ids = askDirtyFiles(ids);
+  function closeGroup(ids: string[]) {
     const before = app.ws.store.get().active;
     const { closed } = app.ws.store.dispatch({ type: "closeMany", ids });
     app.ws.afterOpen(before);
@@ -172,12 +168,12 @@ export function createTabs(app: App): TabsSlice {
   }
 
   function closeSeveral(ids: string[], message?: (n: number, title: string | undefined) => string, onUndo?: () => void) {
-    ids = askDirtyFiles(ids).filter((id) => app.ws.store.get().tabs.includes(id));
+    ids = ids.filter((id) => app.ws.store.get().tabs.includes(id));
     if (!ids.length) return;
     const wasActive = app.ws.store.get().active;
     const one = ids.length === 1 ? ids[0] : undefined;
     const title = one && (one === NEW_TAB ? t("app.main.newSession") : tabLabel(one));
-    const entries = closeGroup(ids, true);
+    const entries = closeGroup(ids);
     const prev = undoToast;
     const joined = prev && app.ui.toast?.key === prev.key && app.ui.toast.action ? prev.parts : [];
     const parts = [...joined, { entries, wasActive, onUndo }];
@@ -314,8 +310,6 @@ export function createTabs(app: App): TabsSlice {
     closeFromList,
     closeGroup,
     closeSeveral,
-    dirtyFileCount,
-    askDirtyFiles,
     tabFacts,
     cleanUp,
     cleanupInfo,

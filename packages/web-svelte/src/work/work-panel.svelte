@@ -33,9 +33,7 @@
     type WorkflowTarget,
     type SessionInfo,
   } from "@agent-deck/protocol";
-  import { sessionArtifacts } from "@web/artifacts.ts";
   import type { RequestError } from "@web/client.ts";
-  import type { SessionView } from "@web/store.ts";
   import { fsWatchRegistryFor, WATCH_PRIORITY } from "@web/fs-watch-registry.ts";
   import type { WorkGraphNode } from "@web/work-graph.ts";
   import { withSide } from "@web/side-client.ts";
@@ -52,7 +50,7 @@
   import WorkTicketDialog from "./work-ticket-dialog.svelte";
   import { isScratchPath, ticketBadge, trackerText, workErrorText, workSpecKey } from "./work-display.ts";
 
-  let { client: rawClient, cwd, side = LOCAL_SIDE, sessionView, visible = true, onOpenSession }: { client: Client; cwd: string; side?: string; sessionView?: SessionView; visible?: boolean; onOpenSession?: (sessionId: string, session?: SessionInfo) => void } = $props();
+  let { client: rawClient, cwd, side = LOCAL_SIDE, visible = true, onOpenSession }: { client: Client; cwd: string; side?: string; visible?: boolean; onOpenSession?: (sessionId: string, session?: SessionInfo) => void } = $props();
   /** Every Work request names its Side explicitly (ADR 0048); the Hub-local pane keeps the plain client. */
   const client = $derived(withSide(rawClient, side));
   /** Workflow actions run on the Hub only (ADR-0046); a Side Work pane keeps reading Specs / Tickets / Artifacts. */
@@ -176,7 +174,6 @@
     }
     return [...map.entries()].map(([feature, rows]) => ({ feature, rows }));
   });
-  const sessionRows = $derived(sessionView ? sessionArtifacts(sessionView) : []);
   const grillingRuns = $derived(runs.filter((run) => run.action === "grill-with-docs"));
   const trackerNotice = $derived(result ? trackerText(result.tracker) : undefined);
 
@@ -790,25 +787,7 @@
         {/each}
       {/if}
       <span class="mt-2 px-2 py-1 font-medium text-muted-foreground text-xs">{t("app.work.artifacts.session")}</span>
-      {#if !sessionView}
-        <p class="p-2 text-muted-foreground text-xs">{t("app.work.artifacts.noSession")}</p>
-      {:else if sessionRows.length === 0}
-        <p class="p-2 text-muted-foreground text-xs">{t("files.artifacts.empty")}</p>
-      {:else}
-        {#each sessionRows as row (row.partId)}
-          <button
-            type="button"
-            class={`flex flex-col items-start gap-0.5 rounded px-2 py-1 text-left ${activeSelection?.kind === "session" && activeSelection.partId === row.partId ? "bg-muted" : "hover:bg-muted/50"}`}
-            aria-pressed={activeSelection?.kind === "session" && activeSelection.partId === row.partId}
-            onclick={(e) => openArtifact({ kind: "session", partId: row.partId }, e.currentTarget)}
-            data-testid="session-artifact-row"
-            data-artifact-part={row.partId}
-          >
-            <span class="max-w-full truncate text-sm">{row.title || t("files.artifacts.untitled")}</span>
-            {#if row.fileName}<span class="max-w-full truncate text-muted-foreground text-xs">{row.fileName}</span>{/if}
-          </button>
-        {/each}
-      {/if}
+      <p class="p-2 text-muted-foreground text-xs">{t("app.work.artifacts.noSession")}</p>
     </nav>
   {/if}
 
@@ -848,7 +827,7 @@
     workflowError={actionError}
     onAction={(action) => activeTicket && void runWorkflowAction(action, { kind: "ticket", id: activeTicket.id })}
   />
-  <WorkArtifactDialog {client} {cwd} view={sessionView} selection={activeSelection} artifact={activeArtifact} opener={artifactOpener} refreshSeq={detailSeq} onClose={closeArtifact} onChanged={listChanged} />
+  <WorkArtifactDialog {client} {cwd} selection={activeSelection} artifact={activeArtifact} opener={artifactOpener} refreshSeq={detailSeq} onClose={closeArtifact} onChanged={listChanged} />
   <WorkGrillDialog
     open={grillOpen}
     busy={grillBusy}
