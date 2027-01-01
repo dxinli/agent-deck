@@ -518,6 +518,63 @@ describe("tui.transcriptMedia through the area", () => {
     // A cache miss reads the JSONL through the locator; the rotated file is missing, so the read yields no bytes (GET 404 later).
     await expect(entry.src.read(0, 0)).resolves.toBeUndefined();
   });
+
+  it("reads nonce bytes on demand from the locator after the returned payload object is released and mutated", { tags: ["regression"] }, async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "tui-projects-release-"));
+    const { tui, call, media } = setup(recording().run, undefined, undefined, undefined, { projectsDir, incrementalTranscripts: true });
+    const created = await tui.create({ cwd: REAL, name: "release" });
+    const id = (created as { session: { id: string; cliSessionId: string } }).session.id;
+    const claudeId = (created as { session: { cliSessionId: string } }).session.cliSessionId;
+    const file = transcriptFile(projectsDir, REAL, claudeId);
+    mkdirSync(join(file, ".."), { recursive: true });
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+    writeFileSync(
+      file,
+      JSON.stringify({
+        type: "user",
+        uuid: "u1",
+        parentUuid: null,
+        sessionId: claudeId,
+        cwd: REAL,
+        message: { role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: png.toString("base64") } }, { type: "text", text: "look" }] },
+      }) + "\n",
+    );
+    const raw = tui.transcriptMedia.bind(tui);
+    let sealed = false;
+    const touched: string[] = [];
+    let returned: { mime: string; base64: string; locator?: { file: string; cli: string; transcriptId: string; cwd: string; partId: string; index: number } } | undefined;
+    let calls = 0;
+    tui.transcriptMedia = async (sessionId: string, partId: string, index: number, cwd?: string) => {
+      calls++;
+      // A second payload resolution after signing would mean the nonce went back to the retained result.
+      if (calls > 1) return { code: "not_found", message: "no second payload read" };
+      const res = await raw(sessionId, partId, index, cwd);
+      if ("code" in res) return res;
+      returned = res;
+      return new Proxy(res, {
+        get(target, prop, receiver) {
+          if (sealed) touched.push(String(prop));
+          return Reflect.get(target, prop, receiver);
+        },
+      });
+    };
+    const out = await call("tui.transcriptMedia", { sessionId: id, partId: "u1", index: 0 });
+    expect(out[0]).toMatchObject({ type: "reply", result: { mime: "image/png", size: png.length } });
+    const entry = [...media.values()][0] as {
+      src: { read: (o: number, l: number) => Promise<{ data: string; size: number; mtime: number; mime: string } | undefined>; locator?: { file: string } };
+    };
+    expect(entry.src.locator?.file).toBe(file);
+    expect(returned).toBeDefined();
+    // Drop/mutate the returned payload object after signing: the nonce must hold only its small locator metadata and
+    // read the exact bytes from the file on demand, never depending on the retained payload object.
+    sealed = true;
+    returned!.base64 = "A".repeat(1024 * 1024 + 8);
+    returned!.locator = undefined;
+    returned!.mime = "text/plain";
+    await expect(entry.src.read(0, 0)).resolves.toEqual({ data: "", size: png.length, mtime: 0, mime: "image/png" });
+    await expect(entry.src.read(1, 4)).resolves.toEqual({ data: png.subarray(1, 5).toString("base64"), size: png.length, mtime: 0, mime: "image/png" });
+    expect(touched).toEqual([]);
+  });
 });
 
 describe("tui.image through the area", () => {

@@ -2304,7 +2304,7 @@ export function createRouter(opts: {
   };
   /** The optional `reset` field of `terminal.output` is the approved recovery frame (data: ""): older clients ignore it. */
   const sendTerminalReset = (side: string, terminalId: string) =>
-    send({ type: "terminal.output", terminalId, data: "", reset: true, side } as unknown as ServerMessage);
+    send({ type: "terminal.output", terminalId, data: "", reset: true, side });
   /** Delivers one terminal stream frame and ends shell terminal ownership on exit (TUI terminals resolve by session ownership). */
   function deliverTerminalFrame(side: string, frame: TerminalFrameMessage): void {
     if (frame.type === "terminal.exit") {

@@ -189,10 +189,21 @@
   };
   /** The cell-column line of a row that may hold a marker (undefined skips the row without reading its cells). */
   const imageMarkerLine = (tm: Terminal, y: number): string | undefined => (rowMayHaveImage(tm, y) ? imageLine(tm, y) : undefined);
+  /** A terminal is visible only while its tab/pane is shown and its box is laid out: hidden tabs skip overlay scans and
+   *  the offscreen-pause resume hack. */
+  const terminalBoxVisible = (tm: Terminal | undefined, el: HTMLDivElement | undefined) =>
+    shown && !!tm?.element && !!el?.offsetParent && !!el.clientWidth && !!el.clientHeight;
+  const clearImageBoxes = () => {
+    if (imageFrame) {
+      cancelAnimationFrame(imageFrame);
+      imageFrame = 0;
+    }
+    if (imageBoxes.length) imageBoxes = [];
+  };
   const refreshImageBoxes = () => {
     const tm = term?.t;
-    if (!imageSrc || !tm) {
-      if (imageBoxes.length) imageBoxes = [];
+    if (!imageSrc || !tm || !terminalBoxVisible(tm, box)) {
+      clearImageBoxes();
       return;
     }
     // Scan the buffer before touching layout: the common TUI frame has no placeholder, and reading rects after xterm's
@@ -230,7 +241,12 @@
     if (!same) imageBoxes = out;
   };
   const scheduleImageBoxes = () => {
-    if (!imageSrc || imageFrame) return;
+    if (!imageSrc) return;
+    if (!terminalBoxVisible(term?.t, box)) {
+      clearImageBoxes();
+      return;
+    }
+    if (imageFrame) return;
     imageFrame = requestAnimationFrame(() => {
       imageFrame = 0;
       refreshImageBoxes();
@@ -449,7 +465,7 @@
           syncingGeometry = false;
         }
       };
-      const boxVisible = () => !disposed && !!tm.element && !!el.offsetParent && !!el.clientWidth && !!el.clientHeight;
+      const boxVisible = () => !disposed && terminalBoxVisible(tm, el);
       /** Repaint a visible terminal whose renderer was paused while the browser window was occluded. */
       const repaint = () => {
         if (!boxVisible() || document.visibilityState === "hidden") return;
@@ -492,8 +508,9 @@
         }
       };
       const show = () => {
-        // A box of 0 size (a split squeezed out): no open, no 2-col fit sent to the shell; the ResizeObserver calls again with the size.
-        if (disposed || !fontReady || !el.offsetParent || !el.clientWidth || !el.clientHeight) {
+        // A box of 0 size (a split squeezed out) or a hidden tab: no open, no 2-col fit sent to the shell; the
+        // ResizeObserver/visibility change calls again once it is really on screen.
+        if (disposed || !fontReady || !shown || !el.offsetParent || !el.clientWidth || !el.clientHeight) {
           wasHidden = true;
           return;
         }
@@ -509,6 +526,7 @@
         if (wasHidden) tm.refresh?.(0, tm.rows - 1);
         wasHidden = false;
         if (opened) void enableWebgl();
+        scheduleImageBoxes();
       };
       // Thin adapter over the pure attach/replay controller: phases, monotonic attach/replay sequences and late-result
       // dropping live in the controller; this closure executes its descriptive effects with xterm and the wire props.
@@ -904,6 +922,19 @@
     untrack(() => {
       v.show();
       if (focusShell.current && !touchPrimary()) v.t.focus();
+    });
+  });
+
+  $effect(() => {
+    // Hidden tabs keep only tm.write (their 10k scrollback); overlays are cleared while hidden and rescanned when
+    // visible again without waiting for a render or scroll event.
+    const v = term;
+    const on = shown;
+    const hasImages = !!imageSrc;
+    if (!v) return;
+    untrack(() => {
+      if (on && hasImages && terminalBoxVisible(v.t, box)) scheduleImageBoxes();
+      else clearImageBoxes();
     });
   });
 

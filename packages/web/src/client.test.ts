@@ -123,6 +123,81 @@ describe("machine.terminal events (ADR 0015)", () => {
   });
 });
 
+describe("terminal frames indexed by terminalId", () => {
+  const send = (sockets: FakeSocket[], m: unknown) => sockets[0]!.fire("message", { data: JSON.stringify(m) });
+
+  it("delivers terminal.output/exit/geometry only to listeners of that terminal, while global listeners still receive every frame", async () => {
+    const { c, sockets } = dial();
+    try {
+      sockets[0]!.fire("open");
+      const all: unknown[] = [];
+      const t1: unknown[] = [];
+      const t2: unknown[] = [];
+      const offAll = c.onTerminal((m) => void all.push(m));
+      const off1 = c.onTerminal((m) => void t1.push(m), "t1");
+      const off2 = c.onTerminal((m) => void t2.push(m), "t2");
+      send(sockets, { type: "terminal.output", terminalId: "t1", data: "a" });
+      send(sockets, { type: "terminal.geometry", terminalId: "t1", cols: 100, rows: 40 });
+      send(sockets, { type: "terminal.exit", terminalId: "t2", exitCode: 3 });
+      send(sockets, { type: "terminal.output", terminalId: "t2", data: "b" });
+      await vi.waitFor(() => expect(all).toHaveLength(4));
+      await vi.waitFor(() => expect(t1).toHaveLength(2));
+      await vi.waitFor(() => expect(t2).toHaveLength(2));
+      expect(all).toEqual([
+        { type: "terminal.output", terminalId: "t1", data: "a" },
+        { type: "terminal.geometry", terminalId: "t1", cols: 100, rows: 40 },
+        { type: "terminal.exit", terminalId: "t2", exitCode: 3 },
+        { type: "terminal.output", terminalId: "t2", data: "b" },
+      ]);
+      expect(t1).toEqual(all.slice(0, 2));
+      expect(t2).toEqual(all.slice(2));
+      offAll();
+      off1();
+      off2();
+    } finally {
+      c.close();
+    }
+  });
+
+  it("keeps other listeners of a terminal working after one unsubscribes, stops delivery after the last unsubscribes, and accepts a fresh registration", async () => {
+    const { c, sockets } = dial();
+    try {
+      sockets[0]!.fire("open");
+      const a: unknown[] = [];
+      const b: unknown[] = [];
+      const other: unknown[] = [];
+      const offA = c.onTerminal((m) => void a.push(m), "t1");
+      const offB = c.onTerminal((m) => void b.push(m), "t1");
+      const offOther = c.onTerminal((m) => void other.push(m), "t2");
+      send(sockets, { type: "terminal.output", terminalId: "t1", data: "1" });
+      await vi.waitFor(() => expect(b).toHaveLength(1));
+      expect(a).toHaveLength(1);
+      offA();
+      offA(); // idempotent: never drops B's listener
+      send(sockets, { type: "terminal.output", terminalId: "t1", data: "2" });
+      await vi.waitFor(() => expect(b).toHaveLength(2));
+      expect(a).toEqual([{ type: "terminal.output", terminalId: "t1", data: "1" }]);
+      offB();
+      send(sockets, { type: "terminal.output", terminalId: "t1", data: "3" });
+      send(sockets, { type: "terminal.output", terminalId: "t2", data: "marker" });
+      await vi.waitFor(() => expect(other).toHaveLength(1));
+      expect(b).toHaveLength(2); // the last unsubscribe cleaned the t1 entry: no delivery
+      expect(other).toEqual([{ type: "terminal.output", terminalId: "t2", data: "marker" }]);
+      // A later registration for the same terminal works again (the deleted key is recreated).
+      const fresh: unknown[] = [];
+      const offFresh = c.onTerminal((m) => void fresh.push(m), "t1");
+      send(sockets, { type: "terminal.output", terminalId: "t1", data: "4" });
+      await vi.waitFor(() => expect(fresh).toHaveLength(1));
+      expect(b).toHaveLength(2);
+      expect(other).toHaveLength(1);
+      offFresh();
+      offOther();
+    } finally {
+      c.close();
+    }
+  });
+});
+
 describe("offline request semantics and key read timeouts", () => {
   it("rejects input, resize and default requests immediately when disconnected and replays no input after reconnect (TUI and HOME)", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
