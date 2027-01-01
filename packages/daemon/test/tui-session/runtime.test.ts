@@ -173,15 +173,20 @@ describe("the Attach PTY of a TUI Session (fake PTY, fake FIFO)", () => {
     detach();
   });
 
-  it("a pending trailing resize is cancelled by close and ignored after the runtime exited", () => {
+  it("close flushes the latest pending trailing resize to the Attach PTY before tearing down and ignores the timer", { tags: ["regression"] }, () => {
     const { rt, pty, timers } = setup();
     rt.resize(100, 40);
+    rt.resize(110, 42);
     const pending = timers.filter((t) => t.ms === RESIZE_TRAILING_MS);
     expect(pending).toHaveLength(1);
     const before = pty.resizes.length;
     rt.close();
+    expect(pty.resizes.slice(before)).toEqual([{ cols: 110, rows: 42 }]);
+    expect(rt.geometry()).toEqual({ cols: 110, rows: 42 });
+    // The cleared trailing timer must not apply the resize a second time after teardown.
     pending[0]!.fn();
-    expect(pty.resizes).toHaveLength(before);
+    expect(pty.resizes.slice(before)).toEqual([{ cols: 110, rows: 42 }]);
+    expect(pty.killed).toBe(1);
   });
 
   it("one Attach PTY respawn keeps the session; retry exhaustion with tmux alive degrades and re-attach rebuilds", { tags: ["regression"] }, async () => {

@@ -564,6 +564,25 @@ it("window focus resumes the terminal's paused renderer after the browser window
   expect(t.refreshed).toBeGreaterThan(0);
 });
 
+it("a hidden tab's paused renderer is not resumed by focus or the shared watchdog; showing it again lets focus resume it", { tags: ["regression"] }, async () => {
+  const c = fakeClient();
+  await render(c, "connected", false, { state: "running" }, { visible: false });
+  await flush();
+  const t = xterm.all[0]!;
+  t.paused = true;
+  await act(async () => void window.dispatchEvent(new Event("focus")));
+  expect(t.paused).toBe(true);
+  expect(t.resumed).toBe(0);
+  // The same instance becomes visible: showing it and then focus now resume it.
+  await render(c, "connected", true, { state: "running" }, { visible: true });
+  await flush();
+  const resumedAfterShow = t.resumed;
+  t.paused = true;
+  await act(async () => void window.dispatchEvent(new Event("focus")));
+  expect(t.paused).toBe(false);
+  expect(t.resumed).toBe(resumedAfterShow + 1);
+});
+
 it("a renderer paused after focus (a stale off-screen entry) resumes on typing, clicking or wheel scrolling in the terminal", { tags: ["regression"] }, async () => {
   const c = fakeClient();
   await render(c);
@@ -2178,6 +2197,41 @@ describe("terminal [Image #N] previews", () => {
     expect(link.dataset.imageN).toBe("1");
     expect(link.style.left).toBe("50px"); // 2 wide cells + 1 space = 5 columns
     expect(link.style.width).toBe("100px"); // 10 columns
+  });
+
+  it("a hidden tab clears overlays and skips cell scans on render/scroll, then rescans when visible again", { tags: ["regression"] }, async () => {
+    const c = fakeClient();
+    await render(c, "connected", true, { state: "running" }, { s: daemonPasteSession, visible: true });
+    await flush();
+    const t = xterm.all[0]!;
+    const lineText = vi.fn((y: number) => (y === 0 ? "› [Image #1]" : ""));
+    t.lineText = lineText;
+    const screen = el.querySelector<HTMLElement>(".xterm-screen")!;
+    const pane = el.querySelector<HTMLElement>('[data-testid="terminal-view"]')!;
+    screen.getBoundingClientRect = () => rect(800, 240);
+    pane.getBoundingClientRect = () => rect(800, 240);
+    await act(async () => t.onRender?.());
+    await frame();
+    expect(el.querySelectorAll('[data-testid="terminal-image-link"]')).toHaveLength(1);
+    // Hide the tab: the overlay goes away and neither render nor scroll scans the terminal cells.
+    await render(c, "connected", false, { state: "running" }, { s: daemonPasteSession, visible: false });
+    await flush();
+    expect(el.querySelectorAll('[data-testid="terminal-image-link"]')).toHaveLength(0);
+    lineText.mockClear();
+    await act(async () => {
+      t.onRender?.();
+      t.onScroll?.();
+    });
+    await frame();
+    expect(lineText).not.toHaveBeenCalled();
+    expect(el.querySelectorAll('[data-testid="terminal-image-link"]')).toHaveLength(0);
+    // Visible again: the overlay rescans without needing a new render/scroll event.
+    await render(c, "connected", true, { state: "running" }, { s: daemonPasteSession, visible: true });
+    await flush();
+    await frame();
+    await frame();
+    expect(lineText).toHaveBeenCalled();
+    expect(el.querySelectorAll('[data-testid="terminal-image-link"]')).toHaveLength(1);
   });
 
   const hoverFirstImage = async (c: ReturnType<typeof fakeClient>, s: SessionInfo = daemonPasteSession) => {

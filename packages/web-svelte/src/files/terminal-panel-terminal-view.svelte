@@ -55,7 +55,7 @@
       if (m.terminalId !== id || m.type !== "terminal.output") return;
       if (m.side && m.side !== side) return;
       listener(m.data);
-    });
+    }, id);
 </script>
 
 <TerminalView

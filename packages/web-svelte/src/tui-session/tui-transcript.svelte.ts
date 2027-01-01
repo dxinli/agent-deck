@@ -5,7 +5,6 @@
 import type { ContextUsage, Part, PromptAnchor, PromptIndexCursor, TuiTranscriptPromptsResult, TuiTranscriptResult } from "@agent-deck/protocol";
 import { emptySession, inheritOrderLineage, type SessionView } from "@web/store.ts";
 import {
-  DEFAULT_MAX_LOADED_TRANSCRIPT_PARTS,
   appendTranscriptNewerPage,
   commonPartPrefixLength,
   createTranscriptWindow,
@@ -14,6 +13,7 @@ import {
   prependTranscriptOlderPage,
   replaceTranscriptAnchorPage,
   resetTranscriptWindow,
+  resolveMaxLoadedTranscriptParts,
   windowNewer,
   windowNewerTarget,
   windowOlder,
@@ -61,8 +61,7 @@ export class TuiTranscript {
   private anchorId: string | undefined;
 
   constructor(o: { maxLoadedTranscriptParts?: number } = {}) {
-    const max = o.maxLoadedTranscriptParts ?? DEFAULT_MAX_LOADED_TRANSCRIPT_PARTS;
-    this.maxLoadedTranscriptParts = Number.isFinite(max) && max >= 1 ? Math.floor(max) : DEFAULT_MAX_LOADED_TRANSCRIPT_PARTS;
+    this.maxLoadedTranscriptParts = resolveMaxLoadedTranscriptParts(o.maxLoadedTranscriptParts);
   }
 
   /** Sets the viewport anchor part id used when the window is over budget (virtual timeline reports the top visible row). */

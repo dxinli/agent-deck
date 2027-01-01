@@ -44,4 +44,25 @@ describe("LatestRequest", () => {
     expect(b.signal.aborted).toBe(true);
     expect(latest.current("b")).toBeUndefined();
   });
+
+  it("records a begin measure for each begin and none for cancel/reset/edges", () => {
+    performance.clearMarks();
+    performance.clearMeasures();
+    const latest = new LatestRequest();
+    const a = latest.begin("a");
+    latest.isLatest("a", a.seq);
+    latest.current("a");
+    const begin = () => performance.getEntriesByName("agent-deck:latest-request:begin", "measure");
+    expect(begin()).toHaveLength(1);
+    expect(performance.getEntriesByName("agent-deck:latest-request:begin-start")).toHaveLength(1);
+    expect(performance.getEntriesByName("agent-deck:latest-request:begin-end")).toHaveLength(1);
+    expect(begin()[0]!.duration).toBeGreaterThanOrEqual(0);
+
+    latest.cancel("a");
+    latest.reset();
+    expect(begin()).toHaveLength(1);
+    latest.begin("b");
+    expect(begin()).toHaveLength(2);
+    for (const entry of begin()) expect(entry.duration).toBeGreaterThanOrEqual(0);
+  });
 });

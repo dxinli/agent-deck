@@ -325,3 +325,55 @@ describe("shared terminal watchdog/focus ticker", () => {
     expect(sharedTerminalTicker()).toBe(sharedTerminalTicker());
   });
 });
+
+describe("User Timing instrumentation", () => {
+  it("records attach/replay marks and measures and skips stale events", () => {
+    performance.clearMarks();
+    performance.clearMeasures();
+    const c = createTerminalSessionController();
+    // Stale/edge events before any attach emit no timing entries.
+    expect(c.send({ type: "attachResult", seq: 99, snapshot: { data: "x" } })).toEqual([]);
+    expect(c.send({ type: "snapshotWritten", replaySeq: 1 })).toEqual([]);
+    expect(performance.getEntriesByName("agent-deck:terminal:attach", "measure")).toHaveLength(0);
+    expect(performance.getEntriesByName("agent-deck:terminal:replay", "measure")).toHaveLength(0);
+
+    expect(c.send({ type: "sync", inputs: mountInputs() })).toEqual([{ type: "attach", seq: 1 }]);
+    expect(performance.getEntriesByName("agent-deck:terminal:attach-request")).toHaveLength(1);
+    // A stale attach result is dropped without marking result or measuring attach.
+    expect(c.send({ type: "attachResult", seq: 9, snapshot: { data: "old" } })).toEqual([]);
+    expect(performance.getEntriesByName("agent-deck:terminal:attach-result")).toHaveLength(0);
+    expect(performance.getEntriesByName("agent-deck:terminal:attach", "measure")).toHaveLength(0);
+
+    expect(c.send({ type: "attachResult", seq: 1, snapshot: { data: "snap" } })).toHaveLength(2);
+    expect(performance.getEntriesByName("agent-deck:terminal:attach-result")).toHaveLength(1);
+    expect(performance.getEntriesByName("agent-deck:terminal:replay-start")).toHaveLength(1);
+    const attach = performance.getEntriesByName("agent-deck:terminal:attach", "measure");
+    expect(attach).toHaveLength(1);
+    expect(attach[0]!.duration).toBeGreaterThanOrEqual(0);
+
+    // A stale replay callback does not complete or measure the replay.
+    expect(c.send({ type: "snapshotWritten", replaySeq: 42 })).toEqual([]);
+    expect(performance.getEntriesByName("agent-deck:terminal:replay-complete")).toHaveLength(0);
+    expect(performance.getEntriesByName("agent-deck:terminal:replay", "measure")).toHaveLength(0);
+
+    expect(c.send({ type: "snapshotWritten", replaySeq: 1 })).toEqual([{ type: "replayComplete", replaySeq: 1 }]);
+    expect(performance.getEntriesByName("agent-deck:terminal:replay-complete")).toHaveLength(1);
+    const replay = performance.getEntriesByName("agent-deck:terminal:replay", "measure");
+    expect(replay).toHaveLength(1);
+    expect(replay[0]!.duration).toBeGreaterThanOrEqual(0);
+
+    // A duplicate late result after live adds nothing.
+    expect(c.send({ type: "attachResult", seq: 1, snapshot: { data: "dup" } })).toEqual([]);
+    expect(performance.getEntriesByName("agent-deck:terminal:attach-result")).toHaveLength(1);
+
+    // Dispose during replay drops the late callback and records no replay completion.
+    performance.clearMarks();
+    performance.clearMeasures();
+    const disposed = mounted();
+    disposed.send({ type: "attachResult", seq: 1, snapshot: { data: "s" } });
+    expect(disposed.send({ type: "dispose" })).toEqual([{ type: "detach" }]);
+    expect(disposed.send({ type: "snapshotWritten", replaySeq: 1 })).toEqual([]);
+    expect(performance.getEntriesByName("agent-deck:terminal:replay-complete")).toHaveLength(0);
+    expect(performance.getEntriesByName("agent-deck:terminal:replay", "measure")).toHaveLength(0);
+  });
+});

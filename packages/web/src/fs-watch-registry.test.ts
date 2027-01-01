@@ -94,6 +94,19 @@ describe("fs-watch registry", () => {
     expect(last).not.toContain("/p/.scratch/file-1999.md");
   });
 
+  it("keeps editor > visible/focused file > active scratch priority order under the cap", () => {
+    const paths = selectWatchPaths(
+      [
+        { paths: ["/p/scratch.md"], priority: WATCH_PRIORITY.scratch },
+        { paths: ["/p/selected.diff"], priority: WATCH_PRIORITY.visible },
+        { paths: ["/p/open.ts"], priority: WATCH_PRIORITY.editor },
+      ],
+      2,
+    );
+    expect(paths).toEqual(["/p/open.ts", "/p/selected.diff"]);
+    expect(selectWatchPaths([{ paths: ["/p/x"], priority: WATCH_PRIORITY.scratch }, { paths: ["/p/x"], priority: WATCH_PRIORITY.visible }], 1)).toEqual(["/p/x"]);
+  });
+
   it("selectWatchPaths dedupes by path, keeps max priority per path and is deterministic", () => {
     const paths = selectWatchPaths(
       [
@@ -175,5 +188,31 @@ describe("fsWatchRegistryFor", () => {
       { msg: { type: "fs.watch", side: "wsl:Ubuntu", paths: ["/q/b.ts"] }, opts: undefined },
       { msg: { type: "fs.watch", paths: ["/unknown/c.ts"] }, opts: { timeoutMs: FALLBACK_WATCH_TIMEOUT_MS } },
     ]);
+  });
+});
+
+describe("User Timing instrumentation", () => {
+  it("records sync/send measures and skips sends on a no-op sync", () => {
+    performance.clearMarks();
+    performance.clearMeasures();
+    const { registry } = recorder();
+    registry.subscribe("editor", { side: "local", paths: ["/p/a.ts"] });
+    const send = () => performance.getEntriesByName("agent-deck:fs-watch:send", "measure");
+    const sync = () => performance.getEntriesByName("agent-deck:fs-watch:sync", "measure");
+    expect(send()).toHaveLength(1);
+    expect(performance.getEntriesByName("agent-deck:fs-watch:send-start")).toHaveLength(1);
+    expect(performance.getEntriesByName("agent-deck:fs-watch:send-end")).toHaveLength(1);
+
+    registry.sync();
+    expect(sync()).toHaveLength(1);
+    expect(send()).toHaveLength(1);
+
+    registry.reset();
+    registry.sync();
+    expect(sync()).toHaveLength(2);
+    expect(send()).toHaveLength(2);
+    expect(performance.getEntriesByName("agent-deck:fs-watch:sync-start")).toHaveLength(2);
+    expect(performance.getEntriesByName("agent-deck:fs-watch:sync-end")).toHaveLength(2);
+    for (const entry of [...send(), ...sync()]) expect(entry.duration).toBeGreaterThanOrEqual(0);
   });
 });

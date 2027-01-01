@@ -18,7 +18,7 @@ import { cpus, homedir, tmpdir, totalmem } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
-import { chromium, type Browser } from "@playwright/test";
+import { chromium, type Browser, type Page } from "@playwright/test";
 import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@agent-deck/protocol";
 import WebSocket from "ws";
 
@@ -79,6 +79,50 @@ export function metricsOf(value: unknown): MetricMap {
     if (v !== undefined) out[key] = v;
   }
   return out;
+}
+
+export type UserTimingSummary = { n: number; p50: number; p95: number; max: number };
+export type UserTimingReport = Record<string, UserTimingSummary>;
+
+/** Summarize standard User Timing measure entries by name into p50/p95/max (additive report section, not a gate input). */
+export function summarizeUserTiming(entries: readonly unknown[]): UserTimingReport {
+  const buckets = new Map<string, number[]>();
+  for (const raw of entries) {
+    if (!raw || typeof raw !== "object") continue;
+    const entry = raw as { name?: unknown; duration?: unknown };
+    if (typeof entry.name !== "string" || typeof entry.duration !== "number" || !Number.isFinite(entry.duration)) continue;
+    const list = buckets.get(entry.name);
+    if (list) list.push(entry.duration);
+    else buckets.set(entry.name, [entry.duration]);
+  }
+  const out: UserTimingReport = {};
+  for (const name of [...buckets.keys()].sort()) {
+    const values = buckets.get(name)!.slice().sort((a, b) => a - b);
+    const at = (q: number) => values[Math.min(values.length - 1, Math.floor(q * values.length))]!;
+    out[name] = { n: values.length, p50: round(at(0.5)), p95: round(at(0.95)), max: round(values[values.length - 1]!) };
+  }
+  return out;
+}
+
+/** Browser-side User Timing collection: read `performance.getEntriesByType("measure")` / `getEntriesByName` in the page. */
+export async function collectPageUserTiming(page: Page): Promise<UserTimingReport> {
+  let entries: unknown = [];
+  try {
+    entries = await page.evaluate(`(() => {
+      const out = [];
+      if (typeof performance === "undefined") return out;
+      const all = typeof performance.getEntriesByType === "function" ? performance.getEntriesByType("measure") : [];
+      const names = Array.from(new Set(all.map((e) => (e && typeof e.name === "string" ? e.name : "")).filter((n) => n)));
+      for (const name of names) {
+        const list = typeof performance.getEntriesByName === "function" ? performance.getEntriesByName(name, "measure") : all.filter((e) => e && e.name === name);
+        for (const e of list) out.push({ name: e.name, duration: e.duration });
+      }
+      return out;
+    })()`);
+  } catch {
+    entries = [];
+  }
+  return summarizeUserTiming(Array.isArray(entries) ? entries : []);
 }
 
 /** Compare current metrics against baseline metrics: >10% regression fails, >5% warns. Missing baseline metrics are skipped; a missing current metric for an existing baseline metric fails. */
@@ -1262,6 +1306,7 @@ async function runSuiteA(opt: SuiteAOptions): Promise<number> {
       page: { heapMB: round(finalMetrics.heapMB), nodes: finalMetrics.nodes, listeners: finalMetrics.listeners },
     };
     const lastPerf = await perf();
+    const userTiming = await collectPageUserTiming(page);
     const longTaskGateResult = longTaskGate(longTaskPhases);
     const metricMap: MetricMap = {
       "a.keyToEchoP95": summary.keyToEchoP95,
@@ -1293,6 +1338,7 @@ async function runSuiteA(opt: SuiteAOptions): Promise<number> {
       processes,
       session: { id: sessionId, frames: lastPerf.recv.filter((f) => f.text.includes("TICK ")).length, bytes: lastPerf.bytes },
       metrics: metricMap,
+      userTiming,
     };
     let gate: GateResult | undefined;
     let exitCode = 0;
@@ -1645,11 +1691,16 @@ async function dispatcherMain(argv: readonly string[]): Promise<number> {
   const memory: Record<string, MemoryWindowReport> = {};
   const longTasks: Record<string, LongTaskReport> = {};
   const details: Record<string, unknown> = {};
+  const userTiming: UserTimingReport = {};
   const runsData: Record<string, unknown> = {};
   let browserVersion: string | undefined;
   const collectBrowser = (r: Record<string, unknown>) => {
     const b = r.browser as { version?: unknown } | undefined;
     if (typeof b?.version === "string" && !browserVersion) browserVersion = b.version;
+  };
+  const mergeUserTiming = (r: Record<string, unknown>) => {
+    const ut = r.userTiming;
+    if (ut && typeof ut === "object") Object.assign(userTiming, ut as UserTimingReport);
   };
   const failChild = (what: string, r: { code: number | null; signal: string | null }) => {
     console.error(`test:perf: ${what} failed (exit ${r.code}, signal ${r.signal})`);
@@ -1675,6 +1726,7 @@ async function dispatcherMain(argv: readonly string[]): Promise<number> {
     }
     const report = JSON.parse(readFileSync(reportPath, "utf8")) as Record<string, unknown>;
     collectBrowser(report);
+    mergeUserTiming(report);
     Object.assign(metrics, Object.fromEntries(Object.entries(metricsOf(report)).filter(([k]) => k.startsWith("a."))));
     const mem = aggregateMemorySuite("a", [report]);
     if (mem) memory.a = mem;
@@ -1704,6 +1756,7 @@ async function dispatcherMain(argv: readonly string[]): Promise<number> {
       }
       const report = JSON.parse(readFileSync(reportPath, "utf8")) as Record<string, unknown>;
       collectBrowser(report);
+      mergeUserTiming(report);
       reports.push(report);
     }
     const agg = aggregateWorkerRuns(reports, bcd);
@@ -1733,6 +1786,7 @@ async function dispatcherMain(argv: readonly string[]): Promise<number> {
       }
       const report = JSON.parse(readFileSync(reportPath, "utf8")) as Record<string, unknown>;
       collectBrowser(report);
+      mergeUserTiming(report);
       reports.push(report);
     }
     const agg = aggregateWorkerRuns(reports, ["e"]);
@@ -1761,10 +1815,23 @@ async function dispatcherMain(argv: readonly string[]): Promise<number> {
       webRoot: opt.webRoot === join(repo, "packages/web-svelte/dist") ? "packages/web-svelte/dist" : "custom",
     },
   };
+  let effectiveBaseline = baseline;
   if (opt.injectRegression) {
-    const baseMetrics = baseline ? metricsOf(baseline) : {};
-    const key = Object.keys(metrics).sort().find((k) => metrics[k]! > 0 && baseMetrics[k]! > 0) ?? Object.keys(metrics).sort()[0];
-    if (key) metrics[key] = baseMetrics[key]! > 0 ? Math.round(baseMetrics[key]! * 1.11 * 100) / 100 : Math.round(metrics[key]! * 1.11 * 100) / 100;
+    if (!effectiveBaseline) {
+      // Without --baseline there is still a gate to prove: synthesize a baseline from the pre-injection metrics so the
+      // injected regression fails non-zero instead of looking like a clean run.
+      effectiveBaseline = { schema: 1, suites: opt.suites, metrics: { ...metrics } };
+    }
+    const baseMetrics = metricsOf(effectiveBaseline);
+    const allKeys = Object.keys(metrics).sort();
+    const key = allKeys.find((k) => metrics[k]! > 0 && baseMetrics[k]! > 0) ?? allKeys.find((k) => metrics[k]! > 0) ?? allKeys[0];
+    if (!key || !(metrics[key]! > 0)) {
+      console.error("test:perf: --inject-regression found no positive metric to scale");
+      return 2;
+    }
+    const baseValue = baseMetrics[key]! > 0 ? baseMetrics[key]! : metrics[key]!;
+    const injected = baseValue * 1.11;
+    metrics[key] = Math.max(Math.round(injected * 100) / 100, injected);
   }
   const report: Record<string, unknown> = {
     schema: 1,
@@ -1776,15 +1843,16 @@ async function dispatcherMain(argv: readonly string[]): Promise<number> {
     memory,
     longTasks,
     details,
+    userTiming,
     runsData,
     ...(opt.injectRegression ? { injectedRegression: true } : {}),
   };
   let exitCode = 0;
   let gate: GateResult | undefined;
-  if (baseline) {
+  if (effectiveBaseline) {
     const active = new Set<string>(opt.suites);
     if (opt.suites.some((s) => s === "b" || s === "c" || s === "d")) active.add("api");
-    gate = compareGate(report, baseline, active);
+    gate = compareGate(report, effectiveBaseline, active);
     printGate(gate);
     if (gate.status === "FAIL") exitCode = 1;
   }

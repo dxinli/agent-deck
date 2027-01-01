@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Client } from "@/files/terminal-panel.types.ts";
 import { timeline } from "@web/store.ts";
+import { MAX_LOADED_TRANSCRIPT_PARTS_ENV } from "@web/transcript-window.ts";
 import { TuiTranscript } from "./tui-transcript.svelte.ts";
 
 // The TUI transcript store (GH-7 plan §2.6): request/reply pages from tui.transcript, the newest-page merge on
@@ -22,6 +23,17 @@ const fake = (pages: Record<string, { parts: unknown[]; older?: string; title?: 
 };
 
 describe("TuiTranscript", () => {
+  it("reads maxLoadedTranscriptParts from the env channel when the constructor option is absent", () => {
+    vi.stubEnv(MAX_LOADED_TRANSCRIPT_PARTS_ENV, "250");
+    try {
+      expect(new TuiTranscript().maxLoadedTranscriptParts).toBe(250);
+      expect(new TuiTranscript({ maxLoadedTranscriptParts: 120 }).maxLoadedTranscriptParts).toBe(120);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(new TuiTranscript().maxLoadedTranscriptParts).toBe(5000);
+  });
+
   it("loads the newest page: parts, older and title", async () => {
     const pages = { newest: { parts: [user("u1", "hi"), assistant("a1", "hello")], older: "u1", title: "hi" } };
     const { client } = fake(pages);

@@ -224,13 +224,13 @@
       if (m.type !== "terminal.output" || m.terminalId !== termId) return;
       if (m.reset) return void onReset?.();
       listener(decodeTuiOutput(m.data));
-    });
+    }, termId);
   /** Another view resized the pane: live frames are laid out for that grid, so this xterm follows it. */
   const subscribeGeometry = (listener: (cols: number, rows: number) => void) =>
     client.onTerminal((m) => {
       if (m.type !== "terminal.geometry" || m.terminalId !== termId) return;
       listener(m.cols, m.rows);
-    });
+    }, termId);
   /** `[Image #N]` hover preview: the daemon answers the image of this marker occurrence (turn order) of this session;
    *  any failure: no preview. */
   const imageSrc = (n: number, occurrence?: number) =>
