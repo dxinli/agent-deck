@@ -8,12 +8,14 @@ import {
   canConfirmReplace,
   cancelReplacePreview,
   checkMachineMutation,
+  clearReplaceUndoError,
   completeReplaceApply,
   completeReplacePreview,
   confirmReplace,
   createReplaceState,
   editorTabLabels,
   failReplace,
+  failReplaceUndo,
   homeTarget,
   initialMachinePresentation,
   isCanonicalMachinePath,
@@ -608,6 +610,34 @@ describe("Replace dry-run preview and confirmation state machine", () => {
     const transition = startReplacePreview(state, host);
     expect(transition.state).toMatchObject({ phase: "error", error: "search-at-root-disabled" });
     expect(transition.effect).toBeUndefined();
+  });
+
+  it("explicit draft edits during previewing invalidate its key so stale preview callbacks are ignored", () => {
+    const host = info();
+    const previewing = startReplacePreview(createReplaceState(draft()), host).state;
+    const oldKey = previewing.key;
+    const edited = updateReplaceDraft(previewing, draft({ replace: "other" }));
+    expect(edited.phase).toBe("editing");
+    expect(edited.key).not.toBe(oldKey);
+    expect(completeReplacePreview(edited, oldKey, dryRunResult(), host)).toBe(edited);
+    expect(failReplace(edited, { code: "conflict", message: "changed" }, oldKey)).toBe(edited);
+
+    const repreviewing = startReplacePreview(edited, host).state;
+    const failed = failReplace(repreviewing, { code: "conflict", message: "changed" }, repreviewing.key);
+    expect(failed).toMatchObject({ phase: "error", error: { code: "conflict", message: "changed" } });
+  });
+
+  it("records undo failures only for the current state and clears them explicitly", () => {
+    const host = info();
+    const initial = createReplaceState(draft());
+    const ready = completeReplacePreview(startReplacePreview(initial, host).state, initial.key, dryRunResult(), host);
+    const applied = completeReplaceApply(confirmReplace(ready, host).state, ready.key, { files: [], changedFiles: 1, changedLines: 1, undoId: "u" });
+    const failed = failReplaceUndo(applied, { code: "conflict", message: "gone" }, applied.key);
+    expect(failed.phase).toBe("applied");
+    expect(failed.undoError).toEqual({ code: "conflict", message: "gone" });
+    expect(failReplaceUndo(applied, "late", "other-key")).toBe(applied);
+    expect(clearReplaceUndoError(failed).undoError).toBeUndefined();
+    expect(clearReplaceUndoError(applied)).toBe(applied);
   });
 });
 

@@ -18,6 +18,8 @@ import { createRegistry, metaOf, type TuiMeta } from "./registry.ts";
 import { createDismissedConversations } from "./dismissed.ts";
 import { decide, tmuxNameOf, type PaneInfo } from "./reconcile.ts";
 import type { CliAdapter, CliHookInstallation, CliHookState, CliResumeTarget, CliTranscriptInfo, CliTranscriptProbe } from "../cli/adapter.ts";
+import { hookIdleAtPrompt, hookTurnActive } from "../tui-hooks/state.ts";
+import { attachModeOf, outwardStateOf, phaseFromPersistedState, transitionLifecycle, type LifecyclePhase } from "./lifecycle.ts";
 import { tuiLog, tuiWarn } from "../tui-log.ts";
 
 /** One manager failure as the wire sees it (dispatch answers it via r.fail). */
@@ -92,7 +94,8 @@ export type TuiRecord = {
   name: string;
   cwd: string;
   createdAt: number;
-  state: "running" | "exited";
+  /** Explicit lifecycle phase (ADR-0051 §2): the single source for outward state and attach decisions. */
+  phase: LifecyclePhase;
   exitCode?: number;
   exitedAt?: number;
   /** A Missing-cwd Session's chosen target directory waiting for the CLI to actually start the conversation (Pi's
@@ -144,16 +147,13 @@ export type TuiRecord = {
   panePid?: number;
   /** M3: the operator named this session; the name beats every Transcript-derived title (adoption never overrides it). */
   userTitle?: true;
-  /** M2: a SessionEnd announced `exited`; the runtime stays ≤5 s for pane_dead_status, then `markExited` finalizes. */
-  hookExited?: boolean;
+  /** The ≤5 s grace timer after a real SessionEnd (exitPending -> exited via `markExited`). */
   hookExitTimer?: NodeJS.Timeout;
   /** ADR-0046: the CLI accepted a startup readiness signal (SessionStart); a pending `tui.create` prompt waits for it. */
   ready?: boolean;
   /** ADR-0046: a `tui.create` prompt waiting for CLI readiness / an idle prompt; runtime only. */
   pendingPrompt?: string;
   promptRetryTimer?: NodeJS.Timeout;
-  /** The runtime's Attach PTY has started; a prompt is never written before this. */
-  runtimeStarted?: boolean;
   /** ADR-0046: persisted Workflow run metadata (on the Session record; restored with the registry). */
   workflow?: WorkflowRunMeta;
 };
@@ -297,19 +297,22 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   let settingsWarned = false;
 
   /** The base state the wire sees: an exited row is `exited`, a running one its live hook state. */
-  const stateOf = (r: TuiRecord) => (r.state === "exited" ? ("exited" as const) : r.live.live);
+  const stateOf = (r: TuiRecord) => (outwardStateOf(r.phase) === "exited" ? ("exited" as const) : r.live.live);
   /** The tui.state frame: live base state + activity + hook health. `attached` is carried on every frame (the listener
    *  count): a hook-driven state frame without it would erase the badge in a client that merges field by field. */
-  const stateFrame = (r: TuiRecord, attached = r.listeners.size > 0): ServerMessage => ({
-    type: "tui.state",
-    sessionId: r.sessionId,
-    state: stateOf(r),
-    ...(r.state !== "exited" && r.live.activity !== undefined && { activity: r.live.activity }),
-    ...(r.state !== "exited" && r.live.error !== undefined && { error: r.live.error }),
-    hooks: r.hooks,
-    ...(r.state !== "exited" && r.hookTrust !== undefined && { hookTrust: r.hookTrust }),
-    attached,
-  });
+  const stateFrame = (r: TuiRecord, attached = r.listeners.size > 0): ServerMessage => {
+    const live = outwardStateOf(r.phase) !== "exited";
+    return {
+      type: "tui.state",
+      sessionId: r.sessionId,
+      state: stateOf(r),
+      ...(live && r.live.activity !== undefined && { activity: r.live.activity }),
+      ...(live && r.live.error !== undefined && { error: r.live.error }),
+      hooks: r.hooks,
+      ...(live && r.hookTrust !== undefined && { hookTrust: r.hookTrust }),
+      attached,
+    };
+  };
   const broadcastState = (r: TuiRecord, attached?: boolean) => broadcast(stateFrame(r, attached));
   const emitSessionEvent = (r: TuiRecord, kind: "state" | "exited" | "deleted" | "workflow") => {
     try {
@@ -320,8 +323,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   };
   /** Shared guard for writing a prompt: running with a started runtime, CLI ready and sitting at an idle prompt without a card/trust dialog. */
   const promptBlock = (r: TuiRecord, includePending = false): "not_running" | "session_not_idle" | undefined => {
-    if (r.state !== "running" || !r.runtime || !r.runtimeStarted) return "not_running";
-    if (!r.ready || r.live.live !== "idle" || r.live.card || r.hookTrust !== undefined || (includePending && r.pendingPrompt !== undefined)) return "session_not_idle";
+    if (r.phase !== "running" || !r.runtime) return "not_running";
+    if (!r.ready || !hookIdleAtPrompt(r.live) || r.hookTrust !== undefined || (includePending && r.pendingPrompt !== undefined)) return "session_not_idle";
     return undefined;
   };
   /** Delivers a `tui.create` prompt once the CLI is ready and at an idle prompt: never during startup/trust/login or a card. */
@@ -435,7 +438,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   const armHealth = (r: TuiRecord) => {
     clearTimeout(r.hookHealthTimer);
     r.hookHealthTimer = setTimeout(() => {
-      if (closed || r.state !== "running" || r.hooks === "ok") return;
+      if (closed || outwardStateOf(r.phase) !== "running" || r.hooks === "ok") return;
       // Re-read trust at degrade time: a first-run prompt trusted during the window is not pending any more.
       refreshHookTrust(r);
       // Codex emits no hook until the first prompt: a trusted pane idle at its prompt is not degraded. Keep re-arming
@@ -455,7 +458,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   const armIdle = (r: TuiRecord) => {
     clearTimeout(r.idleTimer);
     r.idleTimer = setTimeout(() => {
-      if (closed || r.state === "exited" || r.live.live !== "running" || r.live.turn) return;
+      if (closed || outwardStateOf(r.phase) !== "running" || r.live.live !== "running" || hookTurnActive(r.live)) return;
       // A turn of this runtime started: its Stop is the signal that ends it (the idle fallback must not cut a turn short).
       const activity = r.live.activity;
       if (activity !== undefined && activity !== "started" && activity !== "cleared") return;
@@ -475,7 +478,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
    *  status is the cross-version signal: `idle` means it sits at its prompt again. Polled with the transcript; the grace
    *  keeps the holder's own `busy` write (a moment after the prompt) from racing it. */
   const settleTurnIfCliIdle = async (r: TuiRecord) => {
-    if (closed || r.state !== "running" || r.live.live !== "running" || !r.live.turn) return;
+    if (closed || outwardStateOf(r.phase) !== "running" || r.live.live !== "running" || !hookTurnActive(r.live)) return;
     if (now() - (r.turnStartedAt ?? 0) < cliIdleGraceMs) return;
     const transcript = adapterOf(r.cli).transcript.probe;
     if (!transcript?.holderStatus) return;
@@ -483,7 +486,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     if (r.panePid === undefined) r.panePid = await adapter.panePid(tmuxNameOf(r.sessionId));
     const live = r.live;
     const status = transcript.holderStatus(r.cliSessionId, r.panePid);
-    if (closed || r.live !== live || !live.turn || live.live !== "running") return; // the await let the state move on
+    if (closed || r.live !== live || !hookTurnActive(live) || live.live !== "running") return; // the await let the state move on
     if (status !== "idle") return;
     r.live = { ...live, live: "idle", turn: false, activity: undefined, ...(live.promptId !== undefined && { stoppedPromptId: live.promptId }) };
     broadcastState(r);
@@ -509,12 +512,11 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
 
   /** A real SessionEnd: UI exits now, the runtime stays at most 5 s so pane_dead_status can still fill the exit code. */
   const onHookExit = (r: TuiRecord) => {
-    if (r.state === "exited" || r.hookExited) return;
-    r.hookExited = true;
+    if (r.phase !== "running" && r.phase !== "starting") return;
     closeCard(r, "timeout");
     clearTimeout(r.cardTimer);
     clearPendingRelocation(r);
-    r.state = "exited";
+    r.phase = transitionLifecycle(r.phase, { type: "hookExit" });
     r.pendingPrompt = undefined;
     clearTimeout(r.promptRetryTimer);
     r.promptRetryTimer = undefined;
@@ -836,7 +838,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
 
   /** The transcript stat: stamps the baseline, broadcasts a relevant change (at most once per 500 ms) and adopts a title. */
   const checkTranscript = async (r: TuiRecord) => {
-    if (closed || r.state !== "running") return;
+    if (closed || outwardStateOf(r.phase) !== "running") return;
     const file = resolveTranscriptPath(r);
     if (!file || closed) return;
     let stamp = "";
@@ -888,7 +890,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   let transcriptPoll: NodeJS.Timeout | undefined;
   /** One late CLI Session ID discovery attempt (a CLI that assigns the id after launch). Never blocks create/restart. */
   const discoverOnce = async (rec: TuiRecord) => {
-    if (closed || rec.state !== "running" || !rec.runtime || !cwdOk(rec.cwd)) return;
+    if (closed || outwardStateOf(rec.phase) !== "running" || !rec.runtime || !cwdOk(rec.cwd)) return;
     const a = adapterOf(rec.cli);
     const d = a.discover;
     if (!d) return;
@@ -899,7 +901,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     } catch {
       return;
     }
-    if (closed || rec.state !== "running" || records.get(rec.sessionId) !== rec || !cwdOk(rec.cwd)) return;
+    if (closed || outwardStateOf(rec.phase) !== "running" || records.get(rec.sessionId) !== rec || !cwdOk(rec.cwd)) return;
     // A hook may have switched the conversation while find() was in flight: that result named the old snapshot.
     if (rec.cliSessionId !== current) return;
     if (!found || !a.isSessionId(found.cliSessionId)) return;
@@ -918,7 +920,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     if (closed || transcriptPoll || !needsPoll()) return;
     transcriptPoll = setInterval(() => {
       for (const rec of records.values()) {
-        if (rec.state !== "running" || !rec.runtime) continue;
+        if (outwardStateOf(rec.phase) !== "running" || !rec.runtime) continue;
         void discoverOnce(rec);
         void settleTurnIfCliIdle(rec);
         void checkTranscript(rec);
@@ -942,7 +944,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
 
   /** One accepted payload: token-checked by `hook`, applied synchronously; transcript/title work is scheduled. */
   const applyHook = (r: TuiRecord, payload: unknown) => {
-    if (r.state === "exited") return;
+    if (outwardStateOf(r.phase) === "exited") return;
     const hooks = adapterOf(r.cli).hooks;
     const ev = hooks.parse(payload);
     if (!ev) return;
@@ -1056,7 +1058,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     return {
       id: r.sessionId,
       cwd: r.cwd,
-      state: r.state === "exited" ? "exited" : r.live.live,
+      state: stateOf(r),
       cli: r.cli,
       capabilities: a.capabilities,
       ...(r.workflow && { workflow: workflowSessionInfo(r.workflow) }),
@@ -1070,12 +1072,30 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
 
   const record = (sessionId: string): TuiRecord | undefined => records.get(sessionId);
 
+  /** The persisted row of a record: the outward state is derived from its lifecycle phase. */
+  const metaFor = (r: TuiRecord): TuiMeta =>
+    metaOf({
+      sessionId: r.sessionId,
+      cli: r.cli,
+      cliSessionId: r.cliSessionId,
+      name: r.name,
+      cwd: r.cwd,
+      createdAt: r.createdAt,
+      state: outwardStateOf(r.phase),
+      ...(r.previousCliSessionIds !== undefined && { previousCliSessionIds: r.previousCliSessionIds }),
+      ...(r.exitCode !== undefined && { exitCode: r.exitCode }),
+      ...(r.exitedAt !== undefined && { exitedAt: r.exitedAt }),
+      ...(r.hookToken !== undefined && { hookToken: r.hookToken }),
+      ...(r.userTitle === true && { userTitle: true as const }),
+      ...(r.workflow !== undefined && { workflow: r.workflow }),
+    });
+
   /** Saves every record (running and exited) as the registry: the whole set, read from `records` at save time (a create
    *  during a reconcile is included, risk 1). A failed save is logged and stays in memory (the next save writes it). */
   const commit = () => {
     if (closed) return; // close() saved the last-good rows; an async continuation must not write an empty registry
     try {
-      registry.change((d) => (d.sessions = [...records.values()].map(metaOf)));
+      registry.change((d) => (d.sessions = [...records.values()].map(metaFor)));
     } catch (e) {
       console.warn(`tui: saving the registry failed, keeping it in memory:`, e);
     }
@@ -1123,7 +1143,6 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       ...(o.makeSource && { makeSource: o.makeSource }),
     });
     rec.runtime = runtime;
-    rec.runtimeStarted = false;
     return runtime;
   };
 
@@ -1138,7 +1157,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       } catch {}
     if (screen) runtime.seedRing(Buffer.from(screen));
     runtime.start();
-    rec.runtimeStarted = true;
+    rec.phase = transitionLifecycle(rec.phase, { type: "runtimeStarted" });
     // A SessionStart that arrived while the runtime was starting may already have made the prompt deliverable.
     flushPendingPrompt(rec);
     // M2: the transcript baseline, and the no-hook health window (a hookless/orphan pane degrades, never blocks).
@@ -1173,7 +1192,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     clearTimers(rec);
     rec.pendingPrompt = undefined;
     rec.ready = undefined;
-    rec.runtimeStarted = false;
+    // An exitPending grace ends when its runtime goes away: the phase is now fully exited.
+    if (rec.phase === "exitPending") rec.phase = transitionLifecycle(rec.phase, { type: "finalizeExit" });
     for (const l of rec.listeners.values()) l.detach?.();
     rec.listeners.clear();
     rec.runtime?.close();
@@ -1256,7 +1276,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       name: initialName,
       cwd,
       createdAt: now(),
-      state: "running",
+      phase: "starting",
       listeners: new Map(),
       hookToken: newHookToken(),
       live: a.hooks.initialState(),
@@ -1345,12 +1365,12 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
    *  effort); the transcript is never touched. False when the record is still live, was restarted/deleted while the
    *  probe ran, or its conversation is present/unknown. The caller owns the save and broadcast. */
   const dropEmpty = async (rec: TuiRecord): Promise<boolean> => {
-    if (closed || rec.state !== "exited" || rec.runtime) return false;
+    if (closed || rec.phase !== "exited" || rec.runtime) return false;
     // A Workflow run keeps its record/row as exited until the user deletes the Session (ADR-0046).
     if (rec.workflow) return false;
     if ((await conversationPresence(rec)) !== "empty") return false;
     // Re-check after the await: only the same record, still exited and not restarted, may go.
-    if (closed || records.get(rec.sessionId) !== rec || rec.state !== "exited" || rec.runtime) return false;
+    if (closed || records.get(rec.sessionId) !== rec || rec.phase !== "exited" || rec.runtime) return false;
     records.delete(rec.sessionId);
     dropRecordTranscript(rec);
     emitSessionEvent(rec, "deleted");
@@ -1414,7 +1434,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     }
     for (const rec of [...records.values()]) {
       if (closed) return;
-      if (rec.state !== "exited" || rec.runtime) continue;
+      if (rec.phase !== "exited" || rec.runtime) continue;
       const a = adapters.get(rec.cli) ?? defaultAdapter;
       if (!transcriptGone(a, rec.cwd, rec.cliSessionId)) continue;
       if (await dropEmpty(rec)) {
@@ -1432,9 +1452,10 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
 
   /** The one exit path (pane_dead poll, a gone tmux server, a second Attach PTY death, a hook's real SessionEnd): idempotent. */
   const markExited = (rec: TuiRecord, exitCode?: number) => {
-    if (rec.state === "exited" && !rec.runtime) return;
+    if (rec.phase === "exited") return;
+    const announced = rec.phase === "exitPending";
     clearPendingRelocation(rec);
-    rec.state = "exited";
+    rec.phase = transitionLifecycle(rec.phase, { type: "finalizeExit" });
     rec.pendingPrompt = undefined;
     clearTimeout(rec.promptRetryTimer);
     rec.promptRetryTimer = undefined;
@@ -1450,14 +1471,14 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     runtime?.close();
     commit();
     // A SessionEnd already announced the exit; only the poll/hookless path broadcasts it.
-    if (!rec.hookExited) broadcast(stateFrame(rec));
+    if (!announced) broadcast(stateFrame(rec));
     emitSessionEvent(rec, "exited");
     // Never blocks the exit path: a session that produced nothing is not a Session and its row goes once the probe answers.
     void removeIfEmpty(rec);
   };
 
   const pollExit = async (rec: TuiRecord) => {
-    if (rec.state === "exited" && !rec.runtime) return;
+    if (rec.phase === "exited") return;
     try {
       const info = await adapter.inspect(tmuxNameOf(rec.sessionId));
       if (info.dead) {
@@ -1522,8 +1543,33 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     // session_not_found (the record's outcome — live, exited, gone — is decided by the reconcile).
     if (started) await started.catch(() => {});
     const rec = record(sessionId);
-    if (!rec?.runtime) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+    if (!rec) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+    // List/state and attach share the same lifecycle phase decision: live attach only in live phases, a final snapshot
+    // during the exitPending grace, never a live subscription for a row the list already shows as exited.
+    const mode = attachModeOf(rec.phase);
+    if (mode === "reject" || !rec.runtime) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
     const runtime = rec.runtime;
+    if (mode === "snapshot") {
+      // exitPending (the ≤5 s grace after a real SessionEnd): allow one final screen snapshot, never subscribe to live output.
+      let snapshot: Awaited<ReturnType<typeof screenSnapshot>>;
+      try {
+        snapshot = await screenSnapshot(rec);
+      } catch {
+        snapshot = undefined;
+      }
+      const live = record(sessionId);
+      if (!live || live.runtime !== runtime || attachModeOf(live.phase) === "reject") return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+      // Read the ring fallback without keeping a listener (detach synchronously before returning).
+      const ring = runtime.attach(() => {});
+      ring.detach();
+      tuiLog("attach", { session: sessionId, state: stateOf(live), listeners: live.listeners.size });
+      return {
+        scrollback: snapshot?.scrollback ?? ring.scrollback,
+        cols: snapshot?.cols ?? ring.cols,
+        rows: snapshot?.rows ?? ring.rows,
+        flush: () => {},
+      };
+    }
     // Subscribe before reading the pane: output that arrives while tmux answers the snapshot is held in `held` and
     // released by flush() after the caller sends the snapshot, so no frame is lost and the snapshot is never torn.
     let holding = true;
@@ -1544,6 +1590,18 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     if (!live || live.runtime !== runtime) {
       attached.detach();
       return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+    }
+    // A SessionEnd may have moved the record into exitPending while the snapshot was captured: finish as a snapshot-only
+    // attach (no persistent listener) so the row stays consistent with its live stream.
+    if (attachModeOf(live.phase) !== "live") {
+      attached.detach();
+      if (attachModeOf(live.phase) !== "snapshot") return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+      return {
+        scrollback: snapshot?.scrollback ?? attached.scrollback,
+        cols: snapshot?.cols ?? attached.cols,
+        rows: snapshot?.rows ?? attached.rows,
+        flush: () => {},
+      };
     }
     live.listeners.set(owner, { ...l, detach: attached.detach });
     broadcast(stateFrame(live, true));
@@ -1595,9 +1653,9 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   /** The exited state of a record: stamp `exitedAt` only on a running→exited transition (a persisted exited row keeps
    *  the real exit time, which is what the 7-day prune measures). `code` undefined keeps the row's last known code. */
   const exitRecord = (rec: TuiRecord, code?: number) => {
-    if (rec.state !== "exited") rec.exitedAt = now();
+    if (outwardStateOf(rec.phase) !== "exited") rec.exitedAt = now();
     clearPendingRelocation(rec);
-    rec.state = "exited";
+    rec.phase = transitionLifecycle(rec.phase, { type: "finalizeExit" });
     if (code !== undefined) rec.exitCode = code;
   };
 
@@ -1676,7 +1734,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
           name: p.cwd.split("/").filter(Boolean).pop() ?? p.cwd,
           cwd: p.cwd,
           createdAt: now(),
-          state: "running",
+          phase: "starting",
           listeners: new Map(),
           hookToken: newHookToken(),
           // An adopted pane was started without `--settings`: its hooks cannot work until it is restarted (R10).
@@ -1739,7 +1797,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     refreshDiscoverSnapshot(rec);
     const tmuxName = tmuxNameOf(rec.sessionId);
     tuiLog("reconnect", { session: rec.sessionId, state: "running" });
-    rec.state = "running";
+    rec.phase = transitionLifecycle(rec.phase, { type: "restart" });
     rec.exitCode = undefined;
     rec.exitedAt = undefined;
     // The backfill first: pipe-pane writes the pane's CURRENT screen into the pipe when it starts, and unpipe-pane
@@ -1769,7 +1827,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   const releaseClaimsHeldElsewhere = async (): Promise<boolean> => {
     let changed = false;
     for (const rec of [...records.values()]) {
-      if (rec.state !== "exited" || rec.runtime) continue;
+      if (rec.phase !== "exited" || rec.runtime) continue;
       const a = adapterOf(rec.cli);
       const transcript = a.transcript.probe;
       if (!transcript) continue;
@@ -1780,7 +1838,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       if (closed) return changed;
       if (!held) continue;
       // The record may have restarted or been deleted while the holder probe awaited.
-      if (records.get(rec.sessionId) !== rec || rec.state !== "exited" || rec.runtime) continue;
+      if (records.get(rec.sessionId) !== rec || rec.phase !== "exited" || rec.runtime) continue;
       // Its own tmux pane still alive means this is not another CLI driving the conversation (e.g. a stale SessionEnd
       // marked the record exited while the pane kept running): keep the row instead of orphaning the live pane.
       try {
@@ -1790,7 +1848,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         // gone / no server: no own live pane
       }
       if (closed) return changed;
-      if (records.get(rec.sessionId) !== rec || rec.state !== "exited" || rec.runtime) continue;
+      if (records.get(rec.sessionId) !== rec || rec.phase !== "exited" || rec.runtime) continue;
       const from = rec.cliSessionId;
       records.delete(rec.sessionId);
       try {
@@ -1819,9 +1877,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         for (const m of entries) {
           if (records.get(m.sessionId)?.runtime) continue; // a create before start owns its row
           const rec = restoreRecord(m);
-          if (rec.state === "running") {
-            rec.state = "exited";
-          }
+          if (outwardStateOf(rec.phase) === "running") rec.phase = transitionLifecycle(rec.phase, { type: "finalizeExit" });
           records.set(m.sessionId, rec);
         }
         await followContinuations();
@@ -1857,7 +1913,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
           continue;
         }
         if (cur.runtime) continue;
-        Object.assign(cur, { cli: m.cli, cliSessionId: m.cliSessionId, name: m.name, cwd: m.cwd, createdAt: m.createdAt, state: m.state, restored: m.state === "running", userTitle: m.userTitle, ...(m.hookToken !== undefined && { hookToken: m.hookToken }), ...(m.workflow !== undefined ? { workflow: m.workflow } : {}), ...(m.state === "running" && { ready: true }) });
+        Object.assign(cur, { cli: m.cli, cliSessionId: m.cliSessionId, name: m.name, cwd: m.cwd, createdAt: m.createdAt, phase: phaseFromPersistedState(m.state), restored: m.state === "running", userTitle: m.userTitle, ...(m.hookToken !== undefined && { hookToken: m.hookToken }), ...(m.workflow !== undefined ? { workflow: m.workflow } : {}), ...(m.state === "running" && { ready: true }) });
         if (m.previousCliSessionIds?.length) {
           const previous = new Set([...(cur.previousCliSessionIds ?? []), ...m.previousCliSessionIds]);
           previous.delete(cur.cliSessionId);
@@ -1929,7 +1985,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       name: m.name,
       cwd: m.cwd,
       createdAt: m.createdAt,
-      state: m.state,
+      phase: phaseFromPersistedState(m.state),
       listeners: new Map(),
       live: m.state === "exited" ? { live: "idle" } : adapterOf(m.cli).hooks.initialState(),
       hooks: "unknown",
@@ -2000,7 +2056,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   /** One tick: per running record's cwd, the newest transcript; if a live CLI holds it and it is not the stored one, reconcile. */
   const driftTick = async () => {
     if (closed) return;
-    const running = [...records.values()].filter((r) => r.state === "running" && r.runtime && cwdOk(r.cwd) && adapterOf(r.cli).transcript.probe);
+    const running = [...records.values()].filter((r) => outwardStateOf(r.phase) === "running" && r.runtime && cwdOk(r.cwd) && adapterOf(r.cli).transcript.probe);
     // The newest transcript a live CLI holds (not merely the newest: a `/clear` can leave the two files in the same mtime
     // instant, and a sibling SDK session's newer file is not this pane's conversation). None held: nothing this tick.
     // The floor is the record's own creation (Q5) — a long-running session's transcript is minutes old, not seconds.
@@ -2136,6 +2192,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         return { code: "delete_failed", message: String((e as { message?: string }).message ?? e) };
       }
       // tmux is gone: no more frames can arrive for this session, and the record leaves the map before any cleanup.
+      rec.phase = transitionLifecycle(rec.phase, { type: "remove" });
       dropRuntime(rec);
       records.delete(sessionId);
       dropRecordTranscript(rec);
@@ -2169,7 +2226,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     if (inFlight.has(sessionId)) return busyFailure(sessionId);
     const rec = record(sessionId);
     if (!rec) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
-    if (rec.state !== "running") return { code: "not_running", message: `TUI session ${sessionId} is not running` };
+    if (outwardStateOf(rec.phase) !== "running") return { code: "not_running", message: `TUI session ${sessionId} is not running` };
     inFlight.add(sessionId);
     try {
       try {
@@ -2179,6 +2236,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         // can try again rather than seeing an exited row over a live pane.
         return { code: "tmux_failed", message: String((e as { message?: string }).message ?? e) };
       }
+      // tmux is gone: close/removal cleanup begins, then the one exit path finalizes the exited row.
+      rec.phase = transitionLifecycle(rec.phase, { type: "remove" });
       // The poll may have won the race while the kill awaited: markExited is idempotent and keeps its exit code.
       markExited(rec);
       broadcast({ type: "sessions.changed" });
@@ -2198,7 +2257,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     if (inFlight.has(sessionId)) return busyFailure(sessionId);
     const rec = record(sessionId);
     if (!rec) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
-    if (rec.state !== "exited") return { code: "not_exited", message: `TUI session ${sessionId} is running; close it inside the terminal instead` };
+    if (outwardStateOf(rec.phase) !== "exited") return { code: "not_exited", message: `TUI session ${sessionId} is running; close it inside the terminal instead` };
     const oldDefaultName = defaultName(rec.cwd);
     // A Missing-cwd Session needs an explicit target directory D inside the allowed roots; a normal cwd keeps its own.
     let launchCwd = rec.cwd;
@@ -2295,7 +2354,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         if (target.cliSessionId !== stored) rememberConversation(rec, stored, target.cliSessionId);
         rec.cliSessionId = target.cliSessionId;
         if (a.discover) rec.discoverSnapshot = a.discover.snapshot(runtimeCwdOf(rec));
-        rec.state = "running";
+        rec.phase = transitionLifecycle(rec.phase, { type: "restart" });
         rec.exitCode = undefined;
         rec.exitedAt = undefined;
         // M2: a new runtime starts with a clean reducer and hook health. A resume keeps the adopted /clear path and title,
@@ -2310,7 +2369,6 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         rec.live = a.hooks.initialState();
         rec.panePid = undefined;
         rec.turnStartedAt = undefined;
-        rec.hookExited = false;
         rec.restored = false;
         rec.hooks = injected?.ok ? "unknown" : "degraded";
         if (injected?.ok) refreshHookTrust(rec);
@@ -2335,7 +2393,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         } catch {}
         // Still the pre-restart exited row: its exitedAt/exitCode are the real ones (a failed restart does not age it).
         clearPendingRelocation(rec);
-        rec.state = "exited";
+        rec.phase = transitionLifecycle(rec.phase, { type: "finalizeExit" });
         commit();
         return { code: (err as { code?: string }).code ?? "tmux_failed", message: String((err as { message?: string }).message ?? err) };
       }
@@ -2516,7 +2574,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       // Every record keeps its settings (a restart reuses token/path); only a running one arms the health window.
       // Restored running CLIs already loaded their hooks: no startup timer while they may simply be idle.
       const injected = injectSettings(rec);
-      if (rec.state !== "running") continue;
+      if (outwardStateOf(rec.phase) !== "running") continue;
       if (!injected?.ok) {
         rec.hooks = "degraded";
         rec.hookTrust = undefined;
@@ -2626,7 +2684,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     if (!rec) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
     const a = adapterOf(rec.cli);
     if (!a.attachImage) return { code: "bad_request", message: "this CLI does not attach images through the daemon" };
-    if (rec.state !== "running" || !rec.runtime) return { code: "not_running", message: `TUI session ${sessionId} is not running` };
+    if (outwardStateOf(rec.phase) !== "running" || !rec.runtime) return { code: "not_running", message: `TUI session ${sessionId} is not running` };
     if (!uploadedFileOf(sessionId, path)) return { code: "path_not_allowed", message: "image path is not one of this Session's uploads" };
     const uploadDir = o.uploadRoot ? resolve(o.uploadRoot, rec.sessionId) : undefined;
     const prepared = a.attachImage(path, { sessionId: rec.sessionId, cliSessionId: rec.cliSessionId, cwd: rec.cwd, ...(uploadDir && { uploadDir }) });
