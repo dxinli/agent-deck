@@ -43,11 +43,14 @@ Databases 不新增设置段：Data endpoint 映射是 Hub 本地运行态，存
 
 ## Provider apply（ADR-0049）
 
-- **入口与两阶段**：`Settings › Files & Git › Provider` 按 CLI 分块；用户在浏览器文件选择器里选浏览器侧机器上的 CLI live 配置文件，浏览器读取文本后经现有已认证的浏览器↔Hub WebSocket 发送 `provider.preview`（预览不写盘），用户确认后再发送 `provider.apply`。Apply 会重新校验上传内容，不信任客户端状态。三个 CLI 分块相互独立，未选中的 CLI 不改。
-- **文件与合并**：Claude 选 `settings.json`，只取 `env` 对象作为 Provider profile；Apply 整块替换 Hub `<claudeDir>/settings.json` 的 `env` 并保留其它顶层字段，空 `env` 对象可清空 Hub 的 `env`。Codex（`config.toml` + 可选 model catalog）与 Pi（`models.json` + 可选 `settings.json`）的协议输入形状已预留，分别按 ADR-0049 的 provider 顶层键 / `[model_providers.<id>]` / `[agents]` 合并与 `providers` / 三字段合并实现（对应切片接入）。
+- **入口与两阶段**：`Settings › Files & Git › Provider` 按 CLI 分块（Claude、Codex、Pi 各自独立）；用户在浏览器文件选择器里选浏览器侧机器上的 CLI live 配置文件，浏览器读取文本后经现有已认证的浏览器↔Hub WebSocket 发送 `provider.preview`（预览不写盘），用户确认后再发送 `provider.apply`。Apply 会重新校验上传内容，不信任客户端状态。三个 CLI 分块相互独立，未选中的 CLI 不改。
+- **文件与合并**：
+  - Claude 选 `settings.json`（`settings.provider` 的 Claude 子块），只取 `env` 对象作为 Provider profile；Apply 整块替换 Hub `<claudeDir>/settings.json` 的 `env` 并保留其它顶层字段，空 `env` 对象可清空 Hub 的 `env`。
+  - Codex 选 `config.toml`，可再选 `cc-switch-model-catalog.json`；上传的 `config.toml` 必须能被完整 TOML 解析，只提取 provider 相关顶层键（`model_provider`、`model`、`model_reasoning_effort`、`model_context_window`、`model_auto_compact_token_limit`、`default_subagent_model`、`model_catalog_json`）、`model_provider` 指向的 `[model_providers.<id>]` 段与 `[agents]` 段。Apply 采用文本级更新，只合并这些键/段：整段替换指向的 provider 表与 `[agents]`（含子表），更新/插入上传中的顶层键，保留 Hub 的 `profiles`、`projects`、`hooks.state`、`mcp_servers` 等其它表及注释；`model_provider` 切换时保留其它未指向的 provider 表。上传了 model catalog 时，`model_catalog_json` 必须是安全 basename（拒绝 `/`、`\`、绝对路径/盘符、包含 `..`、空/`.`/控制字符等，也拒绝覆盖 `config.toml`），catalog 写到 Hub `<codexHome>/<basename>`；未上传 catalog 时只合并 `config.toml`。
+  - Pi 选 `models.json`，可再选 `settings.json`（协议输入形状已预留，`providers` 与三个 settings 字段合并待后续切片接入）。
 - **目标与解析**：目标路径只由 Hub Daemon 自己解析：`<claudeDir>` 遵守 `CLAUDE_CONFIG_DIR` 或 `~/.claude`，Codex 遵守 `CODEX_HOME` 或 `~/.codex`，Pi 遵守 `PI_CODING_AGENT_DIR` 或 `~/.pi/agent`；不接受浏览器传入的路径，只允许固定文件名。第一版只写 Hub 主机，不写任何 Side。
-- **预览与拒绝**：预览返回解析摘要与字段级 diff；token / API key 等凭据值在摘要与 diff 中脱敏为 `***`。上传文件无法解析、缺 `env` 或 `env` 不是对象、结构错误、超过请求体大小上限，或 Hub 目标配置本身无法解析时拒绝并显示错误，目标配置保持不变；Hub 不做猜测式补齐。
-- **安全写入**：已有目标在内容有变化时先在同一目录生成时间戳备份（`<file>.<UTC 时间戳>.bak`，权限 `0600`），再写同目录临时文件（`0600`）+ 原子 `rename`；目标不存在时创建（`0600`）；失败时保留原文件并清理临时文件与本次备份；内容无变化（幂等）时不写盘、不产生备份。
+- **预览与拒绝**：预览返回解析摘要与字段级 diff；token / API key / Authorization 等凭据值（含 Codex provider 的 bearer token、headers 等）在摘要与 diff 中脱敏为 `***`。上传文件无法解析（JSON / TOML）、缺关键字段、结构错误（如 Codex `model_provider` 未指向 `[model_providers.<id>]` 表、`model_providers` / `agents` 不是表、字段类型不符、没有任何可识别 provider 字段）、catalog 文件名不是安全 basename、超过请求体大小上限，或 Hub 目标配置本身无法解析/结构不兼容时拒绝并显示错误，目标配置保持不变；Hub 不做猜测式补齐。
+- **安全写入**：已有目标（Claude `settings.json`、Codex `config.toml` 与可选 catalog、Pi 配置文件）在内容有变化时先在同一目录生成时间戳备份（`<file>.<UTC 时间戳>.bak`，权限 `0600`），再写同目录临时文件（`0600`）+ 原子 `rename`；目标不存在时创建（`0600`）；多目标（如 Codex config + catalog）一起准备、备份与替换，失败时保留全部原文件并清理临时文件与本次备份；内容无变化（幂等）时不写盘、不产生备份（例如只改 catalog 内容时只写/备份 catalog）。
 - **边界**：凭据只在上传内容与最终 CLI 配置文件中，不进入 agent-deck settings / `secrets.json` / DB / 日志 / 错误消息，不出现在命令行参数或 shell history；Remote browser 可以触发这个窄动作（与 `settings.set` 的认证边界一致），但不会开放任意 home `fs.*` 读写。不自动重启运行中的 Session，新开或 Restart 的 Session 才读取新配置；**External provider** 检测与账号让位规则（ADR-0043）不变，Pi 仍不参与 External provider 判定（ADR-0014 C5 例外仅限本动作的 `models.json` 与 settings 三字段）。不读取 CC Switch 的 SQLite 数据库；provider 的编辑与存储仍归外部工具，agent-deck 不新增 settings 段或 provider 存储。
 
 ## Commit message
