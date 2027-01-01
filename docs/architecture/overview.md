@@ -1,5 +1,7 @@
 # 架构概览
 
+> 相关提案：[ADR-0050](../adr/0050-runtime-performance-budgets.md)（draft，运行时性能优化）。
+
 **agent-deck** 是一个在你自己机器（们）上运行终端 coding agent 会话的浏览器工作台。核心取向是 **terminal-first**：会话区就是真实终端，语义（状态、标题、Transcript、权限卡）来自 CLI 自己的文件和 hooks，不从屏幕反推。
 
 术语以 `CONTEXT.md` 为准。下面说“怎么工作”。

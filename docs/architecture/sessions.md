@@ -1,5 +1,7 @@
 # 会话
 
+> 相关提案：[ADR-0050](../adr/0050-runtime-performance-budgets.md)（draft，运行时性能优化）。
+
 一个 **Session** 是一个 CLI 在一个工作目录里的一次对话。只有两种：
 - **TUI Session**：由拥有它的 Daemon（**Hub** 或 **Side**）在 tmux 里运行、浏览器能驱动；有记录（`tui-sessions.json`）。
 - **External terminal conversation**：没有 TUI 记录、只有 Transcript 的只读条目（用户自己在终端里跑的 CLI 也算）；Delete 隐藏会话直到 CLI 自己清理 transcript（ADR-0034）。
