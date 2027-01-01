@@ -226,3 +226,43 @@ describe("bounded loaded-parts window", () => {
     expect(ids(tailReloaded)).toEqual(Array.from({ length: 10 }, (_, i) => `p${i + 1}`));
   });
 });
+
+describe("User Timing instrumentation", () => {
+  it("records reset/merge/evict marks and measures, skipping no-op merges and under-budget evictions", () => {
+    performance.clearMarks();
+    performance.clearMeasures();
+    const win = resetTranscriptWindow({ parts: [text("a")], older: "a" });
+    expect(performance.getEntriesByName("agent-deck:transcript:reset-start")).toHaveLength(1);
+    expect(performance.getEntriesByName("agent-deck:transcript:reset-end")).toHaveLength(1);
+    const reset = performance.getEntriesByName("agent-deck:transcript:reset", "measure");
+    expect(reset).toHaveLength(1);
+    expect(reset[0]!.duration).toBeGreaterThanOrEqual(0);
+
+    // A merge that changes nothing returns the same window and records no merge measure.
+    expect(mergeTranscriptNewestPage(win, { parts: [{ ...text("a") }], older: "a" })).toBe(win);
+    expect(performance.getEntriesByName("agent-deck:transcript:merge", "measure")).toHaveLength(0);
+
+    const merged = mergeTranscriptNewestPage(win, { parts: [text("b")], older: "a" });
+    expect(merged).not.toBe(win);
+    expect(performance.getEntriesByName("agent-deck:transcript:merge-start").length).toBeGreaterThan(0);
+    expect(performance.getEntriesByName("agent-deck:transcript:merge-end").length).toBeGreaterThan(0);
+    const merge = performance.getEntriesByName("agent-deck:transcript:merge", "measure");
+    expect(merge.length).toBeGreaterThanOrEqual(1);
+    for (const entry of merge) expect(entry.duration).toBeGreaterThanOrEqual(0);
+
+    // Eviction under the budget is a no-op and records no evict measure.
+    expect(evictTranscriptWindow(merged, { maxParts: 100 })).toBe(merged);
+    expect(performance.getEntriesByName("agent-deck:transcript:evict", "measure")).toHaveLength(0);
+
+    const resetCount = performance.getEntriesByName("agent-deck:transcript:reset", "measure").length;
+    const big = resetTranscriptWindow({ parts: partsOf("p", 10), older: "p1" });
+    expect(performance.getEntriesByName("agent-deck:transcript:reset", "measure")).toHaveLength(resetCount + 1);
+    const evicted = evictTranscriptWindow(big, { maxParts: 4 });
+    expect(windowParts(evicted)).toHaveLength(4);
+    expect(performance.getEntriesByName("agent-deck:transcript:evict-start")).toHaveLength(1);
+    expect(performance.getEntriesByName("agent-deck:transcript:evict-end")).toHaveLength(1);
+    const evict = performance.getEntriesByName("agent-deck:transcript:evict", "measure");
+    expect(evict).toHaveLength(1);
+    expect(evict[0]!.duration).toBeGreaterThanOrEqual(0);
+  });
+});

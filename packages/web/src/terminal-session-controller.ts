@@ -14,6 +14,29 @@
 //   backingOff    the attach failed; waiting for a retry trigger (reconnect, epoch, attached edge, manual retry/reset)
 //   disposed      the adapter/xterm was torn down; all further events are ignored
 
+// Lightweight standard User Timing instrumentation (ADR-0050 §8): stable prefixed names, no serialization or
+// per-call string building, guarded when the Performance API is unavailable and never throwing into the caller.
+const TIMING_ATTACH_REQUEST = "agent-deck:terminal:attach-request";
+const TIMING_ATTACH_RESULT = "agent-deck:terminal:attach-result";
+const TIMING_REPLAY_START = "agent-deck:terminal:replay-start";
+const TIMING_REPLAY_COMPLETE = "agent-deck:terminal:replay-complete";
+const TIMING_ATTACH = "agent-deck:terminal:attach";
+const TIMING_REPLAY = "agent-deck:terminal:replay";
+
+const markTiming = (name: string): void => {
+  if (typeof performance === "undefined" || typeof performance.mark !== "function") return;
+  try {
+    performance.mark(name);
+  } catch {}
+};
+
+const measureTiming = (name: string, startMark: string, endMark: string): void => {
+  if (typeof performance === "undefined" || typeof performance.mark !== "function" || typeof performance.measure !== "function") return;
+  try {
+    performance.measure(name, startMark, endMark);
+  } catch {}
+};
+
 export type TerminalConnectionStatus = "connected" | "reconnecting" | "offline" | "unauthorized";
 
 export type TerminalSessionPhase = "idle" | "disconnected" | "attaching" | "replaying" | "live" | "backingOff" | "disposed";
@@ -172,6 +195,7 @@ const settle = (prev: TerminalSessionState, next: TerminalSessionState, triggers
     next.attachSeq = prev.attachSeq + 1;
     next.phase = "attaching";
     effects.push({ type: "attach", seq: next.attachSeq });
+    markTiming(TIMING_ATTACH_REQUEST);
   }
   return { state: next, effects };
 };
@@ -210,6 +234,9 @@ export function transition(state: TerminalSessionState, event: TerminalSessionEv
       if (state.phase !== "attaching" || event.seq !== state.attachSeq) return { state, effects: [] };
       const replaySeq = state.replaySeq + 1;
       const next: TerminalSessionState = { ...state, phase: "replaying", replaySeq };
+      markTiming(TIMING_ATTACH_RESULT);
+      measureTiming(TIMING_ATTACH, TIMING_ATTACH_REQUEST, TIMING_ATTACH_RESULT);
+      markTiming(TIMING_REPLAY_START);
       return {
         state: next,
         effects: [
@@ -227,6 +254,8 @@ export function transition(state: TerminalSessionState, event: TerminalSessionEv
     case "snapshotWritten": {
       if (state.phase !== "replaying" || event.replaySeq !== state.replaySeq) return { state, effects: [] };
       const next: TerminalSessionState = { ...state, phase: "live" };
+      markTiming(TIMING_REPLAY_COMPLETE);
+      measureTiming(TIMING_REPLAY, TIMING_REPLAY_START, TIMING_REPLAY_COMPLETE);
       return { state: next, effects: [{ type: "replayComplete", replaySeq: event.replaySeq }] };
     }
     case "dispose": {

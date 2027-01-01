@@ -3,6 +3,33 @@
 // and reload cursors. No Svelte runes, no DOM, no timers: the store keeps the `$state.raw` snapshot and calls these.
 import type { Part } from "@agent-deck/protocol";
 
+// Lightweight standard User Timing instrumentation (ADR-0050 §8): stable prefixed names, no serialization or
+// per-call string building, guarded when the Performance API is unavailable and never throwing into the caller.
+const TIMING_RESET = "agent-deck:transcript:reset";
+const TIMING_RESET_START = "agent-deck:transcript:reset-start";
+const TIMING_RESET_END = "agent-deck:transcript:reset-end";
+const TIMING_MERGE = "agent-deck:transcript:merge";
+const TIMING_MERGE_START = "agent-deck:transcript:merge-start";
+const TIMING_MERGE_END = "agent-deck:transcript:merge-end";
+const TIMING_EVICT = "agent-deck:transcript:evict";
+const TIMING_EVICT_START = "agent-deck:transcript:evict-start";
+const TIMING_EVICT_END = "agent-deck:transcript:evict-end";
+
+const markTiming = (name: string): void => {
+  if (typeof performance === "undefined" || typeof performance.mark !== "function") return;
+  try {
+    performance.mark(name);
+  } catch {}
+};
+
+const finishTiming = (name: string, startMark: string, endMark: string): void => {
+  markTiming(endMark);
+  if (typeof performance === "undefined" || typeof performance.measure !== "function") return;
+  try {
+    performance.measure(name, startMark, endMark);
+  } catch {}
+};
+
 /** Default number of loaded parts kept in memory before evicting far pages (numeric, configurable by the caller). */
 export const DEFAULT_MAX_LOADED_TRANSCRIPT_PARTS = 5000;
 /** Default coalescing window of visible Transcript refresh ticks (ADR-0053 §4: ≤100 ms). */
@@ -62,22 +89,37 @@ export const samePart = (a: Part, b: Part): boolean => sameValue(a, b);
  *  reference, a changed one is replaced, a new id is appended. Returns `base` itself when nothing changed. */
 export function mergeTranscriptParts(base: readonly Part[], extra: readonly Part[]): Part[] {
   if (!extra.length) return base as Part[];
-  if (!base.length) return extra.slice();
+  if (!base.length) {
+    markTiming(TIMING_MERGE_START);
+    const copy = extra.slice();
+    finishTiming(TIMING_MERGE, TIMING_MERGE_START, TIMING_MERGE_END);
+    return copy;
+  }
   const at = new Map<string, number>();
   for (let i = 0; i < base.length; i++) at.set(base[i]!.id, i);
   let out: Part[] | undefined;
+  let timingStarted = false;
   const ensure = () => (out ??= base.slice());
   for (const part of extra) {
     const i = at.get(part.id);
     if (i === undefined) {
+      if (!timingStarted) {
+        timingStarted = true;
+        markTiming(TIMING_MERGE_START);
+      }
       at.set(part.id, ensure().length);
       ensure().push(part);
       continue;
     }
     const held = out ? out[i] : base[i];
     if (held && samePart(held, part)) continue;
+    if (!timingStarted) {
+      timingStarted = true;
+      markTiming(TIMING_MERGE_START);
+    }
     ensure()[i] = part;
   }
+  if (timingStarted) finishTiming(TIMING_MERGE, TIMING_MERGE_START, TIMING_MERGE_END);
   return out ?? (base as Part[]);
 }
 
@@ -119,22 +161,28 @@ function splitChunk(chunk: TranscriptChunk, pageLimit: number): TranscriptChunk[
 
 /** Replaces the window with the newest page (fresh load or jump to latest): reaches the newest tail. */
 export function resetTranscriptWindow(page: TranscriptPage): TranscriptWindow {
+  markTiming(TIMING_RESET_START);
   const parts = page.parts.slice();
   const chunks: TranscriptChunk[] = parts.length ? [{ parts, ...withCursor(page.older) }] : [];
-  return { chunks, ...withCursor(page.older) };
+  const win = { chunks, ...withCursor(page.older) };
+  finishTiming(TIMING_RESET, TIMING_RESET_START, TIMING_RESET_END);
+  return win;
 }
 
 /** Replaces the window with an anchored page (Turn navigator jump): keeps both cursors. */
 export function replaceTranscriptAnchorPage(page: TranscriptPage): TranscriptWindow {
+  markTiming(TIMING_RESET_START);
   const parts = page.parts.slice();
   const chunks: TranscriptChunk[] = parts.length
     ? [{ parts, ...withCursor(page.older), ...(page.newer !== undefined ? { newer: page.newer } : {}) }]
     : [];
-  return {
+  const win = {
     chunks,
     ...withCursor(page.older),
     ...(page.newer !== undefined ? { newer: page.newer } : {}),
   };
+  finishTiming(TIMING_RESET, TIMING_RESET_START, TIMING_RESET_END);
+  return win;
 }
 
 /** Merges a newest-page reply into the held window (live `transcript.changed` merge): unchanged ids keep references,
@@ -147,6 +195,7 @@ export function mergeTranscriptNewestPage(win: TranscriptWindow, page: Transcrip
   const olderChanged = older !== win.older;
   if (merged === oldParts && !olderChanged) return win;
   if (!page.parts.length) return olderChanged ? { ...win, ...withCursor(older) } : win;
+  markTiming(TIMING_MERGE_START);
   const pageLimit = opts.pageLimit ?? DEFAULT_TRANSCRIPT_PAGE_PARTS;
   const byId = new Map(merged.map((p) => [p.id, p]));
   const oldIds = new Set(oldParts.map((p) => p.id));
@@ -172,20 +221,25 @@ export function mergeTranscriptNewestPage(win: TranscriptWindow, page: Transcrip
     const first = chunks[0]!;
     if (first.older === undefined) chunks[0] = { ...first, older };
   }
-  return {
+  const result = {
     chunks,
     ...withCursor(older),
     ...(win.newer !== undefined ? { newer: win.newer } : {}),
     ...(win.newerAnchor !== undefined ? { newerAnchor: win.newerAnchor } : {}),
   };
+  finishTiming(TIMING_MERGE, TIMING_MERGE_START, TIMING_MERGE_END);
+  return result;
 }
 
 /** Prepends an older-page reply: existing part references win for overlapping ids (no duplicate ids), the new page
  *  keeps its older cursor, and the following chunks' older cursor points at their own first parked id. */
 export function prependTranscriptOlderPage(win: TranscriptWindow, page: TranscriptPage, opts: { pageLimit?: number } = {}): TranscriptWindow {
+  markTiming(TIMING_MERGE_START);
   if (!page.parts.length) {
     const chunks = win.chunks.map((c, i) => (i === 0 && c.older !== undefined ? (({ older: _drop, ...rest }) => rest)(c) : c));
-    return { ...win, chunks, older: undefined };
+    const result = { ...win, chunks, older: undefined };
+    finishTiming(TIMING_MERGE, TIMING_MERGE_START, TIMING_MERGE_END);
+    return result;
   }
   const existing = windowParts(win);
   const held = new Map(existing.map((p) => [p.id, p]));
@@ -207,26 +261,31 @@ export function prependTranscriptOlderPage(win: TranscriptWindow, page: Transcri
   const pageLimit = opts.pageLimit ?? DEFAULT_TRANSCRIPT_PAGE_PARTS;
   const newChunks = splitChunk({ parts: pageParts, ...withCursor(page.older), ...(page.newer !== undefined ? { newer: page.newer } : {}) }, pageLimit);
   const chunks = [...newChunks, ...remaining];
-  return {
+  const result = {
     chunks,
     ...withCursor(page.older),
     ...(win.newer !== undefined ? { newer: win.newer } : {}),
     ...(win.newerAnchor !== undefined ? { newerAnchor: win.newerAnchor } : {}),
   };
+  finishTiming(TIMING_MERGE, TIMING_MERGE_START, TIMING_MERGE_END);
+  return result;
 }
 
 /** Appends a newer-page reply (after-cursor page or anchored reload of an evicted newer chunk). Overlapping ids merge
  *  without duplicates; the appended chunk carries the page's newer cursor and clears any anchored fallback. */
 export function appendTranscriptNewerPage(win: TranscriptWindow, page: TranscriptPage, opts: { pageLimit?: number } = {}): TranscriptWindow {
+  markTiming(TIMING_MERGE_START);
   const oldParts = windowParts(win);
   const merged = mergeTranscriptParts(oldParts, page.parts);
   if (!page.parts.length) {
     const chunks = win.chunks.map((c, i) => (i === win.chunks.length - 1 ? { ...c, newer: page.newer } : c));
-    return {
+    const result = {
       chunks,
       ...(win.older !== undefined ? { older: win.older } : {}),
       ...(page.newer !== undefined ? { newer: page.newer } : {}),
     };
+    finishTiming(TIMING_MERGE, TIMING_MERGE_START, TIMING_MERGE_END);
+    return result;
   }
   const byId = new Map(merged.map((p) => [p.id, p]));
   const oldIds = new Set(oldParts.map((p) => p.id));
@@ -248,11 +307,13 @@ export function appendTranscriptNewerPage(win: TranscriptWindow, page: Transcrip
     );
     chunks.push(...chunk);
   }
-  return {
+  const result = {
     chunks,
     ...withCursor(older),
     ...(page.newer !== undefined ? { newer: page.newer } : {}),
   };
+  finishTiming(TIMING_MERGE, TIMING_MERGE_START, TIMING_MERGE_END);
+  return result;
 }
 
 type ChunkRange = { start: number; end: number };
@@ -275,6 +336,7 @@ export function evictTranscriptWindow(win: TranscriptWindow, opts: EvictWindowOp
   const maxParts = Math.max(1, Math.floor(opts.maxParts ?? DEFAULT_MAX_LOADED_TRANSCRIPT_PARTS));
   const parts = windowParts(win);
   if (parts.length <= maxParts) return win;
+  markTiming(TIMING_EVICT_START);
   let chunks = win.chunks.map((chunk) => ({ ...chunk, parts: chunk.parts }));
   let older = win.older;
   let newerAnchor = win.newerAnchor;
@@ -368,12 +430,14 @@ export function evictTranscriptWindow(win: TranscriptWindow, opts: EvictWindowOp
   if (last?.newer !== undefined && newerAnchor === undefined) newer = last.newer;
   const first = chunks[0];
   if (older === undefined && first && chunks.length && first.older !== undefined) older = first.older;
-  return {
+  const result = {
     chunks,
     ...withCursor(older),
     ...(newer !== undefined ? { newer } : {}),
     ...(newerAnchor !== undefined ? { newerAnchor } : {}),
   };
+  finishTiming(TIMING_EVICT, TIMING_EVICT_START, TIMING_EVICT_END);
+  return result;
 }
 
 /** Length of the shared reference prefix of two part arrays (used to extend rather than rebuild derived views). */

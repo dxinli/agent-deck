@@ -177,3 +177,29 @@ describe("fsWatchRegistryFor", () => {
     ]);
   });
 });
+
+describe("User Timing instrumentation", () => {
+  it("records sync/send measures and skips sends on a no-op sync", () => {
+    performance.clearMarks();
+    performance.clearMeasures();
+    const { registry } = recorder();
+    registry.subscribe("editor", { side: "local", paths: ["/p/a.ts"] });
+    const send = () => performance.getEntriesByName("agent-deck:fs-watch:send", "measure");
+    const sync = () => performance.getEntriesByName("agent-deck:fs-watch:sync", "measure");
+    expect(send()).toHaveLength(1);
+    expect(performance.getEntriesByName("agent-deck:fs-watch:send-start")).toHaveLength(1);
+    expect(performance.getEntriesByName("agent-deck:fs-watch:send-end")).toHaveLength(1);
+
+    registry.sync();
+    expect(sync()).toHaveLength(1);
+    expect(send()).toHaveLength(1);
+
+    registry.reset();
+    registry.sync();
+    expect(sync()).toHaveLength(2);
+    expect(send()).toHaveLength(2);
+    expect(performance.getEntriesByName("agent-deck:fs-watch:sync-start")).toHaveLength(2);
+    expect(performance.getEntriesByName("agent-deck:fs-watch:sync-end")).toHaveLength(2);
+    for (const entry of [...send(), ...sync()]) expect(entry.duration).toBeGreaterThanOrEqual(0);
+  });
+});
