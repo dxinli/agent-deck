@@ -21,7 +21,14 @@
   import ToolCard from "./tool-card.svelte";
   import UserMarkdown from "./user-markdown.svelte";
 
+  import { DetailsScopeContext, TranscriptSessionContext } from "@/lib/context";
   let { part, view }: { part: Part; view: SessionView } = $props();
+  const transcriptSession = TranscriptSessionContext.get();
+  DetailsScopeContext.set({
+    get current() {
+      return transcriptSession?.current ? `${transcriptSession.current}:${part.id}` : undefined;
+    },
+  });
   const extOf = (name: string) => /\.([^.]+)$/.exec(name)?.[1]!.toUpperCase();
 
   // A pasted_content block (GH-441) is a collapsed block in place; attached files come from the typed text around it.

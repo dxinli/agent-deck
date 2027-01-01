@@ -275,8 +275,7 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
       if (!conn.fromHub) return res.fail("bad_request", "nonce reads are for the hub only");
       if (typeof msg.nonce !== "string" || !msg.nonce) return res.fail("bad_request", "nonce must be a non-empty string");
       const e = media.get(msg.nonce);
-      if (!e || e.ws !== conn.ws || (e.src.kind !== "file" && e.src.kind !== "bytes") || Date.now() - e.used >= MEDIA_TTL_MS) return res.fail("unknown_nonce", "no such media");
-      e.used = Date.now();
+      if (!e || e.ws !== conn.ws || (e.src.kind !== "file" && e.src.kind !== "bytes") || Date.now() - e.createdAt >= MEDIA_TTL_MS) return res.fail("unknown_nonce", "no such media");
       if (e.src.kind === "bytes") {
         const piece = await e.src.read(msg.offset, msg.length);
         return piece ? res.reply(piece) : res.fail("not_found", "no such media");
@@ -300,7 +299,7 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
       const args = { path: msg.path, cwd: msg.cwd, hash: msg.hash };
       const read: MediaRead = (offset, length) => readMedia({ ...args, offset, length }).then((x) => ("code" in x ? undefined : x));
       const name = msg.path.split(/[\\/]/).pop() ?? "";
-      media.set(nonce, { src: { kind: "bytes", read, mime: r.mime, name }, ws: conn.ws, used: Date.now() });
+      media.set(nonce, { src: { kind: "bytes", read, mime: r.mime, name }, ws: conn.ws, createdAt: Date.now() });
       return res.reply({ url: `/media/${nonce}/${encodeURIComponent(name)}?v=${msg.hash}`, mime: r.mime, size: r.size, mtime: 0 });
     }
     const own = allowed(msg.path) ? undefined : sessionMediaFile(msg.path, msg.sessionId);
@@ -313,7 +312,7 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
       const mime = mediaType(file);
       if (!mime) return res.fail("unsupported_type", `not an image, video or audio file: ${msg.path}`);
       const nonce = conn.nonceFor(file);
-      media.set(nonce, { src: { kind: "file", path: file, ...(own && { root: own.root }) }, ws: conn.ws, used: Date.now() });
+      media.set(nonce, { src: { kind: "file", path: file, ...(own && { root: own.root }) }, ws: conn.ws, createdAt: Date.now() });
       return res.reply({ url: `/media/${nonce}/${encodeURIComponent(basename(file))}?v=${st.mtimeMs}`, mime, size: st.size, mtime: st.mtimeMs });
     } catch (err) {
       return res.fail("fs_error", String(err));
@@ -337,7 +336,7 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
     if (!key) return r.fail("path_not_allowed", `the name cannot be served: ${msg.path}`);
     const dir = rel ? root : undefined;
     const nonce = conn.nonceFor(`page\0${dir ?? ""}\0${c.path}`);
-    media.set(nonce, { src: { kind: "page", named: file, path: c.path, key, ...(dir && { root: dir }) }, ws: conn.ws, used: Date.now() });
+    media.set(nonce, { src: { kind: "page", named: file, path: c.path, key, ...(dir && { root: dir }) }, ws: conn.ws, createdAt: Date.now() });
     return r.reply({ url: pageUrl(nonce, key, c.mtime), size: c.size, mtime: c.mtime, ...(!rel && { outside: true }), ...(conn.fromHub && { assets: dir ? 1 : 0 }) });
   };
 

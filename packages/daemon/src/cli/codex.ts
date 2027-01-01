@@ -6,9 +6,10 @@
 // subagent child rollouts that are excluded from the session list (GH-53 reads them under their parent subagent run).
 // GH-51 never uses a non-TUI Codex driver (no `codex exec --json`, app-server or ACP). Full hook injection is GH-52;
 // the read-only rollout reader, list stamps and incremental patch are GH-53 (`codex-transcript.ts`).
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync, type Dirent, type Stats } from "node:fs";
+import { open as openAsync, readdir as readdirAsync, stat as statAsync, type FileHandle } from "node:fs/promises";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { CODEX_MIN_VERSION, CODEX_MISSING_HINT, codexBin, findCodexBin } from "../codex-bin.ts";
 import { codexTitleFromText, createCodexTranscriptReader, firstUserMessage } from "../codex-transcript.ts";
@@ -43,6 +44,41 @@ import {
   type CliVersionRun,
 } from "./adapter.ts";
 
+/** Filesystem surface the Codex adapter reads (tests inject counting/fake operations). */
+type CodexFs = {
+  statSync(path: string): Stats;
+  readFileSync(path: string, encoding: "utf8"): string;
+  readdirSync(path: string): string[];
+  readdirSync(path: string, options: { withFileTypes: true }): Dirent[];
+  existsSync(path: string): boolean;
+  openSync(path: string, flags: string): number;
+  readSync(fd: number, buffer: Buffer, offset: number, length: number, position: number | null): number;
+  closeSync(fd: number): void;
+  promises: {
+    readdir(path: string): Promise<string[]>;
+    stat(path: string): Promise<Stats>;
+    open(path: string, flags: string): Promise<FileHandle>;
+  };
+};
+
+const nodeCodexFs: CodexFs = {
+  statSync: (path) => statSync(path),
+  readFileSync: (path, encoding) => readFileSync(path, encoding),
+  readdirSync: ((path: string, options?: { withFileTypes?: boolean }) =>
+    options?.withFileTypes ? readdirSync(path, { withFileTypes: true }) : readdirSync(path)) as CodexFs["readdirSync"],
+  existsSync: (path) => existsSync(path),
+  openSync: (path, flags) => openSync(path, flags),
+  readSync: (fd, buffer, offset, length, position) => readSync(fd, buffer, offset, length, position),
+  closeSync: (fd) => closeSync(fd),
+  promises: {
+    readdir: (path) => readdirAsync(path),
+    stat: (path) => statAsync(path),
+    open: (path, flags) => openAsync(path, flags),
+  },
+};
+
+export type CodexFsOverrides = Partial<Omit<CodexFs, "promises">> & { promises?: Partial<CodexFs["promises"]> };
+
 export type CodexAdapterOptions = {
   /** Binary resolver override (tests / daemon option); default: `findCodexBin() ?? codexBin()`. */
   codexBin?: () => string;
@@ -60,11 +96,25 @@ export type CodexAdapterOptions = {
   liveHolders?: () => Map<string, CliHolder>;
   /** Test seam: the lock table used only when `flock` is unavailable; default `/proc/locks`. */
   procLocksPath?: string;
+  /** Test seam: filesystem operations with injected counters/fakes; default node:fs. */
+  fs?: CodexFsOverrides;
+  /** Test seam: async flock probe of one lock file; default runs async `flock` with a timeout. */
+  flock?: (path: string, timeoutMs: number) => Promise<boolean | undefined>;
+  /** Timeout for one flock holder probe (default 1 s; tests shorten it). */
+  flockTimeoutMs?: number;
   now?: () => number;
 };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UUID_ANY = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+/** One `/proc/locks` FLOCK line + inode field (the device major:minor pair is hex, so e.g. `00:1a:` carries letters). */
+const FLOCK_INODE_RE = /FLOCK\b.*?(?:[0-9a-f]+:[0-9a-f]+:)(\d+)/i;
+/** How long an unresolved Codex conversation id skips new rollout-tree walks (new rollouts are found within 5 s). */
+const ROLLOUT_NEGATIVE_MS = 5_000;
+const LOCATE_CACHE_MAX = 2048;
+const FLOCK_PROBE_CONCURRENCY = 4;
+const FLOCK_PROBE_TIMEOUT_MS = 1_000;
+const HOLDER_PROBE_COALESCE_MS = 100;
 
 /** Codex's launch command: interactive TUI in the recorded cwd; a resume passes the recorded cwd with `-C` (the spike
  *  verified that a different cwd without `-C` blocks on a modal). Every launch includes `--no-daemon` (GH-82 baseline
@@ -122,7 +172,7 @@ const CAPABILITIES: CliCapabilities = {
 };
 
 /** The first line of a file, read incrementally (session_meta lines can be large). */
-const firstLine = (file: string, cap = 2 * 1024 * 1024): string | undefined => {
+const firstLine = (fs: CodexFs, file: string, cap = 2 * 1024 * 1024): string | undefined => {
   if (isCompressedRollout(file)) {
     const text = readRolloutPrefix(file, cap);
     if (!text) return undefined;
@@ -131,12 +181,12 @@ const firstLine = (file: string, cap = 2 * 1024 * 1024): string | undefined => {
   }
   let fd: number | undefined;
   try {
-    fd = openSync(file, "r");
+    fd = fs.openSync(file, "r");
     const buf = Buffer.alloc(64 * 1024);
     let out = "";
     let total = 0;
     while (total < cap) {
-      const n = readSync(fd, buf, 0, buf.length, total);
+      const n = fs.readSync(fd, buf, 0, buf.length, total);
       if (n <= 0) break;
       total += n;
       const chunk = buf.subarray(0, n).toString("utf8");
@@ -150,7 +200,7 @@ const firstLine = (file: string, cap = 2 * 1024 * 1024): string | undefined => {
   } finally {
     if (fd !== undefined)
       try {
-        closeSync(fd);
+        fs.closeSync(fd);
       } catch {}
   }
 };
@@ -163,8 +213,8 @@ const uuidFromRolloutName = (name: string): string | undefined => {
   return m?.[0] && UUID_RE.test(m[0]) ? m[0] : undefined;
 };
 
-const parseMeta = (file: string): RolloutMeta | undefined => {
-  const line = firstLine(file);
+const parseMeta = (fs: CodexFs, file: string): RolloutMeta | undefined => {
+  const line = firstLine(fs, file);
   if (!line) return undefined;
   let row: unknown;
   try {
@@ -196,6 +246,9 @@ const newer = (a: Rollout, b: Rollout) => b.mtimeMs - a.mtimeMs || b.bornMs - a.
 /** Builds the Codex CLI adapter. */
 export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
   const codexHome = o.codexHome ?? (process.env.CODEX_HOME?.trim() || `${process.env.HOME ?? ""}/.codex`);
+  const { promises: promisesOverride, ...fsOverrides } = o.fs ?? {};
+  const fs: CodexFs = { ...nodeCodexFs, ...fsOverrides, promises: { ...nodeCodexFs.promises, ...promisesOverride } };
+  const now = o.now ?? Date.now;
   const imageBases = codexImageBases(o.imageBases);
   const versionRun = o.versionRun ?? ((bin: string) => runBinary(bin, ["--version"]));
   const featuresRun = o.featuresRun ?? ((bin: string) => runBinary(bin, ["features", "list"]));
@@ -211,7 +264,7 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
   const resolveBinary = (): { bin: string } | CliFailure => {
     try {
       const bin = o.codexBin ? o.codexBin() : (findCodexBin() ?? codexBin());
-      if (!bin || !existsSync(bin)) return { code: "codex_missing", message: `the Codex CLI${bin ? ` at ${bin}` : ""} is not installed. ${CODEX_MISSING_HINT}` };
+      if (!bin || !fs.existsSync(bin)) return { code: "codex_missing", message: `the Codex CLI${bin ? ` at ${bin}` : ""} is not installed. ${CODEX_MISSING_HINT}` };
       return { bin };
     } catch (e) {
       return { code: "codex_missing", message: `${(e as Error).message}. ${CODEX_MISSING_HINT}` };
@@ -222,7 +275,7 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
     let s = st;
     if (!s) {
       try {
-        const stat = statSync(file);
+        const stat = fs.statSync(file);
         s = { mtimeMs: stat.mtimeMs, size: stat.size };
       } catch {
         return undefined;
@@ -230,7 +283,7 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
     }
     const cached = metaCache.get(file);
     if (cached && cached.mtimeMs === s.mtimeMs && cached.size === s.size) return cached.meta;
-    const meta = parseMeta(file);
+    const meta = parseMeta(fs, file);
     rememberMeta(file, { ...s, meta });
     return meta;
   };
@@ -239,9 +292,9 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
   const rolloutFiles = (): string[] => {
     const out: string[] = [];
     const walk = (dir: string, depth: number) => {
-      let entries: import("node:fs").Dirent[];
+      let entries: Dirent[];
       try {
-        entries = readdirSync(dir, { withFileTypes: true });
+        entries = fs.readdirSync(dir, { withFileTypes: true });
       } catch {
         return;
       }
@@ -270,9 +323,9 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
   const rollouts = (): Rollout[] => {
     const list: Rollout[] = [];
     for (const file of rolloutFiles()) {
-      let st: import("node:fs").Stats;
+      let st: Stats;
       try {
-        st = statSync(file);
+        st = fs.statSync(file);
       } catch {
         continue;
       }
@@ -292,9 +345,9 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
     for (const file of rolloutFiles()) {
       const named = uuidFromRolloutName(file.split(/[\\/]/).pop() ?? "");
       if (!named || named.toLowerCase() !== want) continue;
-      let st: import("node:fs").Stats;
+      let st: Stats;
       try {
-        st = statSync(file);
+        st = fs.statSync(file);
       } catch {
         continue;
       }
@@ -314,18 +367,76 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
     }
   };
 
+  /** Positive/negative rollout path caches: a known id only checks the cached file, an unknown id backs off 5 s. */
+  const mainLocated = new Map<string, string>();
+  const mainMissingUntil = new Map<string, number>();
+  const anyLocated = new Map<string, string>();
+  const anyMissingUntil = new Map<string, number>();
+  const rememberLocated = (cache: Map<string, string>, id: string, file: string) => {
+    cache.delete(id);
+    cache.set(id, file);
+    while (cache.size > LOCATE_CACHE_MAX) cache.delete(cache.keys().next().value!);
+  };
+  const rememberMissing = (cache: Map<string, number>, id: string) => {
+    cache.delete(id);
+    cache.set(id, now() + ROLLOUT_NEGATIVE_MS);
+    while (cache.size > LOCATE_CACHE_MAX) cache.delete(cache.keys().next().value!);
+  };
+  const missingRecently = (cache: Map<string, number>, id: string) => {
+    const until = cache.get(id);
+    if (until === undefined) return false;
+    if (now() < until) return true;
+    cache.delete(id);
+    return false;
+  };
+  const namedForId = (file: string, id: string) => {
+    const named = uuidFromRolloutName(file.split(/[\\/]/).pop() ?? "");
+    return !!named && named.toLowerCase() === id.toLowerCase();
+  };
+  const rolloutOfFile = (file: string, id: string, mainOnly: boolean): Rollout | undefined => {
+    let st: Stats;
+    try {
+      st = fs.statSync(file);
+    } catch {
+      return undefined;
+    }
+    const meta = metaOf(file, st);
+    if (!meta || meta.id !== id || (mainOnly && meta.child)) return undefined;
+    return toRollout(file, st, meta);
+  };
+
   const locate = (id: string, cwd?: string, file?: string): Rollout | undefined => {
+    if (file && namedForId(file, id)) {
+      const direct = rolloutOfFile(file, id, true);
+      if (direct) {
+        mainMissingUntil.delete(id);
+        rememberLocated(mainLocated, id, direct.file);
+        return direct;
+      }
+    }
+    const cachedFile = mainLocated.get(id);
+    if (cachedFile) {
+      const cached = rolloutOfFile(cachedFile, id, true);
+      if (cached && (!cwd || sameDir(cached.cwd, cwd))) {
+        rememberLocated(mainLocated, id, cached.file);
+        return cached;
+      }
+      if (!cached) mainLocated.delete(id);
+      // A cached rollout from another cwd still yields to a same-cwd rollout: fall through to a rescan.
+    }
+    if (missingRecently(mainMissingUntil, id)) return undefined;
     const all = mainRolloutsOf(id);
-    if (file) {
-      const got = all.find((r) => resolve(r.file) === resolve(file));
-      if (got) return got;
+    if (!all.length) {
+      mainLocated.delete(id);
+      rememberMissing(mainMissingUntil, id);
+      return undefined;
     }
-    if (cwd) {
-      const hit = all.find((r) => sameDir(r.cwd, cwd));
-      if (hit) return hit;
-      if (!all.length) return undefined;
-    }
-    return all[0];
+    mainMissingUntil.delete(id);
+    let chosen = file ? all.find((r) => resolve(r.file) === resolve(file)) : undefined;
+    if (!chosen && cwd) chosen = all.find((r) => sameDir(r.cwd, cwd));
+    chosen ??= all[0];
+    if (chosen) rememberLocated(mainLocated, id, chosen.file);
+    return chosen;
   };
 
   /** Uploaded images of the current Codex composer prompt keyed by CLI Session ID: Codex shows `[Image #N]` at once
@@ -336,7 +447,7 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
     const file = locate(cliSessionId, cwd)?.file;
     if (!file) return "";
     try {
-      const st = statSync(file);
+      const st = fs.statSync(file);
       return `${st.size}:${st.mtimeMs}`;
     } catch {
       return "";
@@ -360,9 +471,9 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
     for (const file of files) {
       const named = uuidFromRolloutName(file.split(/[\\/]/).pop() ?? "");
       if (!named || named.toLowerCase() !== want) continue;
-      let st: import("node:fs").Stats;
+      let st: Stats;
       try {
-        st = statSync(file);
+        st = fs.statSync(file);
       } catch {
         continue;
       }
@@ -375,38 +486,79 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
   /** Any rollout by conversation id, child rollouts included (subagent child parts, GH-53). A file whose name does not
    *  carry the id (unusual) is looked up by its header. */
   const rolloutFileById = (id: string): string | undefined => {
-    const named = namedRollouts(id);
-    if (named.length) return named[0]!.file;
-    for (const file of rolloutFiles()) {
-      let st: import("node:fs").Stats;
-      try {
-        st = statSync(file);
-      } catch {
-        continue;
+    const cached = anyLocated.get(id);
+    if (cached) {
+      const got = rolloutOfFile(cached, id, false);
+      if (got) {
+        rememberLocated(anyLocated, id, got.file);
+        return got.file;
       }
-      if (metaOf(file, st)?.id === id) return file;
+      anyLocated.delete(id);
     }
+    if (missingRecently(anyMissingUntil, id)) return undefined;
+    const files = rolloutFiles();
+    const named = namedRollouts(id, files);
+    let found = named[0]?.file;
+    if (!found) {
+      for (const file of files) {
+        let st: Stats;
+        try {
+          st = fs.statSync(file);
+        } catch {
+          continue;
+        }
+        if (metaOf(file, st)?.id === id) {
+          found = file;
+          break;
+        }
+      }
+    }
+    if (found) {
+      anyMissingUntil.delete(id);
+      rememberLocated(anyLocated, id, found);
+      return found;
+    }
+    rememberMissing(anyMissingUntil, id);
     return undefined;
   };
 
-  /** `session_index.jsonl` thread names, parsed again only when its content changed (the reader's title check asks every
-   *  second per session). Keyed by the raw text, not stat: a same-size rewrite within one timestamp tick is still seen. */
-  let indexTitlesCache: { raw: string | undefined; map: Map<string, string> } | undefined;
-  const indexTitles = (): Map<string, string> => {
-    let raw: string | undefined;
+  /** `session_index.jsonl` thread names, re-read only when its stat fingerprint (`mtimeMs` + `size`) changes. The
+   *  cache keeps only the fingerprint and the parsed title lookup map, never the full raw index text. */
+  const indexFile = join(codexHome, "session_index.jsonl");
+  const EMPTY_TITLES = new Map<string, string>();
+  const indexTitleStamp = (): string => {
     try {
-      raw = readFileSync(join(codexHome, "session_index.jsonl"), "utf8");
-    } catch {}
-    if (indexTitlesCache && indexTitlesCache.raw === raw) return indexTitlesCache.map;
+      const st = fs.statSync(indexFile);
+      return `${st.size}:${st.mtimeMs}`;
+    } catch {
+      return "";
+    }
+  };
+  let indexTitlesCache: { mtimeMs: number; size: number; map: Map<string, string> } | undefined;
+  const indexTitles = (): Map<string, string> => {
+    let st: Stats;
+    try {
+      st = fs.statSync(indexFile);
+    } catch {
+      indexTitlesCache = undefined;
+      return EMPTY_TITLES;
+    }
+    if (indexTitlesCache && indexTitlesCache.mtimeMs === st.mtimeMs && indexTitlesCache.size === st.size) return indexTitlesCache.map;
+    let raw: string;
+    try {
+      raw = fs.readFileSync(indexFile, "utf8");
+    } catch {
+      return EMPTY_TITLES;
+    }
     const map = new Map<string, string>();
-    for (const line of raw?.split("\n") ?? []) {
+    for (const line of raw.split("\n")) {
       if (!line.trim()) continue;
       try {
         const row = JSON.parse(line) as { id?: unknown; thread_name?: unknown };
         if (typeof row.id === "string" && typeof row.thread_name === "string" && row.thread_name.trim()) map.set(row.id, row.thread_name.trim());
       } catch {}
     }
-    indexTitlesCache = { raw, map };
+    indexTitlesCache = { mtimeMs: st.mtimeMs, size: st.size, map };
     return map;
   };
 
@@ -415,7 +567,7 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
     try {
       const map = new Map<string, string>();
       try {
-        const st = statSync(join(codexHome, "session_index.jsonl"));
+        const st = fs.statSync(indexFile);
         map.set("session_index.jsonl", `${st.size}:${st.mtimeMs}`);
       } catch {}
       const base = resolve(codexHome);
@@ -487,7 +639,7 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
     return out.sort(infoOrder);
   };
 
-  const reader = codexHome ? createCodexTranscriptReader({ indexTitles, findRolloutFile: rolloutFileById, imageBases }) : undefined;
+  const reader = codexHome ? createCodexTranscriptReader({ indexTitles, indexTitleStamp, findRolloutFile: rolloutFileById, imageBases }) : undefined;
 
   const infoOf = (r: Rollout, titles = indexTitles()): CliTranscriptInfo => {
     const first = firstUserMessage(r.file);
@@ -521,94 +673,212 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
   const lockedInodes = (): Set<number> | undefined => {
     let raw: string;
     try {
-      raw = readFileSync(o.procLocksPath ?? "/proc/locks", "utf8");
+      raw = fs.readFileSync(o.procLocksPath ?? "/proc/locks", "utf8");
     } catch {
       return undefined;
     }
     const set = new Set<number>();
     for (const line of raw.split("\n")) {
-      if (!line.includes("FLOCK")) continue;
-      // The device major:minor pair is printed in hex, so a device like `00:1a:` has letters.
-      for (const m of line.matchAll(/(?:[0-9a-f]+:[0-9a-f]+:)(\d+)/gi)) {
-        const n = Number(m[1]);
-        if (Number.isFinite(n)) set.add(n);
-      }
+      const m = FLOCK_INODE_RE.exec(line);
+      if (!m) continue;
+      const n = Number(m[1]);
+      if (Number.isFinite(n)) set.add(n);
     }
     return set;
   };
 
-  /** Non-blocking `flock` probe of one lock file (the spike's verified holder check, the fallback when `/proc/locks` is
-   *  unreadable): true held, false free, undefined when `flock` itself cannot run. The file is opened read-only and
-   *  passed as an inherited fd so a missing file is never created and the lock file is never written. */
-  const flockHeld = (path: string): boolean | undefined => {
-    let fd: number;
-    try {
-      fd = openSync(path, "r");
-    } catch {
-      return false; // a vanished/unreadable lock file is not a live holder (and must never be created)
-    }
-    try {
-      const r = spawnSync("flock", ["-n", "-E", "75", "/proc/self/fd/3", "true"], { stdio: ["ignore", "ignore", "ignore", fd], windowsHide: true });
-      if (r.error) return undefined;
-      if (r.status === 75) return true;
-      if (r.status === 0) return false;
-      return undefined;
-    } finally {
-      try {
-        closeSync(fd);
-      } catch {}
-    }
-  };
+  /** Async non-blocking `flock` probe of one lock file: true held, false free, undefined when `flock` cannot run or
+   *  times out. The file is opened read-only and passed as an inherited fd so a missing file is never created and the
+   *  lock file is never written. (`spawn` instead of `execFile`: `execFile` drops extra stdio fds, so fd 3 would not
+   *  be inherited.) */
+  const probeFlock = (path: string, timeoutMs: number): Promise<boolean | undefined> =>
+    new Promise((resolve) => {
+      let settled = false;
+      let handle: FileHandle | undefined;
+      let child: ReturnType<typeof spawn> | undefined;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const finish = (value: boolean | undefined) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        if (child && child.exitCode === null && child.signalCode === null) {
+          try {
+            child.kill("SIGKILL");
+          } catch {}
+        }
+        if (handle) void handle.close().catch(() => {}).finally(() => resolve(value));
+        else resolve(value);
+      };
+      timer = setTimeout(() => finish(undefined), timeoutMs);
+      timer.unref?.();
+      void fs.promises.open(path, "r").then(
+        (fh) => {
+          if (settled) {
+            void fh.close().catch(() => {});
+            return;
+          }
+          handle = fh;
+          try {
+            child = spawn("flock", ["-n", "-E", "75", "/proc/self/fd/3", "true"], {
+              stdio: ["ignore", "ignore", "ignore", fh.fd],
+              windowsHide: true,
+            });
+          } catch {
+            finish(undefined);
+            return;
+          }
+          child.on("error", () => finish(undefined));
+          child.on("close", (code) => {
+            if (code === 75) finish(true);
+            else if (code === 0) finish(false);
+            else finish(undefined);
+          });
+        },
+        () => finish(false), // a vanished/unreadable lock file is not a live holder (and must never be created)
+      );
+    });
 
-  /** Active Codex holders (read-only). Prefers one `/proc/locks` inode scan, which spawns no process and never blocks
-   *  the event loop on every session list; falls back to per-file non-blocking `flock` only when `/proc/locks` cannot be
-   *  read (non-Linux, or a test seam). Neither path writes, creates or locks a lock file. */
-  const defaultHolders = (): Map<string, CliHolder> => {
+  const withProbeTimeout = (probe: Promise<boolean | undefined>, timeoutMs: number): Promise<boolean | undefined> =>
+    new Promise((resolve) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const finish = (value: boolean | undefined) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        resolve(value);
+      };
+      timer = setTimeout(() => finish(undefined), timeoutMs);
+      timer.unref?.();
+      probe.then((v) => finish(v), () => finish(undefined));
+    });
+
+  const flockProbe = o.flock ?? probeFlock;
+  const flockTimeoutMs = o.flockTimeoutMs ?? FLOCK_PROBE_TIMEOUT_MS;
+  let holderSnapshot = new Map<string, CliHolder>();
+  let holderProbe: Promise<void> | undefined;
+  let holderProbeAt: number | undefined;
+
+  const probeFlockHolders = async (): Promise<Map<string, CliHolder>> => {
     const out = new Map<string, CliHolder>();
     let names: string[];
     try {
-      names = readdirSync(locksDir);
+      names = await fs.promises.readdir(locksDir);
     } catch {
       return out;
     }
-    const locks: { id: string; path: string; ino: number }[] = [];
+    const locks: { id: string; path: string }[] = [];
+    for (const name of names) {
+      const m = /^(.+)\.lock$/.exec(name);
+      if (!m || !UUID_RE.test(m[1]!)) continue;
+      locks.push({ id: m[1]!, path: join(locksDir, name) });
+    }
+    locks.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    let next = 0;
+    const worker = async () => {
+      while (next < locks.length) {
+        const lock = locks[next++]!;
+        try {
+          const st = await fs.promises.stat(lock.path);
+          if (!st.isFile()) continue;
+        } catch {
+          continue;
+        }
+        let held: boolean | undefined;
+        try {
+          held = await withProbeTimeout(Promise.resolve(flockProbe(lock.path, flockTimeoutMs)), flockTimeoutMs);
+        } catch {}
+        if (held === true) out.set(lock.id, { sdk: false });
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(FLOCK_PROBE_CONCURRENCY, locks.length) }, () => worker()));
+    return out;
+  };
+
+  const refreshFlockHolders = (): Promise<void> => {
+    if (holderProbe) return holderProbe;
+    let run: Promise<void>;
+    run = probeFlockHolders()
+      .then((map) => {
+        holderSnapshot = map;
+        holderProbeAt = now();
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (holderProbe === run) holderProbe = undefined;
+      });
+    holderProbe = run;
+    return run;
+  };
+
+  const shouldRefreshHolders = () => !holderProbe && (holderProbeAt === undefined || now() - holderProbeAt >= HOLDER_PROBE_COALESCE_MS);
+
+  const fallbackHolders = (): Map<string, CliHolder> => {
+    if (shouldRefreshHolders()) void refreshFlockHolders();
+    return new Map(holderSnapshot);
+  };
+
+  const fallbackHoldersAsync = async (): Promise<Map<string, CliHolder>> => {
+    if (shouldRefreshHolders()) await refreshFlockHolders();
+    else if (holderProbe) await holderProbe;
+    return new Map(holderSnapshot);
+  };
+
+  /** `/proc/locks` readable branch: one lock-table read per call, sync inode matching; undefined on fallback. */
+  const syncHolders = (): Map<string, CliHolder> | undefined => {
+    const locked = lockedInodes();
+    if (!locked) return undefined;
+    const out = new Map<string, CliHolder>();
+    let names: string[];
+    try {
+      names = fs.readdirSync(locksDir);
+    } catch {
+      return out;
+    }
     for (const name of names) {
       const m = /^(.+)\.lock$/.exec(name);
       if (!m || !UUID_RE.test(m[1]!)) continue;
       const path = join(locksDir, name);
-      let st: ReturnType<typeof statSync>;
+      let st: Stats;
       try {
-        st = statSync(path);
+        st = fs.statSync(path);
       } catch {
         continue;
       }
       if (!st.isFile()) continue;
-      locks.push({ id: m[1]!, path, ino: st.ino });
+      if (locked.has(st.ino)) out.set(m[1]!, { sdk: false });
     }
-    const locked = lockedInodes();
-    if (locked) {
-      for (const l of locks) if (locked.has(l.ino)) out.set(l.id, { sdk: false });
-      return out;
-    }
-    for (const l of locks) if (flockHeld(l.path) === true) out.set(l.id, { sdk: false });
     return out;
   };
 
+  /** Active Codex holders (read-only). Prefers one `/proc/locks` inode scan, which spawns no process and never blocks
+   *  the event loop on every session list; falls back to a coalesced async flock batch snapshot only when `/proc/locks`
+   *  cannot be read (non-Linux, or a test seam). Neither path writes, creates or locks a lock file. */
+  const defaultHolders = (): Map<string, CliHolder> => {
+    const sync = syncHolders();
+    return sync ?? fallbackHolders();
+  };
+
   const holders = () => (o.liveHolders ? o.liveHolders() : defaultHolders());
+  const holdersAsync = async (): Promise<Map<string, CliHolder>> => {
+    if (o.liveHolders) return o.liveHolders();
+    const sync = syncHolders();
+    return sync ?? fallbackHoldersAsync();
+  };
 
   const probe: CliTranscriptProbe = {
     async newestFor(cwd, floorMs) {
       return rollouts().find((r) => sameDir(r.cwd, cwd) && (floorMs === undefined || r.mtimeMs >= floorMs))?.id;
     },
     async newestHeldFor(cwd, floorMs) {
-      const held = holders();
+      const held = await holdersAsync();
       return rollouts().find((r) => sameDir(r.cwd, cwd) && (floorMs === undefined || r.mtimeMs >= floorMs) && held.has(r.id))?.id;
     },
     async heldBy(_cwd, id) {
-      return holders().has(id);
+      return (await holdersAsync()).has(id);
     },
     async heldByAny(_cwd, id) {
-      return holders().has(id);
+      return (await holdersAsync()).has(id);
     },
   };
 
@@ -621,7 +891,7 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
   const snapshot = (): { rollouts: string[]; locks: string[] } => {
     let locks: string[] = [];
     try {
-      locks = readdirSync(locksDir).sort();
+      locks = fs.readdirSync(locksDir).sort();
     } catch {}
     return { rollouts: rolloutFiles().sort(), locks };
   };
@@ -643,9 +913,9 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
       let freshRollout: Rollout | undefined;
       for (const file of files) {
         if (seenRollouts.has(file)) continue;
-        let st: import("node:fs").Stats;
+        let st: Stats;
         try {
-          st = statSync(file);
+          st = fs.statSync(file);
         } catch {
           continue;
         }
@@ -658,7 +928,7 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
       if (freshRollout) return { cliSessionId: freshRollout.id, transcriptPath: freshRollout.file };
       let names: string[] = [];
       try {
-        names = readdirSync(locksDir);
+        names = fs.readdirSync(locksDir);
       } catch {}
       const freshLocks: { id: string; mtimeMs: number }[] = [];
       for (const name of names) {
@@ -673,7 +943,7 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
         const meta = metaOfThread(id, files);
         if (meta && (meta.child || !sameDir(meta.cwd, opts.cwd))) continue;
         try {
-          const st = statSync(join(locksDir, name));
+          const st = fs.statSync(join(locksDir, name));
           if (st.mtimeMs < opts.since - 60_000) continue;
           freshLocks.push({ id, mtimeMs: st.mtimeMs });
         } catch {}

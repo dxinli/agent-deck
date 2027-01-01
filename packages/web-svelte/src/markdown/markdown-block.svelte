@@ -5,7 +5,7 @@
   import { BlockIncompleteContext } from "./context";
   import { toHast } from "./pipeline";
 
-  let { content, remark, rehype, isIncomplete = false }: { content: string; remark: PluggableList; rehype: PluggableList; isIncomplete?: boolean } = $props();
+  let { content, remark, rehype, isIncomplete = false, detailsScope, detailsBlock }: { content: string; remark: PluggableList; rehype: PluggableList; isIncomplete?: boolean; detailsScope?: string; detailsBlock?: number } = $props();
   BlockIncompleteContext.set({
     get current() {
       return isIncomplete;
@@ -14,4 +14,4 @@
   const tree = $derived(toHast(content, remark, rehype));
 </script>
 
-<HastNode node={tree} />
+<HastNode node={tree} {detailsScope} {detailsBlock} detailsPath="" />

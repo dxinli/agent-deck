@@ -10,7 +10,12 @@
 import { chmodSync, readFileSync, renameSync, statSync } from "node:fs";
 import { isCliName, normaliseWorkflowMeta, type CliName, type WorkflowRunMeta } from "@agent-deck/protocol";
 import { UUID } from "../transcript-reader.ts";
-import { createJsonFile } from "../json-file.ts";
+import { createJsonFile, type JsonFileOptions } from "../json-file.ts";
+
+/** ADR-0052 §5: keep the most recent 512 complete CLI conversation ids (hard cap, no probabilistic summary). */
+export const PREVIOUS_CLI_SESSION_IDS_MAX = 512;
+
+const capPrevious = (ids: readonly string[]): string[] => ids.slice(-PREVIOUS_CLI_SESSION_IDS_MAX);
 
 export type TuiSessionState = "running" | "exited";
 
@@ -70,7 +75,7 @@ const normalise = (raw: unknown): TuiMeta | undefined => {
   const out: TuiMeta = { sessionId: r.sessionId, cli, cliSessionId, name: r.name, cwd: r.cwd, createdAt: r.createdAt, state: r.state };
   // Earlier conversations of this same record (additive, version stays 1): valid UUIDs only, never the current id.
   if (Array.isArray(r.previousCliSessionIds)) {
-    const previous = [...new Set(r.previousCliSessionIds.filter((v): v is string => typeof v === "string" && UUID.test(v)))].filter((v) => v !== cliSessionId);
+    const previous = capPrevious([...new Set(r.previousCliSessionIds.filter((v): v is string => typeof v === "string" && UUID.test(v)))].filter((v) => v !== cliSessionId));
     if (previous.length) out.previousCliSessionIds = previous;
   }
   // An invalid token is dropped, the row kept (hooks regenerate on the next reconcile; the session is unaffected).
@@ -91,7 +96,7 @@ const normalise = (raw: unknown): TuiMeta | undefined => {
 /** The persisted fields of a record (runtime state — listeners, pollers, the ring — never reaches the file). */
 export const metaOf = (r: Pick<TuiMeta, "sessionId" | "cli" | "cliSessionId" | "name" | "cwd" | "createdAt" | "state"> & { previousCliSessionIds?: string[]; exitCode?: number; exitedAt?: number; hookToken?: string; userTitle?: true; workflow?: WorkflowRunMeta }): TuiMeta => {
   const out: TuiMeta = { sessionId: r.sessionId, cli: r.cli, cliSessionId: r.cliSessionId, name: r.name, cwd: r.cwd, createdAt: r.createdAt, state: r.state };
-  const previous = [...new Set(r.previousCliSessionIds ?? [])].filter((id) => UUID.test(id) && id !== r.cliSessionId);
+  const previous = capPrevious([...new Set((r.previousCliSessionIds ?? []).filter((id): id is string => typeof id === "string" && UUID.test(id)))].filter((id) => id !== r.cliSessionId));
   if (previous.length) out.previousCliSessionIds = previous;
   if (r.exitCode !== undefined) out.exitCode = r.exitCode;
   if (r.exitedAt !== undefined) out.exitedAt = r.exitedAt;
@@ -125,7 +130,7 @@ const keepAside = (file: string, suffix: string) => {
  * The registry of `<stateDir>/tui-sessions.json`. `get` is the latest rows (the first call parses the file: corrupt and
  * newer-version files are renamed aside first); `change` applies to the latest content and saves.
  */
-export function createRegistry({ file, now = Date.now }: { file?: string | undefined; now?: () => number }) {
+export function createRegistry({ file, now = Date.now, ...jsonOptions }: { file?: string | undefined; now?: () => number } & JsonFileOptions) {
   let prepared = false;
   /** A legacy file (claudeSessionId or no cli) is rewritten in the new shape on the first read (GH-50). */
   let legacy = false;
@@ -154,7 +159,7 @@ export function createRegistry({ file, now = Date.now }: { file?: string | undef
       if (e instanceof SyntaxError) keepAside(file, `corrupt-${now()}`);
     }
   };
-  const json = createJsonFile<TuiRegistryData>(file, parseRegistry, "TUI session registry");
+  const json = createJsonFile<TuiRegistryData>(file, parseRegistry, "TUI session registry", jsonOptions);
   return {
     get: (): TuiRegistryData => {
       prepare();
@@ -168,11 +173,20 @@ export function createRegistry({ file, now = Date.now }: { file?: string | undef
       }
       return data;
     },
-    /** Applies `fn` to the latest data and saves; a failed save throws, the change stays in memory. */
+    /** Applies `fn` to the latest data and saves synchronously (structural operations); a failed save throws, the change stays in memory. */
     change: (fn: (d: TuiRegistryData) => void) => {
       prepare();
       json.change(fn);
     },
+    /** Applies non-critical metadata to the latest data; disk persistence coalesces into one async atomic write per window. */
+    schedule: (fn: (d: TuiRegistryData) => void) => {
+      prepare();
+      json.schedule(fn);
+    },
+    /** Flushes pending coalesced saves; resolves once the latest snapshot is persisted. */
+    flush: (): Promise<void> => json.flush(),
+    /** Synchronously persists pending changes (graceful shutdown / process exit). */
+    flushSync: (): void => json.flushSync(),
   };
 }
 

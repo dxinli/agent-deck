@@ -90,11 +90,15 @@ const setup = (o: {
     claudeBin: () => process.execPath,
     versionRun: async () => ({ status: 0, stdout: "2.1.285 (Claude Code)\n", stderr: "" }),
   });
+  let codexClock = 0;
   const codex: CliAdapter = createCodexAdapter({
     codexHome,
     codexBin: () => o.codexBin ?? process.execPath,
     versionRun: async () => ({ status: 0, stdout: `${o.version ?? "codex-cli 0.179.0"}\n`, stderr: "" }),
     featuresRun: async () => ({ status: 0, stdout: o.features ?? "hooks stable true\n", stderr: "" }),
+    // Manager tests write rollouts right after a session starts; advance past the locate negative-cache window so the
+    // next poll performs a fresh tree walk (the codex adapter tests pin the 5s backoff itself with an injected clock).
+    now: () => (codexClock += 10_000),
   });
   const manager = createTuiManager({
     socket: join(dir, "tmux.sock"),
@@ -216,7 +220,7 @@ describe("Codex Session lifecycle and discovery", () => {
     // Lock file before the first prompt: the startup hint updates the record and the persisted registry.
     s.writeLock(ID);
     await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === session.id)?.cliSessionId).toBe(ID));
-    expect(s.registryRows().find((r) => r.sessionId === session.id)).toMatchObject({ cli: "codex", cliSessionId: ID });
+    await vi.waitFor(() => expect(s.registryRows().find((r) => r.sessionId === session.id)).toMatchObject({ cli: "codex", cliSessionId: ID }));
 
     // First prompt: the rollout exists and the row sees its transcript.
     s.writeRollout(ID, { mtime: Date.now() - 2_000 });
@@ -226,7 +230,7 @@ describe("Codex Session lifecycle and discovery", () => {
     s.writeLock(ID2);
     s.writeRollout(ID2, { mtime: Date.now(), prompt: "after clear" });
     await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === session.id)?.cliSessionId).toBe(ID2));
-    expect(s.registryRows().find((r) => r.sessionId === session.id)?.cliSessionId).toBe(ID2);
+    await vi.waitFor(() => expect(s.registryRows().find((r) => r.sessionId === session.id)?.cliSessionId).toBe(ID2));
     expect(first).not.toBe(ID);
   });
 
@@ -511,7 +515,7 @@ describe("Codex hooks through the manager (GH-52)", () => {
     expect(s.manager.hook(id, token, s.codexPayload("SessionStart", { session_id: ID2, source: "clear", cwd: s.cwd }))).toBe("ok");
     expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(ID2);
     expect(s.manager.list().find((r) => r.id === id)?.title).toBe(basename(s.cwd));
-    expect(s.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: id });
+    await vi.waitFor(() => expect(s.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: id }), { timeout: 500 });
   });
 
   it("a /new SessionStart (recorded source startup and new id) adopts the new thread, resets the title and serves the new transcript", async () => {
@@ -537,7 +541,7 @@ describe("Codex hooks through the manager (GH-52)", () => {
     expect(s.manager.hook(id, token, s.codexPayload("SessionStart", { session_id: next.id, transcript_path: next.file, source: "startup" }))).toBe("ok");
     expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(next.id);
     expect(s.manager.list().find((r) => r.id === id)?.title).toBe(basename(s.cwd));
-    expect(s.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: id });
+    await vi.waitFor(() => expect(s.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: id }), { timeout: 500 });
     expect(s.broadcasts).toContainEqual({ type: "sessions.changed" });
 
     const page = await s.manager.transcript(id);
@@ -756,6 +760,31 @@ describe("Codex read-only transcript and titles (GH-53)", () => {
     // Bad paging is refused like the Claude reader.
     expect(await s.manager.transcript(session.id, { limit: 0 })).toMatchObject({ code: "bad_request" });
     expect(await s.manager.transcript(session.id, { before: "nope" })).toMatchObject({ code: "bad_request" });
+  });
+
+  it("re-reads the title only when the transcript or index fingerprint changes", async () => {
+    const s = setup();
+    const created = await s.manager.create({ cwd: s.cwd, name: basename(s.cwd) });
+    const session = createdSession(created);
+    const cliId = session.cliSessionId!;
+    writeRolloutAt(s.codexHome, "00-00-01", cliId, rolloutLines(cliId, s.cwd, "Codex prompt"));
+    await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === session.id)?.title).toBe("Codex prompt"));
+    const reader = s.codex.transcript.reader!;
+    const titleSpy = vi.spyOn(reader, "title");
+    await new Promise((r) => setTimeout(r, 80));
+    expect(titleSpy).not.toHaveBeenCalled();
+
+    const index = join(s.codexHome, "session_index.jsonl");
+    writeFileSync(index, JSON.stringify({ id: cliId, thread_name: "Indexed title" }) + "\n");
+    await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === session.id)?.title).toBe("Indexed title"));
+    expect(titleSpy).toHaveBeenCalledTimes(1);
+    titleSpy.mockClear();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(titleSpy).not.toHaveBeenCalled();
+
+    writeFileSync(index, JSON.stringify({ id: cliId, thread_name: "Indexed title renamed" }) + "\n");
+    await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === session.id)?.title).toBe("Indexed title renamed"));
+    expect(titleSpy).toHaveBeenCalledTimes(1);
   });
 
   it("serves a compressed .jsonl.zst rollout through the manager, adopts its title, and leaves the file untouched", async () => {
