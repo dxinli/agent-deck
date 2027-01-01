@@ -170,6 +170,7 @@
     // An older daemon has no `sessions` settings: no group.
     ...(settings?.sessions ? [{ id: "sessions", title: t("settings.group.sessions"), category: "App" as const }] : []),
     { id: "engines", title: t("settings.accounts.title"), category: "Integrations" },
+    { id: "provider", title: t("settings.group.provider"), category: "Integrations" },
     // An older daemon has no `jira` settings: no group.
     ...(settings?.jira ? [{ id: "jira", title: "Jira", category: "Integrations" as const }] : []),
     { id: "files", title: t("settings.group.files"), category: "Integrations" },
@@ -411,6 +412,8 @@
         {:else}
           {@render loading()}
         {/if}
+      {:else if selected.id === "provider"}
+        <ProviderApplySection {request} />
       {:else if selected.id === "jira" && settings?.jira}
         {#if jiraOverridden}<OverriddenMarker id="settings-jira-overridden" what={jiraOverridden} onOpen={openProject} />{/if}
         <JiraSection jira={settings.jira} tokenSet={jiraToken} tokenReset={jiraTokenReset} {saving} {save} {request} onResult={(r) => ((settings = r.settings), (jiraToken = !!r.jiraToken), (jiraTokenReset = !!r.jiraTokenReset), (error = undefined))} onError={(m) => (error = m)} />
@@ -420,7 +423,6 @@
         {@render daemonSection(SECTIONS.commitMessage, projectInstruction)}
         {@render daemonSection(SECTIONS.pullRequest)}
         {@render daemonSection(SECTIONS.history)}
-        <ProviderApplySection {request} />
         {#if !isAndroidBrowser()}
           {#if !onDaemonMachine()}
             <RemoteOpenSection />

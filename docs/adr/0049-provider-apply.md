@@ -24,7 +24,7 @@
    - Provider token 等凭据不写入 agent-deck settings/DB/日志，不进入命令行参数或 shell history，不出现在协议日志中。
    - **Remote browser 允许触发**这个专属动作（与现有 `settings.set` 的认证边界一致），但不开放任意 home 文件读写；它只能提交受支持文件的内容并在预览后应用到上述 user 级配置路径。
    - 不自动重启正在跑的 Session；新开或 Restart 的 Session 才生效。Claude/Codex 的 **External provider** 检测与账号让位规则（ADR-0043）不变；Pi 仍不参与外部 provider 判定。
-5. **触发与入口**：第一版只在 Settings › Files & Git 的 Provider 区块手动触发：每个 CLI 一个区块，浏览器选文件 → Hub 返回解析结果与 diff → 用户点 Apply。不做常驻监听、自动轮询或切换即写；第一版不写 Side（只写 Hub 主机），后续需要再单独扩展。
+5. **触发与入口**：只在 Settings › Provider 独立分组手动触发（最初放在 Files & Git，后独立为配置项）：每个 CLI 一个卡片，浏览器选文件（支持选择、拖放与移除）→ Hub 返回解析结果与 diff → 用户点 Apply to Hub。不做常驻监听、自动轮询或切换即写；第一版不写 Side（只写 Hub 主机），后续需要再单独扩展。
 6. **修订既有 ADR**：ADR-0043 第 1 条中“不写 CLI 的 provider 字段”由本 ADR 限定为“不主动管理/编辑 provider；仅新增用户显式触发的 Provider apply 写入层”；ADR-0014 C5 的 Pi 只读例外增加“用户显式 Provider apply 可写 `models.json` 的 `providers` 与 `settings.json` 的 `defaultProvider`/`defaultModel`/`enabledModels`”，其它情况仍严格只读。
 
 ## 被拒绝的方案
@@ -39,5 +39,5 @@
 ## 后果
 
 - 文档：`CONTEXT.md` 新增 **Provider profile** 与 **Provider apply** 并更新 **External provider** 的关联；修订 ADR-0043、ADR-0014；同步更新 `docs/reference/settings.md`、`docs/architecture/sessions.md`、`docs/architecture/protocol.md`。
-- 代码（已实现）：协议新增窄的 Provider apply 消息族（预览/应用；`hub` 路由，Remote browser 可发）；daemon 的 Provider apply 分为共享核心（输入校验与大小上限、脱敏、嵌套 diff、安全写入）与按 CLI 的配置格式模块（Claude JSON、Codex TOML、Pi JSON），三者共享数据结构与 helper；`CliAdapter` 是进程适配器，不适用于各 CLI 配置文件的格式差异，因此没有把配置解析/合并塞进 `CliAdapter`。web 在 Settings › Files & Git 新增 Provider 区块与文件选择/预览/应用 UI；已补 Claude/Codex/Pi 提取、拒绝非法输入、保留无关字段、原子写与备份、协议/信任边界测试。
+- 代码（已实现）：协议新增窄的 Provider apply 消息族（预览/应用；`hub` 路由，Remote browser 可发）；daemon 的 Provider apply 分为共享核心（输入校验与大小上限、脱敏、嵌套 diff、安全写入）与按 CLI 的配置格式模块（Claude JSON、Codex TOML、Pi JSON），三者共享数据结构与 helper；`CliAdapter` 是进程适配器，不适用于各 CLI 配置文件的格式差异，因此没有把配置解析/合并塞进 `CliAdapter`。web 在 Settings › Provider 独立分组新增按 CLI 分卡片的文件选择/预览/应用 UI（按角色命名的文件字段、选择/替换/移除与拖放，不把具体文件名当字段标签）；已补 Claude/Codex/Pi 提取、拒绝非法输入、保留无关字段、原子写与备份、协议/信任边界测试。
 - 不改变：外部工具仍是 provider 的编辑/存储方；运行中的 Session 不自动重启；ADR-0043 检测与让位、ADR-0014 其它 Pi 只读约束不变；Pi 不参与 external provider 判定。

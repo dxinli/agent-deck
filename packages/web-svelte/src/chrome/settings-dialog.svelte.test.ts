@@ -70,7 +70,7 @@ const sets = (calls: Request[]) => calls.filter((c) => c.type === "settings.set"
 describe("Settings dialog", () => {
   it("lists the TUI-only groups under category headings and shows one group at a time", async () => {
     const { q, pick } = await render();
-    expect([...document.querySelectorAll("[role=tab]")].map((x) => x.textContent?.trim())).toEqual(["Appearance", "General", "Layout", "Sessions", "Accounts", "Jira", "Files & Git", "Sides", "Launcher", "Help & diagnostics"]);
+    expect([...document.querySelectorAll("[role=tab]")].map((x) => x.textContent?.trim())).toEqual(["Appearance", "General", "Layout", "Sessions", "Accounts", "Provider", "Jira", "Files & Git", "Sides", "Launcher", "Help & diagnostics"]);
     const heads = [...q("settings-groups")!.querySelectorAll('[data-testid^="settings-category-"]')];
     expect(heads.map((h) => h.textContent?.trim())).toEqual(["App", "Integrations", "System"]);
     expect(q("settings-category-integrations")!.nextElementSibling).toBe(q("settings-group-engines"));
@@ -121,9 +121,10 @@ describe("Settings dialog", () => {
     expect(document.activeElement).toBe(q("settings-group-help"));
   });
 
-  it("Files & Git shows the Provider section with Claude, Codex and Pi file selection entries", async () => {
+  it("Provider is its own settings group with Claude, Codex and Pi file selection entries, separate from Files & Git", async () => {
     const { q, pick } = await render();
-    pick("files");
+    expect(q("settings-provider")).toBeNull();
+    pick("provider");
     expect(q("settings-provider")).not.toBeNull();
     expect(q("settings-provider")!.closest("[data-testid='settings-panel']")).not.toBeNull();
     for (const id of [
@@ -136,6 +137,9 @@ describe("Settings dialog", () => {
       expect(q(id), id).not.toBeNull();
     }
     expect((q("settings-provider-claude-apply") as HTMLButtonElement).disabled).toBe(true);
+    pick("files");
+    expect(q("settings-provider")).toBeNull();
+    expect(q("settings-git")).not.toBeNull();
   });
 
   it("a switch saves its own patch; a refused save shows the daemon's error in a banner", async () => {

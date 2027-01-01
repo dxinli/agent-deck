@@ -55,7 +55,10 @@ export class ProviderApplyCliStateController {
     const file = el.files?.[0];
     // Clear the input so picking the same file again fires `change` (a fresh preview, also after Apply).
     el.value = "";
-    if (!file) return;
+    if (file) await this.pick(slot, file);
+  }
+
+  async pick(slot: ProviderApplySlot, file: File): Promise<void> {
     const requestId = ++this.#requestId;
     if (file.size > MAX_PROVIDER_APPLY_BYTES) {
       this.#setFileError(slot, file.name, t("settings.provider.error.tooLarge"));
@@ -71,6 +74,13 @@ export class ProviderApplyCliStateController {
     }
     if (requestId !== this.#requestId) return;
     const files = { ...this.state.files, [slot]: { name: file.name, text } };
+    this.state = { ...this.state, files, preview: undefined, applied: undefined, error: undefined, busy: undefined };
+    if (files.primary.text !== undefined) await this.preview();
+  }
+
+  async clear(slot: ProviderApplySlot): Promise<void> {
+    ++this.#requestId;
+    const files = { ...this.state.files, [slot]: {} };
     this.state = { ...this.state, files, preview: undefined, applied: undefined, error: undefined, busy: undefined };
     if (files.primary.text !== undefined) await this.preview();
   }
