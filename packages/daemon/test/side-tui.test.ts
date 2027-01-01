@@ -1,5 +1,5 @@
 // @module-tag user-visible
-// Side TUI Sessions (ADR-0046): Hub routes tui.* by path/ownership, handles tui.attach.result as the special reply of a
+// Side TUI Sessions (ADR-0048): Hub routes tui.* by path/ownership, handles tui.attach.result as the special reply of a
 // forwarded tui.attach, resolves tui:<sessionId> terminals by (side, sessionId), stamps streaming frames with their Side,
 // and keeps Hub-local TUI Sessions unchanged when Sides are configured.
 import { EventEmitter } from "node:events";

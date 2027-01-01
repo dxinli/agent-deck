@@ -95,7 +95,7 @@ it("schemaOverlap: ranges that share a number overlap", () => {
   expect(schemaOverlap([3, 4], [1, 2])).toBe(false);
 });
 
-describe("schema [2, 2] baseline (ADR-0046)", () => {
+describe("schema [2, 2] baseline (ADR-0048)", () => {
   function readyProc(schema: [number, number], version: string): SideProcess {
     const exit = new EventEmitter();
     const stdout = new PassThrough();
@@ -117,7 +117,7 @@ describe("schema [2, 2] baseline (ADR-0046)", () => {
   });
 });
 
-describe("database relay frames (ADR-0046)", () => {
+describe("database relay frames (ADR-0048)", () => {
   it("pins the Side -> Hub relay frames and rejects malformed ones", () => {
     for (const [line, expected] of [
       ['{"db":{"r":1,"ok":true}}', { kind: "db", r: 1, ok: true }],

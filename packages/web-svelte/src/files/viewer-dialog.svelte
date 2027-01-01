@@ -17,7 +17,7 @@
     opener?: HTMLElement | null;
     client: Client;
     cwd: string;
-    /** The Side the viewer reads from (ADR 0046); absent: Hub-local. */
+    /** The Side the viewer reads from (ADR 0048); absent: Hub-local. */
     side?: string;
     view?: SessionView;
     sessionId?: string;

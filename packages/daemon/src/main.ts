@@ -224,7 +224,7 @@ const kinds: Record<"wsl" | "docker" | "ssh", SideKindImpl> = {
   ssh: { spawn: (n, o) => spawnSsh(n, o.setup, o.phase, o.install, o.pinned, o.bundleOnly, runArgsOf(o)), check: (n) => checkSshSide({ alias: n, config: sshConfig, pkgDir: sidePackage, key: sideKey(), bundle: bundle() }) },
 };
 let dockerState: DockerState | undefined;
-/** Raw Side candidates for Settings › Sides discovery (ADR-0046): WSL distros on a Windows Hub only, running Linux Docker containers, ssh config hosts (Include parsed). */
+/** Raw Side candidates for Settings › Sides discovery (ADR-0048): WSL distros on a Windows Hub only, running Linux Docker containers, ssh config hosts (Include parsed). */
 const candidateSources = (): Promise<ReturnType<typeof sideTarget>[]> =>
   rawSideCandidates({
     platform: process.platform,

@@ -51,7 +51,7 @@
   const loc = localeRune(); // keys the FileTree: its texts come from helpers that read the module language
   /** The Side of this view: its editor keys carry it (`editorKey(side, path)`). */
   const sideKey = $derived(side ?? LOCAL_SIDE);
-  /** Requests of this pane name its Side explicitly (ADR 0046); the Hub-local view keeps the plain client. */
+  /** Requests of this pane name its Side explicitly (ADR 0048); the Hub-local view keeps the plain client. */
   const client = $derived(withSide(rawClient, sideKey));
   const own = untrack(() => (editors ? undefined : createEditorStore(() => rawClient)));
   const store = $derived((editors ?? own)!);

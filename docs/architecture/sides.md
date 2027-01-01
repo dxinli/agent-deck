@@ -79,8 +79,8 @@
 - **Side 上的 TUI Session**：与 Hub 对等（TUI / Transcript 两种模式、外部会话 Resume / Continue、Missing-cwd 换目录 Resume、worktree、hooks 状态、推送、图片粘贴 / 预览、transcript 媒体代理、Shell Terminal 各 pane）。Side 必须有 tmux 与对应 CLI；`side.check` 报告 tmux 与各 CLI 是否存在 / 版本；只缺某个 CLI 时该 CLI 的创建 / 恢复返回缺失错误，不影响其它 CLI。`tui.*` 路由、`tui.attach.result`、`tui:<sessionId>` terminal 归属、媒体代理 `media.read { nonce }` 与事件过滤见上。
 - **右侧栏与 Bottom panel**：Files、Changes / Git、Work、Shell Terminal、Project Databases、Addon pane 对 Side 会话可用；请求显式携带当前会话所属 `side`（`withSide`），Side 必须 ready，否则返回 `side_not_ready` / `unknown_side` 等明确错误。Files / Git / Work / Shell Terminal / Project Databases 的组件把结果按 `(side, cwd)` / `(side, project)` 分开缓存，不混用本机与 Side；Shell Terminal `TerminalInfo.side` 标识所属 Side，重连后按所属 Side 重新 list / attach 并显示 Retry。
 - **Addons**：仍由 Hub 安装、批准并在浏览器 iframe 中运行；addon pane 的桥接 `init` 上下文补充当前会话的 `side` 与 `cwd`（band / render 帧为空字符串）；v1 桥只有 `session.read` / `prompt.insert` / `ui.*` / `log` / `net:`，没有 addon 发起的 daemon 文件 / git / 会话请求类型；addon 不在 Side 上单独安装或列出。
-- **Databases**：`databases.*` 是 `named` 路由；Side daemon 用自己机器与 Project 发现 Machine / Project Data source，返回原始来源、连接 descriptor（默认不含密码）与允许的 `projectCwds`；**Data endpoint 仍由 Hub 分配和监听**（Hub loopback / Tailscale），连接字节经 Side 管道的 `db` 中继帧转发到 Side 上的目标 source——Docker / WSL / SSH 统一走这条路径，不要求 Side 暴露端口或配置 Tailscale。Hub 的 endpoint store 用 `side:<encodeURIComponent(sideId)>:<sourceKey>` 命名空间键；descriptor 的 `endpoint` 始终是 Hub endpoint，`host` / `port` 是目标在所属 Side 上的地址；`includePassword` 仅在显式 `true` 时由 Side 返回密码。Side 的 Project 来源与已保存映射按 Side roots（`projectCwds`）过滤；离线 Side 返回 `side_not_ready`，非法 Side 回复返回 `bad_side_reply` 且不影响 Hub 本机。Remove Side 会清掉该 Side 的 Hub 映射、relay / watcher 并退休端口。Project Databases 只显示当前会话所属 Side 的当前 Project 来源；Tool view 的 Databases 面板跟随页面级 Side 选择器（选 Side 时显示该 Side 的 Machine / Project 来源，选本机时保持 Hub 本机行为）；浏览器只访问 Hub 的 endpoint 地址，Host-local / Remote browser 门禁与 Deep link 规则不变。
-- **凭据与设置**：Side 会话使用 Side 自己的 CLI 登录 / 环境与 Side daemon 的 settings；Hub 的 Claude / Codex 账号等秘密不复制到 Side。非秘密段沿用现有 `SETTINGS_SCOPE` / `sideSettings` 同步规则（只对被附着启动的 Side）：同步 `notifications` / `power` / `performance` / `history` / `sessions`（含 `defaultCli`）/ `jira` / `git` / `projects` / `labels` / `app`，`claude` / `codex` / `launcher` / `editor` 留在 Hub；`projects.overrides` 只把该 Side 自己的条目作为 `local` 发给它并去掉 `account`。Project 覆盖（CLI 等）与默认 CLI 在 Side 项目上的解析与 Hub 一致；`settings.set` / `settings.project` 后重新同步到已附着启动的 Side。
+- **Databases**：`databases.*` 是 `named` 路由；Side daemon 用自己机器与 Project 发现 Machine / Project Data source，返回原始来源、连接 descriptor（默认不含密码）与允许的 `projectCwds`；**Data endpoint 仍由 Hub 分配和监听**（Hub loopback / Tailscale），连接字节经 Side 管道的 `db` 中继帧转发到 Side 上的目标 source——Docker / WSL / SSH 统一走这条路径，不要求 Side 暴露端口或配置 Tailscale。Hub 的 endpoint store 用 `side:<encodeURIComponent(sideId)>:<sourceKey>` 命名空间键；descriptor 的 `endpoint` 始终是 Hub endpoint，`host` / `port` 是目标在所属 Side 上的地址；`includePassword` 仅在显式 `true` 时由 Side 返回密码。Side 的 Project 来源与已保存映射按 Side roots（`projectCwds`）过滤；离线 Side 返回 `side_not_ready`，非法 Side 回复返回 `bad_side_reply` 且不影响 Hub 本机。Remove Side 会清掉该 Side 的 Hub 映射、relay / watcher 并退休端口。Project Databases 只显示当前会话所属 Side 的当前 Project 来源；Tool view 的 Databases 面板跟随页面级 Side 选择器（选 Side 时显示该 Side 的 Machine 来源，选本机时保持 Hub 本机行为；只显示 Machine 区，Project 来源归工作台 Project Databases Pane，ADR-0047）；浏览器只访问 Hub 的 endpoint 地址，Host-local / Remote browser 门禁与 Deep link 规则不变。
+- **凭据与设置**：Side 会话使用 Side 自己的 CLI 登录 / 环境与 Side daemon 的 settings；Hub 的 Claude / Codex 账号等秘密不复制到 Side。非秘密段沿用现有 `SETTINGS_SCOPE` / `sideSettings` 同步规则（只对被附着启动的 Side）：同步 `notifications` / `power` / `performance` / `history` / `sessions`（含 `defaultCli`）/ `workflow` / `jira` / `git` / `projects` / `labels` / `app`，`claude` / `codex` / `launcher` / `editor` 留在 Hub；`projects.overrides` 只把该 Side 自己的条目作为 `local` 发给它并去掉 `account`。Project 覆盖（CLI 等；Side 项目不提供 Workflow action CLI 覆盖）与默认 CLI 在 Side 项目上的解析与 Hub 一致；`settings.set` / `settings.project` 后重新同步到已附着启动的 Side。
 
 ## 设置与数据
 
@@ -93,13 +93,13 @@
 - **Host-local browser**（在 Hub 本机、经 loopback 连上来）：Hub 从真实连接判定，并把这个信任带给 Side。只有它拿到 **Tool view** 里整机的 Filesystem 和 **HOME Terminal**。
 - **Remote browser**（Tailscale、LAN、另一台机器）：只能看每个 Side 允许的根目录（allowlist）。
 - **Filesystem 区域**（**Tool view** 主区域，按页面级 Side 选择器打开，`machine-fs/`、`machine-policy.ts`）：
-  - Host-local：以 `/` 为根，从该 Side 的 HOME 开始；界面不单列 `/` 根层（面包屑从第一层目录起算）；顶部路径（面包屑）承载层级，右侧 Contents 是当前目录列表，左侧是当前目录的上一级目录列表（例如路径为 `/home/me/code` 时，左侧是 `/home/me` 的目录列表，右侧是 `/home/me/code` 的目录列表）；切换目录时左侧父级列表随之更新，并高亮、滚动到当前目录所在行；左侧顶部是带搜索图标的筛选输入框（按名称筛选当前父级列表，不显示挂载点/只读/受保护徽标）；左侧列表和 Contents 里目录排在文件前，目录只用文件夹图标，文件类型图标只用于文件；符号链接目标路径在悬浮提示里显示，不在列表里另起一行；顶部边界（整机 `/`、Remote 多 root 的 Roots 列表）没有上一级列表；除 Project 专属功能（Git pane、Work pane、git 标记、Timeline）外与 Files 一样。
+  - Host-local：以 `/` 为根，从该 Side 的 HOME 开始；界面不单列 `/` 根层（面包屑从第一层目录起算）；顶部路径（面包屑）承载层级，右侧 Contents 是当前目录列表，左侧是当前目录的上一级目录列表（例如路径为 `/home/me/code` 时，左侧是 `/home/me` 的目录列表，右侧是 `/home/me/code` 的目录列表）；切换目录时左侧父级列表随之更新，并高亮、滚动到当前目录所在行；左侧顶部是带搜索图标的筛选输入框（按名称筛选当前父级列表，不显示挂载点/只读/受保护徽标）；左侧列表和 Contents 里目录排在文件前，目录只用文件夹图标，文件类型图标只用于文件；符号链接目标路径在悬浮提示里显示，不在列表里另起一行；Contents 行右侧只显示文件大小与挂载点 / 只读 / 受保护 / 越界 / 循环 / 特殊徽标，修改时间放在行悬浮提示里（`YYYY-MM-DD HH:mm` 24 小时制），文件操作（Duplicate、Copy、Cut、Copy to、Move、Rename、Delete）与 Open in app 一起收在右键菜单里，不在行内常显按钮；顶部边界（整机 `/`、Remote 多 root 的 Roots 列表）没有上一级列表；除 Project 专属功能（Git pane、Work pane、git 标记、Timeline）外与 Files 一样。
   - Remote：只看 allowlist 根；多个根显示成合成 Roots 列表，进入某个 root 后左侧列 Roots 列表（上一级）并高亮当前 root；单 root 直接进入 root，顶部左侧显示合成 root 行（与 Host-local 父级列表外观一致，不读取根外目录）；面包屑与 Host-local 一样按完整路径分段显示（`home / sakura / ...`），位于 root 之上的祖先段仅展示、不可点击；Up 止于 root；HOME 快捷只在 HOME 位于根内时出现；不探不报根外任何东西（符号链接越界显示为越界项，不跟随）。
   - 窄屏（`< md`）：隐藏左侧父级列与父级筛选，只显示右侧 Contents/编辑器；目录操作栏仍显示在右侧列表上方，层级切换依靠面包屑、HOME 与 Up。
   - 始终保护：`/`、各挂载点、含挂载点的目录不可改名/删除/移动；`/proc`、`/sys`、`/dev` 只读且不参与搜索；正在被 TUI Session、正在删的 worktree、或打开的 Shell Terminal 使用的路径拒绝操作；跨挂载点移动（EXDEV）在 v1 拒绝。
   - 整机范围（allowlist 之外）的编辑不产生 Local history 快照。
 - **HOME Terminal**（**Tool view** 底部 dock，界面标题 “Terminal”，按页面级 Side 选择器打开）：在 Side 的 HOME 里起 shell，同机浏览器共享；不是 tmux 持久；不出现在 Session 的 terminal 面板里。打开 Tool view 时工作台卸载，返回后恢复同一个 Side 的 shell 与浏览状态。
-- 决策：ADR-0015（整机信任边界）、ADR-0023（Hub attach / Side）、ADR-0020（Tailscale）、ADR-0046（Side 全功能与发现）。
+- 决策：ADR-0015（整机信任边界）、ADR-0023（Hub attach / Side）、ADR-0020（Tailscale）、ADR-0048（Side 全功能与发现）。
 
 ## Open in app 与多机
 
@@ -114,6 +114,7 @@
 - **服务端门禁**：`fs.openExternal`、`machine.openExternal` 及 router 转发到 Side / SSH remoteApp 只在 Host-local trust 下允许；Remote browser 一律 `not_local`。WSL 的宿主 Windows 互操作只对 Host-local browser 开放。
 
 决策见 ADR-0032、ADR-0038（修订 ADR-0025、ADR-0031）。
+
 
 ## 失败与恢复
 

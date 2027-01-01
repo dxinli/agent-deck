@@ -1,6 +1,7 @@
 # ADR-0033：Filesystem tab 由父级路径承载层级，左侧显示上一级目录列表
 
 - 状态：accepted（2026-12-26）
+- 修订（2027-01-01）：Contents 行右侧只显示文件大小与挂载点 / 只读 / 受保护 / 越界 / 循环 / 特殊徽标，修改时间放在行悬浮提示里（`YYYY-MM-DD HH:mm`，24 小时制）；文件操作（Duplicate、Copy、Cut、Copy to、Move、Rename、Delete）与 Open in app 一起收在右键菜单里，不在行内常显按钮（`machine.list` 条目增加 `size` / `mtime`）
 - 关联：修订 [ADR-0015](0015-whole-machine-filesystem-trust.md) 第 4、20、21 条的目录树界面；更新 [sides.md](../architecture/sides.md) 的 Filesystem tab 说明
 
 ## 背景

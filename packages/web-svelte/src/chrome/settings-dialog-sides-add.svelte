@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Settings › Sides "Add Side" panel (ADR-0046): discovers Side candidates on demand when opened (and on Refresh),
+  // Settings › Sides "Add Side" panel (ADR-0048): discovers Side candidates on demand when opened (and on Refresh),
   // checks tmux / supported CLIs (read-only, before Add), then installs / starts / attaches and saves the Side as a Configured Side.
   import type { SideCandidate, SideCheck, SideDiscoveryResult, SideInfo, SshAddResult } from "@agent-deck/protocol";
   import type { Request } from "@web/client.ts";

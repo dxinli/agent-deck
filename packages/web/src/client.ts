@@ -15,6 +15,8 @@ export type CloneProgressMessage = Extract<ServerMessage, { type: "project.clone
 export type TerminalMessage = Extract<ServerMessage, { type: "terminal.output" | "terminal.exit" | "terminal.geometry" }>;
 /** The TUI Session broadcasts (ticket #4 wire surface): not `Event`s (SDK parts), so they need their own route. */
 export type TuiMessage = Extract<ServerMessage, { type: "tui.state" | "permission" | "permission.resolved" | "transcript.changed" }>;
+/** Workflow run summaries of a Project changed (created/completed/exited/deleted). */
+export type WorkflowRunsMessage = Extract<ServerMessage, { type: "workflow.runs" }>;
 /** HOME Terminal output and exits (ADR 0015): the per-Side `home` Shell Terminal group has its own route. */
 export type MachineTerminalMessage = Extract<ServerMessage, { type: "machine.terminal.output" | "machine.terminal.exit" | "machine.terminal.geometry" }>;
 
@@ -56,6 +58,8 @@ export function connect(opts: {
   onSlept?: (m: Extract<ServerMessage, { type: "daemon_slept" }>) => void;
   /** The TUI Session broadcasts (ticket #4): state, permission cards and their outcomes, transcript changes. */
   onTui?: (m: TuiMessage) => void;
+  /** Workflow run summaries of a Project changed (ADR-0046). */
+  onWorkflowRuns?: (m: WorkflowRunsMessage) => void;
   /** HOME Terminal output and exits (ADR 0015): the per-Side `home` Shell Terminal group. */
   onMachineTerminal?: (m: MachineTerminalMessage) => void;
   /** A connection is ready: the daemon's `daemon_hello`, or `undefined` when none came within HELLO_WAIT_MS (older daemon). Once per connection. */
@@ -74,9 +78,11 @@ export function connect(opts: {
   const fsListeners = new Set<(m: FsChanged) => void>();
   const terminalListeners = new Set<(m: TerminalMessage) => void>();
   const tuiListeners = new Set<(m: TuiMessage) => void>();
+  const workflowRunsListeners = new Set<(m: WorkflowRunsMessage) => void>();
   const machineTerminalListeners = new Set<(m: MachineTerminalMessage) => void>();
   // The connect option subscribes like client.onTui() does; without this a tui.state frame reaches nobody.
   if (opts.onTui) tuiListeners.add(opts.onTui);
+  if (opts.onWorkflowRuns) workflowRunsListeners.add(opts.onWorkflowRuns);
   if (opts.onMachineTerminal) machineTerminalListeners.add(opts.onMachineTerminal);
   const streams = new Map<string, (m: StreamMessage) => void>();
   const pending = new Map<string, { resolve: (r: unknown) => void; reject: (e: Error) => void }>();
@@ -161,6 +167,7 @@ export function connect(opts: {
     if (m.type === "fs.changed") return fsListeners.forEach((l) => l(m)), false;
     if (m.type === "terminal.output" || m.type === "terminal.exit" || m.type === "terminal.geometry") return terminalListeners.forEach((l) => l(m)), false;
     if (m.type === "tui.state" || m.type === "permission" || m.type === "permission.resolved" || m.type === "transcript.changed") return tuiListeners.forEach((l) => l(m)), false;
+    if (m.type === "workflow.runs") return workflowRunsListeners.forEach((l) => l(m)), false;
     if (m.type === "machine.terminal.output" || m.type === "machine.terminal.exit" || m.type === "machine.terminal.geometry") return machineTerminalListeners.forEach((l) => l(m)), false;
     if (m.type === "sessions.changed") return opts.onSessionsChanged?.(m), false;
     if (m.type === "config.changed") return opts.onConfigChanged?.(m), false;
@@ -378,6 +385,11 @@ export function connect(opts: {
     onTui(l: (m: TuiMessage) => void) {
       tuiListeners.add(l);
       return () => void tuiListeners.delete(l);
+    },
+    /** Listens for this Project's Workflow run broadcasts (`workflow.runs`); returns the unsubscribe. */
+    onWorkflowRuns(l: (m: WorkflowRunsMessage) => void) {
+      workflowRunsListeners.add(l);
+      return () => void workflowRunsListeners.delete(l);
     },
     /** Listens for HOME Terminal output and exits (machine.terminal.*); returns the unsubscribe. */
     onMachineTerminal(l: (m: MachineTerminalMessage) => void) {

@@ -82,7 +82,7 @@ export function editorSync(store: EditorStore, client: Client, status: () => Con
   $effect(() =>
     enabled()
       ? client.onFsChanged((m) => {
-          // A fs.changed frame is stamped with its source Side (ADR 0046); local frames carry none.
+          // A fs.changed frame is stamped with its source Side (ADR 0048); local frames carry none.
           const side = m.side ?? LOCAL_SIDE;
           const key = editorKey(side, m.path);
           if (!store.get().tabs[key]) return;

@@ -49,7 +49,27 @@ export function workErrorText(e: RequestError, fallback: Key): string {
       return t("app.work.error.ghFailed", { message: e.message });
     case "unsupported_action":
       return t("app.work.error.unsupportedAction");
+    case "target_closed":
+      return t("app.work.error.targetClosed");
+    case "action_unavailable":
+      return t("app.work.error.actionUnavailable");
+    case "cwd_not_allowed":
+      return t("app.work.error.pathNotAllowed");
+    case "session_not_idle":
+      return t("app.work.error.sessionNotIdle");
+    case "prompt_delivery_unsupported":
+      return t("app.work.error.promptDeliveryUnsupported", { message: e.message });
+    case "not_running":
+      return t("app.work.error.notRunning");
+    case "input_backlog":
+      return t("app.work.error.inputBacklog");
+    case "pty_write_failed":
+      return t("app.work.error.ptyWriteFailed");
+    case "session_not_found":
+      return t("app.work.error.notFound");
     default:
+      // Adapter binary-missing errors are `<cli>_missing`; mapping the suffix keeps the UI independent of CLI names.
+      if (e.code?.endsWith("_missing")) return t("app.work.error.cliMissing", { message: e.message });
       return t(fallback, { message: e.message });
   }
 }

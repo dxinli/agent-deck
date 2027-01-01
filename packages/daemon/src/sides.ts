@@ -3,7 +3,7 @@
 // socket of the Hub there (or first starts one), and the wire protocol runs over it without HTTP. The hub routes each
 // browser request to the side that owns its session, terminal or path; one URL, one pairing, one page for every side.
 // Frames are JSON lines. hub -> side: {c, o} opens virtual connection c, {c, m} a client message, {c, x} closes it;
-// {db: {r, op: "open" | data | close}} streams one Hub Data endpoint connection to a Side source (ADR-0046).
+// {db: {r, op: "open" | data | close}} streams one Hub Data endpoint connection to a Side source (ADR-0048).
 // side -> hub: {ready} once listening, {c, m} a server message, {push} a Web Push payload, {db: {r, ...}} relay frames. Other stdout lines are ignored.
 // Git of a WSL project the hub opened by its Windows path: hub -> side {g, git: {cwd, args, env, input?, timeout?, maxBuffer?, killTree?}} runs git in
 // the side; side -> hub {g, out: <base64 stdout>, err, error?: {message, code?, killed, signal?}} answers it (`wsl-git.ts`).
@@ -522,7 +522,7 @@ export function verdictOf(o: { key: string; label: string; kind: "wsl" | "docker
   };
   // A Node.js or build-tools block on the npm path says why the bundle is not used.
   const why = o.install?.method === "npm" && o.install.reason ? ` (agent-deck installs with npm here: ${o.install.reason}.)` : "";
-  // A Side runs TUI Sessions only with tmux and at least one supported CLI (ADR-0046).
+  // A Side runs TUI Sessions only with tmux and at least one supported CLI (ADR-0048).
   const blocked = (reason: SideCheckReason, detail?: string): SideCheck => ({ verdict: "blocked", reason, message: checkMessage(reason, label, { docker, detail, name: o.name, noun: o.noun }) + (reason === "node_missing" || reason === "node_old" || reason === "build_tools_missing" ? why : ""), key, facts });
   if (!c.tmux) return blocked("tmux_missing");
   if (!c.clis || Object.keys(c.clis).length === 0) return blocked("cli_missing");
@@ -653,9 +653,9 @@ export function createSides(opts: {
   addSshHost?: (command: string, alias?: string) => string;
   /** Read-only look at a side that is not running (`side.check`); this agent-deck's build key is `key`. */
   check?: (id: string) => Promise<SideCheck>;
-  /** Settings Side discovery (ADR-0046): raw candidates probed on demand by `side.discover`; never added to the normal side list. */
+  /** Settings Side discovery (ADR-0048): raw candidates probed on demand by `side.discover`; never added to the normal side list. */
   candidates?: () => Promise<SideTarget[]>;
-  /** Read-only handshake of a candidate id (ADR-0046); undefined when unreachable. Default: the built-in read-only probe. */
+  /** Read-only handshake of a candidate id (ADR-0048); undefined when unreachable. Default: the built-in read-only probe. */
   handshake?: (id: string) => Promise<SideHandshakeResult | undefined>;
   /** This Hub's machine fingerprint for Self filtering; default: digest of the Hub's own platform, hostname and machine id. */
   selfFingerprint?: () => Promise<string | undefined>;
@@ -704,7 +704,7 @@ export function createSides(opts: {
 }) {
   const sides = new Map<string, Side>(opts.targets.map((t) => [t.id, { ...t, state: "off", conns: new Map(), gits: new Map() }]));
   const staticIds = new Set(opts.targets.map((t) => t.id));
-  /** Candidates identified as Self (ADR-0046): never listed, started or managed as a Side. */
+  /** Candidates identified as Self (ADR-0048): never listed, started or managed as a Side. */
   const selfSides = new Set<string>();
   /** Ids handed out by Settings discovery / ssh.add: check / start may name them before they are configured. */
   const candidateIds = new Set<string>();
@@ -720,7 +720,7 @@ export function createSides(opts: {
   const runningListeners = new Set<() => void>();
   let nextConn = 1;
   let nextDbRelay = 0;
-  /** Hub Data endpoint relays in flight per Side id (ADR-0046), keyed by the Side pipe relay id. */
+  /** Hub Data endpoint relays in flight per Side id (ADR-0048), keyed by the Side pipe relay id. */
   const dbRelays = new Map<string, Map<number, DbRelayEntry>>();
   const relaysOf = (id: string) => dbRelays.get(id) ?? dbRelays.set(id, new Map()).get(id)!;
   const failDbRelays = (id: string, message: string) => {
@@ -831,7 +831,7 @@ export function createSides(opts: {
   const sessionSide = new Map<string, string>();
   const terminalSide = new Map<string, string>();
   const cwdSide = new Map<string, string>();
-  /** Every Side that has claimed one exact cwd: more than one owner makes path routing ambiguous (ADR 0046). */
+  /** Every Side that has claimed one exact cwd: more than one owner makes path routing ambiguous (ADR 0048). */
   const cwdOwners = new Map<string, Set<string>>();
   /** Permission and question request ID -> the side that raised it; shared by every connection, so a reconnect still answers it. Bounded; a side's entries go when it exits. */
   const requestSide = new Map<string, string>();
@@ -992,7 +992,7 @@ export function createSides(opts: {
     changed();
     spans.set(s, { top: perf.span("side.start") });
     s.starting = (async () => {
-      // A Side known to be blocked (tmux / a supported CLI missing) is re-checked before installing or starting anything (ADR-0046).
+      // A Side known to be blocked (tmux / a supported CLI missing) is re-checked before installing or starting anything (ADR-0048).
       if (!attach && opts.check && blockedChecks.has(id)) {
         const c = await probe(id).catch(() => undefined);
         if (c?.verdict === "blocked" && (c.reason === "tmux_missing" || c.reason === "cli_missing")) {
@@ -1114,7 +1114,7 @@ export function createSides(opts: {
           if (s.running !== f.running) (s.running = f.running), runningListeners.forEach((l) => l());
         } else if (f.kind === "push") {
           // A side notifies for its own sessions only (GH-279): not for one another side owns. The Hub stamps the source Side
-          // (ADR-0046) so notification clicks can switch to that Side and session.
+          // (ADR-0048) so notification clicks can switch to that Side and session.
           const owner = sessionSide.get(f.push.sessionId);
           if (!owner || owner === s.id) opts.onPush?.({ ...f.push, side: s.id });
         } else if (f.kind === "db") {
@@ -1231,7 +1231,7 @@ export function createSides(opts: {
   }
 
   /**
-   * Streams one Hub Data endpoint TCP connection to a source on a ready Side over its pipe (ADR-0046): the Side resolves the
+   * Streams one Hub Data endpoint TCP connection to a source on a ready Side over its pipe (ADR-0048): the Side resolves the
    * source's actual target on every open and pipes the bytes; resolves once the Side connected, rejects otherwise.
    */
   function connectDatabaseRelay(id: string, sourceKey: string, client: Socket): Promise<void> {
@@ -1368,7 +1368,7 @@ export function createSides(opts: {
    * Side of a path (legacy fallback when a request carries no explicit `side`): a Windows path is local; a POSIX path belongs
    * to the side of the longest known cwd containing it, else to the side of the known cwds inside it when they all belong to one
    * side (a repository root above a session cwd), else to the only ready side. A path claimed by more than one Side is ambiguous
-   * (`conflict`) rather than going to whichever Side was learned last; new requests carry their side explicitly (ADR 0046).
+   * (`conflict`) rather than going to whichever Side was learned last; new requests carry their side explicitly (ADR 0048).
    */
   function pathLookup(p: unknown): { side?: string; conflict: boolean } {
     if (typeof p !== "string" || !p.startsWith("/")) return { conflict: false };
@@ -1544,7 +1544,7 @@ export function createSides(opts: {
       for (const id of configured) if (!sides.has(id) && !selfSides.has(id)) rows.push(missingRow(id));
       return [{ id: LOCAL_SIDE, label: opts.localLabel ?? "Windows", state: "ready", hostname: opts.localHostname ?? osHostname(), ...(opts.localMachine && { machine: opts.localMachine }) }, ...rows];
     },
-    /** Settings-only discovery (ADR-0046): read-only handshake; drops failures/Self, merges equal fingerprints, clears saved Self records and their Hub Data endpoints (`onSelf`). */
+    /** Settings-only discovery (ADR-0048): read-only handshake; drops failures/Self, merges equal fingerprints, clears saved Self records and their Hub Data endpoints (`onSelf`). */
     async discoverCandidates(onSelf?: (id: string) => Promise<void> | void): Promise<SideDiscoveryResult> {
       const { candidates, selfIds } = await discoverSideCandidates({
         sources: opts.candidates ?? (() => Promise.resolve([])),
@@ -1774,7 +1774,7 @@ type ListLike = {
 
 /**
  * Per browser connection: forwards each request to its Side. `session.list` pulls one target (the Hub's list by default or
- * `"local"`, a Side's list by its id, ADR 0046). `local` handles a message in this daemon and sends to the browser; `localCall`
+ * `"local"`, a Side's list by its id, ADR 0048). `local` handles a message in this daemon and sends to the browser; `localCall`
  * returns the local answer instead. `isLocalSession`: this daemon has the session (live or as a transcript inside its roots).
  */
 export function createRouter(opts: {
@@ -1798,7 +1798,7 @@ export function createRouter(opts: {
   page?: (id: string, msg: ClientMessage, call: (m: ClientMessage) => Promise<ServerMessage>) => Promise<ServerMessage>;
   /** fs.openExternal / machine.openExternal of an SSH Side for a Host-local browser (ADR 0032): validates the path on the Side and opens it in the Hub machine's editor (Remote-SSH); `call` asks that Side. Absent: refused with side_unsupported. */
   remoteApp?: (id: string, msg: Extract<ClientMessage, { type: "fs.openExternal" | "machine.openExternal" }>, call: (m: ClientMessage) => Promise<ServerMessage>) => Promise<ServerMessage>;
-  /** Hub-owned Data endpoint store/relays (ADR-0046): Side `databases.*` requests get their endpoints allocated on the Hub. */
+  /** Hub-owned Data endpoint store/relays (ADR-0048): Side `databases.*` requests get their endpoints allocated on the Hub. */
   databaseEndpoints?: DatabasesEndpointManager;
 }) {
   const { sides, send } = opts;
@@ -1839,7 +1839,7 @@ export function createRouter(opts: {
   };
   const sideConflict = (reqId: string): ServerMessage => ({ type: "error", reqId, code: "side_conflict", message: "more than one side has this session" });
   const conflict = (m: ServerMessage & { reqId?: string }): ServerMessage => ({ type: "error", reqId: m.reqId, code: "side_conflict", message: "the side named a session it does not own" });
-  /** Stamps the source Side on the event frames a Side forwards to the browser (ADR 0046). */
+  /** Stamps the source Side on the event frames a Side forwards to the browser (ADR 0048). */
   const withSide = (id: string, m: ServerMessage): ServerMessage => {
     switch (m.type) {
       case "reply":
@@ -1878,7 +1878,7 @@ export function createRouter(opts: {
         return undefined;
     }
   };
-  /** `tui.attach.result` is the special reply of a forwarded `tui.attach` (ADR 0046): validate it, clear the pending request, claim the session and stamp its Side. */
+  /** `tui.attach.result` is the special reply of a forwarded `tui.attach` (ADR 0048): validate it, clear the pending request, claim the session and stamp its Side. */
   async function handleAttachResult(id: string, m: Extract<ServerMessage, { type: "tui.attach.result" }>): Promise<void> {
     const reqId = typeof m.reqId === "string" && m.reqId !== "" ? m.reqId : undefined;
     const f = forwarded.get(id);
@@ -1903,7 +1903,7 @@ export function createRouter(opts: {
     if (!(await claimSession(id, m.sessionId))) return send(conflict(m));
     send({ ...m, side: id });
   }
-  /** A forwarded Side terminal reply names its Side on each TerminalInfo (ADR 0046). */
+  /** A forwarded Side terminal reply names its Side on each TerminalInfo (ADR 0048). */
   const stampTerminalReply = (id: string, kind: string, m: Extract<ServerMessage, { type: "reply" }>): ServerMessage => {
     if (kind !== "terminal.create" && kind !== "terminal.list") return m;
     const r = m.result as { terminal?: unknown; terminals?: unknown } | null;
@@ -1997,7 +1997,7 @@ export function createRouter(opts: {
     });
   const call = (id: string, msg: ClientMessage) => (id === LOCAL_SIDE ? opts.localCall(msg) : sideCall(id, msg));
 
-  /** `databases.*` on a Side (ADR-0046): the Side returns its raw sources/descriptor/Project scope; the Hub allocates/listens the Data endpoint and relays bytes through the Side pipe. */
+  /** `databases.*` on a Side (ADR-0048): the Side returns its raw sources/descriptor/Project scope; the Hub allocates/listens the Data endpoint and relays bytes through the Side pipe. */
   async function sideDatabases(id: string, msg: Msg): Promise<void> {
     const manager = opts.databaseEndpoints;
     if (!manager) return send({ type: "error", reqId: msg.reqId, code: "side_unsupported", message: "Databases are not available for Sides" });
@@ -2277,7 +2277,7 @@ export function createRouter(opts: {
         return sides.pathSide(msg.cwd ?? msg.path) ?? LOCAL_SIDE;
       case "terminal": {
         const terminalId = typeof msg.terminalId === "string" ? msg.terminalId : undefined;
-        // A TUI Session's Attach PTY (`tui:<sessionId>`) belongs to the session's Side, not to a pre-registered terminal map (ADR 0046).
+        // A TUI Session's Attach PTY (`tui:<sessionId>`) belongs to the session's Side, not to a pre-registered terminal map (ADR 0048).
         const sessionId = tuiSessionOf(terminalId);
         if (sessionId !== undefined) return sessionTarget(sessionId);
         return (terminalId ? sides.terminalSide.get(terminalId) : undefined) ?? LOCAL_SIDE;
@@ -2310,7 +2310,7 @@ export function createRouter(opts: {
     "side.start": async (msg) => {
       if (typeof msg.side !== "string" || !sides.manageable(msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `unknown side ${String(msg.side)}` });
       if (msg.setup !== undefined && msg.setup !== "never" && msg.setup !== "needed" && msg.setup !== "force") return send({ type: "error", reqId: msg.reqId, code: "bad_request", message: "setup must be never, needed or force" });
-      // tmux + at least one supported CLI are required to add / start a Configured Side (ADR-0046).
+      // tmux + at least one supported CLI are required to add / start a Configured Side (ADR-0048).
       const c = await sides.check(msg.side);
       if (c.verdict === "blocked" && (c.reason === "tmux_missing" || c.reason === "cli_missing")) {
         return send({ type: "error", reqId: msg.reqId, code: "side_failed", message: c.message ?? (c.reason === "tmux_missing" ? "tmux is missing" : "no supported CLI is installed") });
@@ -2361,7 +2361,7 @@ export function createRouter(opts: {
     },
     "side.remove": async (msg) => {
       if (typeof msg.side !== "string" || !sides.remove(msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `unknown side ${String(msg.side)}` });
-      // Hub records of that Side include its Data endpoint mappings/relays (ADR-0046); ports stay retired, the Side's data is untouched.
+      // Hub records of that Side include its Data endpoint mappings/relays (ADR-0048); ports stay retired, the Side's data is untouched.
       try {
         await opts.databaseEndpoints?.removeSide(msg.side);
       } catch (e) {
@@ -2371,8 +2371,8 @@ export function createRouter(opts: {
       return send({ type: "reply", reqId: msg.reqId, result: {} });
     },
     "side.discover": async (msg) => {
-      // Settings-only (ADR-0046): never forwarded to a side and never fills the normal side list; the handshake is read-only,
-      // Self records are cleared on the Hub, including the Side's Hub Data endpoint mappings/relays (ADR-0046).
+      // Settings-only (ADR-0048): never forwarded to a side and never fills the normal side list; the handshake is read-only,
+      // Self records are cleared on the Hub, including the Side's Hub Data endpoint mappings/relays (ADR-0048).
       try {
         return send({ type: "reply", reqId: msg.reqId, result: await sides.discoverCandidates((id) => opts.databaseEndpoints?.removeSide(id)) });
       } catch (e) {
@@ -2484,7 +2484,7 @@ export function createRouter(opts: {
         const { side: _side, ...rest } = msg;
         // `machine.*` handlers need the target Side: an explicit route injects the validated Side instead of stripping it.
         const body = route.by === "explicit" ? ({ ...rest, side: id } as ClientMessage) : (rest as ClientMessage);
-        // Per-target list (ADR 0046): ask only that Side, claim its Session IDs and return only its data.
+        // Per-target list (ADR 0048): ask only that Side, claim its Session IDs and return only its data.
         if (msg.type === "session.list") {
           const r = await sideCall(id, body);
           return send(r.type === "reply" ? await claimSideList(id, r as Extract<ServerMessage, { type: "reply" }>) : r);
@@ -2580,7 +2580,7 @@ export function runSide(opts: {
   heartbeatMs?: number;
   /** The attaching Hub's Grace period (`{"grace":ms}`, sent on attach). */
   onGrace?: (ms: number) => void;
-  /** Resolves the actual target of a Data source on this Side (ADR-0046) for each relay connection; absent: the relay is unavailable. */
+  /** Resolves the actual target of a Data source on this Side (ADR-0048) for each relay connection; absent: the relay is unavailable. */
   databaseTarget?: (sourceKey: string) => Promise<{ host: string; port: number } | undefined>;
 }) {
   const sockets = new Map<number, SideSocket>();

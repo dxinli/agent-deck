@@ -1,10 +1,12 @@
 <script lang="ts">
   // Portals into `panels.hosts` (App.tsx 4672-4804): the pane contents render here once; each host sits in the slot of the area that holds the pane.
   // The top element of each content moves into its host (`portal`); Changes and Graph have no wrapper of their own, so they get a `contents` one (DOM deviation, design 4).
+  import type { SessionInfo } from "@agent-deck/protocol";
   import { addonViewOf, enabledAddons } from "@web/addons.ts";
   import { gapReason } from "@web/cli-capabilities.ts";
 
   import { inDir } from "@web/paths.ts";
+  import { NEW_TAB } from "@web/tabs.ts";
   import { projectOf } from "@web/sessions.ts";
   import AddonFrame from "@/markdown/addon-frame.svelte";
   import PaneFallback from "@/components/app/lazy-dialog-pane-fallback.svelte";
@@ -24,6 +26,13 @@
   const generateGap = $derived(gapReason(shownCaps, "commitMessage"));
   const onSend = () => pn.setPane("session");
   const changesOpen = (path: string) => pn.openInFiles(path);
+  /** Opens a Workflow run's Session: a newly created one is opened like createSession (replace New session tab, seed infos). */
+  const openWorkflowSession = (id: string, session?: SessionInfo) => {
+    if (session && !app.conn.infos[id] && !app.conn.list.some((s) => s.id === id)) app.conn.infos = { ...app.conn.infos, [id]: session };
+    void app.conn.refreshList();
+    if (app.ws.activeId === NEW_TAB && !app.ws.tabs.includes(id)) app.ws.store.dispatch({ type: "created", id });
+    else app.ws.open(id);
+  };
   const onResolve = (prompt: string) => {
     if (sid) {
       app.addons.addonApi.insert(sid, prompt);
@@ -101,7 +110,7 @@
         <PaneFallback />
       {:then m}
         {@const WorkPanel = m.default}
-        <WorkPanel {client} cwd={tgt.cwd} side={tgt.side} sessionView={sid ? app.ws.viewOf(sid) : undefined} visible={pn.inSight("work")} />
+        <WorkPanel {client} cwd={tgt.cwd} side={tgt.side} sessionView={sid ? app.ws.viewOf(sid) : undefined} visible={pn.inSight("work")} onOpenSession={openWorkflowSession} />
       {/await}
   </div>
 

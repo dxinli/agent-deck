@@ -16,7 +16,7 @@ export function createCache(app: App): CacheSlice {
 
   function applyHydrated(h: Hydrated) {
     if (!h.list) return;
-    // The cached list is this Hub's own view (ADR-0046): an offline Side's cached list is never shown.
+    // The cached list is this Hub's own view (ADR-0048): an offline Side's cached list is never shown.
     if (app.conn.sidebarSide !== LOCAL_SIDE) return;
     try {
       const reply = JSON.parse(h.list.json) as ListResult;

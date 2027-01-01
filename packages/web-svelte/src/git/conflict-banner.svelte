@@ -20,7 +20,7 @@
 
   type Props = {
     client: Client;
-    /** The Side of the pane (ADR 0046): requests name it explicitly. */
+    /** The Side of the pane (ADR 0048): requests name it explicitly. */
     side?: string;
     /** The repository the operation belongs to. */
     cwd: string;

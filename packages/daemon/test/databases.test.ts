@@ -1721,7 +1721,7 @@ describe("Remote browser Databases handoff", () => {
     await d.close();
   });
 
-  it("routes databases.* for a Side to that Side's own sources; Hub-local sources stay separate (ADR-0046)", async () => {
+  it("routes databases.* for a Side to that Side's own sources; Hub-local sources stay separate (ADR-0048)", async () => {
     const sideRoot = projectDir({ "docker-compose.yml": "services:\n  side_db:\n    image: redis:7\n    ports: [\"6379:6379\"]\n" });
     const sideProjects = createProjects();
     sideProjects.open(sideRoot);
@@ -2172,7 +2172,7 @@ describe("databases.connection host and Docker details", () => {
   });
 });
 
-describe("Side Databases (ADR-0046)", () => {
+describe("Side Databases (ADR-0048)", () => {
   function tcpEcho(prefix: string): Promise<{ port: number; close: () => Promise<void> }> {
     return new Promise((resolve, reject) => {
       const sockets = new Set<Socket>();

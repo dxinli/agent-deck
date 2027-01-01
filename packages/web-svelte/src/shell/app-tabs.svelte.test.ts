@@ -132,7 +132,7 @@ describe("flat Session tabs", () => {
     expect.soft(tabIds(page.el), "tabs unchanged").toEqual([ID, S2, S3]);
   });
 
-  it("session tabs keep their own project name; one origin is not merged across Sides (ADR-0046)", async () => {
+  it("session tabs keep their own project name; one origin is not merged across Sides (ADR-0048)", async () => {
     const rows = [row(ID, "/r/acme", "Local one"), row(S2, "/srv/acme-code", "Remote one")];
     await remount(rows, [ID, S2], {
       hash: `#${ID}`,

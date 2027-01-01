@@ -1,6 +1,6 @@
 # Settings 参考
 
-Daemon 的设置存在 `<configDir>/settings.json`，所有浏览器共享。`SETTINGS_SCOPE` 决定每个段是否同步给被附着启动的 **Side**（`startedBy: "attach"`）：同步段是 `notifications`、`power`、`performance`、`history`、`sessions`（含默认 CLI）、`jira`、`git`、`projects`、`labels`、`app`；`claude`、`codex`、`launcher`、`editor` 是 Hub 本地。Side 会话使用 Side 自己的 CLI 登录 / 环境与 Side daemon 的 settings，不会复制 Hub 的 Claude / Codex 账号等秘密；`projects.overrides` 只把该 Side 自己的条目作为 `local` 发给它，并去掉 `account`。`settings.set` / `settings.project` 成功后会重新同步给当前附着启动且已连接的 Side。详见 ADR-0046。
+Daemon 的设置存在 `<configDir>/settings.json`，所有浏览器共享。`SETTINGS_SCOPE` 决定每个段是否同步给被附着启动的 **Side**（`startedBy: "attach"`）：同步段是 `notifications`、`power`、`performance`、`history`、`sessions`（含默认 CLI）、`workflow`、`jira`、`git`、`projects`、`labels`、`app`；`claude`、`codex`、`launcher`、`editor` 是 Hub 本地。Side 会话使用 Side 自己的 CLI 登录 / 环境与 Side daemon 的 settings，不会复制 Hub 的 Claude / Codex 账号等秘密；`projects.overrides` 只把该 Side 自己的条目作为 `local` 发给它，并去掉 `account`。`settings.set` / `settings.project` 成功后会重新同步给当前附着启动且已连接的 Side。详见 ADR-0048。
 
 Databases 不新增设置段：Data endpoint 映射是 Hub 本地运行态，存 `<configDir>/data-endpoints.json`（0600，不同步到 Side）；Hub 本机来源的键保持裸 `sourceKey`，Side 来源使用命名空间键 `side:<encodeURIComponent(sideId)>:<sourceKey>`（例如 `side:wsl%3AUbuntu:docker:app-pg`），避免同一 source key 在本机与 Side 之间冲突。Remove Side 会清掉该 Side 的映射与 relay / watcher，并把端口记入 `retired`。数据库凭据不落盘，归客户端 DBX。详见 `docs/architecture/databases.md`、ADR-0036、ADR-0037。
 
@@ -17,11 +17,19 @@ Databases 不新增设置段：Data endpoint 映射是 Hub 本地运行态，存
 | `jira` | Jira 站点与凭据引用（凭据本体在 `secrets.json`；引用的 URL 随段同步，token 不落设置） | synced |
 | `git` | 仓库扫描（含自动检测、子目录深度）、commit message 格式/指令与模型、默认 PR 模板、submodules | synced |
 | `sessions.defaultCli` | 默认 CLI：`claude` / `codex` / `pi`；Side 项目也按自己的 Project 覆盖 → 同步的默认 CLI → `claude` 解析 | synced |
+| `workflow` | 可配置 **Workflow action** 的默认 CLI：`toTickets`（默认 `claude`）、`implementSpec`（默认 `pi`）、`implement`（默认 `pi`） | synced |
 | `launcher` | `port`、`roots`、`tailscale`、`lan`、`updateCheck`、`osNotify`、`open` | hub（本机启动选项） |
 | `labels` | Project 与 Side 的名字、图标（Label） | synced |
-| `projects.overrides` | 单项目覆盖：`cli`、`account`、`commitMessage.model`、`commitMessage.format`、`history`、`jira` | synced（仅该 Side 自己的条目，作为 `local`，去掉 `account`） |
+| `projects.overrides` | 单项目覆盖：`cli`、`account`、`commitMessage.model`、`commitMessage.format`、`history`、`jira`、`workflow`（按动作 CLI；Side 项目不提供 Workflow action CLI 覆盖） | synced（仅该 Side 自己的条目，作为 `local`，去掉 `account`） |
 | `editor` | Open in app：自定义编辑器命令与菜单名称（Hub 本地）；SSH Side 用 Hub 探测到的 VS Code / Cursor / OpenIDEA / Winc 经 SSH 打开；Remote browser 的本机 SSH host 不在这里，见 ADR-0032、ADR-0038 | hub |
 | `app` | 应用图标、窗口标题名等 | synced |
+
+## Workflow actions
+
+- 动作目录是数据（目标、CLI、预期产物、提示词模板）；可配置 CLI 的动作与默认值从目录派生。`workflow.toTickets`、`workflow.implementSpec`、`workflow.implement` 分别是 `to-tickets`、`implement-spec`、`implement` 动作的默认 CLI（默认 `claude`、`pi`、`pi`），在 Settings › New sessions 的 Workflow actions 区选择。
+- `grill-with-docs` 固定 `claude`，`to-spec` 跟随所在 Session，均不可单独配置；设置里也没有对应字段。
+- Project settings 的 Workflow actions 区（`projects.overrides[*][cwd].workflow`）可按动作覆盖本 Project（含其 worktrees）的 CLI；未设置时继承全局 `workflow` 默认。Side 上的 Project 不提供动作 CLI 覆盖（Workflow action 只在 Hub 运行）。
+- 动作启动时读取当前设置，修改只影响之后的动作，已创建的 Session 与 run 不变；每个动作的 CLI 也可全局/项目覆盖为 `codex`，但 Codex 缺少启动就绪信号，动作会返回 `prompt_delivery_unsupported` 而不是误写终端。
 
 ## External provider
 
@@ -55,15 +63,15 @@ TUI-only 化之后删掉的段留在 `packages/daemon/src/settings.ts` 的 `REMO
 
 ## 浏览器侧状态
 
-- 工作台布局（每个浏览器各自一份）：`agent-deck.tabs`（**只存 `string[]`**：Session id 与 New session tab，保持旧格式兼容）、`agent-deck.split`（只含 Session）、`agent-deck.closed-tabs`、`agent-deck.paneTabs`（固定 Side / Bottom panel 与 Pane sheet 的选中项，只使用 `files`、`git`、`work`、`terminal`、`databases`）、`agent-deck.bottomTabs`（Bottom panel 打开的 Pane tab 集合，只使用 `terminal`、`databases`）、`agent-deck.sidePanelOpen` / `agent-deck.terminalOpen`（默认收起，记住上次开关）、`agent-deck.terminalHeight`、`agent-deck.sidebarWidth`、`agent-deck.sidebarView`、`agent-deck.collapsed`、`agent-deck.tabAutoClose`、`agent-deck.diffMode` / `agent-deck.diffScope` 等；Git 历史区域高度、Work 子视图（Artifacts 开关）与筛选（`Open | Closed`，旧值 `all` 按 `open` 处理）也按浏览器记住。`agent-deck.tab-meta` 单独保存每个打开 / 关闭栈 Session tab 的快照 `{ side?, title? }`（ADR-0046）：Side 离线或移除时保留 tab 身份、标题与离线遮罩，Side 恢复后重新拉取并重连；旧数据没有这个键时按原行为加载。侧栏 Side selector 的上次选择存在独立键 `agent-deck.sidebarSide`（默认 `local`，显示“本机（Hub）”），与 Open Project 的 `agent-deck.side` 互不影响。
+- 工作台布局（每个浏览器各自一份）：`agent-deck.tabs`（**只存 `string[]`**：Session id 与 New session tab，保持旧格式兼容）、`agent-deck.split`（只含 Session）、`agent-deck.closed-tabs`、`agent-deck.paneTabs`（固定 Side / Bottom panel 与 Pane sheet 的选中项，只使用 `files`、`git`、`work`、`terminal`、`databases`）、`agent-deck.bottomTabs`（Bottom panel 打开的 Pane tab 集合，只使用 `terminal`、`databases`）、`agent-deck.sidePanelOpen` / `agent-deck.terminalOpen`（默认收起，记住上次开关）、`agent-deck.terminalHeight`、`agent-deck.sidebarWidth`、`agent-deck.sidebarView`、`agent-deck.collapsed`、`agent-deck.tabAutoClose`、`agent-deck.diffMode` / `agent-deck.diffScope` 等；Git 历史区域高度、Work 子视图（Artifacts 开关）与筛选（`Open | Closed`，旧值 `all` 按 `open` 处理）也按浏览器记住。`agent-deck.tab-meta` 单独保存每个打开 / 关闭栈 Session tab 的快照 `{ side?, title? }`（ADR-0048）：Side 离线或移除时保留 tab 身份、标题与离线遮罩，Side 恢复后重新拉取并重连；旧数据没有这个键时按原行为加载。侧栏 Side selector 的上次选择存在独立键 `agent-deck.sidebarSide`（默认 `local`，显示“本机（Hub）”），与 Open Project 的 `agent-deck.side` 互不影响。
 - 其他：`agent-deck.token`、`agent-deck.theme`、`agent-deck.colorTheme`、`agent-deck.theme-options`、`agent-deck.locale`、`agent-deck.side` / `agent-deck.side.<kind>`（Open Project 上次选择的目标）、`agent-deck.sidebarSide`、`agent-deck.tab-meta`、`agent-deck.editorTabs` / `agent-deck.editorDrafts`、`agent-deck.drafts`（索引）与 `agent-deck.draft.<key>`（prompt 草稿；New session tab 的键本机为 `new`，每个 Side 为 `new:<side>`，按所属目标隔离）、`agent-deck.keybindings`、`agent-deck.key-tips`、`agent-deck.guide`、`agent-deck.recommendations`、`agent-deck.seen` / `agent-deck.shown-activity`、`agent-deck.lastWorkspaceUrl` 等。
 - 旧布局键在加载时清理或忽略：`agent-deck.layout`、`agent-deck.terminalDock`、`agent-deck.dockedSessions`、`agent-deck.pinned-tabs`、`agent-deck.tabGrouping`、`agent-deck.tabCompact`、`agent-deck.tab-groups-collapsed*`、`agent-deck.standalone-active`；旧 `agent-deck.sidePanelHidden` 迁移到 `agent-deck.sidePanelOpen` 后移除。`agent-deck.tabs`、`agent-deck.closed-tabs`、`agent-deck.split` 中的旧 Pane / addon / item / standalone / Databases 记录会被过滤或降级；旧 `#plan:` / `#file:` / `#artifact:` hash 退到 owner Session，旧 `#databases` / `#filesystem` / `#home-terminal` / `#file:@...` hash 回到 workspace，不出现坏 tab 或空 panel。`agent-deck.paneTabs` 中的旧 Pane id（`changes` / `graph` / `plan` / `tickets` / `artifacts`）当缓存直接忽略、不做迁移，回退到 `files`；旧 `pane.changes`、`pane.graph`、`pane.plan`、`pane.tickets`、`pane.artifacts` 命令已删除，不设别名。
-- Tool view 单一路由（`/tools`）及其 Terminal dock / Databases 面板的开合与尺寸按浏览器记忆（`agent-deck.toolTerminalOpen`、`agent-deck.toolTerminalHeight`、`agent-deck.toolDatabasesOpen`、`agent-deck.toolDatabasesWidth`），不属于工作台布局存储；同一时刻只显示一个目标（本机或 Side），页面级 Side selector 作用于 Filesystem、HOME Terminal 与 Databases。选项为本机（Hub）+ 就绪 Configured Side（分组区分，本机带 hostname 提示，并提供“管理 Side…”入口）；选 Side 时 Databases 向该 Side 请求 `databases.list` 并显示其 Machine / Project 来源（Data endpoint 仍由 Hub 分配与中继），选本机时保持 Hub 本机行为；各 Side 的 HOME Terminal shell 与编辑器标签按 Side 保留。旧 Tool view 路径（`/tools/filesystem`、`/tools/home-terminal`、`/tools/databases`）重定向到 `/tools` 并触发对应区域。
+- Tool view 单一路由（`/tools`）及其 Terminal dock / Databases 面板的开合与尺寸按浏览器记忆（`agent-deck.toolTerminalOpen`、`agent-deck.toolTerminalHeight`、`agent-deck.toolDatabasesOpen`、`agent-deck.toolDatabasesWidth`），不属于工作台布局存储；同一时刻只显示一个目标（本机或 Side），页面级 Side selector 作用于 Filesystem、HOME Terminal 与 Databases（Machine 来源）；Databases 只列 Machine 区、不列 Projects（ADR-0047），Project 类来源在工作台 Project Databases Pane。选项为本机（Hub）+ 就绪 Configured Side（分组区分，本机带 hostname 提示，并提供“管理 Side…”入口）；选 Side 时 Databases 向该 Side 请求 `databases.list` 并显示其 Machine 来源（Data endpoint 仍由 Hub 分配与中继），选本机时保持 Hub 本机行为；各 Side 的 HOME Terminal shell 与编辑器标签按 Side 保留。旧 Tool view 路径（`/tools/filesystem`、`/tools/home-terminal`、`/tools/databases`）重定向到 `/tools` 并触发对应区域。
 - `IndexedDB`：`agent-deck-cache`（View cache）。
 - Remote browser 的 Open in app：`agent-deck.openInSshHost` 保存本设备 SSH config 里的 Host alias（`Settings › Files & Git › Open in app on this device`），只用于本机 VS Code / Cursor / OpenIDEA 的 Remote-SSH；不写 Daemon settings。
 - Databases 面板的 Open in DBX / Copy DSN 在浏览器所在设备直接跳 `dbx://` 或写剪贴板，不写 Daemon settings，也不持久化数据库密码。
 
-## Settings › Sides（ADR-0046）
+## Settings › Sides（ADR-0048）
 
 - **正常界面不再展示发现候选与离线 Side**：侧栏 Side selector、Open Project、Tool view、跨 Side 复制对话框只列本机（Hub）与就绪的 Configured Side（`usableSides`：`local` + `state === "ready"` 且未 blocked / missing）；本机显示为“本机（Hub）”，不是 Side，不出现在 Settings 的 Side 行里。未安装候选、被 blocked 或缺 tmux / 受支持 CLI 的机器只在 Settings 显示。
 - **添加 Side**：`side.discover` 只在打开 Add Side 面板或点 Refresh 时运行一次，发现 WSL 发行版（仅 Windows Hub）、运行中的 Linux Docker 容器、ssh config 的 Host（含 `Include`），并提供 `ssh.add` 手动添加 SSH Host。每个候选经只读 Side handshake（连通性 + agent-deck 探测 + 机器指纹摘要），握手失败与 Self 不显示，同一机器指纹的多个别名合并为一项（可切换 alias），候选显示是否已有运行中的 agent-deck 及版本 / 兼容提示。发现后对每个候选当前 alias 运行只读 `side.check`：报告 tmux 与 `claude` / `codex` / `pi` 的存在 / 版本（`facts.tmux` / `facts.clis`，缺失的 CLI 显示未安装）；缺 tmux（`tmux_missing`）或没有受支持 CLI（`cli_missing`）时显示 blocked 原因与 Check again，Add 禁用；只缺某个 CLI 仍可添加并显示缺失。点击 Add Side 后 `side.prefs { start: true }` 保存并 `side.start`（`setup: "needed"` 或 `"never"`）安装 / 启动 / 附着；失败显示原因与 Retry；已配置的机器从重新发现中消失。

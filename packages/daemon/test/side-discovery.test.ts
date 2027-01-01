@@ -1,5 +1,5 @@
 // @module-tag user-visible
-// ADR-0046: Settings Side discovery through the Hub's WebSocket + in-process sides seam: handshake gating, Self clearing,
+// ADR-0048: Settings Side discovery through the Hub's WebSocket + in-process sides seam: handshake gating, Self clearing,
 // fingerprint merging, on-demand probing and no leakage into the normal side list.
 import { EventEmitter } from "node:events";
 import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
@@ -196,7 +196,7 @@ function scriptedProc(answer: (m: { type: string; [k: string]: unknown }) => unk
   return { stdin, stdout, stderr: new PassThrough(), kill: () => exit.emit("exit", 0), on: (e: "exit", l: (c: number | null) => void) => exit.on(e, l) } satisfies SideProcess;
 }
 
-describe("Configured Side lifecycle (ADR-0046)", () => {
+describe("Configured Side lifecycle (ADR-0048)", () => {
   const cleanups: (() => unknown)[] = [];
   afterAll(() => cleanups.splice(0).forEach((f) => f()));
 

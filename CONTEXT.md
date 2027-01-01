@@ -13,7 +13,7 @@ _Avoid_: server, backend
 _Avoid_: main daemon, host daemon
 
 **Side**:
-一台机器（WSL 发行版、Docker 容器或 SSH 主机）上的同款 Daemon，由另一个 **Hub** 附着后替它干活，拥有那台机器上的项目、文件、git、终端、TUI Session 与数据库来源。只有 **Configured Side** 且连接就绪时才出现在工作台（ADR-0046）；每台机器只有一个 Hub，没有 Hub 时附着的 Hub 会启动一个。
+一台机器（WSL 发行版、Docker 容器或 SSH 主机）上的同款 Daemon，由另一个 **Hub** 附着后替它干活，拥有那台机器上的项目、文件、git、终端、TUI Session 与数据库来源。只有 **Configured Side** 且连接就绪时才出现在工作台（ADR-0048）；每台机器只有一个 Hub，没有 Hub 时附着的 Hub 会启动一个。
 _Avoid_: remote, node, peer Hub, upstream（也不是侧边栏）
 
 **Configured Side**:
@@ -25,11 +25,11 @@ _Avoid_: saved side, configured machine, manual side
 _Avoid_: discovered side, pending side
 
 **Side handshake**:
-对 Side candidate 的只读探测：检查连通性（SSH / Docker / WSL）、是否已有运行中的 agent-deck 以及机器指纹；不安装、不启动。握手失败的候选不显示，属于 **Self** 的候选被过滤（见 ADR-0046）。
+对 Side candidate 的只读探测：检查连通性（SSH / Docker / WSL）、是否已有运行中的 agent-deck 以及机器指纹；不安装、不启动。握手失败的候选不显示，属于 **Self** 的候选被过滤（见 ADR-0048）。
 _Avoid_: probe, ping, health check
 
 **Self**:
-与 Hub 是同一机器身份（平台、hostname 与稳定机器标识组成的机器指纹）的候选或 Side 记录。它永远是 **本机（Hub）**，不作为 Side 展示；被识别为 Self 的记录会被清掉（见 ADR-0046）。
+与 Hub 是同一机器身份（平台、hostname 与稳定机器标识组成的机器指纹）的候选或 Side 记录。它永远是 **本机（Hub）**，不作为 Side 展示；被识别为 Self 的记录会被清掉（见 ADR-0048）。
 _Avoid_: local side, itself
 
 **本机（Hub）**:
@@ -57,7 +57,7 @@ _Avoid_: route type, target kind
 _Avoid_: timeout, keep-alive
 
 **Claude account**:
-Daemon 的 CLI 进程使用的 Claude 凭据：Default（Daemon 的环境）、CLI 登录、或 `claude setup-token` 生成的有名 token。只存在 Hub 本地，在 Settings 或 Project settings 里选；不会自动复制到 **Side**，Side Session 使用 Side 自己的 CLI 登录 / 环境（ADR-0046）。
+Daemon 的 CLI 进程使用的 Claude 凭据：Default（Daemon 的环境）、CLI 登录、或 `claude setup-token` 生成的有名 token。只存在 Hub 本地，在 Settings 或 Project settings 里选；不会自动复制到 **Side**，Side Session 使用 Side 自己的 CLI 登录 / 环境（ADR-0048）。
 _Avoid_: profile, user
 
 **External provider**:
@@ -91,7 +91,7 @@ _Avoid_: engine, agent, harness
 _Avoid_: chat, conversation, thread
 
 **TUI Session**:
-由拥有它的 Daemon（**Hub** 或 **Side**）在 tmux 里运行、通过浏览器驱动的 Session：一个 Attach PTY 负责输入和尺寸，`pipe-pane` 负责输出，浏览器用终端渲染它；Transcript + hooks 是只读语义旁路。TUI Session 是唯一的 Session 形态。Side 上运行 TUI Session 要求该机器有 tmux 与受支持的 CLI（ADR-0046）。
+由拥有它的 Daemon（**Hub** 或 **Side**）在 tmux 里运行、通过浏览器驱动的 Session：一个 Attach PTY 负责输入和尺寸，`pipe-pane` 负责输出，浏览器用终端渲染它；Transcript + hooks 是只读语义旁路。TUI Session 是唯一的 Session 形态。Side 上运行 TUI Session 要求该机器有 tmux 与受支持的 CLI（ADR-0048）。
 _Avoid_: SDK session, composer session, TUI mode
 
 **External terminal conversation**:
@@ -235,6 +235,20 @@ _Avoid_: task, issue（在指内部票据时）
 **Artifact**:
 `.scratch/**/*.html` 的本地预览页面，经 `fs.htmlPreview` 打开。
 
+## 工作流
+
+**Workflow action**:
+Work pane 里由用户触发的一个 skill 动作：选定 CLI 与调用句，对某个目标（Spec、Ticket 或无目标的 Grilling）发起一次 **Workflow run**；目标已有活跃 run 时打开那个 Session。内置 mattpocock 动作 `grill-with-docs`、`to-spec`、`to-tickets`、`implement-spec`、`implement`：`grill-with-docs` 固定 Claude，`to-spec` 跟随所在 Session，`to-tickets` 默认 Claude，`implement-spec` / `implement` 默认 Pi，可按动作覆盖 CLI（全局默认 + Project 覆盖）。动作只调用已安装的 skill，不重新实现流程；动作目录是数据（目标、CLI、预期产物、提示词模板），各 CLI 的 skill 调用前缀来自适配器能力表，可用性由共享纯函数计算；无 `code-review` / `review` 动作。
+_Avoid_: skill button, job, task, step
+
+**Workflow run**:
+由 **Workflow action** 发起并被 Daemon 监控的 TUI Session，绑定目标（Spec、Ticket 或无目标）。元数据保存在 Session 记录上，状态由 Session 状态与 Work 列表派生，不解析 Transcript。有预期产物的 run（`to-spec` → 新 Spec；`to-tickets` → 该 Spec 名下的 Ticket）在产物未出现且 Session 为 `needs_input` 或 `idle` 时是**暂停**的，Work pane 显示进入会话的入口；产物出现即完成，但不自动关闭 Session；Session 在产物出现前退出时显示已退出，并提供重启旧 Session（调用现有 `tui.restart`）与打开会话的入口。`implement-spec` / `implement` 不判产物，状态跟随 Session，run 行保留到 Session 删除。同一 Spec 或 Ticket 同时至多一个活跃 run（不限动作）；Grilling 不占 Spec 目标，可多个并行。Grill 启动的 run 在同一 Session 里连续提供 `to-spec` 和 `to-tickets`（Matt 主流程步骤 1–3 不中断上下文）；open Spec 的 `to-tickets` 在存在同链活跃 run 时打开它，否则新起 Session。
+_Avoid_: job, task, workflow instance, pipeline
+
+**Grilling**:
+mattpocock 主流程的起点（`/grill-with-docs` = `/grilling` + `/domain-modeling`）。Work pane 页头的 `Grill` 动作输入主题后创建 Claude Session 并发送 `/grill-with-docs <topic>`；它是无目标的 **Workflow run**。讨论结束由用户点 `发布纪要`，向同一 Session 发送固定提示词，把讨论决策纪要与本次改动/新增的 ADR、CONTEXT 要点写入 `.scratch/<slug>/grilling.html`（单文件覆盖、带更新时间），作为 **Artifact** 出现在 Work → Artifacts。slug 由主题生成 kebab-case，非 ASCII 主题回退为 `grill-YYYYMMDD`。`发布纪要` 只在链开始前（尚未开始 `to-spec`）提供与接受；链进入 `to-spec` / `to-tickets` 后隐藏并拒绝，避免覆盖链的预期产物与基线。
+_Avoid_: interview, grill session
+
 ## 界面
 
 **Session tab**:
@@ -271,11 +285,11 @@ _Avoid_: narrow pane tabs, mobile pane switcher
 _Avoid_: tools tab, tool launcher
 
 **Tool view**:
-整页显示的统一工具页面（`/tools`），从 **Tools** 入口打开；内部同时包含三块区域：Filesystem（主区域，始终显示）、**HOME Terminal**（底部 dock）、Databases（右侧面板）。它不是 tab、不是 **Pane**、也不在 **Main area**；打开时工作台卸载（会话继续在 tmux / Daemon 里跑），返回恢复。Filesystem、HOME Terminal 与 Databases 共用一个页面级 **Side selector**；选 Side 时 Databases 显示该 Side 的 Machine / Project 来源，选 **本机（Hub）** 时仍只做 Hub 本机；与工作台的 **Project Databases** 无关（ADR-0046）。HOME Terminal dock 与 Databases 面板默认收起、按浏览器记住开合与尺寸；Databases 首次展开时扫描；窄屏（`lg` 以下）由页头开关以整屏面板打开。旧 `/tools/filesystem`、`/tools/home-terminal`、`/tools/databases` 重定向到 `/tools` 并触发对应区域。
+整页显示的统一工具页面（`/tools`），从 **Tools** 入口打开；内部同时包含三块区域：Filesystem（主区域，始终显示）、**HOME Terminal**（底部 dock）、Databases（右侧面板，只显示 Machine 类 **Data source**，不显示 Projects，ADR-0047）。它不是 tab、不是 **Pane**、也不在 **Main area**；打开时工作台卸载（会话继续在 tmux / Daemon 里跑），返回恢复。Filesystem、HOME Terminal 与 Databases（Machine 来源）共用一个页面级 **Side selector**；选项为 **本机（Hub）** 与就绪的 **Configured Side**，选 Side 时 Databases 显示该 Side 的 Machine 来源，选 **本机（Hub）** 时仍只做 Hub 本机；Project 类来源归工作台的 **Project Databases**、与这里无关（ADR-0047、ADR-0048）。HOME Terminal dock 与 Databases 面板默认收起、按浏览器记住开合与尺寸；Databases 首次展开时扫描；窄屏（`lg` 以下）由页头开关以整屏面板打开。旧 `/tools/filesystem`、`/tools/home-terminal`、`/tools/databases` 重定向到 `/tools` 并触发对应区域。
 _Avoid_: Filesystem tab, HOME Terminal tab, Databases tab, standalone pane, global page, Tools page
 
 **Side selector**:
-侧栏顶部与 **Tool view** 页头的选择器：选项为 **本机（Hub）** 与就绪的 **Configured Side**（本机带 hostname 提示）。侧栏的会话列表与项目列表只显示所选 **本机（Hub）** 或 **Side**，不做跨 Side 合并；默认本机，按浏览器记住上次选择（ADR-0046）。
+侧栏顶部与 **Tool view** 页头的选择器：选项为 **本机（Hub）** 与就绪的 **Configured Side**（本机带 hostname 提示）。侧栏的会话列表与项目列表只显示所选 **本机（Hub）** 或 **Side**，不做跨 Side 合并；默认本机，按浏览器记住上次选择（ADR-0048）。
 _Avoid_: machine switcher, side filter, side picker（不要把 Open project 里选 cwd 的 Side 选择器混为一谈）
 
 **HOME Terminal**:
@@ -312,7 +326,7 @@ _Avoid_: Changes pane, Changes tab, Graph pane, Git graph pane
 _Avoid_: review panel
 
 **Work pane**:
-**Side panel** 里的 **Pane**（标签 `work`），合并 **Spec**、**Ticket** 与 **Artifact**：默认 `Specs & Tickets` 视图按 Spec→Ticket 父子分组（本地 `.scratch` 按 feature slug；GitHub 只认 sub-issue、`Part of #N`、wayfinder map 等明确关系，未关联单独分组），默认只显示 open，`Open | Closed | All` 可切换；Ticket 行只留 id、标题、状态徽标与 blocker 标记，点击打开详情弹窗；页头的「关系图」按钮打开全尺寸弹窗，画父子连线与 Ticket blocker 依赖；`Artifacts` 是第二个视图，不提供单独命令。
+**Side panel** 里的 **Pane**（标签 `work`），合并 **Spec**、**Ticket** 与 **Artifact**：默认 `Specs & Tickets` 视图按 Spec→Ticket 父子分组（本地 `.scratch` 按 feature slug；GitHub 只认 sub-issue、`Part of #N`、wayfinder map 等明确关系，未关联单独分组），默认只显示 open，`Open | Closed | All` 可切换；Ticket 行只留 id、标题、状态徽标与 blocker 标记，点击打开详情弹窗；页头的「关系图」按钮打开全尺寸弹窗，画父子连线与 Ticket blocker 依赖；`Artifacts` 是第二个视图，不提供单独命令。页头还有 `Grill` 动作；open Spec / Ticket 的行菜单与详情弹窗提供 **Workflow action**，对应 **Workflow run** 的状态行（含暂停/已退出时的进入会话入口，以及已退出时的重启入口）显示在 Spec 分组或页头活动区。
 _Avoid_: Spec pane, Tickets pane, Artifacts pane, Artifacts tab
 
 **Editor state**:
@@ -344,7 +358,7 @@ _Avoid_: offline mode, local history
 _Avoid_: database connection, service connection, DB connection
 
 **Data endpoint**:
-Hub 为某个 Data source 暴露的稳定入口：固定端口在 Hub 的 loopback / tailnet 上监听，relay 每次新连接时按当前状态转发到该 source 的实际端口（Side 上的 source 经 Side 管道转发，ADR-0046）。按需分配，端口绝不复用给别的 source；Remove Side 会清掉该 Side 的映射并退休端口。
+Hub 为某个 Data source 暴露的稳定入口：固定端口在 Hub 的 loopback / tailnet 上监听，relay 每次新连接时按当前状态转发到该 source 的实际端口（Side 上的 source 经 Side 管道转发，ADR-0048）。按需分配，端口绝不复用给别的 source；Remove Side 会清掉该 Side 的映射并退休端口。
 _Avoid_: DB endpoint, service endpoint, port mapping
 
 **Open in DBX**:
@@ -365,7 +379,7 @@ Claude 能看到多少 skill：On、Name only、User only、Off（Claude Code �
 _Avoid_: extension, addon
 
 **Addon**:
-跑在浏览器里的 agent-deck 定制：主题、面板、slash command、消息/代码块渲染器等等。由 Hub 的拥有者从 git 或本地目录安装并批准能力，对所有连上来的浏览器生效；它只能通过自己声明的能力做事，不能自己提交 prompt。addon pane 的桥接上下文带当前会话的 Side 与 cwd；addon 只安装在 Hub，不在 Side 上单独安装（ADR-0046）。
+跑在浏览器里的 agent-deck 定制：主题、面板、slash command、消息/代码块渲染器等等。由 Hub 的拥有者从 git 或本地目录安装并批准能力，对所有连上来的浏览器生效；它只能通过自己声明的能力做事，不能自己提交 prompt。addon pane 的桥接上下文带当前会话的 Side 与 cwd；addon 只安装在 Hub，不在 Side 上单独安装（ADR-0048）。
 _Avoid_: plugin, extension, mod, UI mod
 
 **Claude Code mod**:

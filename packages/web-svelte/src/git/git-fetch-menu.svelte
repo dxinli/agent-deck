@@ -19,7 +19,7 @@
   import PopItem from "./git-branch-popup-pop-item.svelte";
   import PopSep from "./git-branch-popup-pop-sep.svelte";
 
-  type Props = { client: Client; cwd: string; /** The Side of the pane (ADR 0046). */ side?: string; exact?: boolean; repoName?: string; busy: boolean; notGit?: boolean; onRun: OnRun; branches: string[]; head?: string };
+  type Props = { client: Client; cwd: string; /** The Side of the pane (ADR 0048). */ side?: string; exact?: boolean; repoName?: string; busy: boolean; notGit?: boolean; onRun: OnRun; branches: string[]; head?: string };
   let { client: rawClient, cwd, side = LOCAL_SIDE, exact = false, repoName, busy, notGit = false, onRun, branches, head }: Props = $props();
   const client = $derived(withSide(rawClient, side));
 

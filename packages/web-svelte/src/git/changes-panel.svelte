@@ -81,7 +81,7 @@
     client: Client;
     view: SessionView;
     cwd: string;
-    /** The Side of the pane (ADR 0046): every Git / file / media request names it explicitly. */
+    /** The Side of the pane (ADR 0048): every Git / file / media request names it explicitly. */
     side?: string;
     onOpen: (path: string) => void;
     /** GH-612: Copy path and Copy relative path in a row's menu. */

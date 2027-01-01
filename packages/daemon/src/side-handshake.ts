@@ -1,4 +1,4 @@
-// Side handshake and candidate discovery (ADR-0046): settings-only, strictly read-only.
+// Side handshake and candidate discovery (ADR-0048): settings-only, strictly read-only.
 // Connectivity (SSH BatchMode / docker exec / wsl), whether an agent-deck already runs there (HUB_PROBE) and an irreversible
 // machine fingerprint (platform, hostname, stable machine id; hashed where it is read and compared with the Hub's own) for
 // Self filtering. Candidates sharing a fingerprint are merged; handshake failures and Self are dropped.
@@ -86,7 +86,7 @@ export async function localMachineIdentity(o: IdentityDeps = {}): Promise<Machin
   return { platform, hostname, machineId };
 }
 
-/** Irreversible machine fingerprint digest (ADR-0046). Canonical input matches HANDSHAKE_SCRIPT exactly: `platform\nhostname\nmachineId`. */
+/** Irreversible machine fingerprint digest (ADR-0048). Canonical input matches HANDSHAKE_SCRIPT exactly: `platform\nhostname\nmachineId`. */
 export const fingerprintOf = (id: MachineIdentity): string => createHash("sha256").update(`${id.platform}\n${id.hostname}\n${id.machineId}`).digest("hex");
 
 /** Fingerprint of this Hub (`local`) for Self filtering. */
@@ -145,7 +145,7 @@ export async function handshakeCandidate(id: string, o: { exec?: ProbeExec; conf
   return parseHandshake(r.stdout);
 }
 
-/** What the Hub can discover on demand for Settings › Sides (ADR-0046). */
+/** What the Hub can discover on demand for Settings › Sides (ADR-0048). */
 export type RawCandidateDeps = {
   platform?: string;
   /** WSL distro names; called on a Windows Hub only (absent elsewhere or without WSL). */

@@ -1,4 +1,4 @@
-// ADR-0046 Side key journey steps (features/side-key-journey.feature): Settings › Sides add / reject and per-Side isolated lists + sessions.
+// ADR-0048 Side key journey steps (features/side-key-journey.feature): Settings › Sides add / reject and per-Side isolated lists + sessions.
 // Shared flows live in support/flow.ts; the shared Settings row / project side steps live in ssh-side.steps.ts.
 import { expect } from "@playwright/test";
 import { REMOTE_PROJECT } from "../support/ssh-host.ts";

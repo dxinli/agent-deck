@@ -49,7 +49,7 @@ export function createActions(app: App): ActionsSlice {
   /** The owning Side of a session (learned from lists / Side-stamped frames, else the current sidebar target). */
   const sideOfSession = (id: string, row?: { cwd?: string }) => app.conn.sessionSides[id] ?? (row?.cwd ? app.conn.sideOf.sideOf(row.cwd) : app.conn.sidebarSide);
   const sideField = (side: string | undefined) => (side && side !== LOCAL_SIDE ? { side } : {});
-  /** The Side owning a Project on the current sidebar target (ADR 0046): worktree requests carry it explicitly. */
+  /** The Side owning a Project on the current sidebar target (ADR 0048): worktree requests carry it explicitly. */
   const sideOfProject = (cwd: string) => app.conn.cwdSides[cwd] ?? app.conn.sidebarSide;
   const sideArg = (side: string) => (side !== LOCAL_SIDE ? { side } : {});
   const wtKey = (side: string, path: string) => `${side}\0${path}`;
@@ -338,7 +338,7 @@ export function createActions(app: App): ActionsSlice {
       .catch((e: Error) => setError(e.message));
   }
 
-  /** Selects the Side (or `local`) a just-opened/created Project lives on before refreshing its list and starting its draft (ADR-0046). */
+  /** Selects the Side (or `local`) a just-opened/created Project lives on before refreshing its list and starting its draft (ADR-0048). */
   async function projectAdded(cwd: string, side?: string) {
     openingProject = false;
     const target = side ?? LOCAL_SIDE;
@@ -364,7 +364,7 @@ export function createActions(app: App): ActionsSlice {
     const roots = all?.length ? all : [cwd];
     const worktrees = app.conn.worktrees;
     const gone = app.conn.projects.filter((p) => roots.some((r) => repoOf(p, worktrees) === repoOf(r, worktrees)));
-    // Only the current sidebar target (ADR-0046): a Side sends its explicit `side`; Hub-local keeps the plain message.
+    // Only the current sidebar target (ADR-0048): a Side sends its explicit `side`; Hub-local keeps the plain message.
     const extra = sideArg(app.conn.sidebarSide);
     try {
       for (const p of gone.length ? gone : roots) await client().request({ type: "project.remove", cwd: p, ...extra });

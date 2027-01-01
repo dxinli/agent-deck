@@ -26,7 +26,7 @@
     onJiraSettings: (own: boolean) => void;
   };
   let { project, side = LOCAL_SIDE, sideLabel, request, onClose, onCreated, onJiraSettings }: Props = $props();
-  /** Worktree requests name the Side of the project explicitly (ADR 0046); Hub-local keeps the plain message. */
+  /** Worktree requests name the Side of the project explicitly (ADR 0048); Hub-local keeps the plain message. */
   const sideOf = <T extends { type: string }>(m: T): T => (side !== LOCAL_SIDE ? ({ ...m, side } as T) : m);
 
   type Create = { branch: string; base?: string } | { checkout: string };

@@ -1,4 +1,4 @@
-// Hub <-> Side Databases exchange (ADR-0046): a Side answers `databases.*` with its own raw discovery/descriptor and allowed
+// Hub <-> Side Databases exchange (ADR-0048): a Side answers `databases.*` with its own raw discovery/descriptor and allowed
 // Project scope; the Hub owns the Data endpoint store, allocation, Tailscale watchers and the Side-pipe byte relay.
 // Side replies are untrusted input: the parsers below validate and rebuild the fields the Hub uses.
 import { DATABASE_KINDS, type DatabaseKind, type DatabaseScanState, type DatabaseSource, type DataSourceDescriptor, type DockerScanState, type MachinePlatform } from "@agent-deck/protocol";

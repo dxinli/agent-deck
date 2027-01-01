@@ -6,7 +6,7 @@ export const MAX_DRAFTS = 30;
 
 /** The draft key of the new-session tab on this Hub. */
 export const NEW_TAB_DRAFT = "new";
-/** The prompt draft key of the new-session tab of one target (this Hub or a Side, ADR-0046): this Hub keeps the legacy key, each Side its own. */
+/** The prompt draft key of the new-session tab of one target (this Hub or a Side, ADR-0048): this Hub keeps the legacy key, each Side its own. */
 export const newTabDraftKey = (side: string) => (side === "local" ? NEW_TAB_DRAFT : `${NEW_TAB_DRAFT}:${side}`);
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;

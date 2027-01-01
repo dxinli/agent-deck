@@ -34,7 +34,7 @@ import type { DirectoryPickerOption } from "@web/resume-directory.ts";
 
 export type Client = ReturnType<typeof connect>;
 export type WorkspaceStore = ReturnType<typeof createWorkspaceLayout>;
-/** The pane target of the active tab or new-session draft; `side` is the owning Side (or `local` for this Hub) the panes act on (ADR-0046). */
+/** The pane target of the active tab or new-session draft; `side` is the owning Side (or `local` for this Hub) the panes act on (ADR-0048). */
 export type PanelTarget = { key: string; cwd: string; sessionId?: string; side: string };
 /** A pane selection of the fixed Side / Bottom panel, or the Pane sheet's "back to session" entry. */
 export type PanelPane = PaneId | "session";
@@ -69,7 +69,7 @@ export interface ConnSlice {
   readonly sidesLoaded: boolean;
   /** Bumped after every `side.list` refresh, so open tabs on other Sides hydrate again when a Side returns. */
   readonly sidesRefresh: number;
-  /** The target the sidebar shows (ADR-0046): this Hub (`local`) or a ready Configured Side; remembered per browser. */
+  /** The target the sidebar shows (ADR-0048): this Hub (`local`) or a ready Configured Side; remembered per browser. */
   readonly sidebarSide: string;
   setSidebarSide(id: string): void;
   /** Session ownership learned from list replies and Side-stamped events/attach results (session id -> side id). */
@@ -125,7 +125,7 @@ export interface WsSlice {
   readonly hosted: SessionInfo | undefined; readonly loadingMain: boolean; readonly mainShown: boolean;
   /** The active Session tab's owning side; undefined for the new-session tab / empty workspace. */
   readonly activeSessionSide: string | undefined;
-  /** An active Session tab whose owning Side is offline/removed: the tab stays with an offline overlay (ADR-0046). */
+  /** An active Session tab whose owning Side is offline/removed: the tab stays with an offline overlay (ADR-0048). */
   readonly offlineTab: { id: string; side: string; title?: string } | undefined;
   /** Offline / unavailable-Side tabs by tab id (including inactive splits): each keeps its overlay instead of a stale session pane. */
   readonly offlineTabs: Readonly<Record<string, { id: string; side: string; title?: string }>>;
@@ -160,7 +160,7 @@ export interface SendSlice {
   createSession(cwd: string, opts: { name?: string; cli?: CliName }): Promise<void>;
   newPrompt: HTMLElement | null;
   draftCwd: string | undefined; draftTitle: string | undefined;
-  /** The prompt draft key of the new-session tab of the selected target (ADR-0046). */
+  /** The prompt draft key of the new-session tab of the selected target (ADR-0048). */
   readonly draftKey: string;
   readonly draftShown: boolean; readonly startable: string[]; readonly draftProject: string | undefined;
   readonly project: string | undefined;

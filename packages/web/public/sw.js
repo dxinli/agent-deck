@@ -11,7 +11,7 @@ self.addEventListener("push", (e) => {
 });
 
 // Opens the session in an open tab (the app listens for "open"), else in a new window. The payload carries the source
-// `side` (ADR-0046): the app switches the sidebar to that Side and keeps an offline Side's tab identity.
+// `side` (ADR-0048): the app switches the sidebar to that Side and keeps an offline Side's tab identity.
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
   const { sessionId, side } = e.notification.data ?? {};

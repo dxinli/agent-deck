@@ -1,5 +1,5 @@
 // @module-tag user-visible
-// Side panel panes of a Side Session in the whole shell (ADR 0046): with two Sides / the Hub sharing the same path and the
+// Side panel panes of a Side Session in the whole shell (ADR 0048): with two Sides / the Hub sharing the same path and the
 // sidebar selector deliberately on another Side, Files / Changes & Git / Work send every request with the active tab's Side.
 import { flushSync } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -111,7 +111,7 @@ describe("Side panel panes follow the active Side tab", () => {
     page = renderApp();
     await frames();
     await vi.waitFor(() => expect(asks().some((m) => m.type === "tui.attach" && m.sessionId === SIDE)).toBe(true), { timeout: 3000 });
-    // Keep the sidebar selector on this Hub: the panels follow the active tab's Side (ADR 0046), not the selector.
+    // Keep the sidebar selector on this Hub: the panels follow the active tab's Side (ADR 0048), not the selector.
     sideSelect().value = "local";
     sideSelect().dispatchEvent(new Event("change", { bubbles: true }));
     await settle();

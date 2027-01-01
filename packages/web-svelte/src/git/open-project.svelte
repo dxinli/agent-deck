@@ -41,7 +41,7 @@
 
   let { open, onOpenChange, list, onPick, recent, finalFocus = $bindable(), sides: listed, onManageSides, sideOf = () => LOCAL_SIDE, mode = "open", onCreate, onClone, onCancelClone }: Props = $props();
 
-  // Normal Open project only offers this Hub and ready Configured Sides (ADR-0046); everything else lives in Settings.
+  // Normal Open project only offers this Hub and ready Configured Sides (ADR-0048); everything else lives in Settings.
   const sides = $derived(usableSides(listed));
   const usable = $derived(new Set(sides.map((s) => s.id)));
   const shownRecent = $derived((recent ?? []).filter((r) => usable.has(sideOf(r.cwd))));

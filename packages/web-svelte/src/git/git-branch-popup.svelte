@@ -29,7 +29,7 @@
   const short = (ref: string) => ref.replace(/^refs\/(heads|remotes|tags)\//, "");
   const isNav = (r: Row) => r.kind !== "title";
 
-  type Props = { client: Client; cwd: string; /** The Side of the pane (ADR 0046). */ side?: string; exact?: boolean; repoName?: string; busy: boolean; onRun: OnRun; branches: string[]; head?: string; value: string; label: string; headLabel: string; allLabel: string; onChange: (value: string) => void };
+  type Props = { client: Client; cwd: string; /** The Side of the pane (ADR 0048). */ side?: string; exact?: boolean; repoName?: string; busy: boolean; onRun: OnRun; branches: string[]; head?: string; value: string; label: string; headLabel: string; allLabel: string; onChange: (value: string) => void };
   let { client: rawClient, cwd, side = LOCAL_SIDE, exact = false, repoName, busy, onRun, branches, head, value, label, headLabel, allLabel, onChange }: Props = $props();
   const client = $derived(withSide(rawClient, side));
 

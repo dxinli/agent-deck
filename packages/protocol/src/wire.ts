@@ -5,6 +5,7 @@ import type { ContextUsage, Part, SessionState } from "./parts.ts";
 import type { HistSummary } from "./histogram.ts";
 import type { CliCapabilities, CliName } from "./cli.ts";
 import type { CommitMessageFormat } from "./commit-message.ts";
+import type { WorkflowActionClis, WorkflowInvokeActionId, WorkflowRunSummary, WorkflowSessionInfo, WorkflowTarget } from "./workflow.ts";
 
 /**
  * A Session row: a TUI Session owned by the daemon, or an external terminal conversation (`external`: a transcript with
@@ -24,6 +25,8 @@ export type SessionInfo = {
   cliSessionId?: string;
   /** A Missing-cwd Session: its cwd no longer exists (inside the allowed roots). */
   missing?: true;
+  /** The Workflow run bound to this Session, when it was started by a Workflow action (ADR-0046). */
+  workflow?: WorkflowSessionInfo;
 };
 /**
  * A `session.list` entry: a TUI row or an external terminal conversation, with its title, last activity (ms) and
@@ -56,6 +59,10 @@ export type MachineEntry = {
   kind: "file" | "dir" | "link" | "special";
   /** Only a real directory can be expanded. */
   expandable: boolean;
+  /** Byte size from lstat; absent on synthetic Roots entries. */
+  size?: number;
+  /** Last modification time in milliseconds since the epoch from lstat; absent on synthetic Roots entries. */
+  mtime?: number;
   target?: string;
   outside?: true;
   loop?: true;
@@ -179,7 +186,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   // cold (› "Cold cache"): absent = no check. "check" (the prompt box): by the setting `sessions.coldCacheCompact` an eligible prompt is held back and the reply carries `cold` (Ask), compacts in place first (Always) or goes as is (Never, not eligible). "compact": the user picked Compact and send. "send": the user picked Send. The reply of "check"/"compact" carries `compacted` when a compact ran or was refused; a refused or failed compact never loses the prompt.
   | { type: "fs.upload"; name: string; data: string; cwd?: string; sessionId?: string; draft?: string }
   /**
-   * The session list of one target (ADR-0046). Absent or `"local"`: this Hub's own list (structure, order, version/delta as
+   * The session list of one target (ADR-0048). Absent or `"local"`: this Hub's own list (structure, order, version/delta as
    * before). `side: <sideId>`: the Hub forwards it to that Side and returns only that Side's list. A list reply carries no
    * Hub-wide discovery fields (`side.list` answers the configured Sides).
    */
@@ -208,8 +215,10 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "tickets.update"; cwd: string; id: string; action: TicketUpdateAction }
   /** Lists the local HTML Artifacts of a Project: every `.scratch/<feature>/<name>.html` in `cwd`. Reply ArtifactListResult. */
   | { type: "artifact.list"; cwd: string }
-  /** Aggregated Work pane list: Specs, Tickets, explicit parent relations, Artifacts summary and tracker state, with no bodies. `filter` defaults to `open`; GitHub closed issues are only fetched for `closed` and `all`. `fresh` bypasses the short-lived daemon cache. Reply WorkListResult. Errors: bad_request, path_not_allowed, not_found. */
+  /** Aggregated Work pane list: Specs, Tickets, explicit parent relations, Artifacts summary, tracker state and this Project's Workflow runs, with no bodies. `filter` defaults to `open`; GitHub closed issues are only fetched for `closed` and `all`. `fresh` bypasses the short-lived daemon cache. Reply WorkListResult. Errors: bad_request, path_not_allowed, not_found. */
   | { type: "work.list"; cwd: string; filter?: WorkFilter; fresh?: boolean }
+  /** Starts (or reuses) a Workflow run from a Work pane action: validates the target and action, chooses the CLI, creates a TUI Session in `cwd` with the skill prompt delivered after CLI readiness, or opens the existing active run for the same target. Grilling (`grill-with-docs`) is targetless and takes a required `topic`; same-session follow-ups (`publish-notes`, `to-spec`, and `to-tickets` on a linked Grilling chain) address a Grilling run by `target: { kind: "grilling", sessionId }`; `to-tickets` with a Spec target starts a new run or reuses the active linked chain run. Reply WorkflowActionResult. Errors: bad_request, path_not_allowed, not_found, target_closed, action_unavailable, prompt_delivery_unsupported, tracker_unavailable, gh_failed, session_not_idle, not_running, input_backlog, pty_write_failed, plus the CLI/tmux failures of `tui.create`. Hub only. */
+  | { type: "workflow.action"; cwd: string; action: WorkflowInvokeActionId; target?: WorkflowTarget; topic?: string }
   /** Reply `{settings}`. */
   | { type: "settings.get" }
   /** Sets only the fields in `patch`; reply `{settings}`, error `bad_settings` for an invalid value. Broadcasts `settings_changed`. */
@@ -256,7 +265,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "side.list" }
   /** Remove a Configured Side from this Hub: clears saved, attached, runtime connections and cache; the Side's daemon, sessions, projects and data stay. Labels and project overrides stay. Reply `{}`; error `unknown_side`. */
   | { type: "side.remove"; side: string }
-  /** Settings only (ADR-0046): discover Side candidates (WSL distros on a Windows Hub, running Linux Docker containers, ssh config hosts with Include) and run the read-only Side handshake on each. Reply `SideDiscoveryResult`; handshake failures, Self and duplicate-fingerprint candidates are already filtered / merged. Nothing is installed, started or written on any machine. */
+  /** Settings only (ADR-0048): discover Side candidates (WSL distros on a Windows Hub, running Linux Docker containers, ssh config hosts with Include) and run the read-only Side handshake on each. Reply `SideDiscoveryResult`; handshake failures, Self and duplicate-fingerprint candidates are already filtered / merged. Nothing is installed, started or written on any machine. */
   | { type: "side.discover" }
   /** Add SSH host: writes a `Host` block for `ssh user@host -p N [-i key] [-J jump]` to the ssh config (alias defaults to the host name). Reply `SshAddResult`; error `bad_request` with the reason (bad command, alias exists, no ssh). Broadcasts nothing: the list is read again. */
   | { type: "ssh.add"; command: string; alias?: string }
@@ -333,12 +342,12 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "fs.watch"; paths: string[] }
   /** Starts the user's shell in a PTY in `cwd` (inside the roots of the owning machine). It runs until closed or its shell exits, across reconnects.
    *  `login`: `true` (the legacy Claude login, sent by older clients and kept for older daemons) or a CLI id whose
-   *  adapter runs its dedicated login terminal. `side`: the explicit owning Side or `local` (ADR-0046); absent routes by `cwd`'s folder. */
+   *  adapter runs its dedicated login terminal. `side`: the explicit owning Side or `local` (ADR-0048); absent routes by `cwd`'s folder. */
   | { type: "terminal.create"; cwd: string; cols: number; rows: number; login?: true | CliName; side?: string }
   /** The terminals running in `cwd` on `side` (absent: routed by folder), oldest first. */
   | { type: "terminal.list"; cwd: string; side?: string }
   /** Replies the scrollback, then streams `terminal.output` to this connection. Attaching again is a no-op for the stream.
-   *  `side`: the explicit owning Side or `local` (ADR-0046); absent routes by the terminal's learned owner. */
+   *  `side`: the explicit owning Side or `local` (ADR-0048); absent routes by the terminal's learned owner. */
   | { type: "terminal.attach"; terminalId: string; side?: string }
   /** Stops streaming that terminal to this connection; it keeps running. `side`: the explicit owning Side or `local`. */
   | { type: "terminal.detach"; terminalId: string; side?: string }
@@ -369,7 +378,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "machine.openExternal"; path: string; with: "reveal" | "default" | EditorId | "custom" }
   /** Hub to Side only: resolves `machine.openExternal`'s target under the connection's machine policy. Reply MachineOpenExternalTargetResult; errors as `machine.read`. */
   | { type: "machine.openExternalTarget"; path: string }
-  /** Lists Data sources of the target (this Hub or a Side) for the Databases page (Machine and Projects; ADR-0046). Absent or `side: "local"` is this Hub; `side: <sideId>` asks that Side (and fails `unknown_side` / `side_not_ready` when it cannot answer). Never returns passwords; `endpoints` and `tailscale` are always the Hub's. Reply DatabasesListResult. */
+  /** Lists Data sources of the target (this Hub or a Side) for the Databases page (Machine and Projects; ADR-0048). Absent or `side: "local"` is this Hub; `side: <sideId>` asks that Side (and fails `unknown_side` / `side_not_ready` when it cannot answer). Never returns passwords; `endpoints` and `tailscale` are always the Hub's. Reply DatabasesListResult. */
   | { type: "databases.list" }
   /** Describes how to connect to one Data source of the target and allocates a Hub Data endpoint on demand (for a Side source the Hub relays bytes through the Side pipe). Never returns a password unless explicitly requested. Reply DataSourceDescriptorResult; errors unknown_source, source_unreachable, tailscale_disabled, endpoint_allocation_failed, port_range_exhausted, unknown_side, side_not_ready. */
   | { type: "databases.connection"; sourceKey: string; includePassword?: boolean }
@@ -390,7 +399,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "machine.terminal.resize"; terminalId: string; cols: number; rows: number }
   | { type: "machine.terminal.close"; terminalId: string }
   /** TUI Session mode (docs/architecture/sessions.md): creates a tmux-hosted CLI TUI session in `cwd` (an allowlisted
-   * root of the owning daemon: the Hub or the Side that owns `cwd`; ADR-0046). `name`: the session's label; `resume`: "new" (a fresh CLI Session ID) or omitted; "last" is
+   * root of the owning daemon: the Hub or the Side that owns `cwd`; ADR-0048). `name`: the session's label; `resume`: "new" (a fresh CLI Session ID) or omitted; "last" is
    * `bad_request` until a per-project resume choice exists. `resumeSessionId`: resume that existing transcript into the
    * new TUI Session (the Resume action of an exited external terminal conversation), refused while another live CLI holds
    * it (`session_running`), when another TUI Session owns it (`session_owned`), when the conversation was deleted
@@ -403,7 +412,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
    * tmux socket is taken), `cwd_not_allowed` (outside the roots or gone), `bad_request` (resume "last" or a malformed
    * resumeSessionId), `no_transcript`, `session_running`, `session_owned`, `session_deleted`, `tmux_failed` (any other tmux
    * failure; its message is the user's). */
-  | { type: "tui.create"; name: string; cwd: string; /** Which CLI adapter runs the new Session; omitted = the resolved default (Project `cli` override, else `sessions.defaultCli`, else `claude`). */ cli?: CliName; resume?: "new" | "last"; resumeSessionId?: string }
+  | { type: "tui.create"; name: string; cwd: string; /** Which CLI adapter runs the new Session; omitted = the resolved default (Project `cli` override, else `sessions.defaultCli`, else `claude`). */ cli?: CliName; resume?: "new" | "last"; resumeSessionId?: string; /** Optional initial prompt written to the terminal (plus Enter) only after the CLI is ready; never during a startup/trust/login dialog. Errors: `prompt_delivery_unsupported` for a CLI without a startup readiness signal (Codex). */ prompt?: string }
   /** Attachs this connection to the TUI session's Attach PTY (DESIGN §6.2): the daemon registers a listener, captures the
    * pane's current screen and geometry, then sends `tui.attach.result` (its own message shape, with this request's `reqId`);
    * output produced during the capture is released after that reply, and live `terminal.output` frames (base64) follow on
@@ -676,7 +685,7 @@ export type PushPayload = {
   silent?: boolean;
   /** Only replaces an earlier notification (a request that settled); the desktop fallback shows nothing for it. */
   replace?: boolean;
-  /** The Side that owns the session this notification is about (ADR-0046); absent for the Hub's own sessions. */
+  /** The Side that owns the session this notification is about (ADR-0048); absent for the Hub's own sessions. */
   side?: string;
 };
 
@@ -689,15 +698,15 @@ export type ServerMessage =
   | { type: "reply"; reqId: string; result: unknown; side?: string }
   /** The first message on every connection: this daemon's persistent identity (`<config dir>/daemon-id`). A side daemon's hello is not relayed by the Hub. */
   | { type: "daemon_hello"; daemonId: string; logEpoch: string }
-  /** A watched file changed on disk; `path` as given in `fs.watch`, `mtime` 0 when it was deleted. `side`: the Side that forwarded it (ADR-0046); absent on the Hub's own. */
+  /** A watched file changed on disk; `path` as given in `fs.watch`, `mtime` 0 when it was deleted. `side`: the Side that forwarded it (ADR-0048); absent on the Hub's own. */
   | { type: "fs.changed"; path: string; mtime: number; side?: string }
-  /** Sent to every connection after a rename, delete, project open or project remove, worktree create or remove, TUI state change: refetch `session.list`; `deleted`: drop that session. `side`: the Side that forwarded it (ADR-0046). */
+  /** Sent to every connection after a rename, delete, project open or project remove, worktree create or remove, TUI state change: refetch `session.list`; `deleted`: drop that session. `side`: the Side that forwarded it (ADR-0048). */
   | { type: "sessions.changed"; deleted?: string; side?: string }
   /** One session's hits of a running `sessions.search`; `reqId` is the search request's. */
   | ({ type: "sessions.search.result"; reqId: string; side?: string } & SessionSearchHits)
   /** Progress of a running `project.clone` (`reqId` is the clone request's): `line` is git's last progress line, `phase` and `percent` when it names them. At most 5 per second. */
   | { type: "project.clone.progress"; reqId: string; line: string; phase?: string; percent?: number; side?: string }
-  /** Output of an attached terminal. `side`: the Side that forwarded it (ADR-0046); absent on the Hub's own. */
+  /** Output of an attached terminal. `side`: the Side that forwarded it (ADR-0048); absent on the Hub's own. */
   | { type: "terminal.output"; terminalId: string; data: string; side?: string }
   /** The terminal's shell exited (or it was closed); sent to every attached connection. The terminal is gone. */
   | { type: "terminal.exit"; terminalId: string; exitCode: number; side?: string }
@@ -713,7 +722,7 @@ export type ServerMessage =
    *  must size its terminal grid to `cols` x `rows` before writing `scrollback`: the snapshot uses absolute rows with
    *  autowrap off and is truncated in any other grid. */
   | { type: "tui.attach.result"; reqId: string; sessionId: string; terminalId: string; scrollback: string; cols: number; rows: number; side?: string }
-  /** The TUI session's state (R13). `attached`: this session has subscribers now (overlay badge only); `activity`: latest hook event summary; `hooks`: hook channel health; `hookTrust`: optional first-run hook-trust flag ("pending" when the CLI waits for the user to trust its hooks). `side`: the Side that forwarded it (ADR-0046). */
+  /** The TUI session's state (R13). `attached`: this session has subscribers now (overlay badge only); `activity`: latest hook event summary; `hooks`: hook channel health; `hookTrust`: optional first-run hook-trust flag ("pending" when the CLI waits for the user to trust its hooks). `side`: the Side that forwarded it (ADR-0048). */
   | { type: "tui.state"; sessionId: string; state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown"; hookTrust?: "pending"; error?: string; side?: string }
   /** A Permission Card from the PermissionRequest hook: read-only display. `permission.resolved` follows with the outcome. */
   | { type: "permission"; sessionId: string; card: PermissionCard; side?: string }
@@ -729,6 +738,8 @@ export type ServerMessage =
   | { type: "daemon_slept"; at: number; gapMs: number }
   /** To every connection after a config write (e.g. `mcp.add`) in `cwd`: an open dialog of that project refreshes (`cwd` "" for addons: Hub-wide). `reloadFailed`: sessions whose plugin reload failed (unused by TUI-only; kept for wire compatibility). */
   | { type: "config.changed"; kind: ConfigKind; cwd: string; reloadFailed?: string[] }
+  /** This Project's Workflow runs changed (status, completed, created or deleted): replace the runs shown for `cwd`. */
+  | { type: "workflow.runs"; cwd: string; runs: WorkflowRunSummary[] }
   /** A newer agent-deck is in the update manifest: on connect and when a check finds it. */
   | { type: "update_available"; version: string; current: string }
   /** The update under way, to every connection; after an install failure `update_available` is sent again. */
@@ -845,6 +856,8 @@ export type WorkListResult = {
   source: TicketSource;
   /** The GitHub tracker was unavailable and only local `.scratch` items were listed. */
   fallback: boolean;
+  /** Workflow runs of this Project (all, regardless of the status filter), newest first. Absent from an older daemon. */
+  runs?: WorkflowRunSummary[];
 };
 
 /**
@@ -853,7 +866,7 @@ export type WorkListResult = {
  * `.claude/worktrees/<name>` convention (unless that project or an ancestor was removed).
  * `sessions`: only sessions of those projects and of their worktrees inside the roots.
  * `recentProjects`: cwds with sessions that are not added, newest activity first: suggestions for the Open project dialog.
- * Per target (ADR-0046): `session.list { side }` returns only that Side's sessions, projects, worktrees, recent projects and origins (or this Hub's for absent / `local`).
+ * Per target (ADR-0048): `session.list { side }` returns only that Side's sessions, projects, worktrees, recent projects and origins (or this Hub's for absent / `local`).
  * Hub-wide discovery (`sides`, `docker`, `ssh`) is not part of this reply; `side.list` answers the configured Sides.
  */
 export type ListResult = {
@@ -966,7 +979,7 @@ export type SideCandidateKind = "wsl" | "docker" | "ssh";
 /** How one alias of a merged Side candidate is reached. */
 export type SideCandidateAlias = { id: string; kind: SideCandidateKind; name: string; label: string };
 /**
- * A reachable machine found by Settings › Sides (ADR-0046): the read-only Side handshake passed and its machine fingerprint differs
+ * A reachable machine found by Settings › Sides (ADR-0048): the read-only Side handshake passed and its machine fingerprint differs
  * from this Hub's (not Self). Candidates sharing a machine fingerprint are merged into one entry with switchable aliases.
  */
 export type SideCandidate = {
@@ -1075,7 +1088,7 @@ export const CHUNK_BYTES = 1024 * 1024;
 /** Entries below the folder (none for a file or link); `more`: the count stopped at 10 000 entries or 2 s. */
 export type FsDeleteResult = { files: number; folders: number; more?: boolean };
 /** `title`: "Terminal N", the smallest N free in its cwd (a login terminal uses its CLI's title, e.g. "Codex login"). */
-/** `login`: runs a CLI's dedicated login terminal, not a shell; kept by `terminal.list`. `side`: the Side that owns it (stamped by the Hub on a forwarded Side reply, ADR-0046); absent on the Hub's own. */
+/** `login`: runs a CLI's dedicated login terminal, not a shell; kept by `terminal.list`. `side`: the Side that owns it (stamped by the Hub on a forwarded Side reply, ADR-0048); absent on the Hub's own. */
 export type TerminalInfo = { id: string; title: string; login?: true; side?: string };
 export type TerminalCreateResult = { terminal: TerminalInfo };
 export type TerminalListResult = { terminals: TerminalInfo[] };
@@ -1088,6 +1101,8 @@ export type MachineTerminalAttachResult = { buffer: string; cols: number; rows: 
  * Errors: `claude_missing`, `tmux_missing`, `port_in_use`, `cwd_not_allowed`, `bad_request`, `tmux_failed` (see the
  * tui.create comment). */
 export type TuiCreateResult = { session: SessionInfo };
+/** `workflow.action`: the created or reused Session and its current run summary. `reused`: an active run for the target already existed (open its Session, no new prompt). */
+export type WorkflowActionResult = { session: SessionInfo; run: WorkflowRunSummary; reused: boolean };
 /** tui.restart: the restarted session (the same shape as TuiCreateResult; the same Session ID, `state` running).
  * `resumed: false` only when the request passed `fresh`, which starts a new conversation on purpose (API-only; no web UI
  * action sends it). A Resume that finds no transcript is refused with `no_transcript` and the row stays exited.
@@ -1152,6 +1167,11 @@ export const TUI_TRANSCRIPT_IMAGE_BUDGET = 4 * 1024 * 1024;
 
 /** Larger `terminal.input` data (UTF-8 bytes) is refused (`too_large`); the panel sends a big paste in parts. */
 export const MAX_TERMINAL_INPUT_BYTES = 64 * 1024;
+/** Largest `tui.create` initial prompt (characters); delivered after CLI readiness, never as a launch argument. */
+export const MAX_TUI_PROMPT_CHARS = 16_000;
+/** Validation rule and message shared by `tui.create`'s and same-session follow-up prompts. */
+export const TUI_PROMPT_RULE = `prompt must be a non-empty string of at most ${MAX_TUI_PROMPT_CHARS} characters`;
+export const isValidTuiPrompt = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= MAX_TUI_PROMPT_CHARS && !v.includes("\0");
 /**
  * `branch`: short commit hash on a detached HEAD. `added`/`removed`: lines changed in tracked files against HEAD.
  * `refs`: opaque stamp of the repository's refs (file stats of HEAD, packed-refs, refs folders, worktree HEADs); changes when a branch, tag, HEAD or packed refs change. Compare for equality only.
@@ -1341,6 +1361,8 @@ export type ProjectOverrides = {
   commitMessage?: { model?: string; format?: CommitMessageFormat };
   history?: { enabled?: boolean };
   jira?: { url?: string; email?: string; jql?: string; template?: string };
+  /** Per-action Workflow action CLIs of the Project; an absent field inherits the global `workflow` setting. */
+  workflow?: Partial<WorkflowActionClis>;
 };
 /** A Project as `projects.overrides` keys it: its Side id and its own folder (never a Worktree path). */
 export type ProjectRef = { side: string; cwd: string };
@@ -1385,6 +1407,8 @@ export type Settings = {
   labels: { projects: Record<string, Label>; sides: Record<string, Label> };
   /** Default CLI for new TUI Sessions (a Project `cli` override wins); old Projects and Sessions stay on `claude`. */
   sessions: { defaultCli: CliName };
+  /** Defaults of the configurable Workflow action CLIs (a Project `workflow` override wins). grill-with-docs is fixed Claude; to-spec follows its Session. */
+  workflow: WorkflowActionClis;
   /** Settings › Launcher (GH-553): start options of agent-deck on the Hub's machine; apply on the next start, a flag or env var wins. */
   launcher: {
     /** Web UI port. */

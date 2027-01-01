@@ -1,4 +1,4 @@
-// Databases discovery (ADR-0036/ADR-0046): Machine host services, Docker containers and Project configs of this daemon's machine
+// Databases discovery (ADR-0036/ADR-0048): Machine host services, Docker containers and Project configs of this daemon's machine
 // (the Hub or a Side). The external environment (host probe, protocol probe, Docker, Tailscale watcher, relay, endpoint file)
 // is injected once on createDaemon; real implementations are the defaults.
 import { spawn } from "node:child_process";
@@ -26,9 +26,9 @@ export type DatabaseProbe = (host: string, port: number, opts: DatabaseProbeOpti
 
 export type TailscaleTcpWatcher = { stop(): Promise<void> };
 export type LoopbackRelay = { close(): Promise<void> };
-/** Where one Data endpoint connection goes: a target on this Hub, or a source on a Side through its pipe (ADR-0046). */
+/** Where one Data endpoint connection goes: a target on this Hub, or a source on a Side through its pipe (ADR-0048). */
 export type RelayTarget = { host: string; port: number } | { side: string; sourceKey: string };
-/** Streams one Hub endpoint client connection through the Side pipe to a source on that Side (ADR-0046). */
+/** Streams one Hub endpoint client connection through the Side pipe to a source on that Side (ADR-0048). */
 export type RelaySideConnect = (side: string, sourceKey: string, client: Socket) => Promise<void>;
 
 /** The single external-environment seam of the Databases feature (ADR-0036). Every member is optional; real defaults apply. */

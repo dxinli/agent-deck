@@ -1,5 +1,5 @@
 // Data endpoint store and lifecycle (ADR-0036): stable loopback ports, relay targets and per-endpoint Tailscale watchers.
-// ADR-0046 keeps ownership on the Hub: Side sources are scoped in the same store and relayed through the Side pipe.
+// ADR-0048 keeps ownership on the Hub: Side sources are scoped in the same store and relayed through the Side pipe.
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { LOCAL_SIDE } from "@agent-deck/protocol";

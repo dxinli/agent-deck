@@ -21,6 +21,9 @@ describe("Hub routing table", () => {
   it("fs.outside stays on the Hub: a forwarded request would look local to a Side (GH-1112)", () => {
     expect(routeOf("fs.outside")).toEqual({ by: "hub" });
   });
+  it("workflow.action stays on the Hub: Workflow runs create/reuse Hub TUI Sessions", () => {
+    expect(routeOf("workflow.action")).toEqual({ by: "hub" });
+  });
   it("daemon.stop and daemon.restart stay on the Hub that owns the daemon", () => {
     expect(routeOf("daemon.stop")).toEqual({ by: "hub" });
     expect(routeOf("daemon.restart")).toEqual({ by: "hub" });
@@ -35,7 +38,7 @@ describe("Hub routing table", () => {
     expect(routeOf("tui.create")).toEqual({ by: "path" });
     for (const t of ["tui.attach", "tui.detach", "tui.restart", "tui.close", "tui.rename", "tui.delete", "tui.imagePaste"]) expect(routeOf(t)).toEqual({ by: "session" });
     for (const t of ["tui.transcript", "tui.transcriptPrompts", "tui.context"]) expect(routeOf(t)).toEqual({ by: "sessionOrPath" });
-    // Media URLs are re-signed and proxied by the Hub (ADR-0046): the side resolves the image, the hub streams the bytes.
+    // Media URLs are re-signed and proxied by the Hub (ADR-0048): the side resolves the image, the hub streams the bytes.
     for (const t of ["tui.image", "tui.transcriptMedia"]) expect(routeOf(t)).toEqual({ by: "sessionOrPath", onSide: "media" });
     // An uploaded session image lives on the machine that owns the session (Side image paste only accepts its own uploads).
     expect(routeOf("fs.upload")).toEqual({ by: "sessionOrPath" });

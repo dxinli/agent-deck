@@ -30,7 +30,7 @@ function readHubJson(stdout: string): Record<string, unknown> | undefined {
   }
 }
 
-/** What the read-only Side handshake reports about a running agent-deck there (ADR-0046): it need not be schema-compatible with this Hub. */
+/** What the read-only Side handshake reports about a running agent-deck there (ADR-0048): it need not be schema-compatible with this Hub. */
 export function parseHubProbe(stdout: string): HubProbe | undefined {
   const v = readHubJson(stdout);
   if (!v) return undefined;

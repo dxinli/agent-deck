@@ -1,6 +1,7 @@
 <script lang="ts">
-  // Databases region of the unified Tool view (ADR-0036, ADR-0042). Machine and
-  // Projects sections are fixed; activating the region or pressing Refresh runs one bounded scan. No background watcher.
+  // Databases region of the unified Tool view (ADR-0036, ADR-0042): Machine only.
+  // Project-kind sources belong to the workbench Project Databases Pane (ADR-0043).
+  // Activating the region or pressing Refresh runs one bounded scan. No background watcher.
   import DatabaseIcon from "@lucide/svelte/icons/database";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import { untrack } from "svelte";
@@ -16,24 +17,20 @@
     type DataSourceDescriptor,
     type DataSourceDescriptorResult,
   } from "@agent-deck/protocol";
-  import { baseName } from "@web/paths.ts";
-  import { projectName } from "@web/tabs.ts";
   import type { Key } from "@web/i18n.ts";
   import ConfirmDialog from "@/components/app/session-actions-confirm-dialog.svelte";
   import { Button } from "@/components/ui/button";
-  import { labels } from "@/lib/runes/labels.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import IconButton from "@/chrome/tabs-bar-icon-button.svelte";
   import type { Client } from "./databases.types.ts";
 
-  let { client, active, projectTarget, side = LOCAL_SIDE }: { client: Client; active: boolean; projectTarget?: { cwd: string; seq: number }; side?: string } = $props();
-  // The Tool view's page-level Side selector (ADR-0046): a Side asks for that Side's sources; 本机 (Hub) keeps the legacy Hub-local request (no side field).
+  let { client, active, side = LOCAL_SIDE }: { client: Client; active: boolean; side?: string } = $props();
+  // The Tool view's page-level Side selector (ADR-0048): a Side asks for that Side's sources; 本机（Hub）keeps the Hub-local request.
   const nodeSide = $derived(side && side !== LOCAL_SIDE ? side : undefined);
 
   type Phase = "idle" | "loading" | "ready" | "error";
   let phase = $state.raw<Phase>("idle");
   let machine = $state.raw<DatabaseScanState>();
-  let projects = $state.raw<DatabaseScanState>();
   let endpoints = $state.raw<Record<string, DatabaseEndpointState>>({});
   let tailscale = $state.raw<DatabasesListResult["tailscale"]>();
   let loadError = $state.raw<string>();
@@ -43,22 +40,7 @@
   let forgetTarget = $state.raw<DatabaseSource>();
   let seq = 0;
   let wasActive = false;
-  let targetHandled = 0;
   let lastSide: string | undefined;
-  const lbl = labels();
-  const displayName = (cwd: string) => {
-    void lbl.current;
-    return projectName(cwd) || baseName(cwd) || cwd;
-  };
-  const projectEls = new Map<string, HTMLElement>();
-  const registerProject = (node: HTMLElement, cwd: string) => {
-    projectEls.set(cwd, node);
-    return {
-      destroy() {
-        if (projectEls.get(cwd) === node) projectEls.delete(cwd);
-      },
-    };
-  };
 
   const kindLabel: Record<DatabaseSourceKind, Key> = {
     postgres: "app.databases.kind.postgres",
@@ -248,7 +230,6 @@
       const result = await client.request<DatabasesListResult>({ type: "databases.list", ...(reqSide ? { side: reqSide } : {}) });
       if (mine !== seq) return;
       machine = result.machine;
-      projects = result.projects;
       endpoints = Object.fromEntries((result.endpoints ?? []).map((entry) => [entry.sourceKey, entry.state]));
       tailscale = result.tailscale;
       phase = "ready";
@@ -269,7 +250,6 @@
       if (sideChanged) {
         seq += 1;
         machine = undefined;
-        projects = undefined;
         endpoints = {};
         tailscale = undefined;
         loadError = undefined;
@@ -278,52 +258,13 @@
         busy = undefined;
         phase = "idle";
         wasActive = false;
-        targetHandled = 0;
       }
       if (a && (!wasActive || sideChanged)) void scan();
       wasActive = a;
     });
   });
 
-  // Project menu jump: when the Project's block is rendered after a scan, scroll it into view and focus it once.
-  $effect(() => {
-    const a = active;
-    const target = projectTarget;
-    const ready = phase;
-    const all = projects?.sources.length;
-    void all;
-    if (!a || !target || ready !== "ready" || targetHandled === target.seq) return;
-    const el = projectEls.get(target.cwd);
-    if (!el) return;
-    targetHandled = target.seq;
-    untrack(() => {
-      el.scrollIntoView({ block: "start", behavior: "smooth" });
-      el.focus({ preventScroll: true });
-    });
-  });
 
-  type ProjectGroup = { cwd: string; name: string; files: { composeRel: string; services: DatabaseSource[] }[] };
-  const projectGroups = $derived.by(() => {
-    const byProject = new Map<string, Map<string, DatabaseSource[]>>();
-    for (const source of projects?.sources ?? []) {
-      const cwd = source.projectCwd ?? "";
-      const composeRel = source.composeRel ?? "";
-      const files = byProject.get(cwd) ?? new Map<string, DatabaseSource[]>();
-      const services = files.get(composeRel) ?? [];
-      services.push(source);
-      files.set(composeRel, services);
-      byProject.set(cwd, files);
-    }
-    return [...byProject.entries()].map(
-      ([cwd, files]): ProjectGroup => ({
-        cwd,
-        name: displayName(cwd),
-        files: [...files.entries()].map(([composeRel, services]) => ({ composeRel, services })).sort((a, b) => a.composeRel.localeCompare(b.composeRel)),
-      }),
-    );
-  });
-
-  const projectsEmpty = $derived(projects?.status === "ok" && projects.sources.length === 0);
   const dockerSources = $derived(machine?.sources.filter((s) => s.key.startsWith("docker:") || s.key.startsWith("compose:")) ?? []);
   const hostSources = $derived(machine?.sources.filter((s) => s.key.startsWith("host:")) ?? []);
 </script>
@@ -437,28 +378,6 @@
   </ul>
 {/snippet}
 
-{#snippet projectBody()}
-  {#each projectGroups as group (group.cwd)}
-    <section
-      class="flex flex-col gap-2 rounded-md border border-border/70 p-3"
-      data-testid="databases-project"
-      data-project-cwd={group.cwd}
-      tabindex="-1"
-      use:registerProject={group.cwd}
-      class:ring-2={projectTarget?.cwd === group.cwd}
-      class:ring-ring={projectTarget?.cwd === group.cwd}
-    >
-      <h3 class="font-medium text-sm" data-testid="databases-project-name">{group.name}</h3>
-      {#each group.files as file (file.composeRel)}
-        <div class="flex flex-col gap-1.5" data-testid="databases-project-compose" data-compose-rel={file.composeRel}>
-          <h4 class="font-medium text-muted-foreground text-xs">{file.composeRel}</h4>
-          {@render sourceList(file.services)}
-        </div>
-      {/each}
-    </section>
-  {/each}
-{/snippet}
-
 {#snippet dockerStatus(state: DatabaseScanState)}
   {#if state.docker && state.docker.status !== "ok"}
     <p class="text-destructive text-sm" data-testid="databases-docker-status">{t("app.databases.dockerUnavailable", { message: state.docker.error })}</p>
@@ -466,18 +385,6 @@
     {#each state.docker.warnings as warning}
       <p class="text-muted-foreground text-sm" data-testid="databases-docker-status">{t("app.databases.dockerWarning", { message: warning })}</p>
     {/each}
-  {/if}
-{/snippet}
-
-{#snippet sectionBody(state: DatabaseScanState | undefined, empty: boolean, emptyKey: Key)}
-  {#if state?.status === "unsupported"}
-    <p class="text-muted-foreground text-sm" data-testid="databases-unsupported">{t("app.databases.unsupported", { platform: platformLabel(state.platform) })}</p>
-  {:else if state?.status === "error"}
-    <p class="text-destructive text-sm" data-testid="databases-error">{t("app.databases.scanError", { message: state.error })}</p>
-  {:else if empty}
-    <p class="text-muted-foreground text-sm" data-testid="databases-machine-empty">{t(emptyKey)}</p>
-  {:else if state?.sources.length}
-    {@render sourceList(state.sources)}
   {/if}
 {/snippet}
 
@@ -530,22 +437,10 @@
     {#if phase === "error" && loadError}
       <p class="mb-3 text-destructive text-sm" role="status" data-testid="databases-load-error">{t("app.databases.loadError", { message: loadError })}</p>
     {/if}
-    <div class="flex flex-col gap-6">
-      <section class="flex flex-col gap-2" data-testid="databases-machine">
-        <h2 class="font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("app.databases.machine")}</h2>
-        {@render machineBody(machine)}
-      </section>
-      <section class="flex flex-col gap-2" data-testid="databases-projects">
-        <h2 class="font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("app.databases.projects")}</h2>
-        {#if projectsEmpty}
-          <p class="text-muted-foreground text-sm" data-testid="databases-projects-empty">{t("app.databases.projectsEmpty")}</p>
-        {:else if projects?.status === "ok" && projectGroups.length}
-          {@render projectBody()}
-        {:else}
-          {@render sectionBody(projects, false, "app.databases.projectsEmpty")}
-        {/if}
-      </section>
-    </div>
+    <section class="flex flex-col gap-2" data-testid="databases-machine">
+      <h2 class="font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("app.databases.machine")}</h2>
+      {@render machineBody(machine)}
+    </section>
   {/if}
 
   <ConfirmDialog

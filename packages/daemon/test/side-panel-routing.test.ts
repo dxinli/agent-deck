@@ -1,5 +1,5 @@
 // @module-tag user-visible
-// Side panel workbench (Files / Changes & Git / Work) on a Side session (ADR 0046): explicit side routing goes to the owning
+// Side panel workbench (Files / Changes & Git / Work) on a Side session (ADR 0048): explicit side routing goes to the owning
 // Side, same-path multi-Side and repository-root-outside-session-cwd requests do not misroute, unknown / offline Sides fail
 // clearly (never silently Hub), and Hub-local requests stay local.
 import { execFileSync } from "node:child_process";

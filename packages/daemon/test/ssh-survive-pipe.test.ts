@@ -106,7 +106,7 @@ describe("attach server: the Grace period", () => {
 
   it("a hello with a schema range that does not overlap gets one ready frame, then the pipe ends", async () => {
     const { d } = daemon({ startedBy: "attach" });
-    // An old [1, x] Side is outside this build's [2, 2] baseline (ADR-0046): the attach server answers ready and ends the pipe.
+    // An old [1, x] Side is outside this build's [2, 2] baseline (ADR-0048): the attach server answers ready and ends the pipe.
     const p = pipe(d, [1, 1]);
     await vi.advanceTimersByTimeAsync(10);
     expect(p.received.join("").trim().split("\n")).toEqual([expect.stringContaining('"schema":[2,2]')]);

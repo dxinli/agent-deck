@@ -100,7 +100,7 @@
 
 没有夜间全量。E2E（`npm run e2e`）不进 CI。
 
-## Side 与多机回归门禁（ADR-0046）
+## Side 与多机回归门禁（ADR-0048）
 
 - **Hub 本机零回归**：
   - `packages/daemon/test/sides.test.ts` 钉住 `session.list` 缺省与 `{ side: "local" }` 的结构、项目顺序、`version` / delta 行为，以及无跨 Side 合并、无缓存列表、隔离查询；
@@ -126,6 +126,6 @@ TUI-only（ADR-0011）：一个 Session 是 TUI Session，或只读的 External 
 8. Terminal：开 Shell Terminal 并跑一条命令。
 9. SSH host side：attach、reattach、断线后存活。
 10. 窄布局（390×844）：上述旅程仍可用（Main area 保持 Session，pane 走 Pane sheet）。
-11. Side 会话与隔离（ADR-0046）：`side-key-journey.feature` 覆盖 Settings › Sides 只读握手过滤失败别名 / 无受支持 CLI blocked / 添加并运行 Side、Side 上新建 TUI Session 并输入输出（CLI stub，无需真实 Claude 登录）、按 Side 隔离的侧栏列表与 Hub 本机会话回归；`ssh-side.feature` 覆盖 SSH Side 项目 Files / Changes / Terminal 与登录 profile PATH；`ssh-side-survive.feature` / `ssh-side-reattach.feature` 覆盖 Side 断线重连与 Hub 重启重附着。Side tab 离线遮罩 / Retry 与代码级行为由 `side-session.svelte.test.ts` 等组件测试覆盖。
+11. Side 会话与隔离（ADR-0048）：`side-key-journey.feature` 覆盖 Settings › Sides 只读握手过滤失败别名 / 无受支持 CLI blocked / 添加并运行 Side、Side 上新建 TUI Session 并输入输出（CLI stub，无需真实 Claude 登录）、按 Side 隔离的侧栏列表与 Hub 本机会话回归；`ssh-side.feature` 覆盖 SSH Side 项目 Files / Changes / Terminal 与登录 profile PATH；`ssh-side-survive.feature` / `ssh-side-reattach.feature` 覆盖 Side 断线重连与 Hub 重启重附着。Side tab 离线遮罩 / Retry 与代码级行为由 `side-session.svelte.test.ts` 等组件测试覆盖。
 
 映射不到这些旅程的场景移到单测或删掉。票据里不属于这些旅程的验收标准由 UI tester 的实跑与截图验证；它的 scenario 在提交前删掉。

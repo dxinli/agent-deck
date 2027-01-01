@@ -1,6 +1,6 @@
 <script lang="ts">
   // The side chooser (kind row; below it the distro / container / host dropdown) and the browser of the chosen side.
-  // Normal UI only offers this Hub and ready Configured Sides (ADR-0046): installing, checking, Retry and Remove live in Settings.
+  // Normal UI only offers this Hub and ready Configured Sides (ADR-0048): installing, checking, Retry and Remove live in Settings.
   import { untrack, type Snippet } from "svelte";
   import { LOCAL_SIDE, type FsEntry, type RecentProject, type SideInfo } from "@agent-deck/protocol";
   import { defaultTarget, fromMnt, fromWslUnc, kindsOf, loadSide, loadSideFor, localIsWindows, saveSide, saveSideFor, sideKind, sideNameOf, sideTitle, usableSides, type SideKind } from "@web/side-info.ts";

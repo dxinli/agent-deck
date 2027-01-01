@@ -111,7 +111,7 @@
     onFilter,
   }: Props = $props();
 
-  /** Every request of this tree names its Side explicitly (ADR 0046); the Hub-local tree keeps the plain client. */
+  /** Every request of this tree names its Side explicitly (ADR 0048); the Hub-local tree keeps the plain client. */
   const client = $derived(withSide(rawClient, side));
 
   /** Commands that move focus themselves (an input, a dialog, the editor): the menu does not return it to the row. */

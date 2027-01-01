@@ -116,7 +116,7 @@ export type FilterContext = { sideName: (cwd: string) => string; stateOf: (s: Se
  * With `projects` (the daemon's known projects): one group per project in that order, empty ones too; other sessions
  * are dropped, except those of the projects' worktrees (`worktrees`: session.list's). A text or a session-level tag
  * (`@branch`, `@status`) keeps only the groups and rows with a match.
- * The list is one target's (this Hub or one Side, ADR-0046): no cross-Side project / session merge happens here.
+ * The list is one target's (this Hub or one Side, ADR-0048): no cross-Side project / session merge happens here.
  */
 export function groupByCwd(items: SessionListItem[], query: string | ParsedQuery = "", projects?: string[], worktrees: Record<string, Worktree[]> = {}, filters?: FilterContext): SessionGroup[] {
   const { tags, text } = typeof query === "string" ? parseSessionQuery(query) : query;

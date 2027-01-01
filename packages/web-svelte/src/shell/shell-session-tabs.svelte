@@ -1,7 +1,7 @@
 <script lang="ts">
   // The session tabs of the `main` snippet: every visited tab stays mounted (hidden), so switching tabs never destroys its xterm/Attach (C4).
   // The active tab whose owning Side is offline / blocked / removed shows an offline / reconnect overlay instead of a fake operable
-  // session, even while a cached list row exists; when the Side returns the tab re-fetches its rows and attaches again (ADR-0046).
+  // session, even while a cached list row exists; when the Side returns the tab re-fetches its rows and attaches again (ADR-0048).
   import type { OpenViewer } from "@web/viewer.ts";
   import { sideStatus } from "@web/side-info.ts";
   import { NEW_TAB } from "@web/tabs.ts";

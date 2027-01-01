@@ -30,7 +30,7 @@
       sideOf: app.conn.sideOf.sideOf,
     }),
   );
-  // The sidebar's Side selector: this Hub and ready Configured Sides only (ADR-0046); offline or blocked Sides stay in Settings.
+  // The sidebar's Side selector: this Hub and ready Configured Sides only (ADR-0048); offline or blocked Sides stay in Settings.
   const sides = $derived(usableSides(app.conn.sides));
   const sideLabel = (id: string) => app.conn.sideOf.titleOf(id) ?? app.conn.sides?.find((x) => x.id === id)?.label ?? id;
   const sideTitle = (id: string) => {
@@ -111,7 +111,7 @@
           app.ui.drawer = false;
           if (quick) void app.actions.newWorktree(cwd);
           else {
-            // The dialog acts on the current sidebar target (ADR-0046), even if the active tab is on another Side with the same path.
+            // The dialog acts on the current sidebar target (ADR-0048), even if the active tab is on another Side with the same path.
             app.actions.creatingWtSide = app.conn.cwdSides[cwd] ?? app.conn.sidebarSide;
             app.actions.creatingWt = cwd;
           }

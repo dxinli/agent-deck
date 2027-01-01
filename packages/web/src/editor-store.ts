@@ -119,7 +119,7 @@ export function createEditorStore(getClient: () => Client | undefined, storage: 
     if (!c) throw new Error("disconnected");
     return c;
   };
-  /** The client for a tab's Side: fs.* requests name it explicitly (ADR 0046); Hub-local tabs keep the plain client. */
+  /** The client for a tab's Side: fs.* requests name it explicitly (ADR 0048); Hub-local tabs keep the plain client. */
   const clientFor = (side: string) => withSide(client(), side);
   const prune = () => {
     for (const p of [...parked.keys()]) if (!state.tabs[p]) parked.delete(p);

@@ -1,4 +1,4 @@
-// A per-Side view of the daemon client (ADR-0046): workbench requests from a Side session carry their owning `side` explicitly,
+// A per-Side view of the daemon client (ADR-0048): workbench requests from a Side session carry their owning `side` explicitly,
 // so the Hub never has to infer it from a path (which is ambiguous when two Sides own the same path). A message that already
 // names a Side keeps it (a cross-Side paste reads from the source Side while the pane belongs to the target Side).
 import { LOCAL_SIDE } from "@agent-deck/protocol";

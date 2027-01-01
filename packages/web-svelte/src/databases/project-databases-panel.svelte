@@ -28,7 +28,7 @@
   import type { Client } from "./databases.types.ts";
 
   let { client, projectCwd, visible = false, side = LOCAL_SIDE }: { client: Client; projectCwd?: string; visible?: boolean; side?: string } = $props();
-  // Project Databases follows the current Session's Side (ADR-0046): the same path on the Hub and on a Side (or on two Sides) keeps separate cached results.
+  // Project Databases follows the current Session's Side (ADR-0048): the same path on the Hub and on a Side (or on two Sides) keeps separate cached results.
   const nodeSide = $derived(side && side !== LOCAL_SIDE ? side : undefined);
   const currentSide = $derived(nodeSide ?? LOCAL_SIDE);
   const stateKey = (sideKey: string, proj: string) => `${sideKey}\u0000${proj}`;

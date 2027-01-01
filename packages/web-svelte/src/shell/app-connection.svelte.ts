@@ -42,7 +42,7 @@ export function createConn(app: App): ConnSlice {
   let projects = $state.raw<string[]>([]);
   let recentProjects = $state.raw<RecentProject[]>([]);
   let sides = $state.raw<SideInfo[]>();
-  /** The Side the sidebar shows (ADR-0046): this Hub by default, remembered per browser; only ready Configured Sides are selectable. */
+  /** The Side the sidebar shows (ADR-0048): this Hub by default, remembered per browser; only ready Configured Sides are selectable. */
   let selectedSide = $state.raw<string>(loadSidebarSide());
   let sidesLoaded = $state.raw(false);
   let sidesRefresh = $state.raw(0);
@@ -419,7 +419,7 @@ export function createConn(app: App): ConnSlice {
         });
       },
       onSettingsChanged: (m) => {
-        // A Side's own settings_changed (stamped with its source side, ADR-0046) never edits this Hub's settings view.
+        // A Side's own settings_changed (stamped with its source side, ADR-0048) never edits this Hub's settings view.
         if (m.side) return;
         publishSettings(m.settings, "changed");
         settingsView = applyHubSettingsChanged(settingsView, m);

@@ -146,7 +146,7 @@ export function saveTabs(tabs: string[]) {
   }
 }
 
-/** Per-tab identity kept in the browser workspace (ADR-0046): the owning Side and the last title snapshot, so an offline or removed Side's tab keeps its identity. */
+/** Per-tab identity kept in the browser workspace (ADR-0048): the owning Side and the last title snapshot, so an offline or removed Side's tab keeps its identity. */
 export type TabSnapshot = { side?: string; title?: string };
 export type TabSnapshotMap = Record<string, TabSnapshot>;
 const SNAPSHOT_KEY = "agent-deck.tab-meta";

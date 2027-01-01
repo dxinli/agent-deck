@@ -8,7 +8,7 @@
 
   type Props = {
     scope?: CleanupScope;
-    /** The Side owning the scope (ADR 0046): its worktree requests name it explicitly. */
+    /** The Side owning the scope (ADR 0048): its worktree requests name it explicitly. */
     side?: string;
     list: SessionListItem[];
     worktrees: Record<string, Worktree[]>;

@@ -1,4 +1,4 @@
-# ADR-0046 Side key journey. Reuses the throwaway sshd fixture (support/ssh-host.ts, needs docker, ssh, ssh-keygen, ssh-keyscan, network for apt) and
+# ADR-0048 Side key journey. Reuses the throwaway sshd fixture (support/ssh-host.ts, needs docker, ssh, ssh-keygen, ssh-keyscan, network for apt) and
 # the run-local ssh config (AGENT_DECK_SSH_CONFIG=<run>/ssh/config): the owner's ~/.ssh is never read or written. Settings › Sides is the only entry:
 # e2e-ok (root) has tmux + a tiny CLI stub (no real Claude login: a TUI session marker/echo); e2e-blocked is the same machine through user `plain`
 # with no supported CLI (blocked); e2e-auth / e2e-hostkey / e2e-down fail the handshake and stay hidden. Side sessions run on the Side; the sidebar

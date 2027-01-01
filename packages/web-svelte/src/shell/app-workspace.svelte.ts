@@ -33,7 +33,7 @@ function takeInitialSideHint(): string | undefined {
 export function createWs(app: App): WsSlice {
   const lgRune = minWidth(() => 1024);
   const initialSide = takeInitialSideHint();
-  // Per-tab side / title snapshots persisted in this browser (ADR-0046): offline or inactive-Side tabs keep their identity.
+  // Per-tab side / title snapshots persisted in this browser (ADR-0048): offline or inactive-Side tabs keep their identity.
   const loadedSnapshots = loadTabSnapshots();
   let snapshots = $state.raw<TabSnapshotMap>(loadedSnapshots);
   function setSnapshots(next: TabSnapshotMap) {
@@ -170,7 +170,7 @@ export function createWs(app: App): WsSlice {
 
   let syncSeq = 0;
   let deferredSide: { id: string; side: string } | undefined;
-  /** Resolves the session's owning side and switches the sidebar Side selector when it is this Hub or a ready Configured Side (ADR-0046). */
+  /** Resolves the session's owning side and switches the sidebar Side selector when it is this Hub or a ready Configured Side (ADR-0048). */
   async function syncSideForSession(id: string, hint?: string) {
     if (!id || id === NEW_TAB) return;
     const token = ++syncSeq;

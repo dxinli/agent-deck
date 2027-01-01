@@ -11,8 +11,8 @@ export type OnSide = "forward" | "unsupported" | "media" | "page" | "openApp";
  * - `session`: the owner of `sessionId` (an unlisted ID is looked up on every Side; contested = `side_conflict`).
  * - `sessionOrPath`: `sessionId` when it is a string, else the folder of `cwd`/`path`.
  * - `path`: the Side that owns `cwd ?? path`, else the Hub.
- * - `terminal`: the Side that owns `terminalId`, else the Hub (`tui:<sessionId>` resolves by session ownership, ADR 0046).
- * - `named`: only `side`; absent or `"local"` = the Hub (`session.list` pulls one target, ADR 0046).
+ * - `terminal`: the Side that owns `terminalId`, else the Hub (`tui:<sessionId>` resolves by session ownership, ADR 0048).
+ * - `named`: only `side`; absent or `"local"` = the Hub (`session.list` pulls one target, ADR 0048).
  * - `explicit`: a required `side` that names the Hub or an existing, ready Side (ADR 0015); absent or unknown is
  *   refused and never inferred from a path.
  * - `request`: the Side that raised `requestId`, else the Hub.
@@ -42,7 +42,7 @@ const NAMED: Route = { by: "named" };
 const EXPLICIT: Route = { by: "explicit" };
 
 export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
-  // Per-target list (ADR 0046): no `side` or "local" is this Hub's list; `side` is forwarded to that Side only.
+  // Per-target list (ADR 0048): no `side` or "local" is this Hub's list; `side` is forwarded to that Side only.
   "session.list": NAMED,
   "session.ids": HUB,
   "sessions.search": PATH,
@@ -99,6 +99,8 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "tickets.update": PATH,
   "artifact.list": PATH,
   "work.list": PATH,
+  // Workflow actions create/reuse Hub TUI Sessions and live on the Hub's tmux (ADR-0046, ADR-0002); Side projects are out of scope.
+  "workflow.action": HUB,
   "media.read": PATH,
   "preview.read": HUB,
   "fs.write": PATH,
@@ -138,7 +140,7 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "machine.duplicate": EXPLICIT,
   "machine.openExternal": EXPLICIT,
   "machine.openExternalTarget": HUB,
-  // Databases follow the target (ADR-0046): absent / "local" is this Hub's own sources; `side` asks that Side's sources while
+  // Databases follow the target (ADR-0048): absent / "local" is this Hub's own sources; `side` asks that Side's sources while
   // the Hub still allocates/listens the Data endpoint and relays bytes through the Side pipe.
   "databases.list": NAMED,
   "databases.connection": NAMED,
@@ -154,7 +156,7 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "machine.terminal.input": EXPLICIT,
   "machine.terminal.resize": EXPLICIT,
   "machine.terminal.close": EXPLICIT,
-  // TUI Sessions follow their owning Side (ADR 0046): `tui.create` routes by its cwd/path; session-scoped lifecycle and
+  // TUI Sessions follow their owning Side (ADR 0048): `tui.create` routes by its cwd/path; session-scoped lifecycle and
   // terminal actions by the session's owner; transcript/context/image reads by session or an external conversation's cwd.
   "tui.create": PATH,
   "tui.attach": SESSION,

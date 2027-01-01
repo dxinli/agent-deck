@@ -35,7 +35,7 @@ const panelClient = {
   onMachineTerminal: () => () => {},
 } as unknown as Client;
 
-async function mount(extra: Record<string, unknown> = {}, opts: { active?: boolean; projectTarget?: { cwd: string; seq: number } } = {}) {
+async function mount(extra: Record<string, unknown> = {}, opts: { active?: boolean } = {}) {
   Object.assign(replies, {
     "session.list": { sessions: [], projects: [] },
     "models.list": { models: [] },
@@ -45,7 +45,7 @@ async function mount(extra: Record<string, unknown> = {}, opts: { active?: boole
     ...extra,
   });
   const el = document.body.appendChild(document.createElement("div"));
-  const app = mountComponent(DatabasesPanel, { target: el, props: { client: panelClient, active: opts.active ?? true, projectTarget: opts.projectTarget } });
+  const app = mountComponent(DatabasesPanel, { target: el, props: { client: panelClient, active: opts.active ?? true } });
   flushSync();
   await settle();
   page = {
@@ -489,48 +489,44 @@ describe("unified Tool view Databases right panel", () => {
     expect.soft(dbListCalls().filter((m) => m.side === undefined).length, "Hub rescanned locally").toBeGreaterThan(1);
   });
 
-  it("repeated project deep links rescan and scroll to the Project block again", async () => {
-    const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
+  it("repeated project deep links rescan and reopen the Databases panel without a Projects section", async () => {
     let calls = 0;
-    try {
-      await mountShell(
-        {
-          "databases.list": () => {
-            calls += 1;
-            return listWith(
-              [],
-              [
-                {
-                  key: "project:/p/shop:docker-compose.yml:db",
-                  kind: "postgres",
-                  status: "not_running",
-                  host: "127.0.0.1",
-                  port: 5432,
-                  address: "127.0.0.1:5432",
-                  projectCwd: "/p/shop",
-                  composeRel: "docker-compose.yml",
-                  service: "db",
-                },
-              ],
-            );
-          },
+    await mountShell(
+      {
+        "databases.list": () => {
+          calls += 1;
+          return listWith(
+            [{ key: "host:postgres:5432", kind: "postgres", status: "reachable", host: "127.0.0.1", port: 5432, address: "127.0.0.1:5432" }],
+            [
+              {
+                key: "project:/p/shop:docker-compose.yml:db",
+                kind: "postgres",
+                status: "not_running",
+                host: "127.0.0.1",
+                port: 5432,
+                address: "127.0.0.1:5432",
+                projectCwd: "/p/shop",
+                composeRel: "docker-compose.yml",
+                service: "db",
+              },
+            ],
+          );
         },
-        { url: "/tools?project=%2Fp%2Fshop" },
-      );
-      await vi.waitFor(() => expect(q('[data-testid="databases-project"]')).not.toBeNull(), { timeout: 3000 });
-      await vi.waitFor(() => expect(scroll).toHaveBeenCalledTimes(1), { timeout: 3000 });
-      expect.soft(calls, "first deep link scans once").toBe(1);
+      },
+      { url: "/tools?project=%2Fp%2Fshop" },
+    );
+    await vi.waitFor(() => expect(q('[data-testid="databases-source"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(calls, "first deep link scans once").toBe(1);
+    expect.soft(dbPanelShown(), "panel expanded by the project query").toBe(true);
+    expect.soft(q('[data-testid="databases-projects"]'), "no Projects section in the Tool view").toBeNull();
+    expect.soft(q('[data-source-key^="project:"]'), "project config hidden").toBeNull();
+    expect.soft(q('[data-testid="databases-machine"]')?.textContent, "Machine section rendered").toContain("127.0.0.1:5432");
 
-      window.history.pushState(null, "", "/tools?project=%2Fp%2Fshop");
-      window.dispatchEvent(new PopStateEvent("popstate"));
-      await settle();
-      await vi.waitFor(() => expect(calls).toBe(2), { timeout: 3000 });
-      await vi.waitFor(() => expect(scroll).toHaveBeenCalledTimes(2), { timeout: 3000 });
-      expect.soft(dbPanelShown(), "panel remains expanded").toBe(true);
-      expect.soft(document.activeElement, "Project block focused again").toBe(q('[data-testid="databases-project"]'));
-    } finally {
-      scroll.mockRestore();
-    }
+    window.history.pushState(null, "", "/tools?project=%2Fp%2Fshop");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await settle();
+    await vi.waitFor(() => expect(calls).toBe(2), { timeout: 3000 });
+    expect.soft(dbPanelShown(), "panel remains expanded").toBe(true);
   });
 });
 
@@ -540,7 +536,7 @@ describe("Databases page", () => {
     projects: { status: "ok", sources: projectsSources },
   });
 
-  it("scans when opened and on Refresh, showing Machine and Projects sections", async () => {
+  it("scans when opened and on Refresh, showing only the Machine section", async () => {
     let calls = 0;
     await mount({
       "databases.list": () => {
@@ -550,17 +546,30 @@ describe("Databases page", () => {
             { key: "host:postgres:5432", kind: "postgres", status: "reachable", host: "127.0.0.1", port: 5432, address: "127.0.0.1:5432" },
             { key: "host:redis:6379", kind: "redis", status: "reachable", host: "127.0.0.1", port: 6379, address: "127.0.0.1:6379" },
           ],
+          [
+            {
+              key: "project:/p/shop:compose.yaml:db",
+              kind: "postgres",
+              status: "not_running",
+              host: "127.0.0.1",
+              port: 5432,
+              address: "127.0.0.1:5432",
+              projectCwd: "/p/shop",
+              composeRel: "compose.yaml",
+              service: "db",
+            },
+          ],
         );
       },
     });
     await vi.waitFor(() => expect(q('[data-testid="databases-source"]')).not.toBeNull(), { timeout: 3000 });
     expect(calls).toBe(1);
     expect(q('[data-testid="databases-machine"]')!.textContent).toContain("Machine");
-    expect(q('[data-testid="databases-projects"]')!.textContent).toContain("Projects");
+    expect(q('[data-testid="databases-projects"]'), "Projects section removed").toBeNull();
     const rows = [...page.el.querySelectorAll('[data-testid="databases-source"]')].map((r) => r.textContent ?? "");
     expect(rows.some((r) => r.includes("PostgreSQL") && r.includes("127.0.0.1:5432") && r.includes("Reachable"))).toBe(true);
     expect(rows.some((r) => r.includes("Redis") && r.includes("127.0.0.1:6379"))).toBe(true);
-    expect(q('[data-testid="databases-projects-empty"]')!.textContent).toContain("No project database configs");
+    expect(page.el.querySelector('[data-source-key^="project:"]'), "project config hidden").toBeNull();
 
     await click(q('[data-testid="databases-refresh"]')!);
     await vi.waitFor(() => expect(calls).toBe(2), { timeout: 3000 });
@@ -586,7 +595,7 @@ describe("Databases page", () => {
     await vi.waitFor(() => expect(q('[data-testid="databases-machine-empty"]')).not.toBeNull(), { timeout: 3000 });
     expect(q('[data-testid="databases-machine-empty"]')!.textContent).toContain("No database services found");
     expect(q('[data-testid="databases-machine-empty"]')!.textContent).toContain("Refresh");
-    expect(q('[data-testid="databases-projects-empty"]')!.textContent).toContain("Refresh");
+    expect(q('[data-testid="databases-projects"]'), "no Projects section").toBeNull();
     expect(page.el.querySelector('[data-testid="databases"]')!.textContent).not.toMatch(/Open in DBX|Copy DSN|Forget/);
     page.unmount();
 
@@ -1056,19 +1065,15 @@ describe("Databases page", () => {
             sources: [
               { key: "host:postgres:5432", kind: "postgres", status: "unreachable", host: "127.0.0.1", port: 5432, address: "127.0.0.1:5432" },
               { key: "docker:app-mongo", kind: "mongodb", status: "missing_credentials", host: "127.0.0.1", port: 27017, address: "127.0.0.1:27017", name: "app-mongo", hasPassword: false },
+              { key: "host:kafka:9092", kind: "other", engine: "kafka", status: "unsupported", host: "127.0.0.1", port: 9092, address: "127.0.0.1:9092" },
             ],
           },
-          projects: {
-            status: "ok",
-            sources: [
-              { key: "project:/p/shop:compose.yaml:events", kind: "other", engine: "kafka", status: "unsupported", host: "127.0.0.1", port: 9092, address: "127.0.0.1:9092", projectCwd: "/p/shop", composeRel: "compose.yaml", service: "events" },
-            ],
-          },
+          projects: { status: "ok", sources: [] },
           tailscale: { enabled: true, hostname: "hub.example.ts.net" },
           endpoints: [
             { sourceKey: "host:postgres:5432", state: { status: "unavailable", reason: "unreachable", message: "The source is unreachable" } },
             { sourceKey: "docker:app-mongo", state: { status: "unallocated" } },
-            { sourceKey: "project:/p/shop:compose.yaml:events", state: { status: "unavailable", reason: "unsupported", message: "This engine is not supported" } },
+            { sourceKey: "host:kafka:9092", state: { status: "unavailable", reason: "unsupported", message: "This engine is not supported" } },
           ],
         },
       });
@@ -1077,7 +1082,7 @@ describe("Databases page", () => {
       const byKey = new Map(rows.map((row) => [row.dataset.sourceKey!, row]));
       const unreachable = byKey.get("host:postgres:5432")!;
       const missingPassword = byKey.get("docker:app-mongo")!;
-      const unsupported = byKey.get("project:/p/shop:compose.yaml:events")!;
+      const unsupported = byKey.get("host:kafka:9092")!;
       expect(unreachable.querySelector<HTMLButtonElement>('[data-testid="databases-copy-dsn"]')!.disabled).toBe(true);
       expect(unreachable.querySelector('[data-testid="databases-copy-reason"]')?.textContent).toContain("not reachable");
       expect(unsupported.querySelector<HTMLButtonElement>('[data-testid="databases-copy-dsn"]')!.disabled).toBe(true);
@@ -1249,7 +1254,7 @@ describe("Databases page", () => {
     expect(q('[data-testid="databases-host-group"]')!.textContent).toContain("Redis");
   });
 
-  it("groups Projects by Project → compose file → service and shows not-running and unsupported states", async () => {
+  it("does not render Project-kind sources from databases.list in the Tool view panel", async () => {
     await mount({
       "databases.list": listWith(
         [],
@@ -1267,18 +1272,6 @@ describe("Databases page", () => {
             service: "db",
           },
           {
-            key: "project:/p/shop:docker-compose.yml:cache",
-            kind: "redis",
-            status: "not_running",
-            reason: "no_published_port",
-            host: "127.0.0.1",
-            port: 6379,
-            address: "unpublished",
-            projectCwd: "/p/shop",
-            composeRel: "docker-compose.yml",
-            service: "cache",
-          },
-          {
             key: "project:/p/shop:deploy/compose.yaml:events",
             kind: "other",
             engine: "kafka",
@@ -1293,51 +1286,8 @@ describe("Databases page", () => {
         ],
       ),
     });
-    await vi.waitFor(() => expect(q('[data-testid="databases-project"]')).not.toBeNull(), { timeout: 3000 });
-    const project = q('[data-testid="databases-project"]')!;
-    expect(project.dataset.projectCwd).toBe("/p/shop");
-    expect(project.textContent).toContain("shop");
-    const files = [...project.querySelectorAll<HTMLElement>('[data-testid="databases-project-compose"]')];
-    expect(files.map((f) => f.dataset.composeRel)).toEqual(["deploy/compose.yaml", "docker-compose.yml"]);
-    const rows = [...project.querySelectorAll<HTMLElement>('[data-testid="databases-source"]')];
-    expect(rows.map((r) => r.dataset.sourceKey)).toEqual(["project:/p/shop:deploy/compose.yaml:events", "compose:shop:db", "project:/p/shop:docker-compose.yml:cache"]);
-    expect(rows[0]!.textContent).toContain("kafka");
-    expect(rows[0]!.textContent).toContain("Unsupported");
-    expect(rows[1]!.textContent).toContain("Reachable");
-    expect(rows[2]!.textContent).toContain("Not running");
-    expect(rows[2]!.textContent).toContain("No published host port");
-    expect(rows[2]!.querySelector('[data-testid="open-in-dbx"]')).toBeNull();
-    expect(rows[2]!.querySelector<HTMLButtonElement>('[data-testid="databases-copy-dsn"]')!.disabled).toBe(true);
-  });
-
-  it("focuses and scrolls to the target Project block when opened from a Project deep link", async () => {
-    const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
-    await mount(
-      {
-        "databases.list": listWith(
-          [],
-          [
-            {
-              key: "project:/p/shop:docker-compose.yml:db",
-              kind: "postgres",
-              status: "not_running",
-              host: "127.0.0.1",
-              port: 5432,
-              address: "127.0.0.1:5432",
-              projectCwd: "/p/shop",
-              composeRel: "docker-compose.yml",
-              service: "db",
-            },
-          ],
-        ),
-      },
-      { projectTarget: { cwd: "/p/shop", seq: 1 } },
-    );
-    await vi.waitFor(() => expect(q('[data-testid="databases-project"]')).not.toBeNull(), { timeout: 3000 });
-    const project = q('[data-testid="databases-project"]')!;
-    expect(project.dataset.projectCwd).toBe("/p/shop");
-    await vi.waitFor(() => expect(scroll).toHaveBeenCalled(), { timeout: 3000 });
-    expect(document.activeElement).toBe(project);
-    scroll.mockRestore();
+    await vi.waitFor(() => expect(q('[data-testid="databases-machine-empty"]')).not.toBeNull(), { timeout: 3000 });
+    expect(q('[data-testid="databases-projects"]'), "no Projects section").toBeNull();
+    expect(page.el.querySelectorAll('[data-testid="databases-source"]').length, "no Project source rows").toBe(0);
   });
 });

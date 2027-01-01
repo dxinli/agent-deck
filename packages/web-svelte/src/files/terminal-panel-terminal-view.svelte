@@ -15,7 +15,7 @@
     id: string;
     title: string;
     cwd: string;
-    /** Owning Side (ADR-0046): `local` is this Hub; a Side sends its id on every terminal request. */
+    /** Owning Side (ADR-0048): `local` is this Hub; a Side sends its id on every terminal request. */
     side?: string;
     /** Bumped when the owning Side reconnects or the user retries: attach again without a Hub socket reconnect. */
     reattachTick?: number;

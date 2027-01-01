@@ -15,7 +15,7 @@ async function setup({ side = "local", overrides = {}, refuse, tokens, hold, ref
   let release = () => {};
   const held = new Promise<void>((r) => (release = r));
   let saved = tokens;
-  let settings = { sessions: { defaultCli }, jira: { url: "https://acme.atlassian.net", email: "ann@example.com", template: "{type}/{key}", jql: "" }, history: { enabled: true, exclude: [] }, claude: { account: "" }, codex: { account: "" }, git: { commitMessageInstruction: "Global rule", commitMessageInstructions: { "/other": "Other rule" }, commitMessageModel: "haiku", commitMessageFormat: "off" }, labels: { projects: { "/other": { name: "Other" } }, sides: {} }, projects: { overrides } } as unknown as Settings;
+  let settings = { sessions: { defaultCli }, workflow: { toTickets: "claude", implementSpec: "pi", implement: "pi" }, jira: { url: "https://acme.atlassian.net", email: "ann@example.com", template: "{type}/{key}", jql: "" }, history: { enabled: true, exclude: [] }, claude: { account: "" }, codex: { account: "" }, git: { commitMessageInstruction: "Global rule", commitMessageInstructions: { "/other": "Other rule" }, commitMessageModel: "haiku", commitMessageFormat: "off" }, labels: { projects: { "/other": { name: "Other" } }, sides: {} }, projects: { overrides } } as unknown as Settings;
   const calls: Request[] = [];
   const request = vi.fn(async (msg: Request) => {
     calls.push(msg);
@@ -114,6 +114,28 @@ it("CLI: shows Global (<global default>), saving sets cli and reset unsets it", 
   expect(q("project-cli-select")!.textContent).toContain("Global (Codex)");
 });
 
+it("Workflow actions: shows the global defaults, saves a per-action Project override and resets it", async () => {
+  const { q, patches } = await setup();
+  expect(q("project-workflow-toTickets-select")!.textContent).toContain("Global (Claude Code)");
+  expect(q("project-workflow-implementSpec-select")!.textContent).toContain("Global (Pi)");
+  expect(q("project-workflow-implement-select")!.textContent).toContain("Global (Pi)");
+  await choose("project-workflow-implementSpec", "claude");
+  expect(patches()).toEqual([{ local: { "/p": { workflow: { implementSpec: "claude" } } } }]);
+  expect(q("project-workflow-implementSpec-status")!.textContent).toBe("Project");
+  await choose("project-workflow-implement", "claude");
+  expect(patches().at(-1)).toEqual({ local: { "/p": { workflow: { implementSpec: "claude", implement: "claude" } } } });
+  await click(q("project-workflow-implementSpec-reset"));
+  expect(patches().at(-1)).toEqual({ local: { "/p": { workflow: { implement: "claude" } } } });
+  expect(q("project-workflow-implementSpec-status")!.textContent).toBe("Global");
+});
+
+it("Workflow override uses settings.project when the daemon supports per-Project patches", async () => {
+  const { requests, sets } = await setup({ projectPatch: true });
+  await choose("project-workflow-toTickets", "codex");
+  expect(requests("settings.project")[0]).toMatchObject({ side: "local", cwd: "/p", overrides: { workflow: { toTickets: "codex" } } });
+  expect(sets()).toEqual([]);
+});
+
 it("the commit message model field saves under commitMessage and keeps the other fields", async () => {
   const { patches } = await setup();
   const input = q<HTMLInputElement>("project-commit-model-input")!;
@@ -177,11 +199,12 @@ it("a Codex project still saves and resets the commit message model override", a
   expect(q("project-commit-model-status")!.textContent).toBe("Global");
 });
 
-it("a Project on another Side keys its entry by the Side, allows a CLI override and has no account row", async () => {
+it("a Project on another Side keys its entry by the Side, allows a CLI override, and has no account or workflow row", async () => {
   const { patches } = await setup({ side: "wsl:Ubuntu" });
   expect(q("project-account")).toBeNull();
   expect(q("project-account-side")).not.toBeNull();
   expect(q("project-cli")).not.toBeNull();
+  expect(q("project-settings-workflow")).toBeNull();
   await choose("project-history", "off");
   expect(patches()).toEqual([{ "wsl:Ubuntu": { "/p": { history: { enabled: false } } } }]);
   await choose("project-cli", "codex");

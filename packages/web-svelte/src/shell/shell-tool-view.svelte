@@ -37,7 +37,6 @@
   let dbSheet = $state(false);
   let dbMounted = $state(false);
   let dbScanKey = $state(0);
-  let dbProject = $state.raw<{ cwd: string; seq: number }>();
   const dbVisible = $derived(wide ? dbOpen : dbSheet);
 
   // Terminal dock: open state and height live in browser storage separate from the workbench bottom panel (default collapsed).
@@ -128,7 +127,7 @@
   const tool = $derived(app.route.tool);
   const client = $derived(app.conn.client);
   const sides = $derived(app.conn.sides);
-  // The page-level selector offers this Hub and ready Configured Sides only (ADR-0046).
+  // The page-level selector offers this Hub and ready Configured Sides only (ADR-0048).
   const available = $derived(usableSides(sides));
   const fallbackSide = $derived(
     machineSideOf({
@@ -184,13 +183,12 @@
   $effect(() => {
     if (tool && dbVisible) dbMounted = true;
   });
-  // Consume the route-level Databases trigger (legacy redirect / project deep link): expand, rescan and target the Project block.
+  // Consume the route-level Databases trigger (legacy redirect / project deep link): expand and rescan.
   $effect(() => {
     const trig = app.route.trigger;
     if (!tool || !trig || trig.region !== "databases") return;
     openDatabases();
     dbScanKey = trig.seq;
-    dbProject = trig.project ? { cwd: trig.project, seq: trig.seq } : undefined;
     app.route.clearTrigger();
   });
   closeSheetOnEscape(() => dbSheet, closeDatabasesSheet);
@@ -350,7 +348,7 @@
                 <PaneFallback />
               {:then m}
                 {@const DatabasesPanel = m.default}
-                <DatabasesPanel {client} active={true} projectTarget={dbProject} {side} />
+                <DatabasesPanel {client} active={true} {side} />
               {/await}
             {/key}
           </section>

@@ -20,7 +20,7 @@
   interface Props {
     client: Client;
     cwd: string;
-    /** The Side of the pane (ADR 0046): requests name it explicitly. */
+    /** The Side of the pane (ADR 0048): requests name it explicitly. */
     side?: string;
     view?: SessionView;
     /** The open Artifact; undefined closes the dialog. */

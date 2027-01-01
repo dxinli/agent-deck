@@ -12,11 +12,11 @@ import { isPlatform, isRecord } from "./side-util.ts";
  */
 export const MAX_SIDE_LINE_CHARS = 128 * 1024 * 1024;
 
-/** The range `[min, max]` of side frame schemas this build speaks (ADR 0023 / ADR 0046: the contract between independently updated Hubs). Bump `max` when a frame is added, `min` when one is dropped. */
+/** The range `[min, max]` of side frame schemas this build speaks (ADR 0023 / ADR 0048: the contract between independently updated Hubs). Bump `max` when a frame is added, `min` when one is dropped. */
 export type Schema = readonly [number, number];
 // shortcut: AGENT_DECK_TEST_SCHEMA="min,max" is a test hook (e2e: a Hub of an incompatible schema); no other use.
 const testSchema = /^(\d+),(\d+)$/.exec(process.env.AGENT_DECK_TEST_SCHEMA ?? "");
-// ADR-0046: the Side frame schema is [2, 2] as the baseline for Side full support (Side sessions, explicit side routing, media proxy, database relay).
+// ADR-0048: the Side frame schema is [2, 2] as the baseline for Side full support (Side sessions, explicit side routing, media proxy, database relay).
 // Old [1, x] Sides are not supported (Settings shows they need an update; no downgrade branch).
 export const SIDE_SCHEMA: Schema = testSchema ? [Number(testSchema[1]), Number(testSchema[2])] : [2, 2];
 export const schemaOverlap = (a: Schema, b: Schema) => a[0] <= b[1] && b[0] <= a[1];
@@ -29,7 +29,7 @@ export type SideGitError = { message: string; code?: string | number; killed?: b
 export const DB_RELAY_CHUNK_BYTES = 64 * 1024;
 export const DB_RELAY_DATA_CHARS = 256 * 1024;
 
-/** The Hub endpoint relay on the Side pipe (ADR-0046): bytes of one browser TCP connection to the Hub endpoint travel through the attached Hub's pipe to a target source on the Side. */
+/** The Hub endpoint relay on the Side pipe (ADR-0048): bytes of one browser TCP connection to the Hub endpoint travel through the attached Hub's pipe to a target source on the Side. */
 export type SideDbFrame =
   | { kind: "db"; r: number; ok: true }
   | { kind: "db"; r: number; error: string }

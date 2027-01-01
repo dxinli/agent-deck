@@ -33,7 +33,7 @@ export function createAttachServer(o: {
   helloMs?: number;
   /** How often the Grace period is counted (default 1 s). */
   tickMs?: number;
-  /** Resolves a Data source's actual target on this Side for a Hub Data endpoint relay connection (ADR-0046). */
+  /** Resolves a Data source's actual target on this Side for a Hub Data endpoint relay connection (ADR-0048). */
   databaseTarget?: (sourceKey: string) => Promise<{ host: string; port: number } | undefined>;
 }) {
   let graceMs = o.graceMs ?? DEFAULT_GRACE_MS;

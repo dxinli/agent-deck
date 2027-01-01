@@ -3,7 +3,7 @@
   // (`.scratch` through fs.write; GitHub title/body through tickets.update).
   import type { EditorView } from "@codemirror/view";
   import { withSide } from "@web/side-client.ts";
-  import { LOCAL_SIDE, type FsReadResult, type FsWriteResult, type TicketDetail, type TicketDetailResult, type TicketUpdateAction, type WorkTicketSummary } from "@agent-deck/protocol";
+  import { LOCAL_SIDE, type FsReadResult, type FsWriteResult, type TicketDetail, type TicketDetailResult, type TicketUpdateAction, type WorkTicketSummary, type WorkflowActionDef } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
   import { Button } from "@/components/ui/button";
   import type { Client } from "@/files/files-panel.types.ts";
@@ -17,7 +17,7 @@
   interface Props {
     client: Client;
     cwd: string;
-    /** The Side of the pane (ADR 0046): requests name it explicitly. */
+    /** The Side of the pane (ADR 0048): requests name it explicitly. */
     side?: string;
     /** The open Ticket summary; undefined closes the dialog. */
     ticket?: WorkTicketSummary;
@@ -27,9 +27,14 @@
     onClose: () => void;
     /** Called after a write so the list can revalidate. */
     onChanged?: () => void;
+    /** Workflow actions offered on this Ticket (shared with the row menu). */
+    actions?: WorkflowActionDef[];
+    actionBusy?: boolean;
+    workflowError?: string;
+    onAction?: (action: WorkflowActionDef) => void;
   }
 
-  let { client: rawClient, cwd, side = LOCAL_SIDE, ticket, opener, refreshSeq = 0, onClose, onChanged }: Props = $props();
+  let { client: rawClient, cwd, side = LOCAL_SIDE, ticket, opener, refreshSeq = 0, onClose, onChanged, actions = [], actionBusy = false, workflowError = "", onAction }: Props = $props();
   const client = $derived(withSide(rawClient, side));
 
   let detail = $state<TicketDetail>();
@@ -442,6 +447,16 @@
         </div>
       {/if}
     </div>
+  {/snippet}
+  {#snippet footer()}
+    {#if ticket && actions.length > 0}
+      <div class="flex shrink-0 flex-wrap items-center gap-1.5 border-t px-3 py-2" data-testid="ticket-workflow-actions">
+        {#each actions as action (action.id)}
+          <Button size="xs" variant="outline" class="max-md:h-11 pointer-coarse:h-11" disabled={actionBusy} onclick={() => onAction?.(action)} data-testid={`work-action-${action.id}`}>{action.label}</Button>
+        {/each}
+        {#if workflowError}<p role="alert" class="text-destructive text-xs" data-testid="workflow-action-error">{workflowError}</p>{/if}
+      </div>
+    {/if}
   {/snippet}
   {#snippet edit()}
     {#if detail && detail.source === "github"}

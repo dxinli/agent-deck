@@ -1,6 +1,6 @@
 // @module-tag user-visible
 // @module-tag contract
-// ADR-0046: read-only Side handshake, machine fingerprint, Self filtering and candidate merging for Settings › Sides.
+// ADR-0048: read-only Side handshake, machine fingerprint, Self filtering and candidate merging for Settings › Sides.
 import { spawnSync } from "node:child_process";
 import { hostname as osHostname } from "node:os";
 import { describe, expect, it, vi } from "vitest";

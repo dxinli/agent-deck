@@ -39,6 +39,8 @@ import { defaultCliFor, historySettings, jiraSettings, projectOverrides } from "
 import { TEST_ARGS, TEST_TIMEOUT_MS, testOutcome } from "./claude-test.ts";
 import { createTerminals, type Terminals } from "./terminals.ts";
 import { createTuiManager, type TuiManager } from "./tui-session/manager.ts";
+import { createWorkflowService, type WorkflowService } from "./workflow.ts";
+import { invalidateWorkCacheCwd } from "./work-cache.ts";
 import { createHookEndpoint, type HookEndpoint } from "./tui-hooks/endpoint.ts";
 import { ConfigError, createConfig, runCli, timed, type CliRunner } from "./config.ts";
 import { createPlugins } from "./plugins.ts";
@@ -230,6 +232,9 @@ export function createDaemon(opts: {
   piConfig?: ReturnType<typeof createPiConfig>;
   /** Test seam: the GitHub CLI runner for tracker Tickets (never called with the real network in tests). */
   ghRunner?: GhRunner;
+  /** Test seam: the Workflow monitor's GitHub refresh interval (default 15 s) and clock. */
+  workflowPollMs?: number;
+  workflowNow?: () => number;
   /** Graceful shutdown callbacks for daemon.stop / daemon.restart; absent: stop is a no-op and restart is unavailable. */
   lifecycle?: DaemonLifecycle;
   openExternal?: OpenExternalService;
@@ -1237,6 +1242,7 @@ export function createDaemon(opts: {
   }, MEM_LOG_MS).unref();
   http.on("close", () => (clearInterval(pinger), clearInterval(lagWatch), clearInterval(memLog)));
 
+  let workflowService: WorkflowService | undefined;
   /** The TUI Session manager: this daemon's tmux socket and config file (DESIGN section 7), gated by the same
    *  allowlist the sessions and terminals answer through, broadcasting on its own. `opts.tui`: a test seam. */
   tui = opts.tui ??
@@ -1250,11 +1256,31 @@ export function createDaemon(opts: {
       broadcast,
       addProject,
       uploadRoot: uploads.parent,
+      onSessionEvent: (e) => workflowService?.onSessionEvent(e),
       hookBase: () => {
         const a = http.address();
         return a && typeof a === "object" ? `http://127.0.0.1:${a.port}` : undefined;
       },
     });
+  workflowService = createWorkflowService({
+    allowed,
+    missingInRoots,
+    tui: {
+      create: (o) => tui.create(o),
+      // `sendPrompt` returns undefined on success and a failure object on error; only a missing manager method is not_running.
+      sendPrompt: (sessionId, prompt) => (tui.sendPrompt ? tui.sendPrompt(sessionId, prompt) : { code: "not_running", message: `TUI session ${sessionId} is not running` }),
+      list: () => tui.list(),
+      workflowRuns: () => tui.workflowRuns?.() ?? [],
+      setWorkflow: (sessionId, workflow) => tui.setWorkflow?.(sessionId, workflow) ?? false,
+    },
+    ghRunner: opts.ghRunner ?? runGh,
+    cliCapabilities: (cli) => clis.find((a) => a.id === cli)?.capabilities,
+    settings: () => appSettings.get(),
+    ...(opts.workflowNow && { now: opts.workflowNow }),
+    ...(opts.workflowPollMs !== undefined && { pollMs: opts.workflowPollMs }),
+    onRunsChanged: (cwd, runs) => broadcast({ type: "workflow.runs", cwd, runs }),
+    onWorkChanged: (cwd) => invalidateWorkCacheCwd(cwd),
+  });
   // The M2 loopback hook endpoint (ADR-0008): per-session token, in-memory state update, no await on the CLI's path.
   handleHook = createHookEndpoint({
     hook: (sessionId, token, payload) => tui.hook(sessionId, token, payload),
@@ -1262,8 +1288,11 @@ export function createDaemon(opts: {
     log: (message) => console.log(message),
   });
   http.once("listening", () => tui.hooksReady?.());
-  // The startup reconcile (ADR-0002): fire-and-forget, never blocks `listen`.
-  void tui.start?.().catch((e: unknown) => console.error("tui: startup reconcile failed:", e));
+  // The startup reconcile (ADR-0002): fire-and-forget, never blocks `listen`; the Workflow monitor rebuilds from the
+  // restored Session records once reconciliation has applied.
+  const tuiStart = tui.start?.();
+  if (tuiStart) void tuiStart.then(() => workflowService?.start()).catch((e: unknown) => console.error("tui: startup reconcile failed:", e));
+  else void workflowService.start();
   tuiManagersAtExit.add(tui);
   installTuiExitHook();
   http.once("close", () => tuiManagersAtExit.delete(tui));
@@ -1302,6 +1331,7 @@ export function createDaemon(opts: {
     uploads,
     terminals,
     tui,
+    workflow: workflowService,
     config,
     plugins,
     codexConfig,
@@ -1558,10 +1588,10 @@ export function createDaemon(opts: {
   let endpointStop: Promise<void> | undefined;
   const stopEndpoints = () => (endpointStop ??= databaseEndpoints.stopAll());
   void databaseEndpoints.rebuildSaved().catch((e: unknown) => console.error("databases: rebuilding Data endpoints failed:", e));
-  http.on("close", () => (void stopEndpoints().catch(() => {}), clearInterval(sleepTimer), addons?.close(), opts.keepAwake?.close(), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), tui.close()));
+  http.on("close", () => (workflowService?.stop(), void stopEndpoints().catch(() => {}), clearInterval(sleepTimer), addons?.close(), opts.keepAwake?.close(), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), tui.close()));
   return Object.assign(http, {
     accept,
-    /** The actual target of a Discovered source on this daemon (Side database relay, ADR-0046): resolved per connection. */
+    /** The actual target of a Discovered source on this daemon (Side database relay, ADR-0048): resolved per connection. */
     databaseTarget: (sourceKey: string) => resolveSourceTarget(databases, allowedProjectCwds(), sourceKey),
     transcriptCaches: () => [],
     loadedSessions: () => [] as string[],

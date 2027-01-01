@@ -52,7 +52,7 @@
   interface Props {
     client: Client;
     cwd: string;
-    /** The Side of the pane (ADR 0046): every Git request names it explicitly. */
+    /** The Side of the pane (ADR 0048): every Git request names it explicitly. */
     side?: string;
     hidden?: boolean;
     repos?: RepoList;

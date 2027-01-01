@@ -148,7 +148,7 @@ export function createPanels(app: App): PanelsSlice {
   // Wide screens only: the desktop panels hang off the new-session draft project (GH-430). Narrow uses the Pane sheet.
   const draftHost = $derived(lgOf() && app.send.draftShown && !!app.send.draftProject);
   const sheetDraft = $derived(app.send.draftShown && !!app.send.draftProject);
-  // The active tab's owning side drives the Side panel / Bottom panel / Pane sheet target, not the sidebar selector (ADR-0046).
+  // The active tab's owning side drives the Side panel / Bottom panel / Pane sheet target, not the sidebar selector (ADR-0048).
   const activeTabSide = $derived(app.ws.activeId && app.ws.activeId !== NEW_TAB ? app.ws.tabSide(app.ws.activeId) : undefined);
   // A cached row keeps its Side panel open (each pane shows its own Side clearance error, e.g. an offline Shell Terminal);
   // a fresh offline placeholder with no row suppresses panels so no wrong-Side content shows.

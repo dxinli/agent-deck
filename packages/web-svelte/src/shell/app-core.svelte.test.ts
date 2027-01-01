@@ -271,7 +271,7 @@ describe("repository list refresh", () => {
   });
 });
 
-describe("sidebar Side selector and target isolation (ADR-0046)", () => {
+describe("sidebar Side selector and target isolation (ADR-0048)", () => {
   const localSide: SideInfo = { id: "local", label: "Linux", state: "ready", hostname: "hubbox" };
   const wslSide: SideInfo = { id: "wsl:Ubuntu", label: "WSL: Ubuntu", state: "ready" };
   const offSide: SideInfo = { id: "ssh:off", label: "SSH: off", state: "off" };
@@ -387,7 +387,7 @@ describe("sidebar Side selector and target isolation (ADR-0046)", () => {
   });
 });
 
-describe("Side TUI sessions and per-target new-session drafts (ADR-0046)", () => {
+describe("Side TUI sessions and per-target new-session drafts (ADR-0048)", () => {
   const localSide: SideInfo = { id: "local", label: "Linux", state: "ready", hostname: "hubbox" };
   const wslSide: SideInfo = { id: "wsl:Ubuntu", label: "WSL: Ubuntu", state: "ready" };
   const sideId = "77777777-2222-3333-4444-555555555555";

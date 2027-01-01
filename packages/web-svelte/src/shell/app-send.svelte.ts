@@ -12,7 +12,7 @@ import { raf, watch } from "./runes.svelte.ts";
 type NodeDraft = { cwd?: string; title?: string };
 
 export function createSend(app: App): SendSlice {
-  // The new-session draft is per target (ADR-0046): this Hub and every Side keep their own project and title.
+  // The new-session draft is per target (ADR-0048): this Hub and every Side keep their own project and title.
   let drafts = $state.raw<Record<string, NodeDraft>>({});
   let newPrompt = $state.raw<HTMLElement | null>(null);
   let draftUpload = draftToken();

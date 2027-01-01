@@ -393,6 +393,7 @@
       {:else if selected.id === "sessions"}
         {@render loading()}
         {@render daemonSection(SECTIONS.sessions)}
+        {@render daemonSection(SECTIONS.workflow)}
       {:else if selected.id === "engines"}
         {#if settings}
           {#if project && overrides.account !== undefined && side === LOCAL_SIDE}<OverriddenMarker id="settings-account-overridden" onOpen={openProject} />{/if}

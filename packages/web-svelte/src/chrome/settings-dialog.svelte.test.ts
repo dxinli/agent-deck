@@ -16,6 +16,7 @@ afterEach(() => {
 
 const SETTINGS = {
   sessions: { defaultCli: "claude" },
+  workflow: { toTickets: "claude", implementSpec: "pi", implement: "pi" },
   notifications: { desktop: true },
   power: { keepAwake: false },
   performance: { monitor: true },
@@ -192,6 +193,18 @@ describe("Settings dialog", () => {
     await vi.waitFor(() => expect(q("settings-sessions-defaultCli")!.textContent).toContain("Codex"));
   });
 
+  it("shows per-action Workflow CLI selects and saves workflow overrides", async () => {
+    const { q, pick, calls } = await render();
+    pick("sessions");
+    expect(q("settings-workflow-toTickets")!.textContent).toContain("Claude Code");
+    expect(q("settings-workflow-implementSpec")!.textContent).toContain("Pi");
+    expect(q("settings-workflow-implement")!.textContent).toContain("Pi");
+    await openSelect(q("settings-workflow-implementSpec")!);
+    await pickItem(q("settings-workflow-implementSpec-claude")!);
+    await vi.waitFor(() => expect(sets(calls).at(-1)).toEqual({ workflow: { implementSpec: "claude" } }));
+    await vi.waitFor(() => expect(q("settings-workflow-implementSpec")!.textContent).toContain("Claude Code"));
+  });
+
   it("shows the Codex account section: switch, add and remove a saved API key account", async () => {
     const { q, pick, calls } = await render({ cliCapabilities: { claude: TEST_CAPABILITIES, codex: TEST_CAPABILITIES } });
     pick("engines");
@@ -236,7 +249,7 @@ describe("Settings dialog", () => {
 
   it("marks each global row the shown Project overrides, with a button that opens its Project settings", async () => {
     const onProjectSettings = vi.fn();
-    const { q, pick } = await render({ project: { cwd: "/p/app", name: "app" }, overrides: { local: { "/p/app": { history: { enabled: false }, commitMessage: { model: "opus", format: "conventional" }, cli: "codex" } } } as never, onProjectSettings });
+    const { q, pick } = await render({ project: { cwd: "/p/app", name: "app" }, overrides: { local: { "/p/app": { history: { enabled: false }, commitMessage: { model: "opus", format: "conventional" }, cli: "codex", workflow: { implementSpec: "claude" } } } } as never, onProjectSettings });
     pick("files");
     expect(q("settings-history-enabled-overridden")?.textContent).toContain("Overridden in this project");
     expect(q("settings-history-enabled")!.getAttribute("aria-describedby")).toContain("settings-history-enabled-overridden-text");
@@ -244,6 +257,7 @@ describe("Settings dialog", () => {
     expect(q("settings-git-commitMessageFormat-overridden")).not.toBeNull();
     pick("sessions");
     expect(q("settings-sessions-defaultCli-overridden")).not.toBeNull();
+    expect(q("settings-workflow-implementSpec-overridden")).not.toBeNull();
     pick("files");
     q("settings-history-enabled-overridden-open")!.click();
     expect(onProjectSettings).toHaveBeenCalledTimes(1);

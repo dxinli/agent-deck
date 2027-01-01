@@ -1,5 +1,5 @@
 // Area: Databases discovery and Data endpoints (ADR-0036). A browser's `databases.*` is answered by the machine that owns
-// the target sources: the Hub (absent / "local") allocates and listens Data endpoints itself; a Side (ADR-0046) answers a
+// the target sources: the Hub (absent / "local") allocates and listens Data endpoints itself; a Side (ADR-0048) answers a
 // Hub-forwarded request with its raw sources/descriptor/Project scope and never touches its own endpoint store.
 import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Connection, Respond } from "./dispatch.ts";

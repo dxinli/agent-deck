@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { ProjectOverrides } from "@agent-deck/protocol";
-import { commitMessageFormatFor, commitMessageModelFor, defaultCliFor, historySettings, jiraOriginsInUse, jiraSettings, projectOverrides, projectOverridesOfFile } from "../src/project-overrides.ts";
+import { commitMessageFormatFor, commitMessageModelFor, defaultCliFor, historySettings, jiraOriginsInUse, jiraSettings, projectOverrides, projectOverridesOfFile, workflowActionCliFor } from "../src/project-overrides.ts";
 import { createLocalHistory } from "../src/local-history.ts";
 import { parseSettings } from "../src/settings.ts";
 
@@ -83,6 +83,44 @@ describe("defaultCliFor", () => {
     const wt = join(tmp(), "wt");
     git(main, "worktree", "add", "-q", "-b", "x", wt);
     expect(defaultCliFor(parseSettings({ sessions: { defaultCli: "claude" }, projects: { overrides: { local: { [main]: { cli: "codex" } } } } }), wt)).toBe("codex");
+  });
+});
+
+describe("workflowActionCliFor", () => {
+  it("resolves configurable actions from action defaults, global workflow settings and Project overrides; fixed actions keep their rule", () => {
+    const defaults = parseSettings({});
+    expect(workflowActionCliFor(defaults, "/p", "to-tickets")).toBe("claude");
+    expect(workflowActionCliFor(defaults, "/p", "implement-spec")).toBe("pi");
+    expect(workflowActionCliFor(defaults, "/p", "implement")).toBe("pi");
+    expect(workflowActionCliFor(defaults, "/p", "grill-with-docs")).toBe("claude");
+    expect(workflowActionCliFor(defaults, "/p", "to-spec")).toBe("session");
+
+    const global = parseSettings({ workflow: { toTickets: "codex", implementSpec: "claude", implement: "claude" } });
+    expect(workflowActionCliFor(global, "/p", "to-tickets")).toBe("codex");
+    expect(workflowActionCliFor(global, "/p", "implement-spec")).toBe("claude");
+    expect(workflowActionCliFor(global, "/p", "implement")).toBe("claude");
+
+    const s = parseSettings({
+      workflow: { toTickets: "codex", implementSpec: "claude", implement: "claude" },
+      projects: { overrides: { local: { "/p": { workflow: { implementSpec: "codex", implement: "pi" } } }, "ssh:box": { "/p": { workflow: { toTickets: "claude" } } } } },
+    });
+    expect(workflowActionCliFor(s, "/p", "implement-spec")).toBe("codex");
+    expect(workflowActionCliFor(s, "/p", "implement")).toBe("pi");
+    expect(workflowActionCliFor(s, "/p", "to-tickets")).toBe("codex");
+    expect(workflowActionCliFor(s, "/other", "implement-spec")).toBe("claude");
+    // Fixed / follow-session actions ignore workflow overrides entirely.
+    expect(workflowActionCliFor(s, "/p", "grill-with-docs")).toBe("claude");
+    expect(workflowActionCliFor(s, "/p", "to-spec")).toBe("session");
+  });
+
+  it("a linked Worktree uses its main checkout's Project workflow override", () => {
+    const main = tmp();
+    git(main, "init", "-q", "-b", "main");
+    git(main, "commit", "-q", "--allow-empty", "-m", "init");
+    const wt = join(tmp(), "wt");
+    git(main, "worktree", "add", "-q", "-b", "x", wt);
+    const s = parseSettings({ projects: { overrides: { local: { [main]: { workflow: { implement: "claude" } } } } } });
+    expect(workflowActionCliFor(s, wt, "implement")).toBe("claude");
   });
 });
 

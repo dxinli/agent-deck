@@ -2,7 +2,7 @@
 
 - 状态：accepted（2026-12-28）
 - 关联：修订 [ADR-0020](0020-tailscale-remote-access.md)（`--tailscale` 从只 serve 443 HTTPS 扩展到按需 TCP Data endpoint）；关联 [ADR-0032](0032-open-in-app-browser-side.md)、[ADR-0037](0037-open-in-dbx-client-handoff.md)
-- 修订：[ADR-0041](0041-session-only-main-area.md) 把 Databases 页面改为整页 **Tool view**（`/tools/databases`），不再是主区 standalone 标签；[ADR-0042](0042-unified-tool-view.md) 进一步把 Databases 改为统一 **Tool view**（`/tools`）的右侧面板，旧 `/tools/databases` 重定向到 `/tools`，扫描时机改为首次展开面板或 Refresh；下文第 1 条“主区域 standalone 页面 / 每浏览器复用一个标签”的承载方式以这两次修订为准，页面分区与 DBX handoff 规则不变。ADR-0046 进一步把 Side 纳入范围：`databases.*` 按 Side 转发、Side 发现自己的来源、Data endpoint 仍由 Hub 分配并中继；v1 “只做 Hub 本机、不转发 Side”的表述由 ADR-0046 修订。
+- 修订：[ADR-0041](0041-session-only-main-area.md) 把 Databases 页面改为整页 **Tool view**（`/tools/databases`），不再是主区 standalone 标签；[ADR-0042](0042-unified-tool-view.md) 进一步把 Databases 改为统一 **Tool view**（`/tools`）的右侧面板，旧 `/tools/databases` 重定向到 `/tools`，扫描时机改为首次展开面板或 Refresh；下文第 1 条“主区域 standalone 页面 / 每浏览器复用一个标签”的承载方式以这两次修订为准，页面分区与 DBX handoff 规则不变。Tool view 的 Databases 面板分区由 [ADR-0047](0047-tool-view-databases-machine-only.md) 修订为只显示 Machine 区（Projects 类来源由工作台 Project Databases Pane 承载）；`databases.list` 协议与 Daemon 发现仍返回 Machine 与 Projects。[ADR-0048](0048-side-full-support-and-discovery.md) 进一步把 Side 纳入范围：`databases.*` 按 Side 转发、Side 发现自己的来源、Data endpoint 仍由 Hub 分配并中继，Tool view Databases 跟随页面级 Side 选择器显示该 Side 的 Machine 来源；v1 “只做 Hub 本机、不转发 Side”的表述由 ADR-0048 修订。
 
 ## 背景
 

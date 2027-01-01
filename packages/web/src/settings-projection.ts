@@ -63,7 +63,7 @@ export function applySettingsChanged(prev: SettingsView | undefined, m: Settings
   return project(m.settings, m.claudeAccounts, prev ?? NO_FACTS);
 }
 
-/** Applies `settings_changed` to this Hub's settings view; a Side's own change (stamped with its source `side`, ADR-0046) never edits it. */
+/** Applies `settings_changed` to this Hub's settings view; a Side's own change (stamped with its source `side`, ADR-0048) never edits it. */
 export function applyHubSettingsChanged(prev: SettingsView | undefined, m: SettingsChangedMessage & { side?: string }): SettingsView | undefined {
   return m.side ? prev : applySettingsChanged(prev, m);
 }

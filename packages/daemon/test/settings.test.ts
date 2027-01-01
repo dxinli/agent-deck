@@ -48,6 +48,23 @@ describe("settings store", () => {
     expect(() => s.setProject("local", "/b", { cli: "bad" as never })).toThrow(/Project overrides|Default CLI|valid/);
   });
 
+  it("workflow action CLI defaults, global overrides and Project overrides validate and persist", () => {
+    const s = createSettings();
+    expect(s.get().workflow).toEqual({ toTickets: "claude", implementSpec: "pi", implement: "pi" });
+    expect(s.set({ workflow: { implementSpec: "claude" } }).workflow).toEqual({ toTickets: "claude", implementSpec: "claude", implement: "pi" });
+    expect(() => s.set({ workflow: { toTickets: "gemini" as never } })).toThrow(/must be one of claude, codex, pi/);
+    expect(() => s.set({ workflow: { grillWithDocs: "pi" } as never })).toThrow(/unknown setting workflow\.grillWithDocs/);
+    expect(checkPatch({ projects: { overrides: { local: { "/p": { workflow: { implementSpec: "claude" } } } } } })).toBeUndefined();
+    expect(checkPatch({ projects: { overrides: { local: { "/p": { workflow: { implementSpec: "bad" } } } } } })).toMatch(/Project overrides|valid/);
+    const parsed = parseSettings({ projects: { overrides: { local: { "/a": { workflow: { toTickets: "codex", implement: "bad" } } } } } });
+    expect(parsed.projects.overrides).toEqual({ local: { "/a": { workflow: { toTickets: "codex" } } } });
+    s.setProject("local", "/a", { workflow: { implement: "claude" } });
+    expect(s.get().projects.overrides).toEqual({ local: { "/a": { workflow: { implement: "claude" } } } });
+    expect(() => s.setProject("local", "/b", { workflow: { toTickets: "bad" as never } })).toThrow(/Project overrides|valid/);
+    const side = sideSettings(parseSettings({ workflow: { implement: "claude" }, projects: { overrides: { local: { "/a": { workflow: { toTickets: "codex" } } } } } }), "local");
+    expect(side).toMatchObject({ workflow: { implement: "claude" }, projects: { overrides: { local: { "/a": { workflow: { toTickets: "codex" } } } } } });
+  });
+
   it("set persists; a new store reads the same values; a patch keeps another daemon's change", () => {
     const f = file();
     const a = createSettings({ file: f });

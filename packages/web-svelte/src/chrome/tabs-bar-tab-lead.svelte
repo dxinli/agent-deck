@@ -6,7 +6,7 @@
   import TabIcon from "./tabs-bar-tab-icon.svelte";
 
   /**
-   * The icon slot of a session tab. A Side tab (ADR-0046) shows the Side badge in place of the project avatar (its icon only);
+   * The icon slot of a session tab. A Side tab (ADR-0048) shows the Side badge in place of the project avatar (its icon only);
    * a running or needs-input tab keeps its status icon before the badge, an unread one its dot on the badge. A Hub-local tab keeps the project avatar.
    * `aligned` (menu rows): a lead of minimum width, icons right-aligned, so titles line up whether a status icon shows or not; a text badge (Side without icon) widens it instead of being clipped.
    */

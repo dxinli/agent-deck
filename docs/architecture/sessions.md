@@ -13,12 +13,13 @@ TUI Session 是唯一的会话形态（ADR-0011）；没有 Session kind、没�
 - `id`（Session ID）、`cli`（`claude` | `codex` | `pi`，创建时固定）、`cliSessionId`（CLI 自己的会话 id，`/clear`、`/new`、`/fork`、`/resume` 可能改变它）、`previousCliSessionIds`（同一 TUI Session 在进程内切换前用过的 CLI 会话 id，随记录持久化；旧 transcript 保留在磁盘，但不作为 External 行列出）、`cwd`
 - `state`：`running` | `needs_input` | `idle` | `exited`；`attached` 是单独的徽标（有浏览器连着）
 - `userTitle`（用户改的标题）、`hookToken`、`exit` 信息
+- `workflow`（ADR-0046）：可选 **Workflow run** 元数据（动作与阶段、目标 Spec/Ticket 键、预期产物、启动基线、关联 Spec）；旧记录无此字段照常加载，版本仍为 1，Session 删除时一起消失，Daemon 重启据此重建监控（不新增持久化 store）
 
 另有 Delete 的 dismissed conversation id 集合（`<stateDir>/dismissed-conversations.json`，ADR-0034）：它只记录被隐藏的 CLI conversation id 及对应 CLI/cwd，用于从 `session.list` 过滤并拒绝 Resume；不是 Session 状态字段。
 
-**tmux 名是推导出来的**：`adeck_<sessionId>`，不在记录里存第二遍。terminal-id 的命名空间见 `packages/protocol/src/tui.ts`。会话的真实身份是 `(side, sessionId)`（Hub 本机为 `local`），用户可见的 Session ID 不变（ADR-0046）。
+**tmux 名是推导出来的**：`adeck_<sessionId>`，不在记录里存第二遍。terminal-id 的命名空间见 `packages/protocol/src/tui.ts`。会话的真实身份是 `(side, sessionId)`（Hub 本机为 `local`），用户可见的 Session ID 不变（ADR-0048）。
 
-**按 Side 拉取（ADR-0046）**：`session.list { side? }` 是 `named` 路由——缺省或 `"local"` 只返回本机列表（结构、排序、version / delta 与原来一致）；`side: <id>` 经 Hub 路由转发给该 Side（`since` 一并转发），只返回该 Side 的会话、项目、worktree、recent、origins。不再 fanOut 合并所有 Side 列表，也不再使用 `side-lists.json` 缓存其他 Side 的会话；Side 离线时正常界面不展示缓存会话，已打开的 Session tab 在浏览器 `agent-deck.tab-meta` 保存 `side` 与标题快照并显示离线 / 重试遮罩（`agent-deck.tabs` 仍是 `string[]`）。Hub 收到某 Side 的列表回复后把其 Session ID 登记到 `sessionSide`（本地优先；多 Side 声称同一未认领 ID 记为 contested，过滤掉不属于该 Side 的行），并学习该 Side 的 cwd 供旧请求兜底。未知 side 返回 `unknown_side`，离线的 Configured Side 返回 `side_not_ready`。
+**按 Side 拉取（ADR-0048）**：`session.list { side? }` 是 `named` 路由——缺省或 `"local"` 只返回本机列表（结构、排序、version / delta 与原来一致）；`side: <id>` 经 Hub 路由转发给该 Side（`since` 一并转发），只返回该 Side 的会话、项目、worktree、recent、origins。不再 fanOut 合并所有 Side 列表，也不再使用 `side-lists.json` 缓存其他 Side 的会话；Side 离线时正常界面不展示缓存会话，已打开的 Session tab 在浏览器 `agent-deck.tab-meta` 保存 `side` 与标题快照并显示离线 / 重试遮罩（`agent-deck.tabs` 仍是 `string[]`）。Hub 收到某 Side 的列表回复后把其 Session ID 登记到 `sessionSide`（本地优先；多 Side 声称同一未认领 ID 记为 contested，过滤掉不属于该 Side 的行），并学习该 Side 的 cwd 供旧请求兜底。未知 side 返回 `unknown_side`，离线的 Configured Side 返回 `side_not_ready`。
 
 ## tmux 契约
 
@@ -37,7 +38,7 @@ TUI Session 是唯一的会话形态（ADR-0011）；没有 Session kind、没�
 - reconcile 只认 `adeck_*` 前缀；别的 tmux 会话不碰。
 - 状态来源：hook 事件 + transcript 读取 + tmux pane 是否活着；外部 CLI 做的回合靠 transcript 同步。
 
-## Side 会话（ADR-0046）
+## Side 会话（ADR-0048）
 
 - **能力对等**：Side daemon 上同样有完整的 TUI Session（创建、attach、restart、close、rename、delete、Transcript / TranscriptPrompts / Context、图片粘贴 / 预览、transcript 媒体、外部会话 Resume / Continue、Missing-cwd 换目录 Resume、worktree、hooks / push / 状态、Shell Terminal 与各工作台 pane）。Hub 按路由把 `tui.*` 转发给拥有它的 Side：`tui.create` 走 `path`，按 sessionId 的操作（`attach` / `detach` / `restart` / `close` / `rename` / `delete` / `imagePaste`）走 `session`，可按 cwd 寻址的 `transcript` / `transcriptPrompts` / `context` 走 `sessionOrPath`；归属真实身份是 `(side, sessionId)`。浏览器新建 Side 会话时 `tui.create` 带显式 `side`，Hub 本机请求不带。
 - **TUI 终端路由**：浏览器仍用 `tui:<sessionId>` 作为 terminal id；Hub 按会话归属解析 `terminal.input` / `terminal.resize` 并转发给 Side，不依赖全局 `terminalSide` 预先登记。`tui.attach.result` 视为已转发 `tui.attach` 的特殊回复：校验 reqId / type / sessionId / `terminalId === tui:<sessionId>` / scrollback / cols / rows，清理 pending 并 claim 归属，再带来源 Side 发给浏览器。`terminal.output` / `terminal.geometry` / `terminal.exit`、`tui.state`、`permission`、`transcript.changed` 等流式事件带来源 Side 透传；属于其他 Side 或 contested 的会话事件被丢弃。`TerminalInfo.side` 标识 Side 上的 Shell Terminal。
@@ -81,15 +82,17 @@ CLI 自己写的 JSONL，agent-deck **只读**：
 - Claude：每个会话一份 `--settings <configDir>/settings/<id>.json`，里面是 hook 命令与 token。
 - Codex：在 `$CODEX_HOME/hooks.json` 里加带环境变量守卫的条目（只在 agent-deck 启动的进程里生效）。
 - Pi：每个会话一个 `--extension <hooksDir>/pi-<id>.ts`。
-- Hook 回调到拥有该会话的 Daemon（Hub 或 Side）的 loopback 端点，带 per-session token（0600）；有超时，**永不阻塞 TUI**；失败/超时/未授权只降级侧栏状态（比如 "degraded"）。Side 会话的 hook 状态、权限请求事件与推送经 Side 管道转发给 Hub 并带来源 Side（ADR-0046）。
+- Hook 回调到拥有该会话的 Daemon（Hub 或 Side）的 loopback 端点，带 per-session token（0600）；有超时，**永不阻塞 TUI**；失败/超时/未授权只降级侧栏状态（比如 "degraded"）。Side 会话的 hook 状态、权限请求事件与推送经 Side 管道转发给 Hub 并带来源 Side（ADR-0048）。
 - 事件映射成 Part/Activity/Permission request：权限请求卡片是只读展示，真正的答案是用户在 TUI 里点。
 
 ## CLI adapter 与能力表
 
 - 每个 CLI 一个 `CliAdapter`（`packages/daemon/src/cli/{claude,codex,pi}.ts`）：找二进制、版本预检、启动/恢复命令（只跑交互式 TUI，不用非交互模式）、hooks、transcript 读取、占用检测、图片附件、能力表（`CliCapabilities`，`packages/protocol/src/cli.ts`）。
-- 缺某 CLI 的二进制或版本不支持，只影响该 CLI 的会话创建（`claude_missing`、`codex_missing`、`pi_version_unsupported` 等错误码），不影响别的 CLI。Side 上同理：`side.check` 报告 tmux 与各 CLI 的存在 / 版本，缺单个 CLI 不阻止 Side 添加，只让该 CLI 的 Side 会话创建 / 恢复返回对应错误（ADR-0046）。
+- 缺某 CLI 的二进制或版本不支持，只影响该 CLI 的会话创建（`claude_missing`、`codex_missing`、`pi_version_unsupported` 等错误码），不影响别的 CLI。Side 上同理：`side.check` 报告 tmux 与各 CLI 的存在 / 版本，缺单个 CLI 不阻止 Side 添加，只让该 CLI 的 Side 会话创建 / 恢复返回对应错误（ADR-0048）。
 - **Default CLI**：由拥有该 Session 的 Daemon 解析：`tui.create` 没给 CLI 时 → Project 的 `cli` 覆盖 → 全局 `sessions.defaultCli` → `claude`（Side 项目使用 Hub 同步过去的 `sessions.defaultCli` 与该项目在 Side 上的 `local` 覆盖）。旧记录默认 `claude`。
-- **Claude account**：Default / CLI 登录 / `claude setup-token` 的有名 token，在 Settings 或 Project settings 选；Hub 本地存储；启动 Hub 本机的 tmux 会话时注入 CLI 环境。不复制到 Side；Side 会话使用 Side 自己的 CLI 登录 / 环境（ADR-0046），`sideSettings` 同步时会去掉 project overrides 里的 `account`。
+- **Skill invocation（ADR-0046）**：能力表 `skillInvocation.skillInvocationPrefix` 声明各 CLI 调用 skill 的前缀（Claude `/`、Pi `/skill:`、Codex `$`）；Workflow 提示词由动作目录的提示词模板与该前缀、目标引用拼出，Daemon 与 UI 不按 CLI 名分支。
+- **Prompt delivery（`tui.create { prompt }`，ADR-0046）**：Daemon 先创建 Session，等 CLI 适配器判定启动就绪（`SessionStart`，即 Claude/Pi 的启动信号）且 Session 处于 idle 提示符（无权限卡、`needs_input` 等待）后，才把提示词写入 Attach PTY 并回车；启动被信任/登录对话框挡住时提示词暂存、不写入，用户处理后再投递；`input_backlog` 时定时重试。能力表用 `promptDelivery` 标出缺口（Codex 的 `SessionStart` 在首个提示词才触发，因此配置为 Codex 的动作返回 `prompt_delivery_unsupported`）。提示词不作 CLI 启动参数，也不经前端 `terminal.input`。
+- **Claude account**：Default / CLI 登录 / `claude setup-token` 的有名 token，在 Settings 或 Project settings 选；Hub 本地存储；启动 Hub 本机的 tmux 会话时注入 CLI 环境。不复制到 Side；Side 会话使用 Side 自己的 CLI 登录 / 环境（ADR-0048），`sideSettings` 同步时会去掉 project overrides 里的 `account`。
 - **External provider**（ADR-0043）：Claude 的 `<claudeDir>/settings.json` 有 `env.ANTHROPIC_BASE_URL`、或 Codex 的 `<codexHome>/config.toml` 的 `model_provider` 指向带 `base_url` 的 `[model_providers.<id>]` 时，该 CLI 的账号设置让位：不注入账号 token（Claude 按 Default、Codex 不导出 `CODEX_API_KEY`），Settings / Project settings 的账号选择器禁用并显示原因。只看 user 级文件，每次现读磁盘；Pi 不判定。
 - 配置对话框（MCP、skills、plugins）调用 CLI 自己的配置命令或写 CLI 自己的配置文件；作用域是 CLI 的 config scope（local/user/project）。
 
@@ -97,8 +100,8 @@ CLI 自己写的 JSONL，agent-deck **只读**：
 
 - Daemon 挂/重启：tmux 会话活着；重启后对账认领；浏览器重连后先看快照再补 Replay。Side daemon 同理，Side 重启后其 tmux 会话照常存活，Hub 重新附着并恢复。
 - 浏览器断线：会话照跑；重连时重新 attach。
-- Side 离线 / blocked / 不可达：Configured Side 从正常 Side 选择器移除，只在 Settings 显示状态、原因与 Retry / Update；已打开的 Side 会话 tab 保留并显示离线 / 重连遮罩（`tab-offline`，含状态与可用 Retry / Update），Side 回来后自动重连并重新拉取 / attach；不显示缓存列表（ADR-0046）。
-- 移除 Side：只清除 Hub 的 saved / attached / 配置 / 连接与缓存，并清除该 Side 在 Hub 上的 Data endpoint 映射 / relay（端口退休），不停止、不删除该 Side 上的 daemon、会话或项目；Hub 标签与项目 overrides 保留，重新添加后可恢复看到该 Side 上的数据（ADR-0046）。
+- Side 离线 / blocked / 不可达：Configured Side 从正常 Side 选择器移除，只在 Settings 显示状态、原因与 Retry / Update；已打开的 Side 会话 tab 保留并显示离线 / 重连遮罩（`tab-offline`，含状态与可用 Retry / Update），Side 回来后自动重连并重新拉取 / attach；不显示缓存列表（ADR-0048）。
+- 移除 Side：只清除 Hub 的 saved / attached / 配置 / 连接与缓存，并清除该 Side 在 Hub 上的 Data endpoint 映射 / relay（端口退休），不停止、不删除该 Side 上的 daemon、会话或项目；Hub 标签与项目 overrides 保留，重新添加后可恢复看到该 Side 上的数据（ADR-0048）。
 - Side 协议不匹配：帧 schema 不重叠（要求 `[2,2]`）时提示更新（`side.updateRemote`），不做旧 Side 兼容降级。
 - FIFO 丢失 / Attach PTY 死亡：重建 Attach PTY 或 FIFO，会话不丢。
 - transcript 文件读不了/被移走：该会话显示为 gone / 不列出，但不删任何东西。

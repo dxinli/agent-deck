@@ -234,6 +234,7 @@ describe("Pi adapter capabilities and launch", () => {
     expect(supported.capabilities.commitMessage).toEqual({ supported: true, commitMessageModelAliases: false });
     expect(supported.capabilities.contextMeter).toEqual({ supported: true, contextMeterQuery: true });
     expect(supported.capabilities.imagePaste).toEqual({ supported: true, daemonImageAttach: true });
+    expect(supported.capabilities.skillInvocation).toEqual({ supported: true, skillInvocationPrefix: "/skill:" });
     expect(supported.login).toEqual({ args: ["--no-session"], title: "Pi login" });
 
     const temp = mkdtempSync(join(tmpdir(), "pi-no-proc-"));
@@ -365,6 +366,28 @@ describe("Pi adapter capabilities and launch", () => {
       } finally {
         rmSync(outsideDir, { recursive: true, force: true });
       }
+    } finally {
+      f.close();
+    }
+  });
+
+  it("delivers a tui.create prompt after Pi's startup session_start readiness, waiting out a project trust prompt first", async () => {
+    const f = setup();
+    try {
+      const created = await f.manager.create({ cwd: f.cwd, name: "implement #1", prompt: "/skill:implement #1" });
+      const session = (created as { session: { id: string; cliSessionId: string } }).session;
+      const token = hookTokenOf(f, session.id);
+      expect(f.writes).toEqual([]);
+      // A trust prompt blocks startup: no prompt bytes are written while the user answers it.
+      expect(f.manager.hook(session.id, token, { type: "project_trust", cwd: f.cwd })).toBe("ok");
+      expect(f.manager.list().find((r) => r.id === session.id)?.state).toBe("needs_input");
+      expect(f.writes).toEqual([]);
+      // session_start is Pi's readiness signal: once the CLI sits idle at its prompt, the prompt is typed once with Enter.
+      expect(f.manager.hook(session.id, token, { type: "session_start", reason: "startup", sessionId: session.cliSessionId, cwd: f.cwd })).toBe("ok");
+      expect(f.manager.list().find((r) => r.id === session.id)?.state).toBe("idle");
+      expect(f.writes).toEqual(["/skill:implement #1\r"]);
+      expect(f.manager.hook(session.id, token, { type: "agent_settled", aborted: false, sessionId: session.cliSessionId, cwd: f.cwd })).toBe("ok");
+      expect(f.writes).toEqual(["/skill:implement #1\r"]);
     } finally {
       f.close();
     }

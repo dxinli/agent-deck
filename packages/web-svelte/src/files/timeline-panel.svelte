@@ -66,7 +66,7 @@
   interface Props {
     client: Client;
     cwd: string;
-    /** The Side of the active file (ADR 0046): its requests name it explicitly. */
+    /** The Side of the active file (ADR 0048): its requests name it explicitly. */
     side?: string;
     path: string | undefined;
     repos?: RepoList;

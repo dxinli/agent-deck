@@ -1,5 +1,5 @@
 // @module-tag user-visible
-// A Side TUI Session in the whole shell (ADR-0046): selecting the Side and opening its session attaches through the Hub
+// A Side TUI Session in the whole shell (ADR-0048): selecting the Side and opening its session attaches through the Hub
 // route, types/resizes with the tui:<sessionId> terminal id and receives the Side's streaming output and geometry.
 import { flushSync } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

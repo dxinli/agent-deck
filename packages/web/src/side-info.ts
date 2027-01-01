@@ -5,7 +5,7 @@ import { t } from "./i18n.ts";
 
 /** The side lookups of a session list: `sides` absent or only local = one side. */
 /** `names`: the custom name and icon per side id (GH-515); a custom name replaces both `label` and `short`. */
-/** The local Hub's own title: never its OS name (ADR-0046: it is not a Side). */
+/** The local Hub's own title: never its OS name (ADR-0048: it is not a Side). */
 export const localSideTitle = () => t("side.localHub");
 /** The local Hub and the ready Configured Sides: the only targets of normal selectors (Open Project, Tool view, cross-Side copy). */
 export const usableSides = (sides: SideInfo[] | undefined): SideInfo[] => (sides ?? []).filter((s) => s.id === LOCAL_SIDE || (s.state === "ready" && !s.blocked && !s.missing));
@@ -75,7 +75,7 @@ export const localIsWindows = (sides: SideInfo[]) => sides.find((s) => s.id === 
 
 export { fromMnt, fromWslUnc } from "@agent-deck/protocol";
 
-/** The sidebar's Side selector (ADR-0046): its own browser key, separate from Open Project's `agent-deck.side`. */
+/** The sidebar's Side selector (ADR-0048): its own browser key, separate from Open Project's `agent-deck.side`. */
 export const SIDEBAR_SIDE_KEY = "agent-deck.sidebarSide";
 /** The Side remembered by the sidebar selector; `local` (this Hub) by default. */
 export const loadSidebarSide = (): string => {
@@ -162,7 +162,7 @@ export const saveSideFor = (kind: SideKind, id: string) => {
   }
 };
 
-/** The Side whose machine Tool views (Filesystem, HOME Terminal) an "open" shows: the active Session's Side (ADR-0046, from the tab's owning Side), else the shown Session's cwd Side, else the new-session project's Side, else the Hub's local Side. */
+/** The Side whose machine Tool views (Filesystem, HOME Terminal) an "open" shows: the active Session's Side (ADR-0048, from the tab's owning Side), else the shown Session's cwd Side, else the new-session project's Side, else the Hub's local Side. */
 export function machineSideOf(o: { shownCwd?: string; shownSide?: string; draftCwd?: string; sideOf: (cwd: string) => string }): string {
   if (o.shownSide !== undefined && o.shownSide !== "") return o.shownSide;
   const shown = o.shownCwd === undefined ? undefined : o.sideOf(o.shownCwd);
