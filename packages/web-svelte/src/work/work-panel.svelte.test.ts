@@ -1416,15 +1416,21 @@ describe("Workflow actions and Workflow runs (ADR-0046)", () => {
   });
 
   it("watches the Project root as an existing ancestor and resubmits fs.watch after fs.changed so newly appeared .scratch paths get armed", async () => {
-    const c = fake({ result: () => blankResult() });
+    let grew = false;
+    const newSpec: WorkSpecSummary = { source: "scratch", slug: "billing", title: "Billing", path: "/p/.scratch/billing/spec.md", status: "open", progress: { done: 0, total: 0 } };
+    const c = fake({ result: () => blankResult({ specs: grew ? [specNoTickets, newSpec] : [specNoTickets] }) });
     await mount(c.client);
     await vi.waitFor(() => expect(c.calls.some((m) => m.type === "fs.watch")).toBe(true));
     const firstWatch = c.calls.filter((m) => m.type === "fs.watch").at(-1)!;
     expect.soft(firstWatch.paths, "the existing ancestor cwd is watched before .scratch exists").toEqual(expect.arrayContaining(["/p", "/p/.scratch"]));
     const watchesBefore = c.calls.filter((m) => m.type === "fs.watch").length;
-    // A root change (e.g. `.scratch` created in a fresh project) triggers a refresh and a fresh fs.watch request.
+    // A root change (e.g. `.scratch` created in a fresh project) triggers a refresh; the new `.scratch/<slug>` paths are watched.
+    grew = true;
     act(() => c.changed("/p"));
     await vi.waitFor(() => expect(c.calls.filter((m) => m.type === "fs.watch").length).toBeGreaterThan(watchesBefore));
+    expect.soft(c.calls.filter((m) => m.type === "fs.watch").at(-1)!.paths, "the newly appeared .scratch spec path is armed").toEqual(
+      expect.arrayContaining(["/p/.scratch/billing/spec.md", "/p/.scratch/billing"]),
+    );
     expect.soft(c.calls.filter((m) => m.type === "work.list").length, "root fs.changed refreshes the list").toBeGreaterThan(1);
   });
 
@@ -1481,4 +1487,64 @@ it("a Side work pane names the Side explicitly on Work, tracker, file and artifa
   await vi.waitFor(() => expect(q("artifact-preview")).not.toBeNull());
   expect(c.calls.find((m) => m.type === "fs.htmlPreview")).toMatchObject({ side: "wsl:Ubuntu" });
   expect(c.calls.find((m) => m.type === "fs.read")).toMatchObject({ side: "wsl:Ubuntu" });
+});
+
+describe("fs.watch single-source lifecycle", () => {
+  const watchCalls = (c: ReturnType<typeof fake>) => c.calls.filter((m) => m.type === "fs.watch");
+
+  it("unsubscribes on hide, cwd and Side changes, and unmount; a changed path set resubscribes only when its content differs", async () => {
+    const c = fake();
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    const render = async (p: { cwd: string; side?: string; visible?: boolean }) => {
+      await act(() => root.render(WorkPanel, { client: c.client, cwd: p.cwd, side: p.side, visible: p.visible ?? true }));
+    };
+    await render({ cwd: "/p" });
+    await vi.waitFor(() => expect(watchCalls(c).length).toBeGreaterThan(0));
+    expect(watchCalls(c).at(-1)).toMatchObject({ side: "local", paths: expect.arrayContaining(["/p", "/p/.scratch", "/p/.scratch/login/spec.md"]) });
+    // Re-fetching the same path set does not resend fs.watch.
+    const watches = watchCalls(c).length;
+    await vi.waitFor(() => expect(all("spec-row").length).toBeGreaterThan(0));
+    q<HTMLButtonElement>("work-refresh")!.click();
+    await act(() => root.render(WorkPanel, { client: c.client, cwd: "/p", visible: true }));
+    expect(watchCalls(c)).toHaveLength(watches);
+
+    // Hidden unsubscribes all its paths (last subscriber -> empty paths clears the server watch).
+    await render({ cwd: "/p", visible: false });
+    await settle();
+    expect(watchCalls(c).at(-1)).toEqual({ type: "fs.watch", side: "local", paths: [] });
+
+    // Visible again resubscribes; cwd change removes the old root and adds the new one.
+    await render({ cwd: "/p", visible: true });
+    await vi.waitFor(() => expect((watchCalls(c).at(-1)!.paths as string[]).length).toBeGreaterThan(0));
+    await render({ cwd: "/q", side: "local" });
+    await vi.waitFor(() => expect(watchCalls(c).at(-1)!.paths).toContain("/q"));
+    const afterCwd = watchCalls(c).at(-1)!;
+    expect(afterCwd.side).toBe("local");
+    expect(afterCwd.paths).not.toContain("/p");
+
+    // Side change clears the local Side's watch and sends the new Side explicitly.
+    await render({ cwd: "/q", side: "wsl:Ubuntu" });
+    await vi.waitFor(() => expect(watchCalls(c).some((m) => m.side === "wsl:Ubuntu" && (m.paths as string[]).includes("/q"))).toBe(true));
+    expect(watchCalls(c)).toContainEqual(expect.objectContaining({ type: "fs.watch", side: "local", paths: [] }));
+
+    // Unmount clears the remaining Side watch.
+    await act(() => root.render(null));
+    expect(watchCalls(c).at(-1)).toEqual({ type: "fs.watch", side: "wsl:Ubuntu", paths: [] });
+    host.remove();
+  });
+});
+
+
+it("a burst of fs.changed events on .scratch bounds the list revalidation requests", async () => {
+  const c = fake();
+  await mount(c.client);
+  await vi.waitFor(() => expect(all("spec-row")).toHaveLength(1));
+  const before = c.calls.filter((m) => m.type === "work.list").length;
+  for (let i = 0; i < 50; i++) c.changed("/p/.scratch/login/spec.md");
+  await settle();
+  await vi.waitFor(() => expect(c.calls.filter((m) => m.type === "work.list").length).toBeGreaterThan(before));
+  const added = c.calls.filter((m) => m.type === "work.list").length - before;
+  expect(added).toBeGreaterThanOrEqual(1);
+  expect(added).toBeLessThanOrEqual(2);
 });

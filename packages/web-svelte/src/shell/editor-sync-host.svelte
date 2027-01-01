@@ -11,6 +11,5 @@
     app.panels.editors,
     client,
     () => app.conn.status,
-    () => app.panels.changedPaths,
   );
 </script>
