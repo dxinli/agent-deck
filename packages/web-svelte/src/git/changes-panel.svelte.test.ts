@@ -1,10 +1,15 @@
 // @module-tag user-visible
 import type { GitDiff, GitStatus, Part } from "@agent-deck/protocol";
-import type { connect } from "@web/client.ts";
+import { connect } from "@web/client.ts";
 import { saveDiffMode, sessionDiffChoice } from "@web/diff-mode.ts";
+import { createEditorStore } from "@web/editor-store.ts";
 import { forgetRemoteOps } from "@web/git-remote-ops.ts";
+import { editorKey } from "@web/pane-ref.ts";
 import { applyEvent, emptySession, type SessionView } from "@web/store.ts";
+import { flushSync } from "svelte";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createRoot } from "@/lib/test-root.svelte.ts";
+import FileEditorHost from "@/files/file-editor-pane-test-host.svelte";
 import ChangesPanel from "./changes-panel.svelte";
 import { q, render, settle, typeInto } from "./dialogs-test-utils.svelte";
 
@@ -358,5 +363,164 @@ it("a Side changes panel sends git.status, git.diff and fs.read with its explici
     const calls = msgs.filter((m) => m.type === type);
     expect(calls.length, type).toBeGreaterThan(0);
     expect(calls.every((m) => m.side === "wsl:Ubuntu"), type).toBe(true);
+  }
+});
+
+
+class FakeSocket {
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSING = 2;
+  static readonly CLOSED = 3;
+  readyState = FakeSocket.CONNECTING;
+  private listeners = new Map<string, ((ev: unknown) => void)[]>();
+  onSend: ((msg: Record<string, unknown>) => void) | undefined;
+  constructor(public url: string, public protocols?: string | string[]) {}
+  addEventListener(type: string, fn: (ev: unknown) => void) {
+    const l = this.listeners.get(type) ?? [];
+    l.push(fn);
+    this.listeners.set(type, l);
+  }
+  send(data: string) {
+    this.onSend?.(JSON.parse(data));
+  }
+  close() {
+    this.readyState = FakeSocket.CLOSED;
+  }
+  fire(type: "open" | "close" | "message", ev: Record<string, unknown> = {}) {
+    if (type === "open") this.readyState = FakeSocket.OPEN;
+    if (type === "close") this.readyState = FakeSocket.CLOSED;
+    for (const fn of this.listeners.get(type) ?? []) fn({ type, ...ev });
+  }
+}
+
+function scriptedDaemon(initialDisk: string) {
+  const sockets: FakeSocket[] = [];
+  class Socket extends FakeSocket {
+    constructor(url: string, protocols?: string | string[]) {
+      super(url, protocols);
+      sockets.push(this);
+    }
+  }
+  vi.stubGlobal("WebSocket", Socket);
+  const fsReads: { path?: string; side?: string }[] = [];
+  const gitDiffs: Record<string, unknown>[] = [];
+  let disk = initialDisk;
+  let mtime = 1;
+  const client = connect({ url: "ws://127.0.0.1:4280/ws", token: "", wakeEvents: () => () => {}, fsChangedWindowMs: 100 });
+  const sock = sockets[0]!;
+  const reply = (msg: Record<string, unknown>, result: unknown) => queueMicrotask(() => sock.fire("message", { data: JSON.stringify({ type: "reply", reqId: msg.reqId, result }) }));
+  sock.onSend = (msg: Record<string, unknown>) => {
+    switch (msg.type) {
+      case "fs.watch":
+        return reply(msg, { watching: msg.paths ?? [] });
+      case "fs.read":
+        fsReads.push({ path: String(msg.path), side: msg.side as string | undefined });
+        return reply(msg, { content: msg.path === "/p/a.ts" ? disk : "a = 1\n", mtime });
+      case "fs.list":
+        return reply(msg, { entries: [] });
+      case "git.status":
+        return reply(msg, { status: { branch: "main", added: 0, removed: 0 } });
+      case "git.diff":
+        gitDiffs.push(msg);
+        return reply(msg, { diff: { prefix: "", base: "b".repeat(40), files: [{ status: "M", path: "a.ts" }] } });
+      case "git.operation":
+        return reply(msg, { operation: null });
+      case "git.fileAt":
+        return reply(msg, { content: "a = 1\n" });
+      case "git.log":
+        return reply(msg, { log: { commits: [], more: false, branches: ["refs/heads/main"] } });
+      default:
+        return reply(msg, {});
+    }
+  };
+  sock.fire("open");
+  return { client, sock, fsReads, gitDiffs, setDisk: (d: string) => ((disk = d), mtime++) };
+}
+
+const realTick = () => new Promise<void>((r) => (globalThis as unknown as { setImmediate: (cb: () => void) => void }).setImmediate(r));
+const flushAll = async () => {
+  for (let i = 0; i < 10; i++) {
+    flushSync();
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(0);
+    await realTick();
+    await Promise.resolve();
+  }
+};
+
+it("a 1s burst of 50 fs.changed frames coalesces editor reads and gitNudge to 100 ms windows and converges to the latest disk content", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const daemon = scriptedDaemon("v0\n");
+    const store = createEditorStore(() => daemon.client);
+    await store.open("/p/a.ts", { cwd: "/p", preview: false });
+    const el = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(el);
+    root.render(FileEditorHost, { client: daemon.client, cwd: "/p", editors: store, sync: true });
+    await flushAll();
+    const readsBefore = daemon.fsReads.filter((m) => m.path === "/p/a.ts").length;
+    const nudgeBefore = store.get().gitNudge;
+    for (let i = 1; i <= 50; i++) {
+      daemon.setDisk(`v${i}\n`);
+      daemon.sock.fire("message", { data: JSON.stringify({ type: "fs.changed", path: "/p/a.ts", mtime: i }) });
+      if (i % 5 === 0) {
+        await flushAll();
+        await vi.advanceTimersByTimeAsync(100);
+        await flushAll();
+      }
+    }
+    const readsDelta = daemon.fsReads.filter((m) => m.path === "/p/a.ts").length - readsBefore;
+    expect(readsDelta).toBeGreaterThan(0);
+    expect(readsDelta).toBeLessThanOrEqual(10);
+    expect(store.get().gitNudge - nudgeBefore).toBeLessThanOrEqual(10);
+    expect(store.get().tabs[editorKey("local", "/p/a.ts")]!.disk).toBe("v50\n");
+    root.render(null);
+    await flushAll();
+    el.remove();
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("a 1s burst of 50 fs.changed frames merges Changes git.diff into 100 ms windows without fresh reads and converges to the latest disk state", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  saveDiffMode("uncommitted");
+  try {
+    const daemon = scriptedDaemon("a = 1\nx\n");
+    const el = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(el);
+    root.render(ChangesPanel, { client: daemon.client, view: emptySession(), cwd: "/p", onOpen: () => {} });
+    await flushAll();
+    await flushAll();
+    expect(daemon.gitDiffs.length).toBeGreaterThan(0);
+    const diffsBefore = daemon.gitDiffs.length;
+    for (let i = 1; i <= 50; i++) {
+      daemon.setDisk(`a = 1\n${"x\n".repeat(i)}`);
+      daemon.sock.fire("message", { data: JSON.stringify({ type: "fs.changed", path: "/p/a.ts", mtime: i }) });
+      if (i % 5 === 0) {
+        await flushAll();
+        await vi.advanceTimersByTimeAsync(100);
+        await flushAll();
+      }
+    }
+    const added = daemon.gitDiffs.slice(diffsBefore);
+    expect(added.length).toBeGreaterThan(0);
+    expect(added.length).toBeLessThanOrEqual(10);
+    expect(added.every((m) => m.fresh === undefined)).toBe(true);
+    await flushAll();
+    expect(document.querySelector("[data-testid=changed-file]")?.getAttribute("aria-label")).toContain("+50 -0");
+
+    // An explicit window focus refreshes once with fresh:true.
+    window.dispatchEvent(new Event("focus"));
+    await flushAll();
+    expect(daemon.gitDiffs.at(-1)!.fresh).toBe(true);
+
+    root.render(null);
+    await flushAll();
+    el.remove();
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
   }
 });

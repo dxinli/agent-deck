@@ -1551,3 +1551,16 @@ it("GH-722: the first rollback dialog shows the Local history hint, the second d
   expect(hint(), "once ever").toBeNull();
   recClean();
 });
+
+
+it("a burst of fs.changed events for a listed file merges git.diff into one read per window and is not fresh", async () => {
+  saveDiffMode("uncommitted");
+  const client = fakeClient({ "/p/a.ts": "a\n" }, { status: REPO, diff: D([{ status: "M", path: "a.ts", added: 1, removed: 0 }]), at: { [`${BASE}:a.ts`]: "" } });
+  root.render(panel(client)); await settle();
+  await flush();
+  const before = gitCalls(client, "git.diff").length;
+  for (let i = 0; i < 10; i++) client.changed("/p/a.ts");
+  await flush();
+  expect(gitCalls(client, "git.diff")).toHaveLength(before + 1);
+  expect(gitCalls(client, "git.diff").at(-1)!.fresh).toBeUndefined();
+});

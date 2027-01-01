@@ -43,7 +43,7 @@
   } = $props();
   const own = untrack(() => editors ?? createEditorStore(() => client));
   const store = $derived(own);
-  editorSync(untrack(() => store), untrack(() => client), () => "connected", () => [], () => sync);
+  editorSync(untrack(() => store), untrack(() => client), () => "connected", () => sync);
 
   $effect(() => {
     const p = openPath;
