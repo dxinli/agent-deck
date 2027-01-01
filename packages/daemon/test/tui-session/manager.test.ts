@@ -9,7 +9,6 @@ import { transcriptFile } from "../../src/transcript-reader.ts";
 import { createTuiManager, type TuiListener, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
 import type { TranscriptProbe } from "../../src/tui-session/transcript-probe.ts";
 import type { TmuxError, TmuxRun, TmuxRunner } from "../../src/tui-session/tmux.ts";
-import { createClaudeAdapter } from "../../src/cli/claude.ts";
 import type { CliAdapter } from "../../src/cli/adapter.ts";
 import { withClaudeCli, type ClaudeTestManagerOptions } from "../cli/helpers.ts";
 
