@@ -710,8 +710,10 @@ export type ServerMessage =
   | ({ type: "sessions.search.result"; reqId: string; side?: string } & SessionSearchHits)
   /** Progress of a running `project.clone` (`reqId` is the clone request's): `line` is git's last progress line, `phase` and `percent` when it names them. At most 5 per second. */
   | { type: "project.clone.progress"; reqId: string; line: string; phase?: string; percent?: number; side?: string }
-  /** Output of an attached terminal. `side`: the Side that forwarded it (ADR-0048); absent on the Hub's own. */
-  | { type: "terminal.output"; terminalId: string; data: string; side?: string }
+  /** Output of an attached terminal. `reset: true` marks a paused slow listener: the frame carries `data: ""` and the
+   *  daemon stops streaming further frames to that connection until it re-attaches (`tui.attach`) for a fresh screen
+   *  snapshot. `side`: the Side that forwarded it (ADR-0048); absent on the Hub's own. */
+  | { type: "terminal.output"; terminalId: string; data: string; reset?: true; side?: string }
   /** The terminal's shell exited (or it was closed); sent to every attached connection. The terminal is gone. */
   | { type: "terminal.exit"; terminalId: string; exitCode: number; side?: string }
   /** A TUI terminal's pane geometry changed (another viewer resized the Attach PTY): the live terminal.output frames are

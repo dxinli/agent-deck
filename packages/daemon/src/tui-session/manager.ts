@@ -29,7 +29,14 @@ export type TuiManagerFailure = { code: string; message: string };
 export type CreateTuiSession = { cwd: string; name: string; /** The CLI adapter id for the new Session (default from the manager/server resolver). */ cli?: CliName; resume?: "new" | "last"; /** Resume this CLI Session ID's conversation into the new TUI Session. */ resumeSessionId?: string; /** Optional initial prompt typed into the terminal after CLI readiness (never as a launch arg). */ prompt?: string };
 
 /** One subscriber of a session's Live Output (its connection is the drop/replay unit). */
-export type TuiListener = { onOutput: (data: string) => void; backlog?: () => number; onResize?: (cols: number, rows: number) => void; detach?: () => void };
+export type TuiListener = {
+  onOutput: (data: string) => void;
+  /** The one reset frame of a paused slow listener (`terminal.output` with `data: ""`, `reset: true`). */
+  onReset?: () => void;
+  backlog?: () => number;
+  onResize?: (cols: number, rows: number) => void;
+  detach?: () => void;
+};
 
 /** One session's Live Output ring cap (ADR-0007): configurable per manager, 1 MiB default. */
 export type TuiManagerOptions = TmuxAdapterOptions & {
@@ -74,6 +81,12 @@ export type TuiManagerOptions = TmuxAdapterOptions & {
   /** How long a turn must run before its CLI's own `idle` status may end it (default 2 s; tests shorten it). The CLI
    *  writes `busy` a moment after the prompt, so an earlier read would race that write. */
   cliIdleGraceMs?: number;
+  /** Slow-listener bufferedAmount threshold (default 4 MiB, ADR-0052 §4). */
+  listenerBacklogBytes?: number;
+  /** Byte budget of output held while an attach snapshot is captured (default 4 MiB). */
+  heldMaxBytes?: number;
+  /** Minimum interval between reset frames for one listener (default 1 s). */
+  resetMinIntervalMs?: number;
   /** Retry delay after `input_backlog` while delivering a pending prompt (default 1 s; tests shorten it). */
   promptRetryMs?: number;
   /** ADR-0046: Session state/workflow transition notifications for the Workflow monitor (never blocks the manager). */
@@ -267,7 +280,9 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   const dismissed = createDismissedConversations({ file: join(o.stateDir, "dismissed-conversations.json"), now: o.now });
   const records = new Map<string, TuiRecord>();
   /** Per-(owner, sessionId) attach claims, stale decisions and bounded held windows (ADR-0051 §4, ADR-0054 D3). */
-  const attachSubs = createAttachSubscriptions<{ detach: () => void }>();
+  const attachSubs = createAttachSubscriptions<{ detach: () => void }>({
+    ...(o.heldMaxBytes !== undefined && { heldMaxBytes: o.heldMaxBytes }),
+  });
   for (const a of adapters.values()) {
     a.setTuiConversationLookup?.(({ tuiSessionId, pid }) => {
       if (tuiSessionId) return records.get(tuiSessionId)?.cliSessionId;
@@ -1163,6 +1178,9 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       ...(o.spawnPty && { spawnPty: o.spawnPty }),
       ...(o.writeMaster && { writeMaster: o.writeMaster }),
       ...(o.makeSource && { makeSource: o.makeSource }),
+      ...(o.listenerBacklogBytes !== undefined && { listenerBacklogBytes: o.listenerBacklogBytes }),
+      ...(o.resetMinIntervalMs !== undefined && { resetMinIntervalMs: o.resetMinIntervalMs }),
+      ...(o.now && { now: o.now }),
     });
     rec.runtime = runtime;
     return runtime;
@@ -1621,17 +1639,46 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     const { claim, previous } = attachSubs.begin(owner, sessionId, runtime);
     let holding = true;
     const held = claim.held;
-    const onOutput = (data: string) => {
-      if (holding) held.addOutput(data);
-      else l.onOutput(data);
-    };
-    const onResize = (cols: number, rows: number) => {
-      if (holding) held.addResize(cols, rows);
-      else l.onResize?.(cols, rows);
-    };
+    let suspended = false;
+    let resetSent = false;
     let attached: ReturnType<TuiRuntime["attach"]> | undefined;
     let proxy: TuiListener | undefined;
     let committed = false;
+    const sendReset = () => {
+      if (resetSent) return;
+      resetSent = true;
+      l.onReset?.();
+    };
+    /** Pauses this listener permanently (until its next attach replaces it) with zero further frames/held bytes. */
+    const suspend = () => {
+      if (suspended) return;
+      suspended = true;
+      attached?.detach();
+      attached = undefined;
+      held.clear();
+    };
+    const onOutput = (data: string) => {
+      if (suspended) return;
+      if (holding) {
+        if (!held.addOutput(data)) suspend();
+      } else l.onOutput(data);
+    };
+    const onResize = (cols: number, rows: number) => {
+      if (suspended) return;
+      if (holding) {
+        if (!held.addResize(cols, rows)) suspend();
+      } else l.onResize?.(cols, rows);
+    };
+    const onReset = () => {
+      if (holding) {
+        // Snapshot still pending: stop holding/streaming; flush() emits the one reset frame after tui.attach.result.
+        suspend();
+        return;
+      }
+      if (suspended) return;
+      suspend();
+      sendReset();
+    };
     // Detaches only this claim's runtime listener and removes only this claim's placeholder from the table.
     const cleanupOwn = () => {
       holding = false;
@@ -1652,7 +1699,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       const previousListener = rec.listeners.get(owner);
       let handle: ReturnType<TuiRuntime["attach"]>;
       try {
-        handle = runtime.attach(onOutput, l.backlog, onResize);
+        handle = runtime.attach(onOutput, l.backlog, onResize, onReset);
         attached = handle;
         attachSubs.bind(claim, { detach: handle.detach });
         proxy = { ...l, onOutput, onResize, detach: handle.detach };
@@ -1722,6 +1769,12 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
             return;
           }
           holding = false;
+          if (suspended) {
+            // Overflowed while the snapshot was captured: the bounded held window was dropped; one reset frame
+            // tells the client to re-attach for a fresh snapshot and ordered live stream.
+            sendReset();
+            return;
+          }
           for (const item of held.drain()) {
             if (item.kind === "output") l.onOutput(item.data);
             else l.onResize?.(item.cols, item.rows);

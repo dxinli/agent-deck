@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { createFifoSource, ensureFifo, fifoPath } from "../../src/tui-session/fifo.ts";
+import { TuiRingBuffer } from "../../src/tui-session/ring-buffer.ts";
 
 const posix = process.platform !== "win32";
 const O_WRONLY_NONBLOCK = fsConstants.O_WRONLY | fsConstants.O_NONBLOCK;
@@ -90,6 +91,117 @@ describe("the FIFO poll reader (fake open/read/scheduler)", () => {
 
   it("fifoPath puts the FIFO under <stateDir>/tui, named by the session id", () => {
     expect(fifoPath("/state", "s1")).toBe(join("/state", "tui", "s1.fifo"));
+  });
+
+  const stream = (total: number, chunk = 64 * 1024) => {
+    const source = Buffer.alloc(total);
+    for (let i = 0; i < total; i++) source[i] = (i * 31 + 7) & 0xff;
+    let offset = 0;
+    const read = (_fd: number, buf: Buffer) => {
+      if (offset >= source.length) return -1;
+      const n = Math.min(chunk, source.length - offset);
+      source.copy(buf, 0, offset, offset + n);
+      offset += n;
+      return n;
+    };
+    return { source, read };
+  };
+
+  it("drains a continuous FIFO in 1 MiB slices, yields through the injected scheduler and keeps every byte in order", () => {
+    const total = 2 * 1024 * 1024 + 12345;
+    const s = stream(total);
+    const ring = new TuiRingBuffer(total + 1024);
+    const chunks: Buffer[] = [];
+    const ends: string[] = [];
+    const pollTimers: { fn: () => void; ms: number }[] = [];
+    const immediates: { fn: () => void; cancelled: boolean; ran: boolean }[] = [];
+    const src = createFifoSource({
+      path: "/state/tui/s.fifo",
+      open: () => 7,
+      close: () => {},
+      read: s.read,
+      now: () => 0,
+      schedule: (fn, ms) => ((pollTimers.push({ fn, ms }), {}) as unknown as NodeJS.Timeout),
+      immediate: (fn) => {
+        const job = { fn, cancelled: false, ran: false };
+        immediates.push(job);
+        return job;
+      },
+      cancelImmediate: (h) => ((h as { cancelled: boolean }).cancelled = true),
+    });
+    src.start(
+      (c) => {
+        chunks.push(Buffer.from(c));
+        ring.append(c);
+      },
+      (w) => ends.push(w),
+    );
+    expect(Buffer.concat(chunks).length).toBe(1024 * 1024);
+    expect(pollTimers).toHaveLength(0);
+    expect(immediates).toHaveLength(1);
+    // Drive the yielded slices: each one is itself bounded; the last slice ends at EAGAIN and returns to the poll timer.
+    for (let guard = 0; guard < 10 && immediates.some((j) => !j.ran && !j.cancelled); guard++) {
+      const job = immediates.find((j) => !j.ran && !j.cancelled)!;
+      job.ran = true;
+      job.fn();
+    }
+    expect(Buffer.concat(chunks).equals(s.source)).toBe(true);
+    expect(ring.snapshot().equals(s.source)).toBe(true);
+    expect(ends).toEqual([]);
+    expect(pollTimers).toHaveLength(1);
+    expect(pollTimers[0]!.ms).toBe(5);
+  });
+
+  it("stops at the 8 ms time budget before the byte budget and resumes on the next slice", () => {
+    let clock = 0;
+    const s = stream(1024 * 1024);
+    const chunks: Buffer[] = [];
+    const immediates: (() => void)[] = [];
+    const src = createFifoSource({
+      path: "/state/tui/s.fifo",
+      open: () => 7,
+      close: () => {},
+      now: () => clock,
+      read: (fd, buf) => {
+        clock += 5;
+        return s.read(fd, buf);
+      },
+      schedule: () => ({}) as unknown as NodeJS.Timeout,
+      immediate: (fn) => (immediates.push(fn), {}),
+    });
+    src.start((c) => chunks.push(Buffer.from(c)), () => {});
+    // Two 64 KiB reads reach 10 ms elapsed: the first slice stops there instead of draining 1 MiB synchronously.
+    expect(chunks).toHaveLength(2);
+    expect(immediates).toHaveLength(1);
+    immediates.shift()!();
+    expect(chunks).toHaveLength(4);
+    expect(immediates).toHaveLength(1);
+  });
+
+  it("stop cancels a yielded continuation and it reads nothing more if invoked late", () => {
+    const s = stream(2 * 1024 * 1024);
+    const chunks: number[] = [];
+    const jobs: { fn: () => void; cancelled: boolean }[] = [];
+    const src = createFifoSource({
+      path: "/state/tui/s.fifo",
+      open: () => 7,
+      close: () => {},
+      read: s.read,
+      now: () => 0,
+      schedule: () => ({}) as unknown as NodeJS.Timeout,
+      immediate: (fn) => {
+        const job = { fn, cancelled: false };
+        jobs.push(job);
+        return job;
+      },
+      cancelImmediate: (h) => ((h as { cancelled: boolean }).cancelled = true),
+    });
+    src.start((c) => chunks.push(c.length), () => {});
+    expect(chunks.length).toBe(16);
+    src.stop();
+    expect(jobs[0]!.cancelled).toBe(true);
+    jobs[0]!.fn();
+    expect(chunks.length).toBe(16);
   });
 });
 

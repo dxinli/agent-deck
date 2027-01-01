@@ -17,70 +17,125 @@ function ascii(data: Uint8Array, from: number, to: number): string {
   return s;
 }
 
+/** Hard cap on an unfinished escape sequence (ADR-0052 §4): longer fragments are abnormal and dropped. */
+export const DEC_MODE_PENDING_MAX_BYTES = 64 * 1024;
+
 /** Tracks DEC private modes (`CSI ? Pm h` / `CSI ? Pm l`) across chunks of raw pane output, split sequences included. */
 export class DecModeTracker {
   private modes = new Set<number>();
-  /** An unfinished escape sequence's bytes (from its ESC): at most one short CSI crosses a chunk boundary. */
-  private pending = Buffer.alloc(0);
+  /** Incremental parser phase: no raw pending bytes are copied or merged across chunks. */
+  private state: "ground" | "esc" | "csi" = "ground";
+  /** Bytes consumed by the unfinished escape sequence, capped at `DEC_MODE_PENDING_MAX_BYTES`. */
+  private pendingLength = 0;
+  private csiFirst = false;
+  private csiPrivate = false;
+  private params: number[] = [];
+  private paramValue = 0;
+  private paramHasDigit = false;
+  private paramInvalid = false;
+
+  /** Bounded view of the unfinished fragment for diagnostics and tests (the parser stores no raw tail copy). */
+  private get pending(): Buffer {
+    return Buffer.alloc(this.pendingLength);
+  }
+
+  private resetParam(): void {
+    this.paramValue = 0;
+    this.paramHasDigit = false;
+    this.paramInvalid = false;
+  }
+
+  private resetCsi(): void {
+    this.state = "ground";
+    this.pendingLength = 0;
+    this.csiFirst = false;
+    this.csiPrivate = false;
+    this.params = [];
+    this.resetParam();
+  }
+
+  private finishParam(): void {
+    if (this.csiPrivate && !this.paramInvalid && this.paramHasDigit) this.params.push(this.paramValue);
+    this.resetParam();
+  }
+
+  private endCsi(final: number): void {
+    if (this.csiPrivate) this.finishParam();
+    if (this.csiPrivate && (final === 0x68 /* h */ || final === 0x6c /* l */)) {
+      const add = final === 0x68;
+      for (const mode of this.params) {
+        if (add) this.modes.add(mode);
+        else this.modes.delete(mode);
+      }
+    }
+    this.resetCsi();
+  }
 
   feed(chunk: string | Uint8Array): void {
     // Work on the raw bytes: every output chunk used to be decoded to a whole latin1 string just to scan for ESC.
-    let data: Uint8Array = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
-    if (this.pending.length) {
-      const merged = new Uint8Array(this.pending.length + data.length);
-      merged.set(this.pending, 0);
-      merged.set(data, this.pending.length);
-      this.pending = Buffer.alloc(0);
-      data = merged;
-    }
+    const data: Uint8Array = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
     let i = 0;
     while (i < data.length) {
-      // Native search over the typed array: skips printable output without per-byte JS work.
-      const esc = data.indexOf(ESC, i);
-      if (esc < 0) return;
-      if (esc + 1 >= data.length) {
-        this.pending = Buffer.from(data.subarray(esc));
-        return;
-      }
-      if (data[esc + 1] !== CSI) {
+      if (this.state === "ground") {
+        // Native search over the typed array: skips printable output without per-byte JS work.
+        const esc = data.indexOf(ESC, i);
+        if (esc < 0) return;
+        this.state = "esc";
+        this.pendingLength = 1;
         i = esc + 1;
         continue;
       }
-      let j = esc + 2;
-      while (j < data.length && isParamOrIntermediate(data[j]!)) j++;
-      if (j >= data.length) {
-        this.pending = Buffer.from(data.subarray(esc));
-        return;
-      }
-      const final = data[j]!;
-      if (final === 0x68 /* h */ || final === 0x6c /* l */) {
-        // Parse the parameter body directly from the bytes: no intermediate string for every CSI in the stream.
-        if (data[esc + 2] === 0x3f /* ? */) {
-          let at = esc + 3;
-          while (at < j) {
-            let mode = 0;
-            let any = false;
-            while (at < j && data[at] !== 0x3b /* ; */) {
-              const b = data[at]!;
-              if (b < 0x30 || b > 0x39) {
-                mode = -1;
-                any = false;
-                while (at < j && data[at] !== 0x3b) at++;
-                break;
-              }
-              mode = mode * 10 + (b - 0x30);
-              any = true;
-              at++;
-            }
-            if (any && mode >= 0) {
-              if (final === 0x68) this.modes.add(mode);
-              else this.modes.delete(mode);
-            }
-            at++; // the separator
-          }
+      const b = data[i]!;
+      if (this.state === "esc") {
+        if (b === CSI) {
+          this.state = "csi";
+          this.pendingLength = 2;
+          this.csiFirst = true;
+          this.csiPrivate = false;
+          this.params = [];
+          this.resetParam();
+          i++;
+          continue;
         }
+        // Not a CSI: the escape ends here; the byte after ESC may itself begin a new escape.
+        if (b === ESC) this.pendingLength = 1;
+        else {
+          this.state = "ground";
+          this.pendingLength = 0;
+        }
+        i++;
+        continue;
       }
-      i = j + 1;
+      // CSI sequence: parameter/intermediate bytes until a final byte.
+      if (isParamOrIntermediate(b)) {
+        this.pendingLength++;
+        if (this.pendingLength > DEC_MODE_PENDING_MAX_BYTES) {
+          // An unfinished fragment past the cap is an abnormal stream: drop it and reset the parser to ground.
+          this.resetCsi();
+          i++;
+          continue;
+        }
+        if (this.csiFirst) {
+          this.csiFirst = false;
+          this.csiPrivate = b === 0x3f /* ? */;
+          i++;
+          continue;
+        }
+        if (this.csiPrivate) {
+          if (b >= 0x30 && b <= 0x39) {
+            if (!this.paramInvalid) {
+              this.paramValue = this.paramValue * 10 + (b - 0x30);
+              this.paramHasDigit = true;
+            }
+          } else if (b === 0x3b /* ; */) {
+            this.finishParam();
+          } else this.paramInvalid = true;
+        }
+        i++;
+        continue;
+      }
+      this.endCsi(b);
+      i++;
     }
   }
 

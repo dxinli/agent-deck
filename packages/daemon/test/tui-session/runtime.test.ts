@@ -210,15 +210,70 @@ describe("the Attach PTY of a TUI Session (fake PTY, fake FIFO)", () => {
     expect(states).toEqual(["exited"]);
   });
 
-  it("a slow listener drops its chunks while the session keeps serving the others", () => {
-    const { rt } = setup();
-    const slowCalls: string[] = [];
+  it("a slow listener is paused with one reset frame while ring and modes keep updating; re-attach resumes in order", { tags: ["regression"] }, () => {
+    const ring = new TuiRingBuffer(1024);
+    const { rt } = setup({ ring });
     const fastCalls: string[] = [];
+    const slowCalls: string[] = [];
+    let resetCalls = 0;
+    let backlog = 0;
     rt.attach((d) => fastCalls.push(d), () => 0);
-    rt.attach((d) => slowCalls.push(d), () => 8 * 1024 * 1024);
-    for (let i = 0; i < 10; i++) rt.onFifoChunk(Buffer.from(`burst${i}\n`));
-    expect(fastCalls.length).toBeGreaterThan(0);
+    rt.attach(
+      (d) => slowCalls.push(d),
+      () => backlog,
+      undefined,
+      () => resetCalls++,
+    );
+    rt.onFifoChunk(Buffer.from("one\n"));
+    expect(slowCalls).toEqual([Buffer.from("one\n").toString("base64")]);
+    // Crossing the default 4 MiB bufferedAmount threshold pauses this listener and sends one reset frame.
+    backlog = 4 * 1024 * 1024 + 1;
+    rt.onFifoChunk(Buffer.from("\x1b[?2004hburst\n"));
+    expect(resetCalls).toBe(1);
+    expect(slowCalls).toHaveLength(1);
+    expect(fastCalls.at(-1)).toBe(Buffer.from("\x1b[?2004hburst\n").toString("base64"));
+    // While paused the listener gets zero frames and no reset storms; the ring and mode tracker still update.
+    rt.onFifoChunk(Buffer.from("more\n"));
+    rt.onFifoChunk(Buffer.from("more2\n"));
+    expect(slowCalls).toHaveLength(1);
+    expect(resetCalls).toBe(1);
+    expect(rt.modes()).toEqual([2004]);
+    // Re-attach creates a fresh listener: the snapshot contains the paused-time bytes and live frames resume in order.
+    backlog = 0;
+    const resumed: string[] = [];
+    const attached = rt.attach(
+      (d) => resumed.push(d),
+      () => 0,
+      undefined,
+      () => {
+        throw new Error("a drained re-attach must not reset");
+      },
+    );
+    expect(attached.scrollback).toBe(Buffer.from("one\n\x1b[?2004hburst\nmore\nmore2\n").toString("base64"));
+    rt.onFifoChunk(Buffer.from("resumed\n"));
+    expect(resumed).toEqual([Buffer.from("resumed\n").toString("base64")]);
+    expect(slowCalls).toHaveLength(1);
+  });
+
+  it("configures the listener backlog threshold and reset callback per runtime", () => {
+    let clock = 0;
+    const { rt } = setup({ listenerBacklogBytes: 16, resetMinIntervalMs: 1000, now: () => clock });
+    const slowCalls: string[] = [];
+    const resets: number[] = [];
+    rt.attach(
+      (d) => slowCalls.push(d),
+      () => 17,
+      undefined,
+      () => resets.push(clock),
+    );
+    rt.onFifoChunk(Buffer.from("a"));
+    clock = 500;
+    rt.onFifoChunk(Buffer.from("b"));
     expect(slowCalls).toEqual([]);
+    expect(resets).toEqual([0]);
+    clock = 1500;
+    rt.onFifoChunk(Buffer.from("c"));
+    expect(resets).toEqual([0]);
   });
 
   it("close kills the Attach PTY and stops the reader; tmux is not touched (and no respawn after the close)", () => {

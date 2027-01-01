@@ -660,4 +660,64 @@ describe("concurrent tui.attach through one connection", () => {
     tui.onFifoChunk(sessionId, Buffer.from("after\n"));
     expect(sent.filter((m) => m.type === "terminal.output")).toEqual([]);
   });
+
+  it("pauses a slow connection with one reset frame and resumes ordered flow after re-attach", { tags: ["regression"] }, async () => {
+    const { tui, call, conn, sent } = setup(recording().run);
+    const created = await tui.create({ cwd: REAL, name: "demo" });
+    const sessionId = (created as { session: { id: string } }).session.id;
+    const ws = conn.ws as unknown as { bufferedAmount: number };
+    const out = await call("tui.attach", { sessionId });
+    expect(out).toContainEqual(expect.objectContaining({ type: "tui.attach.result", sessionId }));
+    sent.length = 0;
+    tui.onFifoChunk(sessionId, Buffer.from("one\n"));
+    expect(sent).toEqual([{ type: "terminal.output", terminalId: `tui:${sessionId}`, data: Buffer.from("one\n").toString("base64") }]);
+    // Crossing the 4 MiB bufferedAmount threshold stops frames immediately and emits one reset frame instead.
+    ws.bufferedAmount = 4 * 1024 * 1024 + 1;
+    sent.length = 0;
+    tui.onFifoChunk(sessionId, Buffer.from("paused-chunk\n"));
+    expect(sent).toEqual([{ type: "terminal.output", terminalId: `tui:${sessionId}`, data: "", reset: true }]);
+    // While paused there are zero frames and no queue growth (old clients ignoring reset just freeze).
+    sent.length = 0;
+    for (let i = 0; i < 5; i++) tui.onFifoChunk(sessionId, Buffer.from(`paused-${i}\n`));
+    expect(sent).toEqual([]);
+    // After the socket drains, tui.attach atomically replaces the suspended listener and ordered live frames resume.
+    ws.bufferedAmount = 0;
+    const again = await call("tui.attach", { sessionId });
+    expect(again).toContainEqual(expect.objectContaining({ type: "tui.attach.result", sessionId }));
+    sent.length = 0;
+    tui.onFifoChunk(sessionId, Buffer.from("resumed\n"));
+    expect(sent).toEqual([{ type: "terminal.output", terminalId: `tui:${sessionId}`, data: Buffer.from("resumed\n").toString("base64") }]);
+  });
+
+  it("bounds held output during the snapshot at 4 MiB, resets the listener after attach.result, and resumes after re-attach", { tags: ["regression"] }, async () => {
+    const g = gatedAreaSnapshots();
+    const { tui, area, sent } = setup(g.run);
+    const created = await tui.create({ cwd: REAL, name: "demo" });
+    const sessionId = (created as { session: { id: string } }).session.id;
+    g.arm();
+    sent.length = 0;
+    const a = startAttach(area, sessionId, "1");
+    await g.gate(1);
+    // While the snapshot is pending, more than 4 MiB of raw output (~5.3 MiB base64) arrives: held must stay bounded.
+    for (let i = 0; i < 4; i++) tui.onFifoChunk(sessionId, Buffer.alloc(1024 * 1024, 0x61));
+    expect(sent.filter((m) => m.type === "terminal.output")).toEqual([]);
+    g.gates[0]!.release();
+    await a.done;
+    const output = sent.filter((m) => m.type === "terminal.output");
+    expect(output).toEqual([{ type: "terminal.output", terminalId: `tui:${sessionId}`, data: "", reset: true }]);
+    // Snapshot comes before live/reset frames.
+    expect(sent.findIndex((m) => m.type === "tui.attach.result")).toBeLessThan(sent.findIndex((m) => m.type === "terminal.output"));
+    // Paused after the reset: later chunks add no frames or queue.
+    sent.length = 0;
+    tui.onFifoChunk(sessionId, Buffer.from("while-paused\n"));
+    expect(sent.filter((m) => m.type === "terminal.output")).toEqual([]);
+    // Re-attach replaces the suspended listener; frames resume in order after the new snapshot.
+    const b = startAttach(area, sessionId, "2");
+    await g.gate(2);
+    g.gates[1]!.release();
+    await b.done;
+    sent.length = 0;
+    tui.onFifoChunk(sessionId, Buffer.from("after-reattach\n"));
+    expect(sent).toEqual([{ type: "terminal.output", terminalId: `tui:${sessionId}`, data: Buffer.from("after-reattach\n").toString("base64") }]);
+  });
 });
