@@ -1,5 +1,4 @@
 // Multi-step flows used by more than one step (a step never calls another step's text).
-import { basename } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import type { Daemon } from "./daemon.ts";
 import { openSettings, waitConnected } from "./ui.ts";
@@ -32,10 +31,10 @@ export async function openProject(page: Page, path: string): Promise<void> {
   // A late folder-list answer can overwrite the input after it was filled (the dialog then opens the parent folder): fill again until the value holds.
   await expect(async () => {
     await input.fill(typed);
-    await expect(page.getByTestId("open-folder")).toHaveText(`Open ${basename(path)}`);
+    await expect(input).toHaveValue(typed, { timeout: 1_000 });
     await page.waitForTimeout(400);
     await expect(input).toHaveValue(typed, { timeout: 1_000 });
-    await expect(page.getByTestId("open-folder")).toHaveText(`Open ${basename(path)}`, { timeout: 1_000 });
+    await expect(page.getByTestId("open-folder")).toBeEnabled({ timeout: 1_000 });
   }).toPass({ timeout: 30_000 });
   await page.getByTestId("open-folder").click();
   await expect(dialog).toBeHidden();
@@ -72,17 +71,17 @@ export async function closeSettings(page: Page): Promise<void> {
   await expect(dialog).toBeHidden();
 }
 
-/** Opens the Open project dialog, chooses a Side kind (the local Hub or a ready Configured Side) and picks `path` on it. */
-export async function openProjectOnKind(page: Page, kindLabel: string, path: string): Promise<void> {
+/** Opens the Open project dialog, chooses a Side in the shared Side list (Hub or a ready Configured Side) and picks `path` on it. */
+export async function openProjectOnSide(page: Page, sideLabel: string, path: string): Promise<void> {
   const dialog = page.getByTestId("open-project-dialog");
   if (!(await dialog.isVisible())) {
     if (await page.getByTestId("open-drawer").isVisible()) await page.getByTestId("open-drawer").click();
     await page.getByTestId("open-project").click();
   }
   await expect(dialog).toBeVisible();
-  const kind = page.getByTestId("side-kind").filter({ hasText: kindLabel });
-  await expect(kind).toBeVisible({ timeout: 30_000 });
-  await kind.click();
+  const side = page.getByTestId("open-project-side-select");
+  await expect(side).toBeVisible({ timeout: 30_000 });
+  await side.selectOption({ label: sideLabel });
   await openProject(page, path);
 }
 

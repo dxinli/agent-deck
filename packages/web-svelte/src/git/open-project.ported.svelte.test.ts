@@ -109,18 +109,21 @@ describe("side chooser", () => {
   async function renderSides(s: SideInfo[], over: Record<string, unknown> = {}) {
     localStorage.clear();
     const onPick = vi.fn(async (_cwd: string, _side?: string) => {});
-    const onManageSides = vi.fn();
+    root?.unmount();
     const el = document.createElement("div");
     document.body.append(el);
     root = createRoot(el);
     await act(async () =>
-      root!.render(OpenProjectDialog, { open: true, onOpenChange: () => {}, list: sideList, onPick, sides: s, onManageSides, recent: [], sideOf, ...over }),
+      root!.render(OpenProjectDialog, { open: true, onOpenChange: () => {}, list: sideList, onPick, sides: s, recent: [], sideOf, ...over }),
     );
     const input = () => document.querySelector<HTMLInputElement>('[data-testid="folder-input"]');
-    const kinds = () => [...document.querySelectorAll<HTMLElement>('[data-testid="side-kind"]')];
-    const checked = () => kinds().filter((o) => o.getAttribute("aria-checked") === "true").map((o) => collapse(o.textContent));
-    const kind = (name: string) => kinds().find((k) => collapse(k.textContent) === name)!;
-    const target = () => document.querySelector<HTMLElement>('[data-testid="side-target"] > span');
+    const select = () => document.querySelector<HTMLSelectElement>('[data-testid="open-project-side-select"]')!;
+    const options = () => [...select().options].map((o) => [o.value, collapse(o.textContent)]);
+    const choose = (id: string) =>
+      act(async () => {
+        select().value = id;
+        select().dispatchEvent(new Event("change", { bubbles: true }));
+      });
     const type = (v: string) =>
       act(async () => {
         const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
@@ -128,31 +131,35 @@ describe("side chooser", () => {
         input()!.dispatchEvent(new Event("input", { bubbles: true }));
       });
     const click = (el: HTMLElement) => act(async () => el.click());
-    return { input, kinds, checked, kind, target, type, click, onPick, onManageSides };
+    return { input, select, options, choose, type, click, onPick };
   }
 
-  it("offers This machine (Hub) and ready Configured Sides only; off, missing or blocked Sides are absent; Manage Sides opens Settings", async () => {
-    const { kinds, checked, kind, click, onManageSides } = await renderSides([
+  it("offers Hub and ready Configured Sides only; off, missing or blocked Sides are absent; no Manage Sides entry", async () => {
+    const { select, options } = await renderSides([
       S("local", "Windows", "ready", { hostname: "hubbox" }),
       S("wsl:Ubuntu", "WSL: Ubuntu"),
       S("wsl:Off", "WSL: Off", "off"),
       { ...S("docker:dev", "Docker: dev", "off"), missing: true },
       S("ssh:blocked", "SSH: blocked", "ready", { blocked: { reason: "cli_missing", message: "no CLI" } }),
     ]);
-    expect(kinds().map((k) => collapse(k.textContent))).toEqual(["This machine (Hub)", "WSL"]);
-    expect(checked()).toEqual(["This machine (Hub)"]);
-    expect(kind("This machine (Hub)").title).toBe("This machine (Hub) · hubbox");
+    expect(options()).toEqual([
+      ["local", "Hub"],
+      ["wsl:Ubuntu", "WSL: Ubuntu"],
+    ]);
+    expect(select().value).toBe("local");
+    expect(select().title).toBe("Hub · hubbox");
     expect(document.querySelector('[data-testid="side-status"]')).toBeNull();
-    await click(document.querySelector<HTMLElement>('[data-testid="manage-sides"]')!);
-    expect(onManageSides).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-testid="manage-sides"]')).toBeNull();
   });
 
-  it("choosing a ready WSL Side browses its folders and picks on that side; a remembered Side that is gone falls back to this machine", async () => {
+  it("choosing a ready WSL Side browses its folders and picks on that side; a remembered Side that is gone falls back to Hub", async () => {
     const first = await renderSides([S("local", "Windows"), S("wsl:Ubuntu", "WSL: Ubuntu"), S("wsl:Debian", "WSL: Debian", "off")]);
-    expect(first.kinds().map((k) => collapse(k.textContent))).toEqual(["This machine (Hub)", "WSL"]);
+    expect(first.options()).toEqual([
+      ["local", "Hub"],
+      ["wsl:Ubuntu", "WSL: Ubuntu"],
+    ]);
     expect(first.input()!.value).toBe("C:\\Users\\me\\");
-    await first.click(first.kind("WSL"));
-    expect(first.target()!.textContent).toContain("Ubuntu");
+    await first.choose("wsl:Ubuntu");
     expect(first.input()!.value).toBe("/home/u/");
     await first.click(document.querySelector<HTMLElement>('[data-testid="open-folder"]')!);
     expect(first.onPick).toHaveBeenCalledWith("/home/u", "wsl:Ubuntu");
@@ -160,21 +167,20 @@ describe("side chooser", () => {
     root?.unmount();
     localStorage.setItem("agent-deck.side", "wsl:Gone");
     const second = await renderSides([S("local", "Linux"), S("wsl:Off", "WSL: Off", "off")]);
-    expect(second.checked()).toEqual(["This machine (Hub)"]);
-    expect(second.kinds().map((k) => collapse(k.textContent))).toEqual(["This machine (Hub)"]);
+    expect(second.select().value).toBe("local");
+    expect(second.options()).toEqual([["local", "Hub"]]);
   });
 
-  it("typed paths switch between ready Sides and this machine; a ready Docker Side opens the browser on it", async () => {
-    const { input, checked, type } = await renderSides([S("local", "Windows"), S("wsl:Ubuntu", "WSL: Ubuntu")]);
+  it("typed paths switch between ready Sides and Hub; a ready Docker Side opens the browser on it", async () => {
+    const { input, select, type } = await renderSides([S("local", "Windows"), S("wsl:Ubuntu", "WSL: Ubuntu")]);
     await type("/home/u/");
-    expect(checked()).toEqual(["WSL"]);
+    expect(select().value).toBe("wsl:Ubuntu");
     expect(input()!.value).toBe("/home/u/");
     await type("C:\\Users");
-    expect(checked()).toEqual(["This machine (Hub)"]);
+    expect(select().value).toBe("local");
     root?.unmount();
     const d = await renderSides([S("local", "Linux"), S("docker:a", "Docker: a"), S("docker:b", "Docker: b")]);
-    await d.click(d.kind("Docker"));
-    expect(d.target()!.textContent).toContain("a");
+    await d.choose("docker:a");
     expect(d.input()!.value).toBe("/home/u/");
     await d.click(document.querySelector<HTMLElement>('[data-testid="open-folder"]')!);
     expect(d.onPick).toHaveBeenCalledWith("/home/u", "docker:a");

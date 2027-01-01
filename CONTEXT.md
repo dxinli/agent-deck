@@ -33,7 +33,7 @@ _Avoid_: probe, ping, health check
 _Avoid_: local side, itself
 
 **本机（Hub）**:
-Hub 所在的机器及其 Daemon，协议字段值是 `local`。UI 统一显示为“本机”（需要与 Side 并列区分时显示“本机（Hub）”，tooltip / 副标题显示 hostname）；它不是 Side，不计入 Side 数量，不出现在 Settings 的 Side 管理或 Side 发现里。
+Hub 所在的机器及其 Daemon，协议字段值是 `local`。UI 在 Side 列表中统一显示为“Hub”（tooltip / 副标题显示 hostname）；它不是 Side，不计入 Side 数量，不出现在 Settings 的 Side 管理或 Side 发现里。
 _Avoid_: local side, host daemon
 
 **SSH host**:
@@ -297,8 +297,8 @@ _Avoid_: tools tab, tool launcher
 _Avoid_: Filesystem tab, HOME Terminal tab, Databases tab, standalone pane, global page, Tools page
 
 **Side selector**:
-侧栏顶部与 **Tool view** 页头的选择器：选项为 **本机（Hub）** 与就绪的 **Configured Side**（本机带 hostname 提示）。侧栏的会话列表与项目列表只显示所选 **本机（Hub）** 或 **Side**，不做跨 Side 合并；默认本机，按浏览器记住上次选择（ADR-0048）。
-_Avoid_: machine switcher, side filter, side picker（不要把 Open project 里选 cwd 的 Side 选择器混为一谈）
+侧栏顶部、**Open project** 与 **Tool view** 页头共用同一个 Side 列表组件：选项为 **本机（Hub）** 与就绪的 **Configured Side**（本机显示为“Hub”，tooltip / 副标题带 hostname）；只展示可选目标，不提供 Manage Sides 入口（管理统一走 Settings › Sides）。侧栏的会话列表与项目列表只显示所选 **本机（Hub）** 或 **Side**，不做跨 Side 合并；默认本机，按浏览器记住上次选择（ADR-0048）。
+_Avoid_: machine switcher, side filter, side picker
 
 **HOME Terminal**:
 Side 的 HOME 下的 shell 终端，显示在 **Tool view** 的底部 dock（界面标题 “Terminal”）；shell 归 Daemon 内存，不进入 Session 的 **Shell Terminal** pane。

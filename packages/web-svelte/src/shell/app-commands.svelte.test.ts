@@ -186,6 +186,8 @@ describe("commands", () => {
     const dialogText = document.querySelector('[data-testid="open-project-dialog"]')!.textContent ?? "";
     expect(dialogText).not.toContain("glean");
     expect(document.querySelector('[data-testid="side-chooser"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="open-project-side-select"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="manage-sides"]')).toBeNull();
   }, 20_000);
 
   it("a CLI without config dialogs shows them disabled in the palette with the reason, and opens none (GH-54)", async () => {
@@ -230,7 +232,7 @@ describe("commands", () => {
     expect(sent.some((m) => m.type === "mcp.list")).toBe(false);
   });
 
-  it("normal selectors show This machine (Hub) and ready Configured Sides only; Manage Sides opens Settings; Settings removes a Side through side.list and side.remove", async () => {
+  it("normal selectors show Hub and ready Configured Sides only, with no Manage Sides entry; Settings removes a Side through side.list and side.remove", async () => {
     const local: SideInfo = { id: "local", label: "Linux", state: "ready", hostname: "hubbox" };
     const ready: SideInfo = { id: "wsl:Ubuntu", label: "WSL: Ubuntu", state: "ready" };
     const off: SideInfo = { id: "ssh:off", label: "SSH: off", state: "off" };
@@ -252,13 +254,18 @@ describe("commands", () => {
     document.querySelector<HTMLElement>('[data-testid="open-project"]')!.click();
     await vi.waitFor(() => expect(document.querySelector('[data-testid="open-project-dialog"]')).not.toBeNull(), { timeout: 10000 });
     await settle();
-    const kinds = [...document.querySelectorAll<HTMLElement>('[data-testid="side-kind"]')].map((k) => k.textContent!.trim());
-    expect(kinds).toEqual(["This machine (Hub)", "WSL"]);
+    const select = document.querySelector<HTMLSelectElement>('[data-testid="open-project-side-select"]')!;
+    expect([...select.options].map((o) => o.textContent?.trim())).toEqual(["Hub", "WSL: Ubuntu"]);
+    expect(document.querySelector('[data-testid="manage-sides"]')).toBeNull();
     const text = document.querySelector('[data-testid="open-project-dialog"]')!.textContent ?? "";
     expect(text).not.toContain("SSH: off");
     expect(text).not.toContain("Docker: blocked");
-    document.querySelector<HTMLElement>('[data-testid="manage-sides"]')!.click();
+    document.querySelector<HTMLElement>('[data-testid="open-project-dialog"] button[aria-label="Close"]')!.click();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="open-project-dialog"]')).toBeNull(), { timeout: 3000 });
+    document.querySelector<HTMLElement>('[data-testid="open-settings"]')!.click();
     await vi.waitFor(() => expect(document.querySelector('[data-testid="settings-dialog"]')).not.toBeNull(), { timeout: 10000 });
+    document.querySelector<HTMLElement>('[data-testid="settings-group-sides"]')!.click();
+    await settle();
     await vi.waitFor(() => expect(document.querySelector('[data-testid="settings-side-wsl:Ubuntu"]')).not.toBeNull(), { timeout: 10000 });
     expect(document.querySelector('[data-testid="settings-side-local"]')).toBeNull();
     expect(document.querySelector('[data-testid="settings-side-docker:blocked"]')!.textContent).toContain("no tmux");

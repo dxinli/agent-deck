@@ -20,6 +20,7 @@
   } from "@web/app-shell.ts";
   import { machineSideOf, usableSides } from "@web/side-info.ts";
   import PaneFallback from "@/components/app/lazy-dialog-pane-fallback.svelte";
+  import SideList from "@/components/app/side-list.svelte";
   import IconButton from "@/chrome/tabs-bar-icon-button.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import { useApp } from "./app-context.ts";
@@ -138,7 +139,7 @@
     }),
   );
   const side = $derived(app.route.query.side ?? fallbackSide);
-  const sideLabel = (id: string) => (id === LOCAL_SIDE ? t("side.localHub") : (app.conn.sideOf.titleOf(id) ?? sides?.find((s) => s.id === id)?.label ?? id));
+  const sideLabel = (id: string) => app.conn.sideOf.titleOf(id) ?? sides?.find((s) => s.id === id)?.label ?? id;
   const sideHost = (id: string) => (id === LOCAL_SIDE ? sides?.find((s) => s.id === LOCAL_SIDE)?.hostname : undefined);
   const sideTitle = (id: string) => (sideHost(id) ? `${sideLabel(id)} · ${sideHost(id)}` : sideLabel(id));
   // Visited Sides stay mounted so each keeps its own browse state, editor tabs and HOME Terminal shells; the current Side renders first.
@@ -248,25 +249,7 @@
       <h1 class="min-w-0 truncate font-medium text-base" data-testid="tool-view-title">{t("app.toolView.title")}</h1>
       <div class="ml-auto flex shrink-0 items-center gap-1.5">
         {#if available.length > 0}
-          <select
-            class="h-7 max-w-44 shrink-0 cursor-pointer truncate rounded-md border bg-background px-1.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
-            aria-label={t("app.filesystem.sideSelector")}
-            title={sideTitle(side)}
-            value={side}
-            onchange={(e) => selectSide(e.currentTarget.value)}
-            data-testid="tool-view-side-select"
-          >
-            <optgroup label={t("side.local")}>
-              <option value={LOCAL_SIDE} title={sideTitle(LOCAL_SIDE)}>{sideLabel(LOCAL_SIDE)}</option>
-            </optgroup>
-            {#if available.some((s) => s.id !== LOCAL_SIDE)}
-              <optgroup label={t("settings.sides.title")}>
-                {#each available.filter((s) => s.id !== LOCAL_SIDE) as s (s.id)}
-                  <option value={s.id} title={sideTitle(s.id)}>{sideLabel(s.id)}</option>
-                {/each}
-              </optgroup>
-            {/if}
-          </select>
+          <SideList sides={available} value={side} onChange={selectSide} ariaLabel={t("app.filesystem.sideSelector")} testId="tool-view-side-select" class="max-w-44 shrink-0" />
         {:else}
           <span class="max-w-44 shrink-0 truncate px-1 text-muted-foreground text-xs" title={sideTitle(side)} data-testid="tool-view-side-label">{sideLabel(side)}</span>
         {/if}

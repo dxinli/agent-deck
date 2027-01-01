@@ -155,68 +155,67 @@ describe("side chooser", () => {
     if (!path) return [{ name: "C:\\Users\\me", path: "C:\\Users\\me", isDir: true }];
     return (winTree[path] ?? []).map((name) => ({ name, path: `${path}\\${name}`, isDir: true }));
   });
-  const kinds = () => [...document.querySelectorAll<HTMLElement>('[data-testid="side-kind"]')];
-  const kind = (name: string) => kinds().find((k) => k.textContent!.trim() === name)!;
-  const checked = () => kinds().filter((o) => o.getAttribute("aria-checked") === "true").map((o) => o.textContent!.trim());
+  const chooser = () => q<HTMLSelectElement>("open-project-side-select")!;
+  const options = () => [...chooser().options].map((o) => [o.value, o.textContent!.trim()]);
+  const choose = async (id: string) => {
+    chooser().value = id;
+    chooser().dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+  };
   const withSides = (s: SideInfo[], over: Record<string, unknown> = {}) => render({ list: sideList, sides: s, ...over });
 
-  it("offers This machine (Hub) and ready Configured Sides only; off or blocked Sides are absent; Manage Sides opens Settings", async () => {
-    const onManageSides = vi.fn();
-    await withSides(
-      [
-        S("local", "Windows", "ready", { hostname: "hubbox" }),
-        S("wsl:Ubuntu", "WSL: Ubuntu", "ready"),
-        S("wsl:Off", "WSL: Off", "off"),
-        S("docker:dev", "Docker: dev", "ready"),
-        S("ssh:blocked", "SSH: blocked", "ready", { blocked: { reason: "tmux_missing", message: "no tmux" } }),
-      ],
-      { onManageSides },
-    );
-    expect(kinds().map((o) => o.textContent!.trim())).toEqual(["This machine (Hub)", "WSL", "Docker"]);
-    expect(checked()).toEqual(["This machine (Hub)"]);
-    expect(kind("This machine (Hub)").title).toBe("This machine (Hub) · hubbox");
+  it("offers Hub and ready Configured Sides only; off or blocked Sides are absent; no Manage Sides entry", async () => {
+    await withSides([
+      S("local", "Windows", "ready", { hostname: "hubbox" }),
+      S("wsl:Ubuntu", "WSL: Ubuntu", "ready"),
+      S("wsl:Off", "WSL: Off", "off"),
+      S("docker:dev", "Docker: dev", "ready"),
+      S("ssh:blocked", "SSH: blocked", "ready", { blocked: { reason: "tmux_missing", message: "no tmux" } }),
+    ]);
+    expect(options()).toEqual([
+      ["local", "Hub"],
+      ["wsl:Ubuntu", "WSL: Ubuntu"],
+      ["docker:dev", "Docker: dev"],
+    ]);
+    expect(chooser().value).toBe("local");
+    expect(chooser().title).toBe("Hub · hubbox");
+    expect(q("manage-sides")).toBeNull();
     expect(q("side-status")).toBeNull();
     expect(q("side-install")).toBeNull();
-    await click(q("manage-sides"));
-    expect(onManageSides).toHaveBeenCalledTimes(1);
   });
 
   it("choosing a ready WSL Side browses its folders and picks on that side; only ready Sides are offered", async () => {
     const props = await withSides([S("local", "Windows"), S("wsl:Ubuntu", "WSL: Ubuntu"), S("wsl:Debian", "WSL: Debian", "off")]);
-    expect(kinds().map((o) => o.textContent!.trim())).toEqual(["This machine (Hub)", "WSL"]);
-    expect(q("side-target")).toBeNull();
+    expect(options()).toEqual([
+      ["local", "Hub"],
+      ["wsl:Ubuntu", "WSL: Ubuntu"],
+    ]);
     expect(input().value).toBe("C:\\Users\\me\\");
-    await click(kind("WSL"));
-    expect(q("side-target")!.textContent).toContain("Ubuntu");
+    await choose("wsl:Ubuntu");
+    expect(chooser().value).toBe("wsl:Ubuntu");
     expect(input().value).toBe("/home/u/");
     await click(q("open-folder"));
     expect(props.onPick).toHaveBeenCalledWith("/home/u", "wsl:Ubuntu");
     expect(localStorage.getItem("agent-deck.side")).toBe("wsl:Ubuntu");
   });
 
-  it("the arrow keys move the focus between the kinds without choosing one", async () => {
-    await withSides([S("local", "Windows"), S("wsl:Ubuntu", "WSL: Ubuntu"), S("docker:a", "Docker: a")]);
-    kind("This machine (Hub)").focus();
-    await key(kind("This machine (Hub)"), "ArrowRight");
-    expect(document.activeElement).toBe(kind("WSL"));
-    expect(checked()).toEqual(["This machine (Hub)"]);
-    await key(kind("WSL"), "End");
-    expect(document.activeElement).toBe(kind("Docker"));
-  });
-
-  it("a typed path picks its ready Side: /home goes to WSL, C:\\ back to this machine", async () => {
+  it("a typed path picks its ready Side: /home goes to WSL, C:\\ back to Hub", async () => {
     await withSides([S("local", "Windows"), S("wsl:Ubuntu", "WSL: Ubuntu")]);
     await type("/home/u/");
-    expect(checked()).toEqual(["WSL"]);
+    expect(chooser().value).toBe("wsl:Ubuntu");
     expect(input().value).toBe("/home/u/");
     await type("C:\\Users");
-    expect(checked()).toEqual(["This machine (Hub)"]);
+    expect(chooser().value).toBe("local");
   });
 
-  it("a ready Docker Side opens the browser on it after choosing its kind; unavailable kinds are absent", async () => {
+  it("a ready Docker Side opens the browser on it; unavailable Sides are absent", async () => {
     const props = await withSides([S("local", "Linux"), S("docker:a", "Docker: a"), S("docker:b", "Docker: b"), S("docker:off", "Docker: off", "off")]);
-    await click(kind("Docker"));
-    expect(q("side-target")!.textContent).toContain("a");
+    expect(options()).toEqual([
+      ["local", "Hub"],
+      ["docker:a", "Docker: a"],
+      ["docker:b", "Docker: b"],
+    ]);
+    await choose("docker:a");
     expect(input().value).toBe("/home/u/");
     await click(q("open-folder"));
     expect(props.onPick).toHaveBeenCalledWith("/home/u", "docker:a");

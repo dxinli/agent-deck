@@ -78,7 +78,6 @@ export default {
   "settings.sides.updateLabel": "Update {name} automatically",
   "settings.sides.needsStart": "Needs Auto-start",
   "settings.sides.hint": "Auto-start connects the Side at every start of Agent Deck and starts an Agent Deck there when none runs; off keeps it configured but only manually retries or reattaches it. Auto-update installs a new Agent Deck build from the bundle only; npm is never run inside a Side. Remove clears only this Hub's records and connection: the Side's daemon, sessions, projects and data stay, and labels and project overrides are kept.",
-  "settings.sides.manage": "Manage Sides…",
   "settings.sides.remove": "Remove Side",
   "settings.sides.removeLabel": "Remove {name} from this Hub",
   "settings.sides.addSide": "Add Side",
@@ -444,7 +443,7 @@ export default {
   "side.dockerDown": "Docker is not running. Start Docker, then reopen this dialog.",
   "side.dockerEmpty": "No running containers. Start one, then reopen this dialog.",
   "side.local": "This machine",
-  "side.localHub": "This machine (Hub)",
+  "side.localHub": "Hub",
   "side.hubShort": "Hub",
 
   // keep-awake-button.tsx, keep-awake.ts

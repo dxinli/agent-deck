@@ -29,8 +29,6 @@
     list: (path?: string, side?: string) => Promise<FsEntry[]>;
     onPick: (cwd: string, side?: string) => Promise<unknown>;
     sides?: SideInfo[];
-    /** Opens Settings › Sides: the one place to add, check, install, remove, retry or update Sides. */
-    onManageSides?: () => void;
     /** Side of a recent project. */
     sideOf?: (cwd: string) => string;
     /** Projects that are not added but have sessions, newest first: offered above the folders (OpenCode's "Recent projects"). */
@@ -39,7 +37,7 @@
     finalFocus?: HTMLElement | null /* bindable: ref -> $bindable element */;
   }
 
-  let { open, onOpenChange, list, onPick, recent, finalFocus = $bindable(), sides: listed, onManageSides, sideOf = () => LOCAL_SIDE, mode = "open", onCreate, onClone, onCancelClone }: Props = $props();
+  let { open, onOpenChange, list, onPick, recent, finalFocus = $bindable(), sides: listed, sideOf = () => LOCAL_SIDE, mode = "open", onCreate, onClone, onCancelClone }: Props = $props();
 
   // Normal Open project only offers this Hub and ready Configured Sides (ADR-0048); everything else lives in Settings.
   const sides = $derived(usableSides(listed));
@@ -92,7 +90,7 @@
     </div>
     {#if mode === "clone"}<UrlField {form} />{/if}
     {#if listed}
-      <SidePicker bind:input {list} onPick={pick} recent={shownRecent} {mode} {form} {sides} {sideOf} {onManageSides} />
+      <SidePicker bind:input {list} onPick={pick} recent={shownRecent} {mode} {form} {sides} {sideOf} />
     {:else}
       <Browser bind:input {list} onPick={pick} recent={mode === "open" ? recent : []} footer={mode === "open" ? undefined : projectFooter} locked={form.running} />
     {/if}

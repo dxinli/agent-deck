@@ -56,10 +56,6 @@
     onPick: act.openProject,
     recent: app.conn.recentProjects,
     sides: app.conn.sides,
-    onManageSides: () => {
-      act.openingProject = false;
-      app.cmds.openSettingsGroup("sides");
-    },
     sideOf: app.conn.sideOf.sideOf,
   }}
 />
