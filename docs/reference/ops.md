@@ -156,6 +156,10 @@ pi --version                # Pi CLI
 - Codex / Pi 的 CLI 路径和家目录通过它们自己的环境变量（`CODEX_HOME`、`PI_CODING_AGENT_DIR`、`PI_CODING_AGENT_SESSION_DIR`）配置。
 - 缺某个 CLI 只影响该 CLI 的会话创建；其它 CLI 照常。
 
+## 前端配置
+
+- Transcript 默认保留 5,000 个已加载 `Part`，可通过构建/开发期环境变量 `VITE_MAX_LOADED_TRANSCRIPT_PARTS`（正整数）覆盖；不新增 Settings 字段。
+
 ## Databases 与 Data endpoint
 
 - Databases 是统一 **Tool view**（`/tools`；旧 `/tools/databases` 重定向到 `/tools` 并展开该面板）的右侧面板，只显示 **Machine** 区（Linux/WSL 宿主服务 + Docker 容器），不显示 **Projects** 区；Project 类来源由工作台 **Project Databases** Pane 展示。首次展开面板或 Refresh 时扫描，不做后台常驻监视。详细发现规则、身份合并和 DSN 映射见 `docs/architecture/databases.md`。

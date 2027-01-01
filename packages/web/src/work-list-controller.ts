@@ -11,6 +11,30 @@ import {
 } from "@agent-deck/protocol";
 import { dirName, joinPath } from "./paths.ts";
 
+// Lightweight standard User Timing instrumentation (ADR-0050 §8): stable prefixed names, no serialization or
+// per-call string building, guarded when the Performance API is unavailable and never throwing into the caller.
+const TIMING_ENSURE = "agent-deck:work-list:ensure";
+const TIMING_ENSURE_START = "agent-deck:work-list:ensure-start";
+const TIMING_ENSURE_END = "agent-deck:work-list:ensure-end";
+const TIMING_REFRESH = "agent-deck:work-list:refresh";
+const TIMING_REFRESH_START = "agent-deck:work-list:refresh-start";
+const TIMING_REFRESH_END = "agent-deck:work-list:refresh-end";
+
+const markTiming = (name: string): void => {
+  if (typeof performance === "undefined" || typeof performance.mark !== "function") return;
+  try {
+    performance.mark(name);
+  } catch {}
+};
+
+const finishTiming = (name: string, startMark: string, endMark: string): void => {
+  markTiming(endMark);
+  if (typeof performance === "undefined" || typeof performance.measure !== "function") return;
+  try {
+    performance.measure(name, startMark, endMark);
+  } catch {}
+};
+
 export type WorkListRequestMessage = { type: "work.list"; cwd: string; filter: WorkFilter; fresh?: true };
 export type WorkListRequest = (msg: WorkListRequestMessage) => Promise<WorkListResult>;
 
@@ -118,10 +142,12 @@ export class WorkListController {
   /** Applies the view (cwd/filter/visibility): switches keys from cache when needed and triggers one revalidation. */
   sync({ cwd, filter, visible }: WorkListSyncInput): WorkListSyncResult {
     if (this.disposed) return { keyChanged: false, cwdChanged: false, requested: false };
+    markTiming(TIMING_ENSURE_START);
     if (!cwd || !visible) {
       if (this.st.visible !== visible || (cwd && this.st.cwd !== cwd) || (cwd && this.st.filter !== filter)) {
         this.emit({ visible, ...(cwd ? { cwd, filter } : {}) });
       }
+      finishTiming(TIMING_ENSURE, TIMING_ENSURE_START, TIMING_ENSURE_END);
       return { keyChanged: false, cwdChanged: false, requested: false };
     }
     const key = workListKey(cwd, filter);
@@ -149,6 +175,7 @@ export class WorkListController {
     }
     let requested = false;
     if (this.st.visible && this.st.revalidatedKey !== key) requested = this.start(key, cwd, filter, false);
+    finishTiming(TIMING_ENSURE, TIMING_ENSURE_START, TIMING_ENSURE_END);
     return { keyChanged, cwdChanged, requested };
   }
 
@@ -157,7 +184,12 @@ export class WorkListController {
     if (this.disposed) return false;
     const key = workListKey(cwd, filter);
     if (this.st.loadedKey !== key) return false;
-    return this.start(key, cwd, filter, fresh);
+    markTiming(TIMING_REFRESH_START);
+    try {
+      return this.start(key, cwd, filter, fresh);
+    } finally {
+      finishTiming(TIMING_REFRESH, TIMING_REFRESH_START, TIMING_REFRESH_END);
+    }
   }
 
   /** Drops cached lists for a Project cwd and marks the current key for revalidation on next sync. */

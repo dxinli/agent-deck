@@ -250,3 +250,37 @@ describe("workWatchPaths", () => {
     expect(workListCacheGet(owner, "/p18\u0000open")).toBeDefined();
   });
 });
+
+describe("User Timing instrumentation", () => {
+  it("records ensure/refresh measures and skips unloaded-key/disposed paths", async () => {
+    performance.clearMarks();
+    performance.clearMeasures();
+    const ensure = () => performance.getEntriesByName("agent-deck:work-list:ensure", "measure");
+    const refresh = () => performance.getEntriesByName("agent-deck:work-list:refresh", "measure");
+    const h = setup();
+    h.controller.sync({ cwd: "/p", filter: "open", visible: true });
+    await flush();
+    expect(ensure()).toHaveLength(1);
+    expect(performance.getEntriesByName("agent-deck:work-list:ensure-start")).toHaveLength(1);
+    expect(performance.getEntriesByName("agent-deck:work-list:ensure-end")).toHaveLength(1);
+    expect(ensure()[0]!.duration).toBeGreaterThanOrEqual(0);
+    expect(refresh()).toHaveLength(0);
+
+    // Reloading a key that is not loaded is an edge no-op with no refresh measure.
+    expect(h.controller.reload({ cwd: "/q", filter: "open" })).toBe(false);
+    expect(refresh()).toHaveLength(0);
+    expect(h.controller.reload({ cwd: "/p", filter: "open", fresh: true })).toBe(true);
+    await flush();
+    expect(refresh()).toHaveLength(1);
+    expect(performance.getEntriesByName("agent-deck:work-list:refresh-start")).toHaveLength(1);
+    expect(performance.getEntriesByName("agent-deck:work-list:refresh-end")).toHaveLength(1);
+    expect(refresh()[0]!.duration).toBeGreaterThanOrEqual(0);
+
+    // Disposed controller records nothing for later sync/reload.
+    h.controller.dispose();
+    expect(h.controller.sync({ cwd: "/p", filter: "open", visible: true }).requested).toBe(false);
+    expect(h.controller.reload({ cwd: "/p", filter: "open" })).toBe(false);
+    expect(ensure()).toHaveLength(1);
+    expect(refresh()).toHaveLength(1);
+  });
+});

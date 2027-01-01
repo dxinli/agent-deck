@@ -382,6 +382,45 @@ describe("Pi transcript reader", () => {
     expect(texts).toEqual(["First prompt", "Working on it", "Fork prompt", "Fork answer"]);
   });
 
+  it("keeps conversion output identical across incremental appends and branch switches after >5k rows window eviction", { tags: ["contract"] }, async () => {
+    const lines = [entry({ type: "session", version: 3, id: "sess-big", timestamp: "2026-12-22T00:00:00.000Z", cwd: "/work/app" })];
+    let parent: string | null = null;
+    for (let i = 0; i < 5200; i++) {
+      lines.push(entry({ type: "message", id: `m${i}`, parentId: parent, message: { role: "user", content: `prompt ${i}` } }));
+      parent = `m${i}`;
+    }
+    const file = tempFile(lines);
+    const ref = { file, id: "sess-big", cwd: "/work/app" };
+    const reader = createPiTranscriptReader();
+    const first = await reader.page(ref, { limit: 5 });
+    expect(first.parts.map((p) => p.id)).toEqual(["m5195", "m5196", "m5197", "m5198", "m5199"]);
+
+    // Append on the active branch after the linear parents/ids window has evicted early rows.
+    appendFileSync(
+      file,
+      [
+        entry({ type: "message", id: "m5200", parentId: "m5199", message: { role: "user", content: "prompt 5200" } }),
+        entry({ type: "message", id: "m5201", parentId: "m5200", message: { role: "user", content: "prompt 5201" } }),
+      ]
+        .map((l) => l + "\n")
+        .join(""),
+    );
+    const appended = await reader.page(ref, { limit: 5 });
+    expect(appended.parts.map((p) => p.id)).toEqual(["m5197", "m5198", "m5199", "m5200", "m5201"]);
+    const fresh = createPiTranscriptReader();
+    expect(appended.parts).toEqual((await fresh.page(ref, { limit: 5 })).parts);
+
+    // An anchor whose branch ids were evicted falls back to the full streaming scan with the same parts.
+    const anchored = await reader.page(ref, { anchor: "m1000", limit: 2 });
+    expect(anchored.parts.map((p) => p.id)).toEqual(["m1000", "m1001"]);
+
+    // A branch switch appended after eviction rebuilds and matches a fresh reader byte for byte.
+    appendFileSync(file, entry({ type: "message", id: "fork", parentId: "m5198", message: { role: "user", content: "fork prompt" } }) + "\n");
+    const forked = await reader.page(ref, { limit: 5 });
+    expect(forked.parts.map((p) => p.id)).toEqual(["m5195", "m5196", "m5197", "m5198", "fork"]);
+    expect(forked.parts).toEqual((await createPiTranscriptReader().page(ref, { limit: 5 })).parts);
+  });
+
   it("converts the recorded session fixture to the same complete Part sequence", { tags: ["contract"] }, async () => {
     const file = tempFile(sessionLines());
     const reader = createPiTranscriptReader({ modelWindowOf: (_p, model) => (model === "mock-1" ? 100000 : undefined) });

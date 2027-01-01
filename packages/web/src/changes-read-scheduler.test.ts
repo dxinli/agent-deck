@@ -228,3 +228,55 @@ describe("ChangesReadScheduler sides reads", () => {
     expect(side?.error).toContain("Binary");
   });
 });
+
+describe("User Timing instrumentation", () => {
+  it("records schedule/read measures for current replies and skips stale/disposed paths", async () => {
+    performance.clearMarks();
+    performance.clearMeasures();
+    const schedule = () => performance.getEntriesByName("agent-deck:changes-read:schedule", "measure");
+    const read = () => performance.getEntriesByName("agent-deck:changes-read:read", "measure");
+    const slow = deferred<{ content: string }>();
+    const fast = deferred<{ content: string }>();
+    let n = 0;
+    const h = manualScheduler(() => (++n === 1 ? slow.promise : fast.promise));
+    h.scheduler.syncSession([{ path: "/p/a.ts", version: "1" }]);
+    expect(schedule()).toHaveLength(1);
+    expect(performance.getEntriesByName("agent-deck:changes-read:read-start")).toHaveLength(1);
+    expect(read()).toHaveLength(0);
+
+    h.scheduler.syncSession([{ path: "/p/a.ts", version: "2" }]);
+    expect(schedule()).toHaveLength(2);
+    expect(performance.getEntriesByName("agent-deck:changes-read:read-start")).toHaveLength(2);
+
+    fast.resolve({ content: "new" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(read()).toHaveLength(1);
+    expect(read()[0]!.duration).toBeGreaterThanOrEqual(0);
+
+    // The stale older reply is ignored and records no read measure.
+    slow.resolve({ content: "old" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(read()).toHaveLength(1);
+    for (const entry of schedule()) expect(entry.duration).toBeGreaterThanOrEqual(0);
+    expect(performance.getEntriesByName("agent-deck:changes-read:schedule-start")).toHaveLength(2);
+    expect(performance.getEntriesByName("agent-deck:changes-read:schedule-end")).toHaveLength(2);
+
+    // Disposed scheduler ignores syncSession without recording another schedule measure.
+    h.scheduler.dispose();
+    h.scheduler.syncSession([{ path: "/p/b.ts", version: "1" }]);
+    expect(schedule()).toHaveLength(2);
+  });
+
+  it("records a schedule measure for sides reads", async () => {
+    performance.clearMarks();
+    performance.clearMeasures();
+    const h = manualScheduler((msg) => (msg.type === "git.fileAt" ? { content: "a\n" } : { content: "a\nb\n" }));
+    h.scheduler.syncSides(baseInput());
+    expect(performance.getEntriesByName("agent-deck:changes-read:schedule", "measure")).toHaveLength(1);
+    await settle();
+    expect(performance.getEntriesByName("agent-deck:changes-read:read", "measure")).toHaveLength(1);
+    expect(performance.getEntriesByName("agent-deck:changes-read:read", "measure")[0]!.duration).toBeGreaterThanOrEqual(0);
+  });
+});

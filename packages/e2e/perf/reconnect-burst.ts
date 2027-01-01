@@ -27,6 +27,7 @@ import WebSocket from "ws";
 
 import {
   collectEnvMeta,
+  collectPageUserTiming,
   compareGate,
   loadBaseline,
   longTaskGate,
@@ -1452,6 +1453,7 @@ async function runWorkbenchSuite(): Promise<number> {
     // --- report, gate, exit code --------------------------------------------------------------------------------------
     const finalMemory = await sampleMemory("final");
     const lastPerf = await pagePerf();
+    const userTiming = await collectPageUserTiming(page);
     const lifecycle = { creates: sessionIds.length, attachRequests: observed.attachRequests, detachRequests: observed.detachRequests };
     const needsDetach = opt.suites.has("c") || opt.suites.has("d");
     if (lifecycle.creates < 12 || lifecycle.attachRequests < 12 || (needsDetach && lifecycle.detachRequests === 0)) {
@@ -1509,6 +1511,7 @@ async function runWorkbenchSuite(): Promise<number> {
       metrics: metricMap,
       memory: memoryReports,
       longTasks: longTaskReports,
+      userTiming,
     };
     let gate: GateResult | undefined;
     let gateFailed = Object.values(memoryReports).some((m) => m.status === "FAIL") || Object.values(longTaskReports).some((l) => l.status === "FAIL");
@@ -2087,6 +2090,7 @@ if (process.send) process.send({ type: "ready", port: address.port, pid: process
       },
     };
     const longTasks = { e: ltGate };
+    const userTiming = await collectPageUserTiming(page);
     const report = {
       label: opt.label,
       date: new Date().toISOString(),
@@ -2116,6 +2120,7 @@ if (process.send) process.send({ type: "ready", port: address.port, pid: process
       memory,
       longTasks,
       metrics: metricMap,
+      userTiming,
       verificationErrors,
       page: { longTaskTotal: rounds.reduce((a, row) => a + ((row.longTasks as number[])?.length ?? 0), 0), errorCount: pageErrors.length },
     };
