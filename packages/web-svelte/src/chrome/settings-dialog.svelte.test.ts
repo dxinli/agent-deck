@@ -121,6 +121,23 @@ describe("Settings dialog", () => {
     expect(document.activeElement).toBe(q("settings-group-help"));
   });
 
+  it("Files & Git shows the Provider section with Claude, Codex and Pi file selection entries", async () => {
+    const { q, pick } = await render();
+    pick("files");
+    expect(q("settings-provider")).not.toBeNull();
+    expect(q("settings-provider")!.closest("[data-testid='settings-panel']")).not.toBeNull();
+    for (const id of [
+      "settings-provider-claude-file",
+      "settings-provider-codex-config",
+      "settings-provider-codex-catalog",
+      "settings-provider-pi-models",
+      "settings-provider-pi-settings",
+    ]) {
+      expect(q(id), id).not.toBeNull();
+    }
+    expect((q("settings-provider-claude-apply") as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("a switch saves its own patch; a refused save shows the daemon's error in a banner", async () => {
     const { q, pick, calls, props } = await render();
     pick("general");

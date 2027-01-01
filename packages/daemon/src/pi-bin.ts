@@ -1,6 +1,7 @@
 // Where the Pi CLI comes from (ADR-0014): the user's own `pi` on PATH (or PI_UI_PI_BIN overriding
 // it). agent-deck never bundles or installs a CLI.
 import { existsSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 
 const namesOf = (platform: NodeJS.Platform) => (platform === "win32" ? ["pi.exe", "pi.cmd", "pi.bat", "pi"] : ["pi"]);
@@ -48,4 +49,4 @@ export const PI_MISSING_HINT = "Install Pi CLI (https://pi.dev) and make sure `p
 export const PI_MIN_VERSION = "1.11.0";
 
 /** The Pi agent directory (`PI_CODING_AGENT_DIR` or `~/.pi/agent`). */
-export const piAgentDir = (env: NodeJS.ProcessEnv = process.env): string => env.PI_CODING_AGENT_DIR?.trim() || join(env.HOME ?? "", ".pi", "agent");
+export const piAgentDir = (env: NodeJS.ProcessEnv = process.env): string => env.PI_CODING_AGENT_DIR?.trim() || join(env.HOME?.trim() || homedir(), ".pi", "agent");

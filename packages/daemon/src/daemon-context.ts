@@ -68,7 +68,10 @@ export type DaemonContext = {
   refused(p: string): boolean;
   roots: string[];
   missingInRoots(path: unknown): boolean;
+  /** User-level CLI config directories of this daemon's machine (Provider apply targets, ADR-0049). */
   claudeDir: string;
+  codexHome: string;
+  piAgentDir: string;
   // Git and worktrees
   git: GitRequestContext;
   statusOf(cwd: string): ReturnType<typeof gitStatus>;
