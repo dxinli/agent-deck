@@ -347,6 +347,27 @@ it("attaches on mount: reset then the decoded snapshot, then live frames decoded
   expect(t.written[2]![t.written[2]!.length - 1]).toBe(0xff); // the lone 0xff is not U+FFFD
 });
 
+it("a reset frame from a paused slow listener re-attaches once through the existing snapshot replay path", { tags: ["regression"] }, async () => {
+  const c = fakeClient();
+  await render(c);
+  await flush();
+  const t = xterm.all[0]!;
+  expect(attaches(c)).toBe(1);
+  expect(t.resets).toBe(1);
+  expect(t.written).toEqual([bytes("older\n")]);
+  // The daemon paused the stream and sent data: "" with reset: true; no bytes are written for it, instead the
+  // controller runs its existing fresh tui.attach + snapshot replay path (the replay guard resets the terminal).
+  c.emit({ type: "terminal.output", terminalId: "tui:tui-s1", data: "", reset: true } as never);
+  await flush();
+  expect(attaches(c)).toBe(2);
+  expect(t.resets).toBe(2);
+  expect(t.written).toEqual([bytes("older\n")]);
+  // Live frames continue on the restored screen.
+  c.emit({ type: "terminal.output", terminalId: "tui:tui-s1", data: Buffer.from("live\n").toString("base64") } as never);
+  await flush();
+  expect(t.written).toEqual([bytes("older\n"), bytes("live\n")]);
+});
+
 it("a refused attach surfaces its error in the header", async () => {
   const c = fakeClient();
   c.request = vi.fn(async () => {

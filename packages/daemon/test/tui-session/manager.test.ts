@@ -320,6 +320,54 @@ describe("registry, attach and the tui: terminal routing", () => {
     }
   });
 
+  it("honors a configurable held budget: snapshot-time overflow pauses with one reset frame and drops held frames", { tags: ["regression"] }, async () => {
+    const g = gatedSnapshots();
+    const { mgr } = setup({ run: g.run, heldMaxBytes: 8 });
+    const created = await mgr.create({ cwd: REAL, name: "demo" });
+    const id = (created as { session: { id: string } }).session.id;
+    g.arm();
+    const outputs: string[] = [];
+    let resets = 0;
+    const a = mgr.attach(id, {}, { onOutput: (d) => outputs.push(d), onReset: () => resets++ });
+    await g.gate(1);
+    mgr.onFifoChunk(id, Buffer.from("1234567890")); // base64 is 16 bytes: over the configured 8-byte held budget
+    g.gates[0]!.release();
+    const attached = await a;
+    if (!("code" in attached)) attached.flush();
+    expect(resets).toBe(1);
+    expect(outputs).toEqual([]);
+    // Paused: more output is neither delivered nor accumulated, and no reset storm follows.
+    mgr.onFifoChunk(id, Buffer.from("after"));
+    expect(outputs).toEqual([]);
+    expect(resets).toBe(1);
+  });
+
+  it("honors a configurable listener backlog threshold and resumes ordered output after re-attach", { tags: ["regression"] }, async () => {
+    const { mgr } = setup({ listenerBacklogBytes: 8 });
+    const created = await mgr.create({ cwd: REAL, name: "demo" });
+    const id = (created as { session: { id: string } }).session.id;
+    const owner = {};
+    let backlog = 0;
+    const outputs: string[] = [];
+    let resets = 0;
+    const attached = await mgr.attach(id, owner, { onOutput: (d) => outputs.push(d), onReset: () => resets++, backlog: () => backlog });
+    if (!("code" in attached)) attached.flush();
+    backlog = 9;
+    mgr.onFifoChunk(id, Buffer.from("x"));
+    expect(outputs).toEqual([]);
+    expect(resets).toBe(1);
+    mgr.onFifoChunk(id, Buffer.from("y"));
+    expect(outputs).toEqual([]);
+    expect(resets).toBe(1);
+    backlog = 0;
+    const resumed: string[] = [];
+    const again = await mgr.attach(id, owner, { onOutput: (d) => resumed.push(d), backlog: () => backlog });
+    if (!("code" in again)) again.flush();
+    mgr.onFifoChunk(id, Buffer.from("one\n"));
+    mgr.onFifoChunk(id, Buffer.from("two\n"));
+    expect(resumed).toEqual([Buffer.from("one\n").toString("base64"), Buffer.from("two\n").toString("base64")]);
+  });
+
   it("list rows carry the state, the cwd, the terminal id and the transcript flag", async () => {
     const { mgr } = setup();
     await mgr.create({ cwd: REAL, name: "demo" });

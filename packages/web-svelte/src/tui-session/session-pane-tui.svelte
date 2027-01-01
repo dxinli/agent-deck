@@ -205,9 +205,10 @@
   // base64 on the wire (raw pane bytes are not UTF-8): the bytes go to xterm.write as they are. A string would be
   // read as UTF-16 code points, turning CJK/emoji into Latin-1 garbage (C8).
   const replay = (scrollback: string) => decodeTuiOutput(scrollback);
-  const subscribeOutput = (listener: (data: string | Uint8Array) => void) =>
+  const subscribeOutput = (listener: (data: string | Uint8Array) => void, onReset?: () => void) =>
     client.onTerminal((m) => {
       if (m.type !== "terminal.output" || m.terminalId !== termId) return;
+      if (m.reset) return void onReset?.();
       listener(decodeTuiOutput(m.data));
     });
   /** Another view resized the pane: live frames are laid out for that grid, so this xterm follows it. */

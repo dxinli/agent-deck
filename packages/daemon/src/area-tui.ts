@@ -40,6 +40,7 @@ export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTy
     const terminalId = tuiTerminalId(msg.sessionId);
     const attached = await tui.attach(msg.sessionId, conn.ws, {
       onOutput: (data) => conn.send({ type: "terminal.output", terminalId, data }),
+      onReset: () => conn.send({ type: "terminal.output", terminalId, data: "", reset: true }),
       onResize: (cols, rows) => conn.send({ type: "terminal.geometry", terminalId, cols, rows }),
       backlog: () => conn.ws.bufferedAmount,
     });

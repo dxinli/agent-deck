@@ -72,8 +72,10 @@
     /** `cols`/`rows`: the grid the snapshot and live frames are laid out for (a TUI attach result). The view resizes its
      *  xterm to that grid before writing the snapshot, so a snapshot of a wider/taller pane is never clipped. */
     attach(): Promise<{ scrollback: string; cols?: number; rows?: number }>;
-    /** Registers the live-frame listener (UTF-8 text for the shell, bytes for the TUI); the view writes them into its own xterm. */
-    subscribeOutput(listener: (data: string | Uint8Array) => void): () => void;
+    /** Registers the live-frame listener (UTF-8 text for the shell, bytes for the TUI); the view writes them into its own xterm.
+     *  `onReset` is called for a slow-listener reset frame (data: "" with reset: true): the controller re-attaches and
+     *  replays a fresh snapshot through the existing attach/replay path. */
+    subscribeOutput(listener: (data: string | Uint8Array) => void, onReset?: () => void): () => void;
     /** Registers the pane-geometry listener (a TUI session resized by another view): its live frames are laid out for the
      *  new `cols` x `rows`, so the terminal grid follows without sending a resize. */
     subscribeGeometry?(listener: (cols: number, rows: number) => void): () => void;
@@ -805,7 +807,10 @@
         // Paste: the browser's paste event, which xterm turns into input (bracketed paste when the shell asks).
         return !(mod && k === "v");
       });
-      const off = subscribeOutput((data) => tm.write(data));
+      const off = subscribeOutput(
+        (data) => tm.write(data),
+        () => runAttachEffects(attachCtl.send({ type: "reset" })),
+      );
       // Touch input (phones): the terminal owns every one-finger drag (the wrapper and xterm layers have touch-action: none).
       // A vertical drag is cancelled from its first
       // movement (the browser's touch slop must not claim it for pan, pull-to-refresh or a page reload), and its travel
