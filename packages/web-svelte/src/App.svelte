@@ -50,9 +50,8 @@
     split?: Split;
     splitShown?: boolean;
     onResizeSplit?: (ratio: number) => void;
-    /** `data-phase` and `data-just-finished` of the session area. */
+    /** `data-phase` of the session area. */
     phase?: string;
-    justFinished?: boolean;
     /** Bindable element: the session area (width for split fit). */
     areaEl?: HTMLElement | null;
     // Slots
@@ -113,7 +112,6 @@
     splitShown = false,
     onResizeSplit = () => {},
     phase,
-    justFinished = false,
     areaEl = $bindable(null),
     preview,
     backdrop,
@@ -205,7 +203,6 @@
               data-testid="session-area"
               data-part="session-area"
               data-phase={phase}
-              data-just-finished={justFinished ? "" : undefined}
               data-split={splitShown ? split?.dir : undefined}
             >
               {@render main?.()}

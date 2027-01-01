@@ -3,7 +3,6 @@
 import type { CliCapabilities, CliName, GitRepo, ListResult, PermissionCard, RecentProject, SessionInfo, SessionListItem, SessionState, SideInfo, UpdateCheckResult, Worktree, WorktreeStatusResult } from "@agent-deck/protocol";
 import type { connect, ConnectionStatus, Request, RequestOptions } from "@web/client.ts";
 import type { createWorkspaceLayout, WorkspaceState } from "@web/workspace-layout.ts";
-import type { SessionView } from "@web/store.ts";
 import type { SettingsView } from "@web/settings-projection.ts";
 import type { AutoClose, CleanupRule, TabFacts, cleanupMenu } from "@web/tab-cleanup.ts";
 import type { Seen } from "@web/unread.ts";
@@ -122,8 +121,8 @@ export interface WsSlice {
   readonly tabs: string[]; readonly activeId: string | undefined;
   readonly run: WorkspaceState["run"]; readonly split: Split | undefined; readonly tabKeys: Record<string, string>; readonly heirOf: Record<string, string>; readonly closedTabs: WorkspaceState["closed"];
   readonly strip: string[]; readonly openTabIds: ReadonlySet<string>;
-  readonly currentId: string | undefined; readonly phase: Phase; readonly justFinished: boolean;
-  readonly active: SessionInfo | undefined; readonly view: SessionView | undefined; readonly shown: SessionInfo | undefined;
+  readonly currentId: string | undefined; readonly phase: Phase;
+  readonly active: SessionInfo | undefined; readonly shown: SessionInfo | undefined;
   readonly hosted: SessionInfo | undefined; readonly loadingMain: boolean; readonly mainShown: boolean;
   /** The active Session tab's owning side; undefined for the new-session tab / empty workspace. */
   readonly activeSessionSide: string | undefined;
@@ -153,7 +152,7 @@ export interface WsSlice {
   syncSideForSession(id: string, hint?: string): Promise<void>;
   close(id: string): boolean | void; closeTabs(gone: Set<string>): void; follow(from: string, to: string): void;
   sessionOf(id: string): SessionInfo | undefined; cwdOfOwner(o: string): string | undefined; ownerTitle(o: string): string;
-  viewOf(id: string): SessionView | undefined; loadingTab(id: string): boolean; existsTab(id: string): boolean;
+  existsTab(id: string): boolean;
   focusShownPrompt(id?: string): void;
 }
 
@@ -177,9 +176,8 @@ export interface TabsSlice {
   readonly seen: Record<string, Seen>; readonly unread: ReadonlySet<string>; readonly used: Record<string, number>;
   revealSeq: number;
   tabInfo(id: string): TabInfo; tabLabel(id: string): string;
-  closeFromList(id: string): void; closeGroup(ids: string[], asked?: boolean): { id: string; at: number }[];
+  closeFromList(id: string): void; closeGroup(ids: string[]): { id: string; at: number }[];
   closeSeveral(ids: string[], message?: (n: number, title: string | undefined) => string, onUndo?: () => void): void;
-  dirtyFileCount(ids: string[]): number; askDirtyFiles(ids: string[]): string[];
   tabFacts(): TabFacts[]; cleanUp(rule: CleanupRule): void; cleanupInfo(): ReturnType<typeof cleanupMenu>;
   tabCommand(id: string, c: TabCommand): void; revealTab(id: string): void;
   reopenClosed(): void; readonly reopen: ReturnType<typeof import("@web/workspace-layout.ts").reopenable>;

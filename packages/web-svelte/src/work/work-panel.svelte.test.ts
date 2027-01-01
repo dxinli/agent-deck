@@ -6,7 +6,6 @@ import type {
   FsReadResult,
   FsWriteResult,
   HtmlPreviewResult,
-  Part,
   ScratchArtifact,
   TicketDetail,
   TicketDetailResult,
@@ -16,7 +15,6 @@ import type {
   WorkTicketSummary,
   WorkflowRunSummary,
 } from "@agent-deck/protocol";
-import { emptySession, type SessionView } from "@web/store.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Client } from "@/files/files-panel.types.ts";
 import WorkPanel from "./work-panel.svelte";
@@ -323,23 +321,6 @@ function fake(
   };
 }
 
-function sessionView(): SessionView {
-  const parts = new Map<string, Part>();
-  const publish: Part = {
-    type: "tool_call",
-    id: "a1",
-    toolUseId: "tu1",
-    tool: "Artifact",
-    input: { action: "publish", title: "Remote report", file_path: "/p/report.html" },
-    status: "done",
-    endedAt: 2,
-  };
-  const result: Part = { type: "tool_result", id: "tu1:result", toolUseId: "tu1", output: "Published at https://claude.ai/artifact/abc123", isError: false };
-  parts.set(publish.id, publish);
-  parts.set(result.id, result);
-  return { ...emptySession(), order: [publish.id, result.id], parts };
-}
-
 const q = <T extends HTMLElement = HTMLElement>(id: string) => document.querySelector<T>(`[data-testid="${id}"]`);
 const all = <T extends HTMLElement = HTMLElement>(id: string) => [...document.querySelectorAll<T>(`[data-testid="${id}"]`)];
 const roots: { unmount(): void }[] = [];
@@ -350,11 +331,11 @@ afterEach(() => {
   localStorage.clear();
 });
 
-async function mount(client: Client, o: { sessionView?: SessionView; visible?: boolean; side?: string; onOpenSession?: (sessionId: string) => void } = {}) {
+async function mount(client: Client, o: { visible?: boolean; side?: string; onOpenSession?: (sessionId: string) => void } = {}) {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   roots.push(root);
-  const render = (visible = o.visible ?? true) => act(() => root.render(WorkPanel, { client, cwd: "/p", side: o.side, sessionView: o.sessionView, visible, onOpenSession: o.onOpenSession }));
+  const render = (visible = o.visible ?? true) => act(() => root.render(WorkPanel, { client, cwd: "/p", side: o.side, visible, onOpenSession: o.onOpenSession }));
   await render();
   return {
     root,
@@ -428,7 +409,7 @@ it("treats a stored All filter as Open now that All is removed", async () => {
 
 it("switches to the Artifacts view, groups pages by feature, remembers the view and opens the preview dialog", async () => {
   const c = fake();
-  const first = await mount(c.client, { sessionView: sessionView() });
+  const first = await mount(c.client);
   const listsBeforeView = c.calls.filter((m) => m.type === "work.list").length;
   expect.soft(q("work-view-artifacts")!.getAttribute("aria-pressed"), "artifacts toggle starts unpressed").toBe("false");
   q("work-view-artifacts")!.click();
@@ -441,7 +422,6 @@ it("switches to the Artifacts view, groups pages by feature, remembers the view 
   expect.soft(localStorage.getItem("agent-deck.workView"), "localStorage.getItem(\"agent-deck.workView\")").toBe("artifacts");
   expect.soft(q("work-artifact-feature")!.textContent, "q(\"work-artifact-feature\")!.textContent").toBe("login");
   expect.soft(q("scratch-artifact-row")!.textContent, "q(\"scratch-artifact-row\")!.textContent").toContain("Login report");
-  expect.soft(q("session-artifact-row")!.textContent, "q(\"session-artifact-row\")!.textContent").toContain("Remote report");
 
   q("scratch-artifact-row")!.click();
   await vi.waitFor(() => expect(q("work-detail-dialog")).not.toBeNull());
@@ -451,15 +431,9 @@ it("switches to the Artifacts view, groups pages by feature, remembers the view 
   q("work-dialog-close")!.click();
   await vi.waitFor(() => expect(q("work-detail-dialog")).toBeNull());
 
-  q("session-artifact-row")!.click();
-  await vi.waitFor(() => expect(q("session-artifact-detail")).not.toBeNull());
-  expect.soft(q("session-artifact-link")!.textContent, "q(\"session-artifact-link\")!.textContent").toBe("https://claude.ai/artifact/abc123");
-  q("work-dialog-close")!.click();
-  await vi.waitFor(() => expect(q("work-detail-dialog")).toBeNull());
-
   // View choice survives a remount, showing the cached list while revalidating.
   act(() => first.root.unmount());
-  await mount(c.client, { sessionView: sessionView() });
+  await mount(c.client);
   expect.soft(q("work-artifact-list"), "q(\"work-artifact-list\")").not.toBeNull();
   expect.soft(q("work-view-artifacts")!.getAttribute("aria-pressed"), "q(\"work-view-artifacts\")!.getAttribute(\"aria-pressed\")").toBe("true");
 

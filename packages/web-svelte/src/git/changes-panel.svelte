@@ -19,10 +19,9 @@
   import { LOCAL_SIDE, type GitDiff, type GitDiffResult, type GitLogResult, type GitOperation, type GitOperationResult, type GitStatusResult } from "@agent-deck/protocol";
   import { untrack, type Snippet } from "svelte";
   import { createChangesReadScheduler, type ReadSide } from "@web/changes-read-scheduler.ts";
-  import { sessionChanges } from "@web/changes.ts";
   import { setChangesSelected } from "@web/changes-focus.ts";
   import { isLargeStats } from "@web/diff-stats.ts";
-  import { badgeOf, cachedRows, fileTree, folderPaths, KIND_COLOR, KIND_KEY, listItems, MODE_KEY, OP_RESULT_IDS, slashed, stableRows, SUB_PARALLEL, SUB_PROBES, treeOrder, type Disk, type Folder, type Row } from "@web/changes-panel-model.ts";
+  import { badgeOf, fileTree, folderPaths, KIND_COLOR, KIND_KEY, listItems, MODE_KEY, OP_RESULT_IDS, slashed, stableRows, SUB_PARALLEL, SUB_PROBES, treeOrder, type Folder, type Row } from "@web/changes-panel-model.ts";
   import { loadListView, loadListWidth, loadStyle, saveListView, saveListWidth, saveStyle, type DiffStyle } from "@web/changes-panel-prefs.ts";
   import { DIFF_MODES, loadDiffMode, loadDiffScope, repoRoot, saveDiffMode, saveDiffScope, sessionDiffChoice, type DiffMode, type DiffScope } from "@web/diff-mode.ts";
   import { fileMention } from "@web/files.ts";
@@ -32,13 +31,12 @@
   import { runRemoteOp } from "@web/git-remote-ops.ts";
   import { cn } from "@web/lib/utils";
   import { externalEntries } from "@web/open-external-menu.ts";
-  import { inDir, joinPath, relPath } from "@web/paths.ts";
+  import { joinPath, relPath } from "@web/paths.ts";
   import { reopenMenu } from "@web/rec-highlight.ts";
   import { offer, streak, tipOpenInFileManager } from "@web/recommendations.ts";
   import { repoDir } from "@web/repos.ts";
   import { repoLabel, selectorVisible, type RepoList } from "@web/repo-choice.ts";
   import { withSide } from "@web/side-client.ts";
-  import type { SessionView } from "@web/store.ts";
   import { filePath } from "@web/tools.ts";
   import FileIcon from "@/components/app/file-icon.svelte";
   import { Button } from "@/components/ui/button";
@@ -78,7 +76,6 @@
   /** `hidden`: mounted behind another pane, only to report `onCount` for the pane tab / Git pane. */
   interface Props {
     client: Client;
-    view: SessionView;
     cwd: string;
     /** The Side of the pane (ADR 0048): every Git / file / media request names it explicitly. */
     side?: string;
@@ -128,7 +125,7 @@
     commitBoxSeq?: number;
   }
 
-  let { client: rawClient, view, cwd, side = LOCAL_SIDE, onOpen, onCopy, hidden, onCount, onSelectChanges, sessionId, initialChoice, onPopOut, reveal, emptyText, repos, ignoreSubmodules, onReload, onGitWrite, onResolve, project, onSend, generateGap, embedded, stacked, refreshSeq, commitBoxSeq }: Props = $props();
+  let { client: rawClient, cwd, side = LOCAL_SIDE, onOpen, onCopy, hidden, onCount, onSelectChanges, sessionId, initialChoice, onPopOut, reveal, emptyText, repos, ignoreSubmodules, onReload, onGitWrite, onResolve, project, onSend, generateGap, embedded, stacked, refreshSeq, commitBoxSeq }: Props = $props();
   const client = $derived(withSide(rawClient, side));
 
   const narrowNow = narrowRune();
@@ -138,21 +135,6 @@
   const openExtRef = OpenExternalContext.get();
   const openExt = $derived(openExtRef.current);
 
-  // --- session changes ---
-  const fresh = $derived(sessionChanges(view));
-  // Same calls and results per path: the previous list, so streamed text does not re-parse every diff.
-  const key = $derived(fresh.map((c) => `${c.path}\n${c.calls.length}\n${c.results.filter(Boolean).length}`).join("\n"));
-  let lastKey: string | undefined;
-  let lastChanges: typeof fresh = [];
-  const changes = $derived.by(() => {
-    const f = fresh;
-    if (key !== lastKey) {
-      lastKey = key;
-      lastChanges = f;
-    }
-    return lastChanges;
-  });
-  let disk = $state.raw<Record<string, Disk>>({});
   let sides = $state.raw<Record<string, ReadSide>>({});
   let reload = $state(0);
   /** Explicit refresh/local-write counter: only those mark the next `git.diff` fresh; routine external fs.changed does not. */
@@ -163,10 +145,7 @@
     bump();
   };
   // Refresh and a finished git operation: the changed files are read again too (a file change alone reads that file only).
-  const bumpAll = () => {
-    bumpFresh();
-    reloadAll += 1;
-  };
+  const bumpAll = () => bumpFresh();
   /** The toolbar Refresh: re-reads the status, every diff and the repository list. */
   const refreshNow = () => {
     bumpAll();
@@ -202,42 +181,24 @@
     saveStyle(s);
   };
 
-  // Reads of the changed files: one per file, when its calls or results changed (a new tool result of file A reads A only), when the file changed on disk, or on Reload.
+  // Reads of the git sides (before/after, images) for the files on screen: one request per file and revision, dropped when stale.
   let readClient: unknown;
-  let reloadAll = $state(0);
-  let touched = $state(0);
   const scheduler = createChangesReadScheduler({
     request: (msg) => client.request(msg),
     onChange: (snapshot) => {
-      disk = snapshot.disk;
       sides = snapshot.sides;
     },
   });
   $effect(() => {
-    void [key, reloadAll, touched, client];
+    void client;
     untrack(() => {
       if (readClient !== client) {
         readClient = client;
         scheduler.reset();
       }
-      scheduler.syncSession(
-        changes.map((c) => ({ path: c.path, version: `${c.calls.length}\n${c.results.filter(Boolean).length}` })),
-        { reloadAll },
-      );
     });
   });
   $effect(() => () => scheduler.dispose());
-  $effect(() => {
-    void [client, key];
-    const listed = new Set(changes.map((c) => c.path));
-    return client.onFsChanged((m) => {
-      if (!listed.has(m.path)) return;
-      scheduler.markStale(m.path);
-      touched += 1;
-    });
-  });
-
-  const sessionRows = $derived(changes.flatMap((change) => cachedRows(change, disk[change.path])));
 
   // --- the mode: the Settings default until this session's panel picked one ---
   const def = defaultDiffMode();
@@ -286,14 +247,14 @@
   // Bumped by every git.diff reply: the before/after sides of the files on screen are read again.
   let gen = $state(0);
   $effect(() => {
-    void [client, gitCwd, known, effective, refChoice, reload, view.state, key, hidden];
+    void [client, gitCwd, known, effective, refChoice, reload, hidden];
     return untrack(() => {
       // Read when the panel is shown; a panel behind another pane waits.
       if (!gitMode || hidden) return;
       let live = true;
       const seq = ++diffSeq;
       // Only an explicit refresh or a local write (including a new tool result) is fresh once: it never joins a daemon read that started before the change. Routine external fs.changed refreshes are not fresh.
-      const freshToken = `${freshGen}\n${key}`;
+      const freshToken = `${freshGen}\n`;
       const freshRead = diffFreshToken !== undefined && freshToken !== diffFreshToken;
       diffFreshToken = freshToken;
       client.request<GitDiffResult>({ type: "git.diff", cwd: gitCwd, ...ex, ...(freshRead && { fresh: true as const }), base: effective === "uncommitted" ? "head" : "branch", ...(refChoice && { ref: refChoice }) }).then(
@@ -328,7 +289,7 @@
   // Session mode has no git.diff: the unfinished operation (the banner) is asked alone, skipped outside a repository.
   let sessionOp = $state.raw<{ repo: string; op?: GitOperation }>();
   $effect(() => {
-    void [client, gitCwd, gitMode, git, reload, view.state, key, hidden];
+    void [client, gitCwd, gitMode, git, reload, hidden];
     return untrack(() => {
       if (gitMode || hidden || !git) return;
       let live = true;
@@ -354,7 +315,7 @@
   let dirty = $state.raw<{ repo: string; files: Record<string, number> }>({ repo: "", files: {} });
   let probeSeq = 0;
   $effect(() => {
-    void [client, gitCwd, gitMode, hidden, ignoreSubmodules, subsKey, effective, refChoice, reload, view.state, key];
+    void [client, gitCwd, gitMode, hidden, ignoreSubmodules, subsKey, effective, refChoice, reload];
     return untrack(() => {
       if (!gitMode || hidden || ignoreSubmodules || !subs.length) return;
       let live = true;
@@ -418,7 +379,7 @@
     scope = s;
     saveDiffScope(s);
   };
-  const sessionShown = $derived(scope === "project" ? sessionRows.filter((r) => inDir(r.path, cwd)) : sessionRows);
+  const sessionShown: Row[] = [];
   // Rows of the previous result by path: a row that draws the same keeps its object, so a new git.diff or side does not redraw the other rows.
   const prevRows = new Map<string, Row>();
   const gitFull = $derived.by<Row[]>(() => {
@@ -444,7 +405,7 @@
     }));
   });
   const rows = $derived(gitMode ? gitFull : sessionShown);
-  const outside = $derived(gitMode ? 0 : sessionRows.length - sessionShown.length);
+  const outside = 0;
   const total = $derived(rows.reduce((a, r) => ({ added: a.added + (r.stats?.added ?? 0), removed: a.removed + (r.stats?.removed ?? 0) }), { added: 0, removed: 0 }));
   // Commit checkboxes (Uncommitted mode): rows by `path`; rows that left the list drop out, another repository starts empty.
   let checked = $state.raw<Set<string>>(new Set());
@@ -650,9 +611,7 @@
       ? effective === "uncommitted"
         ? t("files.changes.noUncommitted")
         : t("files.changes.noAgainst", { ref: gitRef ? short(gitRef) : t("files.changes.theBranch") })
-      : scope === "project" && sessionRows.length
-        ? t("files.changes.noInProject")
-        : (emptyText ?? t("files.changes.noInSession")),
+      : (emptyText ?? t("files.changes.noInSession")),
   );
   const hasMessage = $derived(!!gitError || gitLoading || !rows.length);
 

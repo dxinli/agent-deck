@@ -1,9 +1,7 @@
 <script lang="ts">
   import { relPath } from "@web/paths.ts";
   import type { RepoList } from "@web/repo-choice.ts";
-  import { EMPTY_VIEW } from "@web/app-shell.ts";
   import { sessionDiffChoice } from "@web/diff-mode.ts";
-  import type { SessionView } from "@web/store.ts";
   import { callPath } from "@web/viewer.ts";
   import { CwdContext } from "@/lib/context";
   import { t } from "@/lib/runes/i18n.svelte";
@@ -19,7 +17,6 @@
     target: PopupTarget;
     client: Client;
     cwd: string;
-    view?: SessionView;
     sessionId?: string;
     repos?: RepoList;
     ignoreSubmodules?: boolean;
@@ -27,7 +24,7 @@
     generateGap?: string;
     onOpenInEditor: (path: string, line?: number) => void;
   }
-  let { target, client, cwd, view, sessionId, repos, ignoreSubmodules, project, generateGap, onOpenInEditor }: Props = $props();
+  let { target, client, cwd, sessionId, repos, ignoreSubmodules, project, generateGap, onOpenInEditor }: Props = $props();
   CwdContext.set({
     get current() {
       return cwd;
@@ -52,7 +49,7 @@
 {:else if target.kind === "changes"}
   <Header {text} />
   <div class="flex min-h-0 flex-1 flex-col">
-    <ChangesPanel {client} view={view ?? EMPTY_VIEW} {cwd} {repos} {ignoreSubmodules} {project} {generateGap} onOpen={onOpenInEditor} initialChoice={sessionId ? sessionDiffChoice.get(sessionId) : undefined} />
+    <ChangesPanel {client} {cwd} {repos} {ignoreSubmodules} {project} {generateGap} onOpen={onOpenInEditor} initialChoice={sessionId ? sessionDiffChoice.get(sessionId) : undefined} />
   </div>
 {:else if target.kind === "commit"}
   <Header {text} />

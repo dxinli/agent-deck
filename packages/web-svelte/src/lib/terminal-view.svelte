@@ -17,7 +17,8 @@
   import { ITEM, POPUP } from "@web/session-action.ts";
   import { openContextMenuFromKey } from "@web/tab-menu.ts";
   import { TERMINAL_FONT, loadTerminalFont, terminalFontSettled } from "@web/terminal-font.ts";
-  import { imageLineFromCells, imageLinkAt, imageLinksOnLine, type TerminalCell, type TerminalImageLink } from "@web/terminal-image-links.ts";
+  import { imageLineFromCellReader, imageLinkAt, imageLinksInRows, lineMayHaveImage, markerOccurrence } from "@web/terminal-image-links.ts";
+  import { extendKeyboardSelection as extendSelection, linearSelectionOf, positionAt, selectionCharCount, selectionDelete, type SelectionCharGrid } from "@web/terminal-keyboard-selection.ts";
   import { cellRect, selectionAnchorCell, terminalSnippet } from "@web/terminal-snippet.ts";
   import { createRowStepper, createTouchScroll } from "@web/terminal-touch.ts";
   import { terminalTheme } from "@web/themes.ts";
@@ -168,43 +169,26 @@
     for (let x = 0; x < tm.cols; x++) s += line.getCell(x)?.getChars() ?? "";
     return s.trimEnd();
   };
-  const IMAGE_MARKER = "[Image #";
   /** Fast row prefilter: a marker's cells are printable ASCII, so a row whose text has no `[Image #` cannot hold one.
    *  Scanning every cell of every row on every render was thousands of getCell calls per frame during streaming. */
   const rowMayHaveImage = (tm: Terminal, y: number): boolean => {
     const line = tm.buffer.active.getLine(y);
     if (!line) return false;
     const t = line as unknown as { translateToString?: (trim?: boolean) => string };
-    return typeof t.translateToString === "function" ? t.translateToString(true).includes(IMAGE_MARKER) : true;
+    return typeof t.translateToString === "function" ? lineMayHaveImage(t.translateToString(true)) : true;
   };
-  /** The line as cell columns (`imageLineFromCells`): a wide character before `[Image #N]` must not shift its box left. */
+  /** The line as cell columns (`imageLineFromCellReader`): a wide character before `[Image #N]` must not shift its box left. */
   const imageLine = (tm: Terminal, y: number): string => {
     const line = tm.buffer.active.getLine(y);
     if (!line) return "";
-    const cells: TerminalCell[] = [];
-    let hasChars = false;
-    for (let x = 0; x < tm.cols; x++) {
+    const cells = imageLineFromCellReader(tm.cols, (x) => {
       const cell = line.getCell(x);
-      const chars = cell?.getChars() ?? "";
-      if (chars) hasChars = true;
-      cells.push({ chars, width: cell?.getWidth() ?? 1 });
-    }
-    return hasChars ? imageLineFromCells(cells) : lineText(tm, y);
+      return cell ? { chars: cell.getChars(), width: cell.getWidth() } : undefined;
+    });
+    return cells ?? lineText(tm, y);
   };
-  /** 0-based occurrence of this marker among `[Image #N]` markers of the same number in the terminal buffer, in line
-   *  order: Codex resets marker numbers per prompt, so turn order disambiguates reused numbers. */
-  const markerOccurrence = (tm: Terminal, y: number, link: TerminalImageLink): number => {
-    let occurrence = 0;
-    for (let lineY = 0; lineY <= y; lineY++) {
-      if (!rowMayHaveImage(tm, lineY)) continue;
-      for (const other of imageLinksOnLine(imageLine(tm, lineY))) {
-        if (other.n !== link.n) continue;
-        if (lineY === y && other.start === link.start && other.end === link.end) return occurrence;
-        occurrence++;
-      }
-    }
-    return occurrence;
-  };
+  /** The cell-column line of a row that may hold a marker (undefined skips the row without reading its cells). */
+  const imageMarkerLine = (tm: Terminal, y: number): string | undefined => (rowMayHaveImage(tm, y) ? imageLine(tm, y) : undefined);
   const refreshImageBoxes = () => {
     const tm = term?.t;
     if (!imageSrc || !tm) {
@@ -213,13 +197,11 @@
     }
     // Scan the buffer before touching layout: the common TUI frame has no placeholder, and reading rects after xterm's
     // DOM write would force a reflow every animation frame (it made streaming visibly slower).
-    const found: { row: number; y: number; link: TerminalImageLink }[] = [];
     const viewportY = tm.buffer.active.viewportY;
-    for (let row = 0; row < tm.rows; row++) {
-      const y = viewportY + row;
-      if (!rowMayHaveImage(tm, y)) continue;
-      for (const link of imageLinksOnLine(imageLine(tm, y))) found.push({ row, y, link });
-    }
+    const found = imageLinksInRows(
+      Array.from({ length: tm.rows }, (_, row) => viewportY + row),
+      (y) => imageMarkerLine(tm, y),
+    );
     if (!found.length) {
       if (imageBoxes.length) imageBoxes = [];
       return;
@@ -232,11 +214,11 @@
     }
     const cw = screen.width / tm.cols;
     const ch = screen.height / tm.rows;
-    const out: ImageBox[] = found.map(({ row, y, link }) => ({
+    const out: ImageBox[] = found.map(({ y, link }) => ({
       key: `${y}:${link.start}:${link.n}`,
       n: link.n,
       left: screen.left - host.left + link.start * cw,
-      top: screen.top - host.top + row * ch,
+      top: screen.top - host.top + (y - viewportY) * ch,
       width: (link.end - link.start) * cw,
       height: ch,
     }));
@@ -263,13 +245,14 @@
     const row = Math.floor(((clientY - screen.top) / screen.height) * tm.rows);
     if (col < 0 || col >= tm.cols || row < 0 || row >= tm.rows) return undefined;
     const y = tm.buffer.active.viewportY + row;
-    if (!rowMayHaveImage(tm, y)) return undefined;
-    const link = imageLinkAt(imageLine(tm, y), col);
+    const line = imageMarkerLine(tm, y);
+    if (line === undefined) return undefined;
+    const link = imageLinkAt(line, col);
     if (!link) return undefined;
     const cw = screen.width / tm.cols;
     const ch = screen.height / tm.rows;
     const linkBox: ImageBox = { key: `${y}:${link.start}:${link.n}`, n: link.n, left: screen.left - host.left + link.start * cw, top: screen.top - host.top + row * ch, width: (link.end - link.start) * cw, height: ch };
-    return { n: link.n, occurrence: markerOccurrence(tm, y, link), box: linkBox };
+    return { n: link.n, occurrence: markerOccurrence(y, link, (rowY) => imageMarkerLine(tm, rowY)), box: linkBox };
   };
   const clearThumb = () => {
     clearTimeout(imageTimer);
@@ -663,57 +646,39 @@
         return true;
       });
       // Keyboard selection: Shift+arrows extend a selection from the cursor (or from a mouse selection), like a text editor.
-      // Positions are linear cell boundaries (row * cols + column, column 0..cols) in the xterm buffer.
+      // Positions are linear cell boundaries (row * cols + column, column 0..cols) in the xterm buffer; the pure
+      // arithmetic (wide-character steps, cross-line counts and delete keys) lives in terminal-keyboard-selection.ts.
       let keySel: { anchor: number; focus: number } | undefined;
-      const lineAt = (pos: number) => ({ y: Math.floor(pos / tm.cols), x: pos % tm.cols });
-      const cellWidthAt = (pos: number) => {
-        const { y, x } = lineAt(pos);
-        return tm.buffer.active.getLine(y)?.getCell(x)?.getWidth() ?? 1;
-      };
       const selectionRange = () => {
         const p = tm.getSelectionPosition();
-        if (!p) return undefined;
-        const at = (c: { x: number; y: number }) => c.y * tm.cols + c.x;
-        return { start: at(p.start), end: at(p.end) };
+        return p ? linearSelectionOf(p, tm.cols) : undefined;
       };
-      const moveSelectionFocus = (focus: number, key: string) => {
+      const selectionGrid = () => {
         const cols = tm.cols;
-        if (!cols) return focus;
-        const lines = Math.max(1, tm.buffer.active.length);
-        const max = lines * cols;
-        const clamp = (n: number) => Math.max(0, Math.min(max, n));
-        if (key === "ArrowLeft" || key === "ArrowRight") {
-          const dir = key === "ArrowLeft" ? -1 : 1;
-          let p = clamp(focus + dir);
-          // A wide character takes two cells: land on its far edge, not in the middle of it.
-          if (p !== focus && p % cols !== 0 && cellWidthAt(p) === 0) p = clamp(p + dir);
-          return p;
-        }
-        const line = lineAt(focus);
-        if (key !== "ArrowUp" && key !== "ArrowDown") return focus;
-        const nextY = Math.max(0, Math.min(lines - 1, line.y + (key === "ArrowUp" ? -1 : 1)));
-        let x = line.x;
-        if (x > 0 && x < cols && cellWidthAt(nextY * cols + x) === 0) x -= 1;
-        return nextY * cols + x;
+        const buf = tm.buffer.active;
+        return {
+          cols,
+          lines: Math.max(1, buf.length),
+          cellWidthAt: (x: number, y: number) => buf.getLine(y)?.getCell(x)?.getWidth() ?? 1,
+        };
       };
-      /** Characters in the xterm selection: each written cell of width > 0 (a wide character has one; its trailing
-       *  cell and blank unwritten cells do not), plus a line break where the selection crosses lines that are not wrapped. */
-      const selectionChars = () => {
-        const range = tm.getSelectionPosition();
-        if (!range) return 0;
-        let n = 0;
-        for (let y = range.start.y; y <= range.end.y; y++) {
-          const line = tm.buffer.active.getLine(y);
-          if (!line) continue;
-          const from = y === range.start.y ? range.start.x : 0;
-          const to = y === range.end.y ? range.end.x : tm.cols;
-          for (let x = from; x < to; x++) {
-            const cell = line.getCell(x);
-            if (cell && cell.getWidth() > 0 && cell.getChars()) n++;
-          }
-          if (y < range.end.y && !tm.buffer.active.getLine(y + 1)?.isWrapped) n++;
-        }
-        return n;
+      const selectionCharGrid = (): SelectionCharGrid => {
+        const cols = tm.cols;
+        const buf = tm.buffer.active;
+        return {
+          cols,
+          getLine: (y) => {
+            const line = buf.getLine(y);
+            if (!line) return undefined;
+            return {
+              isWrapped: line.isWrapped,
+              cellAt: (x) => {
+                const cell = line.getCell(x);
+                return cell ? { chars: cell.getChars(), width: cell.getWidth() } : undefined;
+              },
+            };
+          },
+        };
       };
       /** Backspace/Delete over a selection deletes the selected input text like a text editor: send the app one delete
        *  per selected character, from the end the terminal cursor sits at (Backspace at the selection end, forward
@@ -724,42 +689,27 @@
         if (!range || !cols) return false;
         const buf = tm.buffer.active;
         const cursor = (buf.baseY + buf.cursorY) * cols + buf.cursorX;
-        const start = range.start.y * cols + range.start.x;
-        const end = range.end.y * cols + range.end.x;
-        if (cursor !== start && cursor !== end) return false;
-        const count = selectionChars();
-        if (!count) return false;
-        const seq = cursor === end ? "\x7f" : "\x1b[3~";
+        const result = selectionDelete({ range, cursor, grid: selectionCharGrid() });
+        if (!result) return false;
         tm.clearSelection();
         keySel = undefined;
-        tm.input(seq.repeat(count));
+        tm.input(result.input);
         return true;
       };
       const extendKeyboardSelection = (key: string) => {
         const cols = tm.cols;
         if (!cols) return;
-        const current = selectionRange();
-        let sel = keySel;
-        const keyRange = sel && { start: Math.min(sel.anchor, sel.focus), end: Math.max(sel.anchor, sel.focus) };
-        const matches = !!sel && (current ? keyRange!.start === current.start && keyRange!.end === current.end : sel.anchor === sel.focus);
-        if (!sel || !matches) {
-          if (current) sel = { anchor: current.start, focus: current.end };
-          else {
-            const buf = tm.buffer.active;
-            const cursor = (buf.baseY + buf.cursorY) * cols + buf.cursorX;
-            sel = { anchor: cursor, focus: cursor };
-          }
-        }
-        sel.focus = moveSelectionFocus(sel.focus, key);
-        keySel = sel;
-        const start = Math.min(sel.anchor, sel.focus);
-        const end = Math.max(sel.anchor, sel.focus);
+        const buf = tm.buffer.active;
+        const cursor = (buf.baseY + buf.cursorY) * cols + buf.cursorX;
+        const result = extendSelection({ key, grid: selectionGrid(), current: selectionRange(), cursor, keySel });
+        keySel = result.keySel;
+        const { start, end } = result.span;
         if (start === end) tm.clearSelection();
         else {
-          const from = lineAt(start);
+          const from = positionAt(start, cols);
           tm.select(from.x, from.y, end - start);
-          const focusRow = Math.min(tm.buffer.active.length - 1, Math.floor(sel.focus / cols));
-          const top = tm.buffer.active.viewportY;
+          const focusRow = Math.min(buf.length - 1, Math.floor(result.keySel.focus / cols));
+          const top = buf.viewportY;
           if (focusRow < top) tm.scrollToLine(focusRow);
           else if (focusRow >= top + tm.rows) tm.scrollToLine(focusRow - tm.rows + 1);
         }

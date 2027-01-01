@@ -5,7 +5,6 @@
   import { trapTab } from "@web/focus-trap.ts";
   import { withSide } from "@web/side-client.ts";
   import type { RepoList } from "@web/repo-choice.ts";
-  import type { SessionView } from "@web/store.ts";
   import { shownPrompt } from "@/components/app/config-dialog.svelte";
   import { Dialog, DialogBackdrop, DialogPopup, DialogPortal } from "@/components/ui/dialog";
   import Content from "./viewer-dialog-content.svelte";
@@ -19,7 +18,6 @@
     cwd: string;
     /** The Side the viewer reads from (ADR 0048); absent: Hub-local. */
     side?: string;
-    view?: SessionView;
     sessionId?: string;
     /** `git.repos` of the pane's cwd (App); see ChangesPanel. */
     repos?: RepoList;
@@ -33,7 +31,7 @@
     onOpenInEditor: (path: string, line?: number) => void;
   }
 
-  let { target, opener, client: rawClient, cwd, side = LOCAL_SIDE, view, sessionId, repos, ignoreSubmodules, project, generateGap, onClose, onOpenInEditor }: Props = $props();
+  let { target, opener, client: rawClient, cwd, side = LOCAL_SIDE, sessionId, repos, ignoreSubmodules, project, generateGap, onClose, onOpenInEditor }: Props = $props();
   const client = $derived(withSide(rawClient, side));
 
   // Keep the last target while the close transition runs, so the content does not vanish first; same for the opener (App clears it with the target).
@@ -66,7 +64,7 @@
       class="fixed inset-0 z-50 m-auto flex h-[min(100dvh-32px,90dvh)] w-[min(100vw-32px,1200px)] flex-col overflow-hidden rounded-2xl border bg-card text-foreground shadow-floating outline-none max-sm:h-dvh max-sm:w-full max-sm:rounded-none"
     >
       {#if shown}
-        <Content target={shown} {client} {cwd} {view} {sessionId} {repos} {ignoreSubmodules} {project} {generateGap} {onOpenInEditor} />
+        <Content target={shown} {client} {cwd} {sessionId} {repos} {ignoreSubmodules} {project} {generateGap} {onOpenInEditor} />
       {/if}
     </DialogPopup>
   </DialogPortal>

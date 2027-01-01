@@ -3,7 +3,6 @@ import type { Worktree, WorktreeStatusResult } from "@agent-deck/protocol";
 import { BLOCK_TEXT } from "./cleanup.ts";
 import { t as tt } from "./i18n.ts";
 import { keepsBranch, removeWorktreeText, timeAgo } from "./sessions.ts";
-import { emptySession } from "./store.ts";
 import { NEW_TAB, tabFromHash } from "./tabs.ts";
 
 export const TERMINAL_KEY = "agent-deck.terminalOpen";
@@ -99,6 +98,3 @@ export const hashId = () => {
 };
 
 export const pageFocusedNow = () => document.visibilityState === "visible" && document.hasFocus();
-
-/** Stable empty view for a session tab shown before its subscribe reply (the memoized pane must not re-render for a fresh object). */
-export const EMPTY_VIEW = emptySession();

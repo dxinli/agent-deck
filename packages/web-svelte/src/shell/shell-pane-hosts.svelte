@@ -110,7 +110,7 @@
         <PaneFallback />
       {:then m}
         {@const WorkPanel = m.default}
-        <WorkPanel {client} cwd={tgt.cwd} side={tgt.side} sessionView={sid ? app.ws.viewOf(sid) : undefined} visible={pn.inSight("work")} onOpenSession={openWorkflowSession} />
+        <WorkPanel {client} cwd={tgt.cwd} side={tgt.side} visible={pn.inSight("work")} onOpenSession={openWorkflowSession} />
       {/await}
   </div>
 
