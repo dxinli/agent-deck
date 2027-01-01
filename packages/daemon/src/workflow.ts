@@ -626,6 +626,7 @@ export function createWorkflowService(deps: WorkflowDeps): WorkflowService {
   /**
    * Same-session chain step 2: after the new Spec is linked, sends `/to-tickets <ref>` to the same idle Session and
    * baselines the linked Spec's Tickets; a new Ticket beyond the baseline completes the run (Session stays open).
+   * Triggered by the Grilling run's `to-tickets` action or by the linked Spec row's `to-tickets` action.
    */
   const runChainTickets = async (cwd: string, input: WorkflowActionInput): Promise<WorkflowActionOutcome> => {
     const target = input.target;
@@ -667,6 +668,42 @@ export function createWorkflowService(deps: WorkflowDeps): WorkflowService {
       if (!deps.tui.setWorkflow(targetSession, meta)) return fail("internal_error", "the Session vanished before its run metadata was saved");
       const { run } = publishOne(cwd, targetSession, meta, row, data);
       return { ok: true, result: { session: row, run, reused: false } };
+    });
+  };
+
+  /**
+   * Spec-row `to-tickets` on an active linked Grilling chain: when the Session is idle and ready for `to-tickets`,
+   * sends `/to-tickets <ref>` to that same `/to-spec` Session; otherwise reuses/opens it without a duplicate prompt.
+   * Returns undefined only when the chain is no longer active/linked, so the caller can fall back to a new Session.
+   * The caller holds the Spec target lock and has already loaded fresh Work data.
+   */
+  const continueChainTicketsFromSpec = async (cwd: string, targetKey: string, sessionId: string, data: WorkListResult): Promise<WorkflowActionOutcome | undefined> => {
+    return withTargetLock(`${cwd}\0grilling:${sessionId}`, async (): Promise<WorkflowActionOutcome | undefined> => {
+      const entry = metasOf(cwd).find((m) => m.sessionId === sessionId);
+      const row = rowsById().get(sessionId);
+      if (!entry || !row) return undefined;
+      const meta = entry.workflow;
+      if (meta.action !== "grill-with-docs" || meta.linkedSpecKey !== targetKey) return undefined;
+      const expected = expectedOf(meta);
+      const found = workflowArtifactFound(meta, data, cwd);
+      if (!isWorkflowRunActive({ expected, artifactFound: found, sessionState: row.state })) return undefined;
+      if (!followupActionsOf(meta, row.state).includes("to-tickets")) {
+        const rows = rowsById();
+        const list = publishRuns(cwd, rows, data);
+        const run = list.find((r) => r.sessionId === sessionId) ?? summaryOf(entry, row, data);
+        return { ok: true, result: { session: row, run, reused: true } };
+      }
+      const resolved = await reader.resolve(cwd);
+      const specResolved = resolveSpecTarget(data, targetKey, resolved);
+      if (isFailure(specResolved)) return specResolved;
+      const prompt = promptFor("to-tickets", sessionCliOf(row), { ref: specResolved.ref });
+      if (isFailure(prompt)) return prompt;
+      const sent = deps.tui.sendPrompt(sessionId, prompt);
+      if (sent) return fail(sent.code, sent.message);
+      const nextMeta: WorkflowRunMeta = { ...meta, stage: "to-tickets", expected: "new-ticket", baseline: launchBaselineOf(data, targetKey), startedAt: now() };
+      if (!deps.tui.setWorkflow(sessionId, nextMeta)) return fail("internal_error", "the Session vanished before its run metadata was saved");
+      const { run } = publishOne(cwd, sessionId, nextMeta, row, data);
+      return { ok: true, result: { session: row, run, reused: true } };
     });
   };
 
@@ -718,6 +755,12 @@ export function createWorkflowService(deps: WorkflowDeps): WorkflowService {
         const expected = expectedOf(meta);
         const found = workflowArtifactFound(meta, data, cwd);
         if (!isWorkflowRunActive({ expected, artifactFound: found, sessionState: row.state })) continue;
+        // The linked Spec row's to-tickets continues the active Grilling chain in its own /to-spec Session.
+        if (action === "to-tickets" && specTarget && meta.action === "grill-with-docs" && meta.linkedSpecKey === targetKey) {
+          const continued = await continueChainTicketsFromSpec(cwd, targetKey, entry.sessionId, data);
+          if (continued) return continued;
+          continue;
+        }
         // Target lock: any action on a target with an active run opens that Session instead of creating a second run.
         const list = publishRuns(cwd, rows, data);
         const run = list.find((r) => r.sessionId === entry.sessionId) ?? summaryOf(entry, row, data);
