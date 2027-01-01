@@ -34,6 +34,7 @@ import type { CliName } from "@agent-deck/protocol";
 import type { GhRunner } from "./work-tracker.ts";
 import type { DatabasesEnvironment } from "./databases.ts";
 import type { DatabasesEndpointManager } from "./databases-endpoints.ts";
+import type { MediaDecodeCache, MediaLocator } from "./media.ts";
 
 /** Lifecycle callbacks for daemon.stop / daemon.restart (main.ts owns the shutdown sequence and the process exit). */
 export type DaemonLifecycle = {
@@ -51,8 +52,8 @@ export type DaemonLifecycle = {
 
 /** Piece of a media file: undefined when it can no longer be read (gone, outside the roots, side stopped). */
 export type MediaRead = (offset: number, length: number) => Promise<MediaReadResult | undefined>;
-/** fs.media capabilities: nonce -> a hub file (canonical path, streamed from disk) or bytes read in pieces (a file at a commit, a side's file), issuing connection, last use. */
-export type MediaEntry = { src: { kind: "file"; path: string; root?: string } | { kind: "page"; named: string; path: string; key: string; root?: string } | { kind: "bytes"; read: MediaRead; mime: string; name: string } | { kind: "sidePage"; page: string; assets: boolean; read: (key: string, offset: number, length: number) => Promise<MediaReadResult | undefined> }; ws: Conn; used: number; live?: Set<ServerResponse> };
+/** fs.media capabilities: nonce -> a hub file (canonical path, streamed from disk), bytes read in pieces (a file at a commit, a side's file), or a transcript locator read on demand; issuing connection, creation time. */
+export type MediaEntry = { src: { kind: "file"; path: string; root?: string } | { kind: "page"; named: string; path: string; key: string; root?: string } | { kind: "bytes"; read: MediaRead; mime: string; name: string; locator?: MediaLocator } | { kind: "sidePage"; page: string; assets: boolean; read: (key: string, offset: number, length: number) => Promise<MediaReadResult | undefined> }; ws: Conn; createdAt: number; live?: Set<ServerResponse> };
 
 export type DaemonContext = {
   /** This daemon's machine facts (platform, HOME, canonical roots; ADR 0015). */
@@ -86,6 +87,8 @@ export type DaemonContext = {
   inDir(cwd: string, p: string): boolean;
   // Files, terminals and configuration
   media: Map<string, MediaEntry>;
+  /** Shared decoded transcript-media LRU (default 32 MiB; eviction only clears the cache, never a nonce). */
+  mediaDecodeCache?: MediaDecodeCache;
   fsOps: FsOpsContext;
   replaceUndo: ReturnType<typeof createReplaceUndo>;
   uploads: ReturnType<typeof createUploads>;

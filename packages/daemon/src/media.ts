@@ -51,6 +51,107 @@ export const MEDIA_HEADERS = {
 };
 
 export const MEDIA_TTL_MS = 10 * 60_000;
+/** How often expired media nonces are swept (independent of the 10 min perf log). */
+export const MEDIA_SWEEP_MS = 60_000;
+/** Default total bytes of the shared decoded transcript-media LRU (eviction never removes the nonce itself). */
+export const MEDIA_DECODED_CACHE_MAX_BYTES = 32 << 20;
+
+/** Where a transcript media nonce reads its payload from: the read-only JSONL path plus the part/media key. */
+export type MediaLocator = {
+  /** Canonical transcript JSONL path. */
+  file: string;
+  /** CLI adapter id that parses this transcript. */
+  cli: string;
+  /** Conversation/transcript id the reader expects. */
+  transcriptId: string;
+  /** Project directory for the read-only reader. */
+  cwd: string;
+  /** Part id and media index inside that part. */
+  partId: string;
+  index: number;
+};
+
+/** Stable shared cache key of a transcript media payload. */
+export const mediaLocatorKey = (loc: MediaLocator): string => `${loc.file}\0${loc.cli}\0${loc.transcriptId}\0${loc.partId}\0${loc.index}`;
+
+/** Global decoded-payload LRU: shared across connections, bounded by total decoded bytes. */
+export type MediaDecodeCache = {
+  /** The decoded payload when cached (touches LRU order). */
+  get(key: string): Buffer | undefined;
+  /** Loads through the cache: concurrent loads for one key share a single decode; oversized results are not retained. */
+  load(key: string, decode: () => Promise<Buffer>): Promise<Buffer>;
+  clear(): void;
+  readonly bytes: number;
+  readonly maxBytes: number;
+};
+
+export function createMediaDecodeCache(maxBytes: number = MEDIA_DECODED_CACHE_MAX_BYTES): MediaDecodeCache {
+  const cap = Number.isFinite(maxBytes) && maxBytes >= 0 ? maxBytes : MEDIA_DECODED_CACHE_MAX_BYTES;
+  type Entry = { buf: Buffer } | { p: Promise<Buffer> };
+  const entries = new Map<string, Entry>();
+  let total = 0;
+  const touch = (key: string, entry: Entry) => {
+    entries.delete(key);
+    entries.set(key, entry);
+  };
+  const evict = () => {
+    for (const [key, entry] of entries) {
+      if (total <= cap) break;
+      if (!("buf" in entry)) continue;
+      entries.delete(key);
+      total -= entry.buf.length;
+    }
+  };
+  const cache: MediaDecodeCache = {
+    get(key) {
+      const entry = entries.get(key);
+      if (!entry || !("buf" in entry)) return undefined;
+      touch(key, entry);
+      return entry.buf;
+    },
+    load(key, decode) {
+      const hit = entries.get(key);
+      if (hit) {
+        touch(key, hit);
+        return "buf" in hit ? Promise.resolve(hit.buf) : hit.p;
+      }
+      const entry: Entry = { p: undefined as unknown as Promise<Buffer> };
+      entry.p = decode().then(
+        (buf) => {
+          if (entries.get(key) !== entry) return buf;
+          if (buf.length > cap) {
+            entries.delete(key);
+            return buf;
+          }
+          entries.set(key, { buf });
+          total += buf.length;
+          evict();
+          return buf;
+        },
+        (err) => {
+          if (entries.get(key) === entry) entries.delete(key);
+          throw err;
+        },
+      );
+      entries.set(key, entry);
+      return entry.p;
+    },
+    clear() {
+      entries.clear();
+      total = 0;
+    },
+    get bytes() {
+      return total;
+    },
+    get maxBytes() {
+      return cap;
+    },
+  };
+  return cache;
+}
+
+/** Shared cache for callers without a daemon-scoped cache (area tests); production creates one per daemon. */
+export const defaultMediaDecodeCache = createMediaDecodeCache();
 
 /** Largest media.read piece; the hub reads a side's file in pieces of this size. */
 export const MEDIA_CHUNK = 1 << 20;
