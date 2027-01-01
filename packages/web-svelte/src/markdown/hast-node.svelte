@@ -12,7 +12,7 @@
   import { attrsOf, childrenOf, classOf, FOREIGN, isElement, liKids, outerHtml, pKids, VOID, type HastNode } from "./hast";
 
   /** `block`: a `code` inside a `pre` (React Streamdown marks it `data-block`). */
-  let { node, block = false }: { node: HastNode; block?: boolean } = $props();
+  let { node, block = false, detailsScope, detailsBlock, detailsPath = "" }: { node: HastNode; block?: boolean; detailsScope?: string; detailsBlock?: number; detailsPath?: string } = $props();
   const r = MarkdownRenderContext.get();
 
   const el = $derived(node.type === "element" ? node : undefined);
@@ -34,17 +34,23 @@
 </script>
 
 {#snippet kids(of: Element, inPre = false)}
-  {#each childrenOf(of) as child, i (i)}<Self node={child} block={inPre && isElement(child, "code")} />{/each}
+  {#each childrenOf(of) as child, i (i)}<Self node={child} block={inPre && isElement(child, "code")} {detailsScope} {detailsBlock} detailsPath={`${detailsPath}.${i}`} />{/each}
 {/snippet}
 
 {#if node.type === "root"}
-  {#each childrenOf(node) as child, i (i)}<Self node={child} />{/each}
+  {#each childrenOf(node) as child, i (i)}<Self node={child} {detailsScope} {detailsBlock} detailsPath={`${detailsPath}.${i}`} />{/each}
 {:else if node.type === "text"}
   {node.value}
 {:else if el}
   {#if override}
     {@const Override = override}
-    <Override node={el} {...attrs} {...block ? { "data-block": "true" } : {}} children={el.children.length ? childSnippet : undefined} />
+    <Override
+      node={el}
+      {...attrs}
+      {...block ? { "data-block": "true" } : {}}
+      {...tag === "details" && detailsScope !== undefined ? { detailsKey: `${detailsScope}:${detailsBlock ?? 0}:${detailsPath}`, detailsScope, detailsBlock, detailsPath } : {}}
+      children={el.children.length ? childSnippet : undefined}
+    />
   {:else if FOREIGN.has(tag)}
     {@html outerHtml(el)}
   {:else if tag === "pre"}

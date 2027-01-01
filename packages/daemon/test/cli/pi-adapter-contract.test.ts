@@ -659,7 +659,7 @@ describe("Pi adapter capabilities and launch", () => {
       f.manager.hook(session.id, token, { type: "session_info_changed", name: "tree" });
       f.broadcasts.length = 0;
       expect(f.manager.hook(session.id, token, { type: "session_tree", sessionId: cliId, sessionFile: file, cwd: f.cwd, newLeafId: "aAlt", oldLeafId: "a2" })).toBe("ok");
-      expect(f.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: session.id });
+      await vi.waitFor(() => expect(f.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: session.id }), { timeout: 500 });
       expect(await texts()).toEqual(["Root prompt", "Root reply", "Alt prompt", "Alt reply"]);
       expect(f.manager.list().find((r) => r.id === session.id)?.state).toBe("idle");
       expect(f.broadcasts.some((m) => m.type === "permission" || m.type === "tui.state")).toBe(false);
