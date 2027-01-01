@@ -102,6 +102,8 @@ export interface ConnSlice {
   sideArg(cwd: string): { side?: string };
   request<T = unknown>(m: Request, o?: { timeoutMs?: number }): Promise<T>;
   refreshList(): Promise<void>;
+  /** O(1) index of the current cleaned list rows (rebuilt once per list change). */
+  rowOf(id: string): SessionListItem | undefined;
   applyList(reply: ListResult, sessions: ListResult["sessions"], gen?: number): void;
   /** View cache: keeps the list cursor (the SDK event-view cache is gone, ADR-0011). */
   setListCursor(rows: ListResult["sessions"] | undefined, version: string | undefined, full?: ListResult): void;

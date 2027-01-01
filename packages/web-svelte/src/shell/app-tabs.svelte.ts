@@ -2,7 +2,7 @@
 import { draftKeys } from "@web/drafts.ts";
 import { count, offer } from "@web/recommendations.ts";
 import { displayTitle, projectCwd, projectOf, worktreeName } from "@web/sessions.ts";
-import { tuiSessionState } from "@web/tab-status.ts";
+import { tuiSessionState, type TabInfo } from "@web/tab-status.ts";
 import { autoCloseDue, autoCloseTargets, cleanupMenu as buildCleanupMenu, cleanupTargets, loadAutoClose, saveAutoClose, type AutoClose, type CleanupContext, type CleanupRule, type TabFacts } from "@web/tab-cleanup.ts";
 import type { TabCommand } from "@web/tab-menu.ts";
 import { loadUsed, pruneUsed, saveUsed, seedUsed, stampUsed } from "@web/tab-used.ts";
@@ -22,11 +22,22 @@ export function createTabs(app: App): TabsSlice {
   let shownActivity = $state.raw(loadShownActivity());
   let revealSeq = $state.raw(0);
   let undoToast: { key: number; parts: UndoPart[] } | undefined;
+  /** Last returned TabInfo per tab id: unchanged derived fields keep the same object reference. */
+  const tabInfoCache = new Map<string, TabInfo>();
+  const tabInfoKeys = ["title", "cwd", "project", "side", "worktree", "state", "unread", "external", "cli", "transcript"] as const;
+  const sameTabInfo = (a: TabInfo, b: TabInfo) => tabInfoKeys.every((k) => a[k] === b[k]);
+  watch(
+    () => app.ws.tabs,
+    () => {
+      const keep = new Set([...app.ws.tabs, NEW_TAB]);
+      for (const id of tabInfoCache.keys()) if (!keep.has(id)) tabInfoCache.delete(id);
+    },
+  );
   const keysFinal = $derived(tabKeysFinal(app.ws.tabs, app.conn.listShown, (id) => !!app.ws.sessionOf(id) || app.ws.tabRetained(id)));
 
-  const stateOf = (id: string) => app.conn.tuiStates[id]?.state ?? app.conn.list.find((s) => s.id === id)?.state;
+  const stateOf = (id: string) => app.conn.tuiStates[id]?.state ?? app.conn.rowOf(id)?.state;
   const visibleOnScreen = $derived(new Set(app.split.visibleIds.filter((id) => id && app.ws.tabs.includes(id))));
-  const lastActivityKey = $derived([...visibleOnScreen].map((id) => `${id}:${app.conn.list.find((s) => s.id === id)?.lastActivity ?? ""}`).join());
+  const lastActivityKey = $derived([...visibleOnScreen].map((id) => `${id}:${app.conn.rowOf(id)?.lastActivity ?? ""}`).join());
   watch(
     () => [app.ui.focused, lastActivityKey],
     () => {
@@ -34,7 +45,7 @@ export function createTabs(app: App): TabsSlice {
       let nextShown = shownActivity;
       let nextSeen = seen;
       for (const id of [...visibleOnScreen]) {
-        const item = app.conn.list.find((s) => s.id === id);
+        const item = app.conn.rowOf(id);
         if (!item) continue;
         if ((nextShown[id] ?? -Infinity) < item.lastActivity) nextShown = { ...nextShown, [id]: item.lastActivity };
         if ((nextSeen[id]?.at ?? -Infinity) < item.lastActivity) nextSeen = { ...nextSeen, [id]: { ...nextSeen[id], at: item.lastActivity } };
@@ -101,27 +112,34 @@ export function createTabs(app: App): TabsSlice {
   const ownerTitle = (o: string) => app.ws.ownerTitle(o);
   const tabLabel = (id: string) => (id === NEW_TAB ? t("app.main.newSession") : ownerTitle(id));
 
-  function tabInfo(id: string) {
-    if (id === NEW_TAB) return { title: app.send.draftTitle || t("app.main.newSession"), unread: false };
-    const s = app.ws.sessionOf(id);
-    const cwd = s?.cwd;
-    const worktree = cwd ? worktreeName(cwd, app.conn.worktrees) : undefined;
-    const project = cwd ? projectOf(projectCwd(cwd), app.conn.worktrees) : undefined;
-    const item = app.conn.list.find((l) => l.id === id);
-    const raw = item?.title || app.conn.titles[id] || app.ws.tabTitleSnapshot(id) || "Untitled";
-    const tuiState = app.conn.tuiStates[id]?.state ?? item?.state ?? s?.state;
-    return {
-      title: displayTitle(raw),
-      cwd,
-      side: app.ws.tabSide(id),
-      ...(project && { project: projectName(project) }),
-      worktree,
-      state: tuiSessionState(tuiState) ?? s?.state,
-      unread: unread.current.has(id),
-      external: item?.external,
-      cli: item?.cli,
-      transcript: item?.transcript,
-    };
+  function tabInfo(id: string): TabInfo {
+    let next: TabInfo;
+    if (id === NEW_TAB) next = { title: app.send.draftTitle || t("app.main.newSession"), unread: false };
+    else {
+      const s = app.ws.sessionOf(id);
+      const cwd = s?.cwd;
+      const worktree = cwd ? worktreeName(cwd, app.conn.worktrees) : undefined;
+      const project = cwd ? projectOf(projectCwd(cwd), app.conn.worktrees) : undefined;
+      const item = app.conn.rowOf(id);
+      const raw = item?.title || app.conn.titles[id] || app.ws.tabTitleSnapshot(id) || "Untitled";
+      const tuiState = app.conn.tuiStates[id]?.state ?? item?.state ?? s?.state;
+      next = {
+        title: displayTitle(raw),
+        cwd,
+        side: app.ws.tabSide(id),
+        ...(project && { project: projectName(project) }),
+        worktree,
+        state: tuiSessionState(tuiState) ?? s?.state,
+        unread: unread.current.has(id),
+        external: item?.external,
+        cli: item?.cli,
+        transcript: item?.transcript,
+      };
+    }
+    const prev = tabInfoCache.get(id);
+    if (prev && sameTabInfo(prev, next)) return prev;
+    tabInfoCache.set(id, next);
+    return next;
   }
 
   const dirtyFileCount = (_ids: string[]) => 0;
@@ -190,7 +208,7 @@ export function createTabs(app: App): TabsSlice {
     const visible = new Set(app.split.visibleIds);
     return app.ws.store.get().tabs.map((id): TabFacts => {
       if (id === NEW_TAB) return { id, unread: false, draft: drafts.has(app.send.draftKey), listed: true, transcript: false, busy: false, lastUsed: usedAt(id) };
-      const item = app.conn.list.find((s) => s.id === id);
+      const item = app.conn.rowOf(id);
       const at = shownAt(id);
       return {
         id,

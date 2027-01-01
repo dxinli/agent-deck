@@ -616,7 +616,7 @@ describe("one Side at a time, switching preserves each Side's state", () => {
     // Offline: only this machine stays in the normal selector and the view falls back to it (Settings keeps Retry).
     replies["session.list"] = { sessions: [], projects: [] };
     replies["side.list"] = { sides: [localSide(), side(WSL, "WSL: Ubuntu", "off")] };
-    sessionsChanged({ type: "sessions.changed" });
+    sessionsChanged({ type: "sessions.changed", side: "local" });
     await settle();
     await vi.waitFor(() => expect(location.search).toBe("?side=local"), { timeout: 3000 });
     expect.soft(visibleMachineFs()?.dataset.side, "offline Side falls back to local").toBe("local");
@@ -626,14 +626,14 @@ describe("one Side at a time, switching preserves each Side's state", () => {
 
     // Blocked: also stays out of the normal selector and view.
     replies["side.list"] = { sides: [localSide(), { ...side(WSL, "WSL: Ubuntu"), blocked: { reason: "tmux_missing", message: "no tmux" } }] };
-    sessionsChanged({ type: "sessions.changed" });
+    sessionsChanged({ type: "sessions.changed", side: "local" });
     await settle();
     expect.soft(location.search, "blocked Side does not enter the selector").toBe("?side=local");
     expect.soft(visibleMachineFs()?.dataset.side, "blocked Side view not shown").toBe("local");
 
     // Removed from the configuration: stays on this machine, removed Side view unmounted.
     replies["side.list"] = { sides: [localSide()] };
-    sessionsChanged({ type: "sessions.changed" });
+    sessionsChanged({ type: "sessions.changed", side: "local" });
     await settle();
     await vi.waitFor(() => expect(location.search).toBe("?side=local"), { timeout: 3000 });
     expect.soft(page.el.querySelector('[data-testid="tool-view-side"].hidden[data-side="wsl:Ubuntu"]'), "removed Side view unmounted").toBeNull();

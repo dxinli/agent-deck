@@ -417,6 +417,31 @@ describe("a TUI Session whose cwd disappeared", () => {
     }
   });
 
+  it("reflects a missing cwd disappearing and reappearing between list rounds", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "tui-missing-toggle-")));
+    const cwd = join(root, "gone-toggle");
+    mkdirSync(cwd);
+    const row = missingRow("toggle-session", cwd);
+    const projects = createProjects();
+    projects.seed([]);
+    projects.open(root);
+    const d = await bootMissing({ root, rows: [row], projects });
+    try {
+      let result = await d.listed();
+      expect(result.sessions.find((s) => s.id === row.id)).not.toMatchObject({ missing: true });
+      rmSync(cwd, { recursive: true, force: true });
+      result = await d.listed();
+      expect(result.sessions.find((s) => s.id === row.id)).toMatchObject({ missing: true });
+      expect(result.projects).toContain(cwd);
+      mkdirSync(cwd);
+      result = await d.listed();
+      expect(result.sessions.find((s) => s.id === row.id)?.missing).toBeUndefined();
+    } finally {
+      await d.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("keeps a missing worktree attributed across daemon restarts and never seeds it as a Project", async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "tui-missing-root-")));
     const wt = join(root, ".claude", "worktrees", "gone-wt");

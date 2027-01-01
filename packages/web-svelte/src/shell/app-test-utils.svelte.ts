@@ -60,9 +60,12 @@ export function renderApp() {
   const el = document.body.appendChild(document.createElement("div"));
   const app = mount(AppRoot, { target: el });
   flushSync();
+  let mounted = true;
   return {
     el,
     unmount() {
+      if (!mounted) return;
+      mounted = false;
       void unmount(app);
       el.remove();
     },

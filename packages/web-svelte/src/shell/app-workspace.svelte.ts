@@ -54,7 +54,7 @@ export function createWs(app: App): WsSlice {
       splitFits: (s) => app.split.fits(s),
       exists: (id) => existsTab(id),
       live: (o) => {
-        const state = app.conn.list.find((x) => x.id === o)?.state;
+        const state = app.conn.rowOf(o)?.state;
         return !!state && state !== "exited";
       },
       newKey: () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
@@ -82,24 +82,24 @@ export function createWs(app: App): WsSlice {
   const strip = $derived(lay.tabs);
   const openTabIds = $derived(new Set(tabs));
   const currentId = $derived(activeId);
-  const stateOf = (id: string | undefined) => (id ? app.conn.tuiStates[id]?.state ?? app.conn.list.find((s) => s.id === id)?.state : undefined);
+  const stateOf = (id: string | undefined) => (id ? app.conn.tuiStates[id]?.state ?? app.conn.rowOf(id)?.state : undefined);
   const phase = $derived(phaseOf(stateOf(currentId)));
   const justFinished = false;
 
-  const sessionOf = (id: string): SessionInfo | undefined => app.conn.infos[id] ?? app.conn.list.find((s) => s.id === id);
+  const sessionOf = (id: string): SessionInfo | undefined => app.conn.infos[id] ?? app.conn.rowOf(id);
   /** The owning side recorded/learned for a tab (snapshot, per-Side lists, Side events), undefined when unknown. */
   const knownTabSide = (id: string): string | undefined => {
     const learned = app.conn.sessionSides[id];
     if (learned) return learned;
     const saved = snapshots[id]?.side;
     if (saved) return saved;
-    if (app.conn.list.some((s) => s.id === id)) return app.conn.sidebarSide;
+    if (app.conn.rowOf(id)) return app.conn.sidebarSide;
     const row = sessionOf(id);
     if (row?.cwd) return app.conn.sideOf.sideOf(row.cwd);
     return undefined;
   };
   const tabSide = (id: string) => knownTabSide(id) ?? LOCAL_SIDE;
-  const rawTitleOf = (id: string) => app.conn.list.find((s) => s.id === id)?.title || app.conn.titles[id] || snapshots[id]?.title || (sessionOf(id) as (SessionInfo & { title?: string }) | undefined)?.title;
+  const rawTitleOf = (id: string) => app.conn.rowOf(id)?.title || app.conn.titles[id] || snapshots[id]?.title || (sessionOf(id) as (SessionInfo & { title?: string }) | undefined)?.title;
   const active = $derived(currentId && currentId !== NEW_TAB ? sessionOf(currentId) : undefined);
   const viewOf = (_id: string) => undefined;
   const view = $derived(undefined);
@@ -215,7 +215,7 @@ export function createWs(app: App): WsSlice {
     const prevSnap = snapshots[from];
     if (prevSnap?.side) noteTabMeta(to, { side: prevSnap.side });
     if (store.get().tabs.includes(from)) {
-      const row = app.conn.list.find((x) => x.id === to) ?? app.conn.infos[to];
+      const row = app.conn.rowOf(to) ?? app.conn.infos[to];
       if (!app.conn.infos[to] && row) {
         const { title: _title, lastActivity: _last, transcript: _transcript, ...info } = row as SessionInfo & { title?: string; lastActivity?: number; transcript?: boolean };
         app.conn.infos = { ...app.conn.infos, [to]: info };
@@ -279,7 +279,7 @@ export function createWs(app: App): WsSlice {
     for (const id of keep) {
       if (id === NEW_TAB) continue;
       const row = sessionOf(id) as (SessionInfo & { title?: string }) | undefined;
-      const item = app.conn.list.find((s) => s.id === id);
+      const item = app.conn.rowOf(id);
       const title = item?.title || app.conn.titles[id] || row?.title || snapshots[id]?.title;
       const side = app.conn.sessionSides[id] ?? (item ? app.conn.sidebarSide : undefined) ?? snapshots[id]?.side ?? (row?.cwd ? app.conn.sideOf.sideOf(row.cwd) : undefined);
       const patch: TabSnapshot = {};

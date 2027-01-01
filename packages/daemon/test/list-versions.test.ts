@@ -68,6 +68,61 @@ describe("list versions", () => {
     expect(r.version).toBe("e:1");
   });
 
+  it("reuses serialized fragments for unchanged other fields and immediately refreshes a changed one", () => {
+    let projectsSerialized = 0;
+    const projects = { toJSON: () => (++projectsSerialized, ["/p"]) } as unknown as string[];
+    let recentSerialized = 0;
+    const recentProjects = { toJSON: () => (++recentSerialized, []) } as unknown as unknown[];
+    const v = createListVersions("e");
+    const first = v.encode({ sessions: [row("a")], projects, recentProjects });
+    expect(projectsSerialized).toBe(1);
+    expect(recentSerialized).toBe(1);
+    const second = v.encode({ sessions: [row("a", "renamed")], projects, recentProjects }, first.version);
+    expect(projectsSerialized).toBe(1);
+    expect(recentSerialized).toBe(1);
+    expect(second).toMatchObject({ delta: true, sessions: [row("a", "renamed")] });
+    const changed = { toJSON: () => (++projectsSerialized, ["/p", "/q"]) } as unknown as string[];
+    const third = v.encode({ sessions: [row("a", "renamed")], projects: changed, recentProjects }, second.version);
+    expect(projectsSerialized).toBe(2);
+    expect(recentSerialized).toBe(1);
+    expect(third.version).not.toBe(second.version);
+    expect(third).toMatchObject({ delta: true, projects: changed, recentProjects });
+  });
+
+  it("rebuilds the same rows and version from repeated deltas as a full result", () => {
+    const v = createListVersions("e");
+    let current = list([row("a"), row("b")]);
+    const first = v.encode(current);
+    let rows = first.sessions;
+    let version = first.version;
+    const apply = (reply: ReturnType<typeof v.encode<typeof current>>) => {
+      if (!reply.delta) {
+        rows = reply.sessions;
+        return;
+      }
+      const byId = new Map(rows.map((r) => [r.id, r] as const));
+      for (const r of reply.sessions) byId.set(r.id, r);
+      rows = (reply.ids ?? []).map((id) => byId.get(id)!);
+    };
+    for (const [i, next] of [
+      list([row("c"), row("a", "changed"), row("b")], ["/p"]),
+      list([row("c"), row("b")], ["/p", "/q"]),
+      list([row("b"), row("c", "renamed")], ["/p", "/q"]),
+    ].entries()) {
+      current = next;
+      const delta = v.encode(current, version);
+      expect(delta.delta).toBe(true);
+      apply(delta);
+      version = delta.version;
+      expect(version).toBe(first.version.replace(":1", `:${i + 2}`));
+      const full = v.encode(current);
+      expect(full.version).toBe(version);
+      expect(full.sessions).toEqual(current.sessions);
+      expect(rows).toEqual(full.sessions);
+      expect(full.projects).toEqual(current.projects);
+    }
+  });
+
   it("evicts the oldest version after the kept count", () => {
     const v = createListVersions("e");
     const first = v.encode(list([row("s0")]));

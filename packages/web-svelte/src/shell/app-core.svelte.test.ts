@@ -1,11 +1,14 @@
 // @module-tag user-visible
 // The whole shell with a fake daemon: connect, session list, tabs, /clear, list versions (port of packages/web/src/app.test.tsx, tab-switch.test.tsx).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { flushSync } from "svelte";
 import type { SessionListItem, SideInfo } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
 import { openSelect, pickItem, pickSide, sideOptions } from "@/chrome/settings-test-utils.svelte";
 import { reconnect, renderApp, replies, resetFakeDaemon, resize, sent, sessionsChanged, setStatus, settingsChanged, settle, tabIds, tuiState } from "./app-test-utils.svelte.ts";
+import { createApp } from "./app.svelte.ts";
+import type { App } from "./app-types.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
 
@@ -48,7 +51,7 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
-  page.unmount();
+  page?.unmount();
   window.dispatchEvent(new Event("pagehide"));
   localStorage.clear();
   sessionStorage.clear();
@@ -136,7 +139,7 @@ describe("connect and open", () => {
     expect(q(`[data-tab-id="${ID}"]`)).not.toBeNull();
     replies["session.list"] = { sessions: [], projects: [] };
     sessionsChanged({ type: "sessions.changed" });
-    await settle();
+    await settle(150);
     expect(q(`[data-tab-id="${ID}"]`)).toBeNull();
     expect(page.el.textContent).not.toContain("no longer exists");
   });
@@ -169,13 +172,13 @@ describe("session list versions (GH-767)", () => {
     const n = listReqs().length;
     replies["session.list"] = { delta: true, version: "e:2", ids: [ID, other.id], sessions: [other], projects: ["/p/demo", "/p/other"] };
     sessionsChanged({ type: "sessions.changed" });
-    await settle();
+    await settle(150);
     expect(listReqs()[n]!.since).toBe("e:1");
     expect(q('[data-cwd="/p/other"]')).not.toBeNull();
     // The next request names the new version; a delta that drops an id removes its row.
     replies["session.list"] = { delta: true, version: "e:3", ids: [ID], sessions: [], projects: ["/p/demo"] };
     sessionsChanged({ type: "sessions.changed" });
-    await settle();
+    await settle(150);
     expect(listReqs()[n + 1]!.since).toBe("e:2");
     expect(q('[data-cwd="/p/other"]')).toBeNull();
     expect(q(`[data-tab-id="${ID}"]`)).not.toBeNull();
@@ -188,7 +191,7 @@ describe("session list versions (GH-767)", () => {
     let calls = 0;
     replies["session.list"] = (m: { since?: string }) => (calls++, m.since ? { delta: true, version: "e:2", ids: [ID, "ghost"], sessions: [], projects: ["/p/demo"] } : { sessions: [session, other], projects: ["/p/demo", "/p/other"], version: "e:3" });
     sessionsChanged({ type: "sessions.changed" });
-    await settle();
+    await settle(150);
     expect(calls).toBe(2);
     expect(listReqs()[n]!.since).toBe("e:1");
     expect(listReqs()[n + 1]!.since).toBe("");
@@ -204,13 +207,16 @@ describe("session list versions (GH-767)", () => {
     let most = 0;
     replies["session.list"] = () => (++inFlight, (most = Math.max(most, inFlight)), new Promise((r) => gates.push(() => (inFlight--, r({ sessions: [session], projects: ["/p/demo"], version: "e:1" })))));
     for (let i = 0; i < 4; i++) sessionsChanged({ type: "sessions.changed" });
-    await settle();
+    await settle(150);
+    expect(listReqs().length - n).toBe(1);
+    // A trigger while the first request is in flight queues one trailing request behind it.
+    sessionsChanged({ type: "sessions.changed" });
+    await settle(150);
     expect(listReqs().length - n).toBe(1);
     gates.shift()!();
-    await settle();
-    expect(listReqs().length - n).toBe(2);
+    await vi.waitFor(() => expect(listReqs().length - n).toBe(2));
     gates.shift()!();
-    await settle();
+    await settle(40);
     expect(listReqs().length - n).toBe(2);
     expect(most).toBe(1);
   });
@@ -218,14 +224,14 @@ describe("session list versions (GH-767)", () => {
 
 describe("list refresh coalescing", () => {
   const listReqs = () => sent.filter((m) => m.type === "session.list").length;
-  it("a sessions.changed asks the list at once; a tui.state frame does not ask it", async () => {
+  it("a sessions.changed asks the list through the coalesced window; a tui.state frame does not ask it", async () => {
     await mountPage();
     sent.length = 0;
     tuiState({ type: "tui.state", sessionId: ID, state: "running" });
     await settle();
     expect(listReqs()).toBe(0);
     sessionsChanged({ type: "sessions.changed" });
-    await settle();
+    await settle(150);
     expect(listReqs()).toBe(1);
   });
   it("a reconnect asks the list at once", async () => {
@@ -248,21 +254,21 @@ describe("repository list refresh", () => {
     expect.soft(base, "asked on open").toBeGreaterThan(0);
     // A live state change, then a list reply with a new session row only.
     sessionsChanged({ type: "sessions.changed" });
-    await settle();
+    await settle(150);
     expect.soft(reposReqs(), "a bare sessions.changed asks nothing").toBe(base);
     replies["session.list"] = { sessions: [session, second], projects: ["/p/demo"], worktrees: { "/p/demo": [main] } };
     sessionsChanged({ type: "sessions.changed" });
-    await settle();
+    await settle(150);
     expect.soft(reposReqs(), "a new session row asks nothing").toBe(base);
     // A worktree appears in the list reply.
     replies["session.list"] = { sessions: [session, second], projects: ["/p/demo"], worktrees: { "/p/demo": [main, { path: "/p/demo-wt", branch: "f", main: false }] } };
     sessionsChanged({ type: "sessions.changed" });
-    await settle();
+    await settle(150);
     expect.soft(reposReqs(), "a new Worktree asks once").toBe(base + 1);
     // A project appears in the list reply.
     replies["session.list"] = { sessions: [session, second], projects: ["/p/demo", "/p/other"], worktrees: { "/p/demo": [main, { path: "/p/demo-wt", branch: "f", main: false }] } };
     sessionsChanged({ type: "sessions.changed" });
-    await settle();
+    await settle(150);
     expect.soft(reposReqs(), "a new Project asks once").toBe(base + 2);
     // A settings save can carry git settings.
     settingsChanged({ settings: { git: { ignoreSubmodules: true } } });
@@ -352,7 +358,7 @@ describe("sidebar Side selector and target isolation (ADR-0048)", () => {
 
     // The Side goes offline: the selector drops it and the sidebar falls back to this Hub, not a cached Side list.
     sides = [localSide, { ...wslSide, state: "off" }];
-    sessionsChanged({ type: "sessions.changed" });
+    sessionsChanged({ type: "sessions.changed", side: "local" });
     await settle();
     await vi.waitFor(() => expect(q('[data-cwd="/p/demo"]')).not.toBeNull(), { timeout: 3000 });
     expect(select().textContent?.trim()).toBe("Hub");
@@ -385,6 +391,121 @@ describe("sidebar Side selector and target isolation (ADR-0048)", () => {
     await mountPage();
     expect([...page.el.querySelectorAll<HTMLElement>('[data-testid="session-group"]')].map((g) => g.dataset.cwd)).toEqual(["/r/acme", "/srv/acme-code"]);
     expect(q('[data-testid="sides-chip"]')).toBeNull();
+  });
+});
+
+describe("list derivation stability and coalesced refresh", () => {
+  const noop = async () => {
+    flushSync();
+    for (let i = 0; i < 12; i++) await Promise.resolve();
+    flushSync();
+  };
+  const mountSlices = async () => {
+    const stops: (() => void)[] = [];
+    let app!: App;
+    stops.push($effect.root(() => void (app = createApp())));
+    stops.push(app.conn.start());
+    await noop();
+    return { app, stop: () => stops.splice(0).forEach((f) => f()) };
+  };
+
+  it("coalesces 20 sessions.changed into one session.list without side.list, and a Side signal refreshes side.list within 1s", async () => {
+    resetFakeDaemon();
+    clearDrafts();
+    const row = { ...item(ID, "/p/demo", "Demo"), terminalId: `tui:${ID}` };
+    Object.assign(replies, {
+      "session.list": { sessions: [row], projects: ["/p/demo"] },
+      "side.list": { sides: [{ id: "local", label: "Linux", state: "ready" }, { id: "wsl:Ubuntu", label: "WSL", state: "ready" }] },
+      "terminal.list": { terminals: [] },
+      "git.repos": { repos: [] },
+      "fs.list": { entries: [] },
+      "fs.search": { paths: [] },
+      "tui.attach": { sessionId: ID, terminalId: `tui:${ID}`, scrollback: "" },
+    });
+    location.hash = `#${ID}`;
+    vi.useFakeTimers();
+    let stop = () => {};
+    try {
+      const mounted = await mountSlices();
+      stop = mounted.stop;
+      const { app } = mounted;
+      expect(app.conn.list).toHaveLength(1);
+      sent.length = 0;
+      for (let i = 0; i < 20; i++) sessionsChanged({ type: "sessions.changed" });
+      await noop();
+      expect(sent.filter((m) => m.type === "session.list")).toHaveLength(0);
+      expect(sent.filter((m) => m.type === "side.list")).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(100);
+      await noop();
+      expect(sent.filter((m) => m.type === "session.list")).toHaveLength(1);
+      expect(sent.filter((m) => m.type === "side.list")).toHaveLength(0);
+      // A window focus uses the same coalesced list entry.
+      sent.length = 0;
+      window.dispatchEvent(new Event("focus"));
+      await noop();
+      expect(sent.filter((m) => m.type === "session.list")).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(100);
+      await noop();
+      expect(sent.filter((m) => m.type === "session.list")).toHaveLength(1);
+      // Explicit Side status signal refreshes side.list once within 1s.
+      sent.length = 0;
+      sessionsChanged({ type: "sessions.changed", side: "local" });
+      await noop();
+      expect(sent.filter((m) => m.type === "side.list")).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await noop();
+      expect(sent.filter((m) => m.type === "side.list")).toHaveLength(1);
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps row, tuiStates, sessionOf and tabInfo references stable across 20 identical list deltas", async () => {
+    resetFakeDaemon();
+    clearDrafts();
+    const row = { ...item(ID, "/p/demo", "Demo"), terminalId: `tui:${ID}` };
+    Object.assign(replies, {
+      "session.list": { sessions: [row], projects: ["/p/demo"], version: "e:1" },
+      "side.list": { sides: [{ id: "local", label: "Linux", state: "ready" }] },
+      "terminal.list": { terminals: [] },
+      "git.repos": { repos: [] },
+      "fs.list": { entries: [] },
+      "fs.search": { paths: [] },
+      "tui.attach": { sessionId: ID, terminalId: `tui:${ID}`, scrollback: "" },
+    });
+    location.hash = `#${ID}`;
+    vi.useFakeTimers();
+    let stop = () => {};
+    try {
+      const mounted = await mountSlices();
+      stop = mounted.stop;
+      const { app } = mounted;
+      expect(app.conn.list).toHaveLength(1);
+      const list = app.conn.list;
+      const rowRef = app.conn.list[0]!;
+      const infoRef = app.conn.infos[ID];
+      const tuiRef = app.conn.tuiStates[ID];
+      const sessionRef = app.ws.sessionOf(ID);
+      const tabRef = app.tabs.tabInfo(ID);
+      let version = 2;
+      replies["session.list"] = () => ({ delta: true, version: `e:${version++}`, ids: [ID], sessions: [], projects: ["/p/demo"] });
+      for (let i = 0; i < 20; i++) {
+        sessionsChanged({ type: "sessions.changed" });
+        await noop();
+        await vi.advanceTimersByTimeAsync(100);
+        await noop();
+      }
+      expect(app.conn.list).toBe(list);
+      expect(app.conn.list[0]).toBe(rowRef);
+      expect(app.conn.infos[ID]).toBe(infoRef);
+      expect(app.conn.tuiStates[ID]).toBe(tuiRef);
+      expect(app.ws.sessionOf(ID)).toBe(sessionRef);
+      expect(app.tabs.tabInfo(ID)).toBe(tabRef);
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
   });
 });
 

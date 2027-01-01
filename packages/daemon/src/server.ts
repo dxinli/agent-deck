@@ -8,7 +8,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
-import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, isRemoteEditor, parseWorktreePath, type ArtifactPreviewResult, type ClientMessage, type CliName, type FsOpenExternalTargetResult, type HtmlPreviewResult, type MachineInfo, type MachineOpenExternalTargetResult, type ListResult, type MediaReadResult, type ServerMessage, type SessionListItem, type Settings, type Worktree, editorLabel, type EditorId } from "@agent-deck/protocol";
+import { LOCAL_SIDE, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, isRemoteEditor, parseWorktreePath, type ArtifactPreviewResult, type ClientMessage, type CliName, type FsOpenExternalTargetResult, type HtmlPreviewResult, type MachineInfo, type MachineOpenExternalTargetResult, type ListResult, type MediaReadResult, type ServerMessage, type SessionListItem, type Settings, type Worktree, editorLabel, type EditorId } from "@agent-deck/protocol";
 import { ARTIFACT_ASSET_HEADERS, ARTIFACT_PREVIEW_MAX, artifactHeaders, assetKey, assetRequestAllowed, assetType, scratchpadBases, scratchpadOf, sideArtifactUrl } from "./artifact-preview.ts";
 import { configDir } from "./token.ts";
 import { createLocalHistory } from "./local-history.ts";
@@ -108,8 +108,34 @@ const sameMachine = (req: IncomingMessage | undefined) => {
   }
 };
 
-function worktreeStamp(cwd: string) {
-  const dirs = gitDirsOf(cwd);
+type WorktreeStampCache = {
+  dirs: Map<string, { fp: string; value: { own: string; common: string } | undefined }>;
+  pointers: Map<string, { fp: string; path: string }>;
+  names: Map<string, { fp: string; value: string[] }>;
+};
+
+/** Fingerprint of a stat-able path, used to reuse parsed files/directories without caching stale results. */
+const statFp = (p: string) => {
+  try {
+    const st = statSync(p);
+    return `${st.mtimeMs}:${st.size}:${st.ino}:${st.isDirectory() ? 1 : 0}`;
+  } catch {
+    return "-";
+  }
+};
+
+/** `gitDirsOf` memoized by the `.git` entry's stat fingerprint (an input fingerprint, never a TTL). */
+function gitDirsOfCached(cwd: string, cache: WorktreeStampCache["dirs"]) {
+  const fp = statFp(join(cwd, ".git"));
+  const hit = cache.get(cwd);
+  if (hit?.fp === fp) return hit.value;
+  const value = gitDirsOf(cwd);
+  cache.set(cwd, { fp, value });
+  return value;
+}
+
+function worktreeStamp(cwd: string, cache?: WorktreeStampCache) {
+  const dirs = cache ? gitDirsOfCached(cwd, cache.dirs) : gitDirsOf(cwd);
   if (!dirs) return "-";
   const stamp = (p: string) => {
     try {
@@ -120,10 +146,20 @@ function worktreeStamp(cwd: string) {
     }
   };
   // The checkout's path (a `git worktree move` rewrites only it) and its `.git` file (gone when the folder was deleted).
-  // A relative path (worktree.useRelativePaths) is relative to the gitdir file's folder.
+  // A relative path (worktree.useRelativePaths) is relative to the gitdir file's folder. The parsed pointer is reused
+  // while the file's stat fingerprint is unchanged (no sync read on every list; the file itself stays the truth).
   const checkout = (gitdirFile: string) => {
     try {
-      const path = readFileSync(gitdirFile, "utf8").trim();
+      let path: string;
+      if (cache) {
+        const fp = stamp(gitdirFile);
+        const hit = cache.pointers.get(gitdirFile);
+        if (hit?.fp === fp) path = hit.path;
+        else {
+          path = readFileSync(gitdirFile, "utf8").trim();
+          cache.pointers.set(gitdirFile, { fp, path });
+        }
+      } else path = readFileSync(gitdirFile, "utf8").trim();
       if (foreignPointer(path, gitdirFile)) return "-";
       return `${path}@${stamp(resolve(dirname(gitdirFile), path))}`;
     } catch {
@@ -131,13 +167,38 @@ function worktreeStamp(cwd: string) {
     }
   };
   const wts = join(dirs.common, "worktrees");
+  const wtsFp = stamp(wts);
   let names: string[] = [];
-  try {
-    names = readdirSync(wts).sort();
-  } catch {
-    // No linked worktree yet.
+  const cachedNames = cache?.names.get(wts);
+  if (cache && cachedNames?.fp === wtsFp) names = cachedNames.value;
+  else {
+    try {
+      names = readdirSync(wts).sort();
+    } catch {
+      // No linked worktree yet.
+    }
+    cache?.names.set(wts, { fp: wtsFp, value: names });
   }
-  return [dirs.common, stamp(join(dirs.common, "HEAD")), stamp(wts), ...names.flatMap((n) => [n, stamp(join(wts, n, "HEAD")), checkout(join(wts, n, "gitdir"))])].join("|");
+  return [dirs.common, stamp(join(dirs.common, "HEAD")), wtsFp, ...names.flatMap((n) => [n, stamp(join(wts, n, "HEAD")), checkout(join(wts, n, "gitdir"))])].join("|");
+}
+
+/** Deep equality of the small list-metadata values (arrays, plain records and primitives) used to reuse stable references. */
+function sameListData(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!sameListData(a[i], b[i])) return false;
+    return true;
+  }
+  const ak = Object.keys(a);
+  const bk = Object.keys(b);
+  if (ak.length !== bk.length) return false;
+  for (let i = 0; i < ak.length; i++) {
+    const key = ak[i]!;
+    if (key !== bk[i] || !sameListData((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key])) return false;
+  }
+  return true;
 }
 
 /** Live TUI managers whose Attach PTYs must end at process exit (a signal ends in process.exit; tmux survives, C3). One
@@ -524,8 +585,9 @@ export function createDaemon(opts: {
     }
   }
   const worktreeLists = new Map<string, { stamp: string; list: Promise<Worktree[] | null> }>();
+  const worktreeStampState: WorktreeStampCache = { dirs: new Map(), pointers: new Map(), names: new Map() };
   const worktreesOf = (cwd: string) => {
-    const stamp = worktreeStamp(cwd);
+    const stamp = worktreeStamp(cwd, worktreeStampState);
     const hit = worktreeLists.get(cwd);
     if (hit && hit.stamp === stamp) return hit.list;
     const sp = perfMon.span("worktree.list");
@@ -670,6 +732,15 @@ export function createDaemon(opts: {
     }
     return (nextScan ??= scan.catch(() => {}).then(() => ((nextScan = undefined), transcripts())));
   }
+  /** The CLI support tables do not change for this daemon; keep one reference so listVersions reuses its fragment. */
+  const cliCapabilities = Object.fromEntries(clis.map((a) => [a.id, a.capabilities]));
+  /** The last list metadata references: unchanged values keep their object/array identity (no TTL; compared freshly). */
+  let listMeta = {
+    projects: [] as ListResult["projects"],
+    recentProjects: [] as ListResult["recentProjects"],
+    worktrees: {} as NonNullable<ListResult["worktrees"]>,
+    origins: {} as NonNullable<ListResult["origins"]>,
+  };
   /** The single session list: TUI Sessions plus External terminal conversations (any transcript without a TUI record). */
   let listing: Promise<ListResult> | undefined;
   let nextListing: Promise<ListResult> | undefined;
@@ -689,7 +760,32 @@ export function createDaemon(opts: {
     return [...ids];
   }
   async function listNow(): Promise<ListResult> {
+    // One session snapshot for this list round; the round-local maps memoize existence/ancestor checks without TTL.
     const tuiRows = tui.list();
+    const existsMemo = new Map<string, boolean>();
+    const allowedMemo = new Map<string, string | undefined>();
+    const missingMemo = new Map<string, boolean>();
+    const removedMemo = new Map<string, boolean>();
+    const existsRound = (p: string) => {
+      if (!existsMemo.has(p)) existsMemo.set(p, existsSync(p));
+      return existsMemo.get(p)!;
+    };
+    const allowedRound = (p: string) => {
+      if (!allowedMemo.has(p)) allowedMemo.set(p, allowed(p));
+      return allowedMemo.get(p);
+    };
+    const missingRound = (path: unknown): boolean => {
+      if (typeof path !== "string" || !isAbsolute(path) || refused(path)) return false;
+      if (missingMemo.has(path)) return missingMemo.get(path)!;
+      let missing = false;
+      if (!existsRound(path)) {
+        let dir = dirname(resolve(path));
+        while (!existsRound(dir) && dirname(dir) !== dir) dir = dirname(dir);
+        missing = !!allowedRound(dir);
+      }
+      missingMemo.set(path, missing);
+      return missing;
+    };
     const rows = new Map<string, SessionListItem>();
     for (const row of tuiRows) rows.set(row.id, row);
     const ownedByTui = tui.conversationIds();
@@ -701,21 +797,27 @@ export function createDaemon(opts: {
     const holders = new Map<string, CliHolder>();
     for (const a of clis) for (const [id, h] of a.liveHolders()) if (!holders.has(id)) holders.set(id, h);
     const removedAtOrAbove = (cwd: string) => {
+      if (removedMemo.has(cwd)) return removedMemo.get(cwd)!;
+      let removed = false;
       for (let dir = cwd; ; ) {
-        if (projects.isRemoved(dir)) return true;
+        if (projects.isRemoved(dir)) {
+          removed = true;
+          break;
+        }
         const up = dirname(dir);
-        if (up === dir) return false;
+        if (up === dir) break;
         dir = up;
       }
+      removedMemo.set(cwd, removed);
+      return removed;
     };
-    const allowedCwd = new Map<string, string | undefined>();
-    const canon = (cwd: string) => (allowedCwd.has(cwd) ? allowedCwd.get(cwd) : (allowedCwd.set(cwd, allowed(cwd)), allowedCwd.get(cwd)));
+    const canon = (cwd: string) => allowedRound(cwd);
     for (const t of await transcripts()) {
       if (!t.cwd) continue;
       const existingCwd = canon(t.cwd);
       // A transcript whose cwd was deleted stays listed inside the roots (a cleaned-up worktree), so the sidebar can
       // show it under its Missing worktree row; outside the roots, or under a removed Project, it stays hidden.
-      if (!existingCwd && (!missingInRoots(t.cwd) || removedAtOrAbove(trim(t.cwd)))) continue;
+      if (!existingCwd && (!missingRound(t.cwd) || removedAtOrAbove(trim(t.cwd)))) continue;
       if (ownedByTui.has(t.sessionId) || dismissed.has(t.sessionId) || rows.has(t.sessionId)) continue;
       const holder = holders.get(t.sessionId);
       const state = !holder ? "exited" : holder.status === "busy" ? "running" : holder.status === "waiting" ? "needs_input" : "idle";
@@ -738,19 +840,19 @@ export function createDaemon(opts: {
     if (!projects.seeded)
       try {
         const saved = new Set(tuiRows.map((r) => r.id));
-        projects.seed(listed.filter((s) => saved.has(s.id) && !!allowed(s.cwd)));
+        projects.seed(listed.filter((s) => saved.has(s.id) && !!allowedRound(s.cwd)));
       } catch (err) {
         console.error("saving projects failed:", err);
       }
     // Only existing added projects stay in `projects`. Missing cwds are attributed below: under an open Project's
     // `.claude/worktrees/<name>` they become a Missing worktree row of that Project, otherwise an independent fallback group.
-    const existing = projects.list(listed).filter((cwd) => !!allowed(cwd));
+    const existing = projects.list(listed).filter((cwd) => !!allowedRound(cwd));
     const open = [...existing];
     const worktrees: Record<string, Worktree[]> = {};
     await Promise.all(
       existing.map(async (cwd) => {
         const l = await projectWorktrees(cwd);
-        if (l) worktrees[cwd] = l.map((w) => (!w.main && missingInRoots(w.path) ? missingWorktreeRow(w.path) : w));
+        if (l) worktrees[cwd] = l.map((w) => (!w.main && missingRound(w.path) ? missingWorktreeRow(w.path) : w));
       }),
     );
     const origins: Record<string, string> = {};
@@ -764,7 +866,7 @@ export function createDaemon(opts: {
     const missingCwds = new Map<string, { cwd: string; lastActivity: number }>();
     for (const s of listed) {
       const cwd = trim(s.cwd);
-      if (!missingInRoots(cwd) || removedAtOrAbove(cwd)) continue;
+      if (!missingRound(cwd) || removedAtOrAbove(cwd)) continue;
       const hit = missingCwds.get(cwd);
       if (hit) hit.lastActivity = Math.max(hit.lastActivity, s.lastActivity);
       else missingCwds.set(cwd, { cwd, lastActivity: s.lastActivity });
@@ -787,16 +889,22 @@ export function createDaemon(opts: {
       shown.add(cwd);
     }
     const topIds = new Set(listed.filter((s) => shown.has(trim(s.cwd))).map((s) => s.id));
+    const recentProjects = projects.recent(listed).filter((r) => !shown.has(r.cwd) && !missingRound(r.cwd));
+    const projectsOut = sameListData(listMeta.projects, open) ? listMeta.projects : open;
+    const recentOut = sameListData(listMeta.recentProjects, recentProjects) ? listMeta.recentProjects : recentProjects;
+    const worktreesOut = sameListData(listMeta.worktrees, worktrees) ? listMeta.worktrees : worktrees;
+    const originsOut = sameListData(listMeta.origins, origins) ? listMeta.origins : origins;
+    listMeta = { projects: projectsOut, recentProjects: recentOut, worktrees: worktreesOut, origins: originsOut };
     return {
-      projects: open,
-      recentProjects: projects.recent(listed).filter((r) => !shown.has(r.cwd) && !missingInRoots(r.cwd)),
-      worktrees,
-      origins,
-      cliCapabilities: Object.fromEntries(clis.map((a) => [a.id, a.capabilities])),
+      projects: projectsOut,
+      recentProjects: recentOut,
+      worktrees: worktreesOut,
+      origins: originsOut,
+      cliCapabilities,
       sessions: listed
         .filter((s) => topIds.has(s.id))
         .sort((a, b) => b.lastActivity - a.lastActivity)
-        .map((s) => (missingInRoots(trim(s.cwd)) ? { ...s, missing: true as const } : s)),
+        .map((s) => (missingRound(trim(s.cwd)) ? { ...s, missing: true as const } : s)),
     };
   }
 
@@ -1183,8 +1291,9 @@ export function createDaemon(opts: {
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
   });
 
-  // A side's start, failure or stop changes the side list every client shows.
-  opts.sides?.onChange(() => (broadcast({ type: "sessions.changed" }), syncRunning()));
+  // A side's start, failure or stop changes the side list every client shows: the existing `side` marker on
+  // sessions.changed distinguishes this explicit Side status signal from ordinary Hub session changes (no wire shape change).
+  opts.sides?.onChange(() => (broadcast({ type: "sessions.changed", side: LOCAL_SIDE }), syncRunning()));
   if (opts.warmUp) http.once("listening", () => void list().catch((e) => console.warn("warm-up list failed:", (e as Error).message)));
   /** This daemon has the session: a TUI record, or a transcript inside the roots. */
   const isLocalSession = async (id: string) => {

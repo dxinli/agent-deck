@@ -495,10 +495,10 @@ describe("Side TUI session in the shell", () => {
     const attachesBefore = asks().filter((m) => m.type === "terminal.attach" && m.side === "wsl:Ubuntu").length;
     const panel = () => document.querySelector<HTMLElement>('[data-testid="terminal-panel"]');
 
-    // The Side goes offline (side.list refreshes on sessions.changed): the Shell Terminal asks that Side and shows its clear error.
+    // The Side goes offline (its explicit Side status signal refreshes side.list): the Shell Terminal asks that Side and shows its clear error.
     offline = true;
     replies["side.list"] = { sides: [localSide, { ...wslSide, state: "off" }] };
-    sessionsChanged({});
+    sessionsChanged({ type: "sessions.changed", side: "local" });
     await frames();
     await vi.waitFor(() => expect(panel()?.querySelector("[role=alert]")?.textContent).toBe("wsl:Ubuntu is not running. Start it in Settings › Sides."), { timeout: 3000 });
     expect(asks().filter((m) => m.type === "terminal.list" && m.cwd === "/srv/ubuntu").every((m) => m.side === "wsl:Ubuntu")).toBe(true);
@@ -507,7 +507,7 @@ describe("Side TUI session in the shell", () => {
     // The Side reconnects: the Shell Terminal re-lists and re-attaches on that Side.
     offline = false;
     replies["side.list"] = { sides: [localSide, wslSide] };
-    sessionsChanged({});
+    sessionsChanged({ type: "sessions.changed", side: "local" });
     await frames();
     await vi.waitFor(() => expect(panel()?.querySelector("[role=alert]")).toBeNull(), { timeout: 3000 });
     await vi.waitFor(() => expect(asks().filter((m) => m.type === "terminal.attach" && m.side === "wsl:Ubuntu").length).toBeGreaterThan(attachesBefore), { timeout: 3000 });
@@ -707,7 +707,7 @@ describe("Side TUI session in the shell", () => {
     // Offline: the cached row is not rendered as an operable session; the tab shows the overlay and asks no Side list.
     replies["side.list"] = { sides: [localSide, { ...wslSide, state: "reconnecting" }] };
     sent.length = 0;
-    sessionsChanged({ type: "sessions.changed" });
+    sessionsChanged({ type: "sessions.changed", side: "local" });
     await frames();
     await vi.waitFor(() => expect(document.querySelector('[data-testid="tab-offline"]')).not.toBeNull(), { timeout: 3000 });
     expect(document.querySelector('[data-testid="tab-offline"]')!.getAttribute("data-side")).toBe("wsl:Ubuntu");
@@ -718,7 +718,7 @@ describe("Side TUI session in the shell", () => {
 
     // An off Side offers Retry (side.start).
     replies["side.list"] = { sides: [localSide, { ...wslSide, state: "off" }] };
-    sessionsChanged({ type: "sessions.changed" });
+    sessionsChanged({ type: "sessions.changed", side: "local" });
     await frames();
     await vi.waitFor(() => expect(document.querySelector('[data-testid="tab-offline-retry"]')).not.toBeNull(), { timeout: 3000 });
     sent.length = 0;
@@ -731,7 +731,7 @@ describe("Side TUI session in the shell", () => {
     replies["session.list"] = (m: { side?: string }) => (m.side === "wsl:Ubuntu" ? { sessions: [updated], projects: ["/srv/ubuntu"] } : { sessions: [localRow], projects: ["/p/local"] });
     replies["side.list"] = { sides: [localSide, wslSide] };
     sent.length = 0;
-    sessionsChanged({ type: "sessions.changed" });
+    sessionsChanged({ type: "sessions.changed", side: "local" });
     await frames();
     await vi.waitFor(() => expect(document.querySelector('[data-testid="tab-offline"]')).toBeNull(), { timeout: 3000 });
     await vi.waitFor(() => expect(asks().some((m) => m.type === "session.list" && m.side === "wsl:Ubuntu")).toBe(true), { timeout: 3000 });

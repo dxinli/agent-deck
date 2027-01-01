@@ -6,7 +6,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, lstatSync, realpathSync, rmSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { CliName, PromptIndexCursor, ServerMessage, SessionListItem, TuiContextResult, TuiTranscriptPromptsResult, TuiTranscriptResult, WorkflowRunMeta } from "@agent-deck/protocol";
+import type { CliName, PromptIndexCursor, ServerMessage, SessionListItem, SessionState, TuiContextResult, TuiTranscriptPromptsResult, TuiTranscriptResult, WorkflowRunMeta } from "@agent-deck/protocol";
 import { TUI_PROMPT_RULE, TUI_TRANSCRIPT_PARTS_MAX, isValidTuiPrompt, tuiTerminalId, workflowSessionInfo } from "@agent-deck/protocol";
 import { createTuiRuntime, type TuiRuntime } from "./runtime.ts";
 import type { IPty } from "node-pty";
@@ -156,6 +156,12 @@ export type TuiRecord = {
   promptRetryTimer?: NodeJS.Timeout;
   /** ADR-0046: persisted Workflow run metadata (on the Session record; restored with the registry). */
   workflow?: WorkflowRunMeta;
+  /** Event-invalidated `existsSync` result for the transcript row flag (no TTL; refreshed by hooks/checks/reads). */
+  transcriptExists?: { file: string; exists: boolean };
+  /** The last `tui.state` frame actually broadcast: urgent fields change immediately; only activity changes coalesce. */
+  sentState?: { state: SessionState; attached: boolean; hooks: "ok" | "degraded" | "unknown"; hookTrust?: "pending"; error?: string; activity?: string };
+  /** Pending ≤100 ms trailing activity-only `tui.state` frame (cleared on an immediate state change, exit, delete and close). */
+  stateTimer?: NodeJS.Timeout;
 };
 
 export type TuiManager = {
@@ -241,6 +247,8 @@ export type TuiManager = {
 };
 
 const STATE_POLL_MS = 500;
+/** Pure activity-summary updates are coalesced into one trailing frame within this window (urgent state changes are immediate). */
+const STATE_ACTIVITY_COALESCE_MS = 100;
 /** The /clear drift poll (plan Q5): a poll, not a watcher; 30 s is inside one manual A7 step. */
 const DRIFT_MS = 30_000;
 /** How often the CLI's own retention cleanup is observed (transcripts gone -> drop dismissals and exited records). */
@@ -298,9 +306,14 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
 
   /** The base state the wire sees: an exited row is `exited`, a running one its live hook state. */
   const stateOf = (r: TuiRecord) => (outwardStateOf(r.phase) === "exited" ? ("exited" as const) : r.live.live);
+  type StateFrame = Omit<Extract<ServerMessage, { type: "tui.state" }>, "state" | "attached" | "hooks"> & {
+    state: SessionState;
+    attached: boolean;
+    hooks: "ok" | "degraded" | "unknown";
+  };
   /** The tui.state frame: live base state + activity + hook health. `attached` is carried on every frame (the listener
    *  count): a hook-driven state frame without it would erase the badge in a client that merges field by field. */
-  const stateFrame = (r: TuiRecord, attached = r.listeners.size > 0): ServerMessage => {
+  const stateFrame = (r: TuiRecord, attached = r.listeners.size > 0): StateFrame => {
     const live = outwardStateOf(r.phase) !== "exited";
     return {
       type: "tui.state",
@@ -313,7 +326,41 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       attached,
     };
   };
-  const broadcastState = (r: TuiRecord, attached?: boolean) => broadcast(stateFrame(r, attached));
+  /** Compares a frame with the last actually sent frame; state/attached/hooks/hookTrust/error changes are urgent (0 ms
+   *  and cancel a pending timer), only a pure activity-summary difference waits for the ≤100 ms trailing frame. */
+  const broadcastState = (r: TuiRecord, attached?: boolean) => {
+    const frame = stateFrame(r, attached);
+    const prev = r.sentState;
+    const urgent = !prev || frame.state !== prev.state || frame.attached !== prev.attached || frame.hooks !== prev.hooks || frame.hookTrust !== prev.hookTrust || frame.error !== prev.error;
+    if (urgent) {
+      if (r.stateTimer !== undefined) {
+        clearTimeout(r.stateTimer);
+        r.stateTimer = undefined;
+      }
+      r.sentState = frame;
+      broadcast(frame);
+      return;
+    }
+    if (frame.activity === prev.activity) {
+      // The activity reverted to what the last frame already said: drop a pending trailing frame instead of repeating it.
+      if (r.stateTimer !== undefined) {
+        clearTimeout(r.stateTimer);
+        r.stateTimer = undefined;
+      }
+      return;
+    }
+    if (r.stateTimer !== undefined) return;
+    r.stateTimer = setTimeout(() => {
+      r.stateTimer = undefined;
+      if (closed || records.get(r.sessionId) !== r) return;
+      const latest = stateFrame(r);
+      const sent = r.sentState;
+      if (sent && latest.state === sent.state && latest.attached === sent.attached && latest.hooks === sent.hooks && latest.hookTrust === sent.hookTrust && latest.error === sent.error && latest.activity === sent.activity) return;
+      r.sentState = latest;
+      broadcast(latest);
+    }, STATE_ACTIVITY_COALESCE_MS);
+    r.stateTimer.unref?.();
+  };
   const emitSessionEvent = (r: TuiRecord, kind: "state" | "exited" | "deleted" | "workflow") => {
     try {
       o.onSessionEvent?.({ sessionId: r.sessionId, cwd: r.cwd, kind });
@@ -423,15 +470,16 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     r.hookTrust = pending ? "pending" : undefined;
   };
 
-  /** Marks the channel healthy on the first accepted hook; a later missing event cannot silently keep it "ok". */
-  const markHooksOk = (r: TuiRecord) => {
+  /** Marks the channel healthy on the first accepted hook; a later missing event cannot silently keep it "ok". Returns
+   *  whether the hook fields changed so the caller can broadcast one state frame after reducing the event. */
+  const markHooksOk = (r: TuiRecord): boolean => {
     clearTimeout(r.hookHealthTimer);
     r.hookHealthTimer = undefined;
     const trustCleared = r.hookTrust !== undefined;
     r.hookTrust = undefined;
-    if (r.hooks === "ok" && !trustCleared) return;
+    if (r.hooks === "ok" && !trustCleared) return false;
     r.hooks = "ok";
-    broadcastState(r);
+    return true;
   };
 
   /** While a runtime starts, no accepted hook for `hookHealthMs` means the channel is degraded (sidebars only). */
@@ -522,7 +570,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     r.promptRetryTimer = undefined;
     if (r.exitedAt === undefined) r.exitedAt = now();
     commit();
-    broadcast(stateFrame(r));
+    broadcastState(r);
     emitSessionEvent(r, "exited");
     clearTimeout(r.hookExitTimer);
     r.hookExitTimer = setTimeout(() => {
@@ -543,6 +591,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       if (tx.ownsPath(r.transcriptPath, r.cwd, r.cliSessionId)) return r.transcriptPath;
       r.transcriptPath = undefined;
       r.transcriptStamp = undefined;
+      r.transcriptExists = undefined;
     }
     return tx.file(r.cwd, r.cliSessionId);
   };
@@ -724,6 +773,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     rec.cwd = cwd;
     rec.transcriptPath = undefined;
     rec.transcriptStamp = undefined;
+    rec.transcriptExists = undefined;
     return true;
   };
 
@@ -745,6 +795,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     rec.cliSessionId = cliSessionId;
     rec.transcriptPath = undefined;
     rec.transcriptStamp = undefined;
+    rec.transcriptExists = undefined;
     refreshDiscoverSnapshot(rec);
     const hadAdoptedTitle = !rec.userTitle && (rec.titleAdopted || rec.name !== defaultName(rec.cwd));
     rec.titleAdopted = false;
@@ -842,10 +893,13 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     const file = resolveTranscriptPath(r);
     if (!file || closed) return;
     let stamp = "";
+    let exists = false;
     try {
       const st = statSync(file);
       stamp = `${st.size}:${st.mtimeMs}`;
+      exists = true;
     } catch {}
+    r.transcriptExists = { file, exists };
     if (r.transcriptStamp === undefined) {
       r.transcriptStamp = stamp;
       // The conversation's rollout just appeared (a new session's first prompt, or the first prompt after /new adopted
@@ -911,6 +965,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     if (found.transcriptPath && a.transcript.ownsPath(found.transcriptPath, rec.cwd, found.cliSessionId)) {
       rec.transcriptPath = resolve(found.transcriptPath);
       rec.transcriptStamp = undefined;
+      rec.transcriptExists = undefined;
     }
   };
 
@@ -932,13 +987,16 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   /** A fresh runtime starts with the current stamp as its baseline: only writes from now on are "changed". */
   const baselineTranscript = (r: TuiRecord) => {
     r.transcriptStamp = undefined;
+    r.transcriptExists = undefined;
     const file = r.transcriptPath ?? adapterOf(r.cli).transcript.file(r.cwd, r.cliSessionId);
     if (!file) return;
     try {
       const st = statSync(file);
       r.transcriptStamp = `${st.size}:${st.mtimeMs}`;
+      r.transcriptExists = { file, exists: true };
     } catch {
       r.transcriptStamp = "";
+      r.transcriptExists = { file, exists: false };
     }
   };
 
@@ -948,11 +1006,14 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     const hooks = adapterOf(r.cli).hooks;
     const ev = hooks.parse(payload);
     if (!ev) return;
-    markHooksOk(r);
+    // Any accepted hook is a transcript event: let the next list re-check its existence instead of keeping a stale flag.
+    r.transcriptExists = undefined;
+    const hooksChanged = markHooksOk(r);
     // After /new, Codex keeps the old thread for ~60 s and then closes it, emitting a SessionEnd for the OLD thread id:
     // only the conversation the record currently runs may end the Session.
     if (ev.kind === "SessionEnd" && ev.sessionId && r.cliSessionId && ev.sessionId !== r.cliSessionId) {
       tuiLog("hook.stale", { session: r.sessionId, from: ev.sessionId, to: r.cliSessionId });
+      if (hooksChanged) broadcastState(r);
       return;
     }
     // Pi's native Continue/Fork choice on a relocated Resume is this SessionStart: only now does the record move to the
@@ -984,7 +1045,10 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     if (ev.transcriptPath && ev.sessionId && adapterOf(r.cli).transcript.available) {
       try {
         const file = resolve(ev.transcriptPath);
-        if (adapterOf(r.cli).transcript.ownsPath(file, r.cwd, ev.sessionId)) r.transcriptPath = file;
+        if (adapterOf(r.cli).transcript.ownsPath(file, r.cwd, ev.sessionId)) {
+          r.transcriptPath = file;
+          r.transcriptExists = undefined;
+        }
       } catch {}
     }
     r.live = next;
@@ -1026,8 +1090,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       r.cardTimer.unref?.();
     }
     if (effect.transcriptChanged || conversationChanged) broadcast({ type: "transcript.changed", sessionId: r.sessionId });
-    // Broadcast the base state only when it (or the card/activity) actually changed, and after a card frame.
-    if (next !== prev && (next.live !== prev.live || next.activity !== prev.activity || next.card?.cardId !== prev.card?.cardId || next.error !== prev.error)) broadcastState(r);
+    // Broadcast the base state only when it (or the card/activity/hook health) actually changed, and after a card frame.
+    if (hooksChanged || (next !== prev && (next.live !== prev.live || next.activity !== prev.activity || next.card?.cardId !== prev.card?.cardId || next.error !== prev.error))) broadcastState(r);
     if (effect.exited) {
       onHookExit(r);
       return;
@@ -1054,7 +1118,13 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
    *  one carries its live hook state so a fresh page shows the right header before the first broadcast. */
   const row = (r: TuiRecord): TuiSessionRow => {
     const a = adapterOf(r.cli);
-    const file = r.transcriptPath ?? a.transcript.file(r.cwd, r.cliSessionId);
+    const file = resolveTranscriptPath(r);
+    let transcript = false;
+    if (file) {
+      const cached = r.transcriptExists;
+      if (cached?.file === file) transcript = cached.exists;
+      else r.transcriptExists = { file, exists: (transcript = existsSync(file)) };
+    }
     return {
       id: r.sessionId,
       cwd: r.cwd,
@@ -1066,7 +1136,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       cliSessionId: r.cliSessionId,
       title: r.name,
       lastActivity: r.createdAt,
-      transcript: !!file && existsSync(file),
+      transcript,
     };
   };
 
@@ -1184,7 +1254,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     clearTimeout(rec.transcriptTimer);
     clearTimeout(rec.cardTimer);
     clearTimeout(rec.promptRetryTimer);
-    rec.hookExitTimer = rec.hookHealthTimer = rec.transcriptTimer = rec.cardTimer = rec.promptRetryTimer = undefined;
+    clearTimeout(rec.stateTimer);
+    rec.hookExitTimer = rec.hookHealthTimer = rec.transcriptTimer = rec.cardTimer = rec.promptRetryTimer = rec.stateTimer = undefined;
   };
 
   /** Drops the runtime of a record (listeners are told nothing extra: the state frame follows) and stops its poll. */
@@ -1316,7 +1387,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       creating.delete(sessionId);
       commit(); // the row survives a daemon restart from here on
       await startRuntime(rec);
-      broadcast(stateFrame(rec));
+      broadcastState(rec);
       broadcast({ type: "sessions.changed" });
       startDrift();
       startTranscriptPoll();
@@ -1471,7 +1542,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     runtime?.close();
     commit();
     // A SessionEnd already announced the exit; only the poll/hookless path broadcasts it.
-    if (!announced) broadcast(stateFrame(rec));
+    if (!announced) broadcastState(rec);
     emitSessionEvent(rec, "exited");
     // Never blocks the exit path: a session that produced nothing is not a Session and its row goes once the probe answers.
     void removeIfEmpty(rec);
@@ -1604,7 +1675,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       };
     }
     live.listeners.set(owner, { ...l, detach: attached.detach });
-    broadcast(stateFrame(live, true));
+    broadcastState(live, true);
     tuiLog("attach", { session: sessionId, state: stateOf(live), listeners: live.listeners.size });
     return {
       scrollback: snapshot?.scrollback ?? attached.scrollback,
@@ -1627,7 +1698,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       l.detach?.();
       rec.listeners.delete(owner);
       tuiLog("detach", { session: sessionId, state: stateOf(rec), listeners: rec.listeners.size });
-      if (!rec.listeners.size) broadcast(stateFrame(rec, false));
+      if (!rec.listeners.size) broadcastState(rec, false);
     }
   };
 
@@ -2383,6 +2454,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
           rec.titleAdopted = false;
           rec.transcriptPath = undefined;
           rec.transcriptStamp = undefined;
+          rec.transcriptExists = undefined;
           if (hadAdoptedTitle) rec.name = defaultName(rec.cwd);
         }
         commit();
@@ -2462,6 +2534,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     // an older thread clears it instead of merging an empty page into the old parts.
     if (!file) return { parts: [], transcriptId: rec.cliSessionId };
     try {
+      // The read itself is a fresh transcript event: keep the row's existence cache truthful without a separate stat.
+      rec.transcriptExists = { file, exists: existsSync(file) };
       const result = await reader.page({ file, id: rec.cliSessionId, cwd: rec.cwd }, opts);
       // The title is only ever taken from this record's own conversation.
       if (a.transcript.ownsPath(file, rec.cwd, rec.cliSessionId)) adoptTitle(rec, result.title);

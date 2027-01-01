@@ -200,6 +200,94 @@ describe("settings and token lifecycle", () => {
   });
 });
 
+describe("list transcript existence", () => {
+  it("refreshes after a hook adopts the transcript path or a transcript read sees the file", async () => {
+    const s = setup();
+    const { id, token } = await created(s);
+    const own = String(s.row()["cliSessionId"]);
+    expect(s.mgr.list().find((r) => r.id === id)?.transcript).toBe(false);
+    const file = writeTranscript(s.dir, own, [userText("u1", "KEEP ME")]);
+    s.mgr.hook(id, token, payload("SessionStart", { session_id: own, transcript_path: file, source: "startup" }));
+    expect(s.mgr.list().find((r) => r.id === id)?.transcript).toBe(true);
+  });
+
+  it("SessionEnd exit and delete clear a pending activity-coalesced tui.state timer", async () => {
+    const s = setup();
+    const { id, token } = await created(s);
+    vi.useFakeTimers();
+    try {
+      const states = () => s.broadcasts.filter((m) => m.type === "tui.state") as { state: string; activity?: string }[];
+      s.mgr.hook(id, token, payload("SessionStart", { session_id: OLD, source: "startup" }));
+      s.mgr.hook(id, token, payload("UserPromptSubmit"));
+      s.broadcasts.length = 0;
+      s.mgr.hook(id, token, payload("PreToolUse", { prompt_id: "p1", tool_name: "Bash", tool_input: { command: "echo one" } }));
+      s.mgr.hook(id, token, payload("SessionEnd", { session_id: OLD, reason: "other" }));
+      expect(states()).toContainEqual(expect.objectContaining({ sessionId: id, state: "exited" }));
+      const afterExit = states().length;
+      vi.advanceTimersByTime(100);
+      expect(states()).toHaveLength(afterExit);
+    } finally {
+      s.mgr.close();
+      vi.useRealTimers();
+    }
+    const d = setup();
+    const second = await created(d);
+    vi.useFakeTimers();
+    try {
+      const states = () => d.broadcasts.filter((m) => m.type === "tui.state") as { state: string }[];
+      d.mgr.hook(second.id, second.token, payload("SessionStart", { session_id: OLD, source: "startup" }));
+      d.mgr.hook(second.id, second.token, payload("UserPromptSubmit"));
+      d.broadcasts.length = 0;
+      d.mgr.hook(second.id, second.token, payload("PreToolUse", { prompt_id: "p1", tool_name: "Bash", tool_input: { command: "echo one" } }));
+      await d.mgr.delete(second.id);
+      vi.advanceTimersByTime(100);
+      expect(states()).toEqual([]);
+    } finally {
+      d.mgr.close();
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("tui.state broadcast coalescing", () => {
+  it("broadcasts state changes immediately, coalesces activity-only changes within 100ms, and still reaches unattached sessions", async () => {
+    const s = setup();
+    const { id, token } = await created(s);
+    vi.useFakeTimers();
+    try {
+      const states = () =>
+        s.broadcasts.filter((m) => m.type === "tui.state") as { type: "tui.state"; sessionId: string; state: string; attached?: boolean; activity?: string; hooks?: string }[];
+      s.mgr.hook(id, token, payload("SessionStart", { session_id: OLD, source: "startup" }));
+      s.mgr.hook(id, token, payload("UserPromptSubmit"));
+      s.broadcasts.length = 0;
+      s.mgr.hook(id, token, payload("PreToolUse", { prompt_id: "p1", tool_name: "Bash", tool_input: { command: "echo one" } }));
+      s.mgr.hook(id, token, payload("PreToolUse", { prompt_id: "p1", tool_name: "Bash", tool_input: { command: "echo two" } }));
+      s.mgr.hook(id, token, payload("PreToolUse", { prompt_id: "p1", tool_name: "Read", tool_input: { file_path: "/x" } }));
+      expect(states()).toEqual([]);
+      vi.advanceTimersByTime(99);
+      expect(states()).toEqual([]);
+      vi.advanceTimersByTime(1);
+      expect(states()).toHaveLength(1);
+      expect(states()[0]).toMatchObject({ sessionId: id, state: "running", attached: false, hooks: "ok", activity: "Read: /x" });
+      // A state change broadcasts at once (0 ms) and cancels a pending activity frame.
+      s.broadcasts.length = 0;
+      s.mgr.hook(id, token, payload("PreToolUse", { prompt_id: "p1", tool_name: "Bash", tool_input: { command: "echo three" } }));
+      s.mgr.hook(id, token, payload("PermissionRequest", { tool_name: "Bash", tool_input: { command: "echo three" } }));
+      expect(states()).toContainEqual(expect.objectContaining({ state: "needs_input" }));
+      expect(states().every((f) => f.state === "needs_input")).toBe(true);
+      vi.advanceTimersByTime(100);
+      expect(states().filter((f) => f.state === "running")).toEqual([]);
+      // Turn end (Stop -> idle) broadcasts immediately too.
+      s.broadcasts.length = 0;
+      s.mgr.hook(id, token, payload("Stop", { prompt_id: "p1" }));
+      expect(states()).toContainEqual(expect.objectContaining({ state: "idle" }));
+    } finally {
+      s.mgr.close();
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("hook-driven state", () => {
   it("SessionStart adopts the hook's Claude Session ID and marks the channel healthy", async () => {
     const s = setup();

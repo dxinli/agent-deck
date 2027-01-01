@@ -449,6 +449,7 @@ describe("Codex hooks through the manager (GH-52)", () => {
     expect(s.manager.hook(id, token, s.codexPayload("UserPromptSubmit", { session_id: ID, prompt: "hello" }))).toBe("ok");
     expect(state()).toBe("running");
     s.manager.hook(id, token, s.codexPayload("PreToolUse", { session_id: ID, tool_name: "Bash", tool_input: { command: "echo hi" } }));
+    await new Promise((r) => setTimeout(r, 110));
     expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, state: "running", activity: "Bash: echo hi" }));
 
     // PermissionRequest opens one display-only card and needs_input; no tool_use_id on Codex.
@@ -490,6 +491,7 @@ describe("Codex hooks through the manager (GH-52)", () => {
     s.manager.hook(id, token, s.codexPayload("SubagentStart", { session_id: ID, turn_id: "turn-3" }));
     expect(state()).toBe("running");
     s.manager.hook(id, token, s.codexPayload("PreCompact", { session_id: ID, turn_id: "turn-3", trigger: "manual" }));
+    await new Promise((r) => setTimeout(r, 110));
     expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, activity: "compacting" }));
     s.manager.hook(id, token, s.codexPayload("PostCompact", { session_id: ID, turn_id: "turn-3", trigger: "manual" }));
 
