@@ -7,10 +7,12 @@ import { describe, expect, it, vi } from "vitest";
 import { createClaudeAdapter } from "../../src/cli/claude.ts";
 import { transcriptFile } from "../../src/transcript-reader.ts";
 import { createTuiManager, type TuiListener, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
+import { RESIZE_TRAILING_MS } from "../../src/tui-session/runtime.ts";
 import type { TranscriptProbe } from "../../src/tui-session/transcript-probe.ts";
 import type { TmuxError, TmuxRun, TmuxRunner } from "../../src/tui-session/tmux.ts";
 import type { CliAdapter } from "../../src/cli/adapter.ts";
 import { withClaudeCli, type ClaudeTestManagerOptions } from "../cli/helpers.ts";
+import { tmuxNameOf } from "../../src/tui-session/reconcile.ts";
 
 /** A transcript file of `id` in `cwd`: what the resume probe looks for. */
 const writeTranscript = (projectsDir: string, cwd: string, id: string) => {
@@ -307,8 +309,63 @@ describe("registry, attach and the tui: terminal routing", () => {
     if (!("code" in second)) second.flush();
     mgr.onFifoChunk(id, Buffer.from("x"));
     expect(seen).toEqual([Buffer.from("x").toString("base64")]);
-    expect(mgr.terminal(`tui:${id}`)!.resize(100, 40)).toBeUndefined();
-    expect(sizes).toEqual(["100x40", "100x40"]);
+    vi.useFakeTimers();
+    try {
+      expect(mgr.terminal(`tui:${id}`)!.resize(100, 40)).toBeUndefined();
+      expect(sizes).toEqual([]);
+      vi.advanceTimersByTime(RESIZE_TRAILING_MS);
+      expect(sizes).toEqual(["100x40", "100x40"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("honors a configurable held budget: snapshot-time overflow pauses with one reset frame and drops held frames", { tags: ["regression"] }, async () => {
+    const g = gatedSnapshots();
+    const { mgr } = setup({ run: g.run, heldMaxBytes: 8 });
+    const created = await mgr.create({ cwd: REAL, name: "demo" });
+    const id = (created as { session: { id: string } }).session.id;
+    g.arm();
+    const outputs: string[] = [];
+    let resets = 0;
+    const a = mgr.attach(id, {}, { onOutput: (d) => outputs.push(d), onReset: () => resets++ });
+    await g.gate(1);
+    mgr.onFifoChunk(id, Buffer.from("1234567890")); // base64 is 16 bytes: over the configured 8-byte held budget
+    g.gates[0]!.release();
+    const attached = await a;
+    if (!("code" in attached)) attached.flush();
+    expect(resets).toBe(1);
+    expect(outputs).toEqual([]);
+    // Paused: more output is neither delivered nor accumulated, and no reset storm follows.
+    mgr.onFifoChunk(id, Buffer.from("after"));
+    expect(outputs).toEqual([]);
+    expect(resets).toBe(1);
+  });
+
+  it("honors a configurable listener backlog threshold and resumes ordered output after re-attach", { tags: ["regression"] }, async () => {
+    const { mgr } = setup({ listenerBacklogBytes: 8 });
+    const created = await mgr.create({ cwd: REAL, name: "demo" });
+    const id = (created as { session: { id: string } }).session.id;
+    const owner = {};
+    let backlog = 0;
+    const outputs: string[] = [];
+    let resets = 0;
+    const attached = await mgr.attach(id, owner, { onOutput: (d) => outputs.push(d), onReset: () => resets++, backlog: () => backlog });
+    if (!("code" in attached)) attached.flush();
+    backlog = 9;
+    mgr.onFifoChunk(id, Buffer.from("x"));
+    expect(outputs).toEqual([]);
+    expect(resets).toBe(1);
+    mgr.onFifoChunk(id, Buffer.from("y"));
+    expect(outputs).toEqual([]);
+    expect(resets).toBe(1);
+    backlog = 0;
+    const resumed: string[] = [];
+    const again = await mgr.attach(id, owner, { onOutput: (d) => resumed.push(d), backlog: () => backlog });
+    if (!("code" in again)) again.flush();
+    mgr.onFifoChunk(id, Buffer.from("one\n"));
+    mgr.onFifoChunk(id, Buffer.from("two\n"));
+    expect(resumed).toEqual([Buffer.from("one\n").toString("base64"), Buffer.from("two\n").toString("base64")]);
   });
 
   it("list rows carry the state, the cwd, the terminal id and the transcript flag", async () => {
@@ -877,6 +934,98 @@ describe("empty terminal rows disappear", { tags: ["regression"] }, () => {
     await new Promise((r) => setTimeout(r, 100));
     expect(mgr.list().map((r) => r.id)).toEqual([id]);
     expect(broadcasts.some((m) => m.type === "sessions.changed" && "deleted" in m)).toBe(false);
+  });
+});
+
+describe("keyed lifecycle mutex (ADR-0051 §3)", () => {
+  const makeGate = () => {
+    let resolve!: () => void;
+    let reject!: (err: unknown) => void;
+    const promise = new Promise<void>((res, rej) => ((resolve = res), (reject = rej)));
+    return { promise, resolve, reject };
+  };
+
+  it("same TUI session lifecycle actions are busy while another session's action completes in parallel", async () => {
+    const ids: string[] = [];
+    const entered = makeGate();
+    const gate = makeGate();
+    const projectsDir = mkdtempSync(join(tmpdir(), "tui-mutex-projects-"));
+    const run: TmuxRunner = async (argv) => {
+      if (argv[1] === "-V") return { status: 0, stdout: "tmux 3.4\n", stderr: "" };
+      if (argv.includes("kill-session")) {
+        const target = argv[argv.indexOf("-t") + 1];
+        if (ids[0] && target === tmuxNameOf(ids[0]!)) {
+          entered.resolve();
+          await gate.promise;
+        }
+      }
+      return { status: 0, stdout: "", stderr: "" };
+    };
+    const { mgr, dir } = setup({ run, projectsDir });
+    const a = await mgr.create({ cwd: REAL, name: "a" });
+    const b = await mgr.create({ cwd: REAL, name: "b" });
+    const idA = (a as { session: { id: string } }).session.id;
+    const idB = (b as { session: { id: string } }).session.id;
+    ids.push(idA, idB);
+    // Keep B's row after close (a transcript keeps the exit clean).
+    writeTranscript(projectsDir, REAL, (b as { session: { cliSessionId: string } }).session.cliSessionId);
+    const deleting = mgr.delete(idA);
+    await entered.promise;
+    expect(await mgr.closeSession(idA)).toMatchObject({ code: "busy" });
+    expect(await mgr.restart(idA)).toMatchObject({ code: "busy" });
+    expect(await mgr.delete(idA)).toMatchObject({ code: "busy" });
+    // A different TUI session key is not blocked by the in-flight delete.
+    const closedB = await mgr.closeSession(idB);
+    expect(closedB).toMatchObject({ session: { id: idB, state: "exited" } });
+    gate.resolve();
+    expect(await deleting).toBeUndefined();
+    expect(mgr.list().map((r) => r.id)).toEqual([idB]);
+    const rows = JSON.parse(readFileSync(join(dir, "tui-sessions.json"), "utf8")).sessions as { sessionId: string; state: string }[];
+    expect(rows).toEqual([expect.objectContaining({ sessionId: idB, state: "exited" })]);
+  });
+
+  it("explicit CLI conversation adoption is keyed by cli:<id>: a concurrent resume or delete is busy, another session creates in parallel", async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "tui-mutex-cli-projects-"));
+    const resume = "aaaaaaaa-1111-2222-3333-444444444444";
+    writeTranscript(projectsDir, REAL, resume);
+    const entered = makeGate();
+    const gate = makeGate();
+    let gateFirstNewSession = true;
+    const run: TmuxRunner = async (argv) => {
+      if (argv[1] === "-V") return { status: 0, stdout: "tmux 3.4\n", stderr: "" };
+      if (argv.includes("new-session") && gateFirstNewSession) {
+        gateFirstNewSession = false;
+        entered.resolve();
+        await gate.promise;
+      }
+      return { status: 0, stdout: "", stderr: "" };
+    };
+    const { mgr } = setup({ run, projectsDir });
+    const pending = mgr.create({ cwd: REAL, name: "resume", resumeSessionId: resume });
+    await entered.promise;
+    expect(await mgr.create({ cwd: REAL, name: "dup", resumeSessionId: resume })).toMatchObject({ code: "busy" });
+    expect(await mgr.delete(resume)).toMatchObject({ code: "busy" });
+    // A fresh session uses its own TUI/CLI keys and completes while the resume is still in flight.
+    expect(await mgr.create({ cwd: REAL, name: "fresh" })).toHaveProperty("session");
+    gate.resolve();
+    expect(await pending).toMatchObject({ session: { cliSessionId: resume } });
+  });
+
+  it("structural create/close/restart/delete are persisted before each promise resolves", async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "tui-mutex-persist-projects-"));
+    const r = recording();
+    const { mgr, dir } = setup({ run: r.run, projectsDir });
+    const registry = () => JSON.parse(readFileSync(join(dir, "tui-sessions.json"), "utf8")).sessions as Record<string, unknown>[];
+    const created = await mgr.create({ cwd: REAL, name: "demo" });
+    const session = (created as { session: { id: string; cliSessionId: string } }).session;
+    writeTranscript(projectsDir, REAL, session.cliSessionId);
+    expect(registry()).toEqual([expect.objectContaining({ sessionId: session.id, state: "running" })]);
+    await mgr.closeSession(session.id);
+    expect(registry()).toEqual([expect.objectContaining({ sessionId: session.id, state: "exited" })]);
+    await mgr.restart(session.id, { fresh: true });
+    expect(registry()).toEqual([expect.objectContaining({ sessionId: session.id, state: "running" })]);
+    expect(await mgr.delete(session.id)).toBeUndefined();
+    expect(registry()).toEqual([]);
   });
 });
 

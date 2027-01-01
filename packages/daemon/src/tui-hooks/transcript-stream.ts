@@ -73,6 +73,8 @@ export type StreamOptions = {
   stat?: { size: number; ino: number | bigint; mtimeMs: number };
   /** Yield to the event loop after this many ms of parsing; 0 = never. */
   sliceMs?: number;
+  /** Test seam: schedule one cooperative continuation (default setImmediate). */
+  schedule?: (fn: () => void) => void;
   /** Per-line byte cap; longer valid JSON lines are salvaged (or skipped when `salvageOversized` is false). */
   maxLineBytes?: number;
   /** Preserve text/skeleton of valid over-cap JSON lines with omitted placeholders for huge strings (default true). */
@@ -97,8 +99,6 @@ export function parseJsonlLine(line: Buffer): { ok: true; row: unknown } | { ok:
   }
 }
 
-const tick = () => new Promise<void>((r) => setImmediate(r));
-
 /** Options of one incremental JSONL line source (shared by plain files and compressed rollouts). */
 export type JsonlLineSourceOptions = {
   /** Byte offset of the first pushed chunk (default 0). */
@@ -107,6 +107,8 @@ export type JsonlLineSourceOptions = {
   maxLineBytes?: number;
   /** Yield to the event loop after this many ms of parsing; 0 = never. */
   sliceMs?: number;
+  /** Test seam: schedule one cooperative continuation (default setImmediate). */
+  schedule?: (fn: () => void) => void;
   /** Salvage valid over-cap JSON lines into a compact skeleton instead of skipping them (default true). */
   salvageOversized?: boolean;
   onRow: (line: StreamLine) => StreamRowResult;
@@ -132,6 +134,8 @@ type SalvageState = {
  *  placeholders, while invalid/oversized lines are dropped and counted. Invalid JSON and blank lines are skipped. */
 export function createJsonlLineSource(o: JsonlLineSourceOptions) {
   const sliceMs = o.sliceMs ?? STREAM_SLICE_MS;
+  const schedule = o.schedule ?? ((fn: () => void) => void setImmediate(fn));
+  const tick = () => new Promise<void>((r) => schedule(r));
   const maxLine = o.maxLineBytes;
   const salvageEnabled = o.salvageOversized ?? true;
   let pos = o.start ?? 0;
@@ -487,6 +491,7 @@ export async function streamJsonl(file: string, from: number, onRow: (line: Stre
     const source = createJsonlLineSource({
       start: from,
       sliceMs,
+      ...(opts.schedule && { schedule: opts.schedule }),
       ...(opts.maxLineBytes !== undefined && { maxLineBytes: opts.maxLineBytes }),
       ...(opts.salvageOversized !== undefined && { salvageOversized: opts.salvageOversized }),
       onRow,

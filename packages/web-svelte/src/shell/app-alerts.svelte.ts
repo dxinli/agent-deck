@@ -51,7 +51,9 @@ export function createAlerts(app: App): AlertsSlice {
   const anyRunning = $derived(app.conn.list.some((s) => ["running", "needs_input"].includes(stateOf(s.id) ?? s.state)));
   const awake = keepAwake(() => anyRunning);
   const computerAwake = () => app.conn.computerAwake;
-  const setComputer = (on: boolean) => client().request({ type: "settings.set", patch: { power: { keepAwake: on } } }).catch((e) => void (app.conn.error = (e as Error).message));
+  // Audited idempotent write: keepAwake is a desired boolean setting (replaying the same patch converges to the same state),
+  // so queueing it across a short reconnect keeps the toggle the user chose instead of dropping it.
+  const setComputer = (on: boolean) => client().request({ type: "settings.set", patch: { power: { keepAwake: on } } }, { queueOffline: true }).catch((e) => void (app.conn.error = (e as Error).message));
   const toggleScreen = () => (awake.toggle(), computerAwake()?.supported && void setComputer(!awake.setting.on));
 
   // Needs input count (tab title, favicon, status region).

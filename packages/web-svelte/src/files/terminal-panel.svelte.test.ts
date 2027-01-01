@@ -215,6 +215,10 @@ function fakeClient(running: { id: string; title: string; cwd?: string; side?: s
 }
 
 const flush = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
+/** Past the shell terminal's 50 ms resize throttle window. */
+const resizeWindow = () => act(async () => void (await new Promise((r) => setTimeout(r, 60))));
+/** One animation frame: the shared TerminalView coalesces fit.fit() into rAF. */
+const frame = () => act(async () => void (await new Promise<void>((r) => requestAnimationFrame(() => r()))));
 const tabs = () => [...el.querySelectorAll("[data-testid=terminal-tab]")].map((t) => t.textContent);
 const render = (client: ReturnType<typeof fakeClient>, status: ConnectionStatus = "connected", onEmpty = () => {}, extra: { ensure?: boolean; onEnsured?: () => void; onTerminals?: (n: number) => void; login?: "claude" | "codex"; onLoginStarted?: () => void; run?: { command: string; n: number }; onRunStarted?: () => void; connectionEpoch?: number; side?: string; sideReady?: boolean } = {}) =>
   act(async () => root.render(TerminalPanel, { client: client, status: status, cwd: "/p", onEmpty: onEmpty, ...extra }));
@@ -233,6 +237,7 @@ it("opens Terminal 1 in the project when none runs and an open is requested (ens
   await xterm.all[0]!.data!("ls\r"); await settle();
   expect(client.sent()).toContainEqual({ type: "terminal.input", terminalId: "t1", data: "ls\r" });
   await xterm.all[0]!.resize!({ cols: 100, rows: 30 }); await settle();
+  await resizeWindow();
   expect(client.sent()).toContainEqual({ type: "terminal.resize", terminalId: "t1", cols: 100, rows: 30 });
 });
 
@@ -485,6 +490,7 @@ it("a Side shell terminal sends its Side on every request, streams only that Sid
   expect(client.sent()).toContainEqual({ type: "terminal.input", terminalId: "s1", data: "ls\r", side: "wsl:Ubuntu" });
   await xterm.all[0]!.resize!({ cols: 100, rows: 30 });
   await settle();
+  await resizeWindow();
   expect(client.sent()).toContainEqual({ type: "terminal.resize", terminalId: "s1", cols: 100, rows: 30, side: "wsl:Ubuntu" });
   (el.querySelector("[data-testid=terminal-new]") as HTMLButtonElement).click();
   await settle();
@@ -617,6 +623,76 @@ it("sends a paste above MAX_TERMINAL_INPUT_BYTES in parts, each within the limit
   expect(parts[0]!.at(-1)).toBe("a");
 });
 
+it("sends a multi-part paste strictly in order, one request at a time, stopping after the first failure", { tags: ["regression"] }, async () => {
+  const client = fakeClient([{ id: "t1", title: "Terminal 1" }]);
+  const base = client.request;
+  const gates: (() => void)[] = [];
+  const parts: string[] = [];
+  client.request = vi.fn((m: { type: string; data?: string }) => {
+    if (m.type === "terminal.input") {
+      parts.push(m.data ?? "");
+      return new Promise((resolve) => gates.push(() => resolve({})));
+    }
+    return base(m as never);
+  }) as never;
+  await render(client);
+  await flush();
+  const big = "a".repeat(Math.floor(MAX_TERMINAL_INPUT_BYTES / 3) - 1) + "😀" + "é".repeat(70_000);
+  await xterm.all[0]!.data!(big);
+  await settle();
+  expect(parts).toHaveLength(1);
+  for (let i = 0; i < 10 && gates.length; i++) {
+    gates.shift()!();
+    await settle();
+  }
+  expect(parts.length).toBeGreaterThan(1);
+  expect(parts.join("")).toBe(big);
+  for (const p of parts) expect(new TextEncoder().encode(p).length).toBeLessThanOrEqual(MAX_TERMINAL_INPUT_BYTES);
+  expect(parts[0]!.at(-1)).toBe("a");
+
+  // A failed part stops the remaining chunks and surfaces the existing error banner.
+  root.render(null);
+  await settle();
+  xterm.all = [];
+  const failed = fakeClient([{ id: "t1", title: "Terminal 1" }]);
+  const failedBase = failed.request;
+  const failedParts: string[] = [];
+  failed.request = vi.fn(async (m: { type: string; data?: string }) => {
+    if (m.type === "terminal.input") {
+      failedParts.push(m.data ?? "");
+      throw Object.assign(new Error("input_backlog"), { code: "input_backlog" });
+    }
+    return failedBase(m as never);
+  }) as never;
+  await render(failed);
+  await flush();
+  await xterm.all[0]!.data!(big);
+  await settle();
+  expect(failedParts).toHaveLength(1);
+  expect(el.querySelector("[role=alert]")?.textContent).toBe("input_backlog");
+});
+
+it("throttles Shell Terminal resize to the last size in a 50 ms window", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const client = fakeClient([{ id: "t1", title: "Terminal 1" }]);
+    await render(client);
+    await vi.advanceTimersByTimeAsync(50);
+    const resizes = () => client.sent().filter((m) => m.type === "terminal.resize");
+    const before = resizes().length;
+    await xterm.all[0]!.resize!({ cols: 100, rows: 30 });
+    await xterm.all[0]!.resize!({ cols: 110, rows: 32 });
+    await xterm.all[0]!.resize!({ cols: 120, rows: 34 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(resizes().length).toBe(before);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(resizes().length).toBe(before + 1);
+    expect(resizes().at(-1)).toMatchObject({ type: "terminal.resize", terminalId: "t1", cols: 120, rows: 34 });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("a click on the already selected tab gives its shell the focus", async () => {
   const client = fakeClient([{ id: "t1", title: "Terminal 1" }]);
   await render(client);
@@ -717,6 +793,7 @@ it("opens the terminal only once the icon font is loaded, with the scrollback wr
   const fitsBefore = fitted.n;
   await loaded(); await settle();
   await flush();
+  await frame();
   expect(xterm.all[0]!.parent).toBeDefined();
   expect(fitted.n).toBeGreaterThan(fitsBefore);
   expect(xterm.all[0]!.written).toEqual([" master"]);
@@ -737,6 +814,7 @@ it("re-measures and refits when the font arrives after the wait timed out", { ta
     const fits = fitted.n;
     await loaded(); await settle();
     await ((await vi.advanceTimersByTimeAsync(0))); await settle();
+    await frame();
     // Set to another value and back: xterm measures again only when the option changes.
     expect(t.fontSets.length).toBe(2);
     expect(t.fontSets.at(-1)).toBe(TERMINAL_FONT);
@@ -850,6 +928,7 @@ it("GH-501 a visible box of zero size is not opened or fitted; it fits once it h
     expect(client.sent().some((m) => m.type === "terminal.resize")).toBe(false);
     size.w = 100;
     await cbs.forEach((cb) => cb([], {} as ResizeObserver)); await settle();
+    await frame();
     expect(xterm.all[0]!.parent).toBeDefined();
     expect(fitted.n).toBeGreaterThan(0);
   } finally {

@@ -536,10 +536,60 @@ describe("Side TUI create / attach / terminal routing (daemon WebSocket + in-pro
     expect(tuiB.calls.some((x) => x.startsWith("attach:"))).toBe(false);
     expect(await c.request({ type: "terminal.input", terminalId: "tui:dup-1", data: "x" })).toMatchObject({ type: "error", code: "side_conflict" });
   });
+
+  it("clears sessionSide when a Side disconnects and lazily resolves the session again after reconnect", async () => {
+    const sideRoot = dir("side-tui-reconnect-");
+    const spawned: { side: ReturnType<typeof inProcessTuiSide>; tui: ReturnType<typeof fakeTui> }[] = [];
+    const makeSide = (seed: boolean) => {
+      const tui = fakeTui("side");
+      if (seed) tui.seed("side-1", sideRoot, "Reconnected");
+      const side = inProcessTuiSide(sideRoot, tui);
+      const entry = { side, tui };
+      spawned.push(entry);
+      return entry;
+    };
+    const sides = createSides({
+      targets: [wslSide("Ubuntu")],
+      spawn: () => makeSide(spawned.length > 0).side.proc,
+      posixLocal: true,
+      discoverMs: 0,
+      discover: async () => [],
+      reconnectMs: [150, 150, 150],
+    });
+    closeAll.push(() => sides.close());
+    const { port } = await startHub(sides);
+    const c = await client(port);
+    expect(await c.request({ type: "side.start", side: "wsl:Ubuntu" })).toMatchObject({ type: "reply" });
+    const created = await c.request({ type: "tui.create", name: "R", cwd: sideRoot, side: "wsl:Ubuntu" });
+    expect(created).toMatchObject({ type: "reply", side: "wsl:Ubuntu" });
+    const sessionId = (created as unknown as { result: { session: { id: string } } }).result.session.id;
+    expect(sessionId).toBe("side-1");
+    expect(sides.sessionSide.get(sessionId)).toBe("wsl:Ubuntu");
+    expect(sides.cwdSide.get(sideRoot)).toBe("wsl:Ubuntu");
+    spawned[0]!.side.proc.kill();
+    await vi.waitFor(() => expect(sides.list().find((s) => s.id === "wsl:Ubuntu")?.state).toBe("reconnecting"));
+    expect(sides.sessionSide.get(sessionId)).toBeUndefined();
+    expect(sides.cwdSide.get(sideRoot)).toBeUndefined();
+    await vi.waitFor(() => expect(spawned.length).toBe(2), { timeout: 4000 });
+    await vi.waitFor(() => expect(sides.list().find((s) => s.id === "wsl:Ubuntu")?.state).toBe("ready"), { timeout: 4000 });
+    // No list or explicit side on the attach: the Hub resolves the session lazily on the reconnected Side.
+    const attached = await c.attach(sessionId);
+    expect(attached).toMatchObject({ type: "tui.attach.result", sessionId, side: "wsl:Ubuntu" });
+    expect(sides.sessionSide.get(sessionId)).toBe("wsl:Ubuntu");
+    expect(spawned[1]!.tui.calls).toContain(`attach:${sessionId}`);
+  });
 });
 
 describe("tui.attach.result handling and Side event routing (Hub router seam)", () => {
-  async function routerSetup(onMsg: Parameters<typeof scriptedSide>[0], local?: { localCall?: (m: { reqId: string; type: string }) => ServerMessage; isLocalSession?: (id: string) => Promise<boolean> }) {
+  async function routerSetup(
+    onMsg: Parameters<typeof scriptedSide>[0],
+    local?: {
+      localCall?: (m: { reqId: string; type: string }) => ServerMessage;
+      isLocalSession?: (id: string) => Promise<boolean>;
+      onSend?: (m: ServerMessage) => void;
+      stagingMaxBytes?: number;
+    },
+  ) {
     const side = scriptedSide(onMsg);
     const sides = createSides({ targets: [wslSide("Ubuntu")], spawn: () => side.proc, posixLocal: true, discoverMs: 0, discover: async () => [] });
     await sides.start("wsl:Ubuntu");
@@ -547,14 +597,22 @@ describe("tui.attach.result handling and Side event routing (Hub router seam)", 
     const localCalls: unknown[] = [];
     const router = createRouter({
       sides,
-      send: (m) => sent.push(m),
+      send: (m) => (local?.onSend?.(m), sent.push(m)),
       local: async (m) => void localCalls.push(m),
       localCall: async (m) => local?.localCall?.(m as never) ?? { type: "reply", reqId: m.reqId, result: {} },
       isLocalSession: local?.isLocalSession ?? (async () => false),
+      ...(local?.stagingMaxBytes !== undefined && { stagingMaxBytes: local.stagingMaxBytes }),
     });
     closeAll.push(() => (router.close(), sides.close()));
     return { side, sides, router, sent, localCalls };
   }
+  const writeFrames = (side: ReturnType<typeof scriptedSide>, frames: ServerMessage[]) => {
+    side.proc.stdout.write(frames.map((m) => JSON.stringify({ c: side.c(), m })).join("\n") + "\n");
+  };
+  const outputOf = (sent: ServerMessage[], terminalId: string) =>
+    sent
+      .filter((m): m is Extract<ServerMessage, { type: "terminal.output" }> => m.type === "terminal.output" && m.terminalId === terminalId && (m as { reset?: unknown }).reset !== true)
+      .map((m) => Buffer.from(m.data, "base64").toString());
 
   it("accepts tui.attach.result for a forwarded tui.attach: validates, clears the pending request, claims the session and stamps the Side", async () => {
     const { side, sides, router, sent } = await routerSetup((m, io) => {
@@ -705,6 +763,141 @@ describe("tui.attach.result handling and Side event routing (Hub router seam)", 
     expect(side.frames.join("")).not.toContain('"type":"tui.attach"');
     expect(side.frames.join("")).not.toContain('"type":"terminal.input"');
     expect(sent.some((m) => m.type === "error")).toBe(false);
+  });
+
+  it("delivers terminal frames and attach results without waiting for another session's slow claim, keeping order", async () => {
+    let releaseA!: (local: boolean) => void;
+    const slowA = new Promise<boolean>((resolve) => (releaseA = resolve));
+    const { side, sides, router, sent } = await routerSetup(() => {}, { isLocalSession: (id) => (id === "A" ? slowA : Promise.resolve(false)) });
+    sides.sessionSide.set("B", "wsl:Ubuntu");
+    await router.handle({ type: "tui.create", name: "A", cwd: "/a", side: "wsl:Ubuntu", reqId: "cA" } as never);
+    await router.handle({ type: "tui.attach", sessionId: "C", side: "wsl:Ubuntu", reqId: "cC" } as never);
+    sent.length = 0;
+    writeFrames(side, [
+      { type: "reply", reqId: "cA", result: { session: { id: "A", cwd: "/a" } } },
+      { type: "terminal.output", terminalId: "tui:B", data: Buffer.from("B1").toString("base64") },
+      { type: "tui.attach.result", reqId: "cC", sessionId: "C", terminalId: "tui:C", scrollback: "", cols: 80, rows: 24 },
+      { type: "terminal.output", terminalId: "tui:C", data: Buffer.from("C1").toString("base64") },
+      { type: "terminal.output", terminalId: "tui:B", data: Buffer.from("B2").toString("base64") },
+    ]);
+    await vi.waitFor(
+      () => {
+        expect(outputOf(sent, "tui:B")).toEqual(["B1", "B2"]);
+        expect(sent.some((m) => m.type === "tui.attach.result" && m.sessionId === "C")).toBe(true);
+        expect(outputOf(sent, "tui:C")).toEqual(["C1"]);
+      },
+      { timeout: 1000 },
+    );
+    // replyA's slow claim has not resolved yet: B and C were not blocked by it.
+    expect(sent.some((m) => m.type === "reply" && (m as { reqId?: string }).reqId === "cA")).toBe(false);
+    const attachAt = sent.findIndex((m) => m.type === "tui.attach.result" && m.sessionId === "C");
+    const c1At = sent.findIndex((m) => m.type === "terminal.output" && m.terminalId === "tui:C");
+    expect(attachAt).toBeGreaterThanOrEqual(0);
+    expect(c1At).toBeGreaterThan(attachAt);
+    expect(sides.sessionSide.get("C")).toBe("wsl:Ubuntu");
+    releaseA(false);
+    await vi.waitFor(() => expect(sent.some((m) => m.type === "reply" && (m as { reqId?: string }).reqId === "cA")).toBe(true));
+    expect(sides.sessionSide.get("A")).toBe("wsl:Ubuntu");
+  });
+
+  it("delivers every (side, terminal) output in Side send order under interleaved slow claims", async () => {
+    const resolvers = new Map<string, (local: boolean) => void>();
+    const { side, router, sent } = await routerSetup(() => {}, {
+      isLocalSession: (id) => new Promise<boolean>((resolve) => resolvers.set(id, resolve)),
+    });
+    sent.length = 0;
+    const out = (text: string, terminalId: string): ServerMessage => ({ type: "terminal.output", terminalId, data: Buffer.from(text).toString("base64") });
+    writeFrames(side, [out("X1", "tui:X"), out("Y1", "tui:Y"), out("X2", "tui:X"), out("Y2", "tui:Y"), out("X3", "tui:X"), out("Y3", "tui:Y")]);
+    await vi.waitFor(() => expect(resolvers.has("X") && resolvers.has("Y")).toBe(true));
+    expect(outputOf(sent, "tui:X")).toEqual([]);
+    expect(outputOf(sent, "tui:Y")).toEqual([]);
+    resolvers.get("Y")!(false);
+    await vi.waitFor(() => expect(outputOf(sent, "tui:Y")).toEqual(["Y1", "Y2", "Y3"]));
+    expect(outputOf(sent, "tui:X")).toEqual([]);
+    resolvers.get("X")!(false);
+    await vi.waitFor(() => expect(outputOf(sent, "tui:X")).toEqual(["X1", "X2", "X3"]));
+    expect(sent.filter((m) => m.type === "terminal.output" && (m.terminalId === "tui:X" || m.terminalId === "tui:Y")).length).toBe(6);
+  });
+
+  it("bounds staged terminal frames, drops a torn prefix and recovers through an attach snapshot then live output", async () => {
+    let releaseZ!: (local: boolean) => void;
+    const slowZ = new Promise<boolean>((resolve) => (releaseZ = resolve));
+    const { side, sides, router, sent } = await routerSetup(() => {}, {
+      isLocalSession: (id) => (id === "Z" ? slowZ : Promise.resolve(false)),
+      stagingMaxBytes: 100,
+    });
+    sent.length = 0;
+    await router.handle({ type: "tui.attach", sessionId: "Z", side: "wsl:Ubuntu", reqId: "attZ" } as never);
+    const chunk = (n: number) => Buffer.alloc(60, 65 + n).toString("base64");
+    writeFrames(side, [
+      { type: "terminal.output", terminalId: "tui:Z", data: chunk(0) },
+      { type: "terminal.output", terminalId: "tui:Z", data: chunk(1) },
+      { type: "terminal.output", terminalId: "tui:Z", data: chunk(2) },
+    ]);
+    await vi.waitFor(() => expect(sent.some((m) => (m as { reset?: unknown }).reset === true)).toBe(true));
+    const resets = sent.filter((m) => (m as { reset?: unknown }).reset === true);
+    expect(resets).toHaveLength(1);
+    expect(resets[0]).toMatchObject({ type: "terminal.output", terminalId: "tui:Z", data: "", side: "wsl:Ubuntu" });
+    expect(outputOf(sent, "tui:Z")).toEqual([]);
+    releaseZ(false);
+    await vi.waitFor(() => expect(sides.sessionSide.get("Z")).toBe("wsl:Ubuntu"));
+    expect(outputOf(sent, "tui:Z")).toEqual([]);
+    writeFrames(side, [
+      { type: "tui.attach.result", reqId: "attZ", sessionId: "Z", terminalId: "tui:Z", scrollback: Buffer.from("snap").toString("base64"), cols: 80, rows: 24 },
+      { type: "terminal.output", terminalId: "tui:Z", data: Buffer.from("live").toString("base64") },
+    ]);
+    await vi.waitFor(() => expect(outputOf(sent, "tui:Z")).toEqual(["live"]));
+    const attachAt = sent.findIndex((m) => m.type === "tui.attach.result" && m.sessionId === "Z");
+    const liveAt = sent.findIndex((m) => m.type === "terminal.output" && m.terminalId === "tui:Z" && (m as { reset?: unknown }).reset !== true);
+    expect(attachAt).toBeGreaterThanOrEqual(0);
+    expect(liveAt).toBeGreaterThan(attachAt);
+  });
+
+  it("keeps the Side message tail alive when a handler throws", async () => {
+    let threw = false;
+    const { side, router, sent } = await routerSetup(() => {}, {
+      onSend: (m) => {
+        if (!threw && m.type === "reply" && (m as { reqId?: string }).reqId === "boom") {
+          threw = true;
+          throw new Error("boom");
+        }
+      },
+    });
+    sent.length = 0;
+    await router.handle({ type: "terminal.input", terminalId: "t1", side: "wsl:Ubuntu", data: "x", reqId: "boom" } as never);
+    await router.handle({ type: "terminal.input", terminalId: "t1", side: "wsl:Ubuntu", data: "y", reqId: "ok" } as never);
+    writeFrames(side, [
+      { type: "reply", reqId: "boom", result: {} },
+      { type: "reply", reqId: "ok", result: {} },
+    ]);
+    await vi.waitFor(() => expect(sent.some((m) => m.type === "reply" && (m as { reqId?: string }).reqId === "ok")).toBe(true));
+    expect(threw).toBe(true);
+  });
+
+  it("cleans terminalSide on terminal close and on a same-cwd list reconcile, keeping other cwds", async () => {
+    let created = 0;
+    const { sides, router, sent } = await routerSetup((m, io) => {
+      if (m.type === "terminal.create") {
+        const cwd = (m as { cwd?: string }).cwd;
+        io.reply({ terminal: { id: `${cwd === "/proj" ? "proj" : "other"}-${++created}`, title: "Terminal" } });
+      } else if (m.type === "terminal.list") io.reply({ terminals: [] });
+      else io.reply({});
+    });
+    sent.length = 0;
+    await router.handle({ type: "terminal.create", cwd: "/proj", cols: 80, rows: 24, side: "wsl:Ubuntu", reqId: "c1" } as never);
+    await vi.waitFor(() => expect(sides.terminalSide.get("proj-1")).toBe("wsl:Ubuntu"));
+    await router.handle({ type: "terminal.create", cwd: "/other", cols: 80, rows: 24, side: "wsl:Ubuntu", reqId: "c2" } as never);
+    await vi.waitFor(() => expect(sides.terminalSide.get("other-2")).toBe("wsl:Ubuntu"));
+    // A list for /proj proves proj-1 gone but says nothing about the terminal learned under /other.
+    await router.handle({ type: "terminal.list", cwd: "/proj", side: "wsl:Ubuntu", reqId: "l1" } as never);
+    await vi.waitFor(() => expect(sides.terminalSide.get("proj-1")).toBeUndefined());
+    expect(sides.terminalSide.get("other-2")).toBe("wsl:Ubuntu");
+    // terminal.close cleans the mapping on its successful reply even without a terminal.exit event.
+    await router.handle({ type: "terminal.create", cwd: "/proj", cols: 80, rows: 24, side: "wsl:Ubuntu", reqId: "c3" } as never);
+    await vi.waitFor(() => expect(sides.terminalSide.get("proj-3")).toBe("wsl:Ubuntu"));
+    await router.handle({ type: "terminal.close", terminalId: "proj-3", side: "wsl:Ubuntu", reqId: "cl1" } as never);
+    await vi.waitFor(() => expect(sides.terminalSide.get("proj-3")).toBeUndefined());
+    expect(sides.terminalSide.get("other-2")).toBe("wsl:Ubuntu");
   });
 });
 
@@ -1053,8 +1246,10 @@ describe("Side Shell Terminals (daemon WebSocket + in-process Side)", () => {
     expect(await c.request({ type: "terminal.attach", terminalId: idA, side: "wsl:Ubuntu" })).toMatchObject({ type: "reply" });
 
     // Drop the Side pipe: the configured Side reconnects (offline window, then a fresh Side daemon).
+    expect(sides.terminalSide.get(idA)).toBe("wsl:Ubuntu");
     spawned[0]!.proc.kill();
     await vi.waitFor(() => expect(sides.list().find((s) => s.id === "wsl:Ubuntu")?.state).toBe("reconnecting"));
+    expect(sides.terminalSide.get(idA)).toBeUndefined();
     expect(await c.request({ type: "terminal.list", cwd: sideRoot, side: "wsl:Ubuntu" })).toMatchObject({ type: "error", code: "side_not_ready" });
     await vi.waitFor(() => expect(spawned.length).toBe(2), { timeout: 4000 });
     await vi.waitFor(async () => expect(await c.request({ type: "terminal.list", cwd: sideRoot, side: "wsl:Ubuntu" })).toMatchObject({ type: "reply" }), { timeout: 4000 });

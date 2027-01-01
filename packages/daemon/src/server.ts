@@ -20,7 +20,7 @@ import { createOutsideGrants } from "./outside-grants.ts";
 import { foreignPointer, refusedPath, winPathKind } from "./remote-path.ts";
 import { type FsOpsContext } from "./fs-ops.ts";
 import { openChecked, OPEN_READ, readAt, real } from "./fd-check.ts";
-import { MEDIA_BLOB_CACHE_MAX, MEDIA_CHUNK, MEDIA_HEADERS, MEDIA_TTL_MS, createMediaBlobCache, mediaType, parseRange } from "./media.ts";
+import { createMediaBlobCache, createMediaDecodeCache, MEDIA_BLOB_CACHE_MAX, MEDIA_CHUNK, MEDIA_HEADERS, MEDIA_SWEEP_MS, MEDIA_TTL_MS, mediaType, parseRange } from "./media.ts";
 import { performance } from "node:perf_hooks";
 import { createPerf, setPerf, type PerfMonitor } from "./perf.ts";
 import { connectAreas } from "./areas.ts";
@@ -238,6 +238,10 @@ export function createDaemon(opts: {
   /** Test seam: the Workflow monitor's GitHub refresh interval (default 15 s) and clock. */
   workflowPollMs?: number;
   workflowNow?: () => number;
+  /** Test seam: max total bytes of the shared decoded transcript-media LRU (default 32 MiB; configurable). */
+  mediaDecodeCacheMaxBytes?: number;
+  /** Test seam: interval of the expired media nonce sweep (default 60 s). */
+  mediaSweepMs?: number;
   /** Graceful shutdown callbacks for daemon.stop / daemon.restart; absent: stop is a no-op and restart is unavailable. */
   lifecycle?: DaemonLifecycle;
   openExternal?: OpenExternalService;
@@ -399,6 +403,15 @@ export function createDaemon(opts: {
       }),
     );
   if (!clis.length) throw new Error("createDaemon needs at least one CLI adapter");
+  /** Graceful shutdown: flush daemon-owned adapter sidecars (Pi context usage) before returning. */
+  const flushAdapters = async () => {
+    await Promise.all(
+      clis.map((a) => {
+        const flush = (a as CliAdapter & { flush?: () => Promise<void> }).flush;
+        return typeof flush === "function" ? Promise.resolve(flush.call(a)).catch(() => {}) : undefined;
+      }),
+    );
+  };
   /** The adapter for a CLI id (a row's `cli`); an absent/unknown id resolves to the registry's first adapter. */
   const cliFor = (id: CliName | undefined): CliAdapter => clis.find((a) => a.id === id) ?? clis[0]!;
   const adapterFor = (id: CliName | undefined): CliAdapter => cliFor(id);
@@ -813,6 +826,8 @@ export function createDaemon(opts: {
       .map((p) => p.trim())
       .some((p) => p.startsWith(TOKEN_PROTOCOL_PREFIX) && isToken(p.slice(TOKEN_PROTOCOL_PREFIX.length)));
   const media = new Map<string, MediaEntry>();
+  /** Shared decoded transcript-media LRU: global to this daemon (across connections), bounded by total bytes. */
+  const mediaDecodeCache = createMediaDecodeCache(opts.mediaDecodeCacheMaxBytes);
   const mediaHead = (type: string, name: string, size: number, start: number, end: number, ranged: boolean) => ({
     ...MEDIA_HEADERS,
     "content-type": type,
@@ -850,7 +865,7 @@ export function createDaemon(opts: {
   };
   const mediaEntry = (nonce: string) => {
     const e = media.get(nonce);
-    if (e && Date.now() - e.used < MEDIA_TTL_MS) return e; // closing the connection deletes its nonces
+    if (e && Date.now() - e.createdAt < MEDIA_TTL_MS) return e; // closing the connection deletes its nonces
     media.delete(nonce);
     return undefined;
   };
@@ -1004,12 +1019,10 @@ export function createDaemon(opts: {
         // The type is the hub's decision from the extension, never the side's.
         const type = assetType(key);
         if (!type || !src.assets) return void res.writeHead(404).end();
-        entry.used = Date.now();
         return void serveSidePiece(req, res, entry, key, { ...ARTIFACT_ASSET_HEADERS, "content-type": type, ...(type === "image/svg+xml" && { "content-disposition": "attachment" }) }).catch(() => res.destroy());
       }
       const a = resolvePreviewKey(src, key);
       if (!a) return void res.writeHead(404).end();
-      entry.used = Date.now();
       const c = checkArtifact(a.named, "asset", a.confine);
       if ("code" in c || (a.path !== undefined && c.path !== a.path)) return void res.writeHead(404).end();
       const f = openArtifact(c.path, true);
@@ -1018,7 +1031,6 @@ export function createDaemon(opts: {
     }
     const dest = req.headers["sec-fetch-dest"];
     if (!requestOk(req) || (dest && dest !== "iframe")) return void res.writeHead(403).end();
-    entry.used = Date.now();
     if (src.kind === "sidePage") {
       const sideBase = src.assets ? `http://${new URL("http://" + req.headers.host).host}/artifact/${nonce}/` : undefined;
       return void serveSidePiece(req, res, entry, key, artifactHeaders(sideBase)).catch(() => res.destroy());
@@ -1094,7 +1106,6 @@ export function createDaemon(opts: {
     if (!requestOk(req)) return void res.writeHead(403).end();
     const entry = mediaEntry(nonce);
     if (!entry || (entry.src.kind !== "file" && entry.src.kind !== "bytes")) return void res.writeHead(404).end(); // a preview nonce never serves under /media
-    entry.used = Date.now();
     if (entry.src.kind === "bytes") {
       // The connection's close ends a response still waiting on a side's piece.
       const live = (entry.live ??= new Set());
@@ -1252,19 +1263,22 @@ export function createDaemon(opts: {
     const m = process.memoryUsage();
     console.warn(`${new Date().toISOString()} perf: event loop blocked ${Math.round(late)}ms, rss ${mb(m.rss)}MB, heap ${mb(m.heapUsed)}MB, ${connections.size} sockets`);
   }, LAG_TICK_MS).unref();
-  // Perf log: memory every 10 min, to see a leak over a day. Also drops expired media nonces (a preview never fetched
-  // again would otherwise stay in the map until its connection closes).
+  // Perf log: memory every 10 min, to see a leak over a day.
   const memLog = setInterval(() => {
-    const cutoff = Date.now() - MEDIA_TTL_MS;
-    for (const [nonce, entry] of media) {
-      if (entry.used >= cutoff) continue;
-      entry.live?.forEach((r) => r.destroy());
-      media.delete(nonce);
-    }
     const m = process.memoryUsage();
     console.log(`${new Date().toISOString()} perf: rss ${mb(m.rss)}MB, heap ${mb(m.heapUsed)}/${mb(m.heapTotal)}MB, ${connections.size} sockets, ${tui.list().length} TUI sessions`);
   }, MEM_LOG_MS).unref();
-  http.on("close", () => (clearInterval(pinger), clearInterval(lagWatch), clearInterval(memLog)));
+  // Expired media nonce sweep: independent 60 s cadence (the perf log's 10 min cadence would keep a never-fetched
+  // preview nonce for 10-20 min); TTL stays MEDIA_TTL_MS (10 min) from issuance. Connection close still clears its own.
+  const mediaSweep = setInterval(() => {
+    const now = Date.now();
+    for (const [nonce, entry] of media) {
+      if (now - entry.createdAt < MEDIA_TTL_MS) continue;
+      entry.live?.forEach((r) => r.destroy());
+      media.delete(nonce);
+    }
+  }, opts.mediaSweepMs ?? MEDIA_SWEEP_MS).unref();
+  http.on("close", () => (clearInterval(pinger), clearInterval(lagWatch), clearInterval(memLog), clearInterval(mediaSweep)));
 
   let workflowService: WorkflowService | undefined;
   /** The TUI Session manager: this daemon's tmux socket and config file (DESIGN section 7), gated by the same
@@ -1352,6 +1366,7 @@ export function createDaemon(opts: {
     isRemoving,
     inDir,
     media,
+    mediaDecodeCache,
     mediaBlobs,
     fsOps,
     replaceUndo,
@@ -1523,7 +1538,7 @@ export function createDaemon(opts: {
         const a = await ask(offset, length);
         return a.type === "reply" ? (a.result as MediaReadResult) : undefined;
       };
-      media.set(nonce, { src: { kind: "bytes", read, mime, name: u.name }, ws, used: Date.now() });
+      media.set(nonce, { src: { kind: "bytes", read, mime, name: u.name }, ws, createdAt: Date.now() });
       return { type: "reply", reqId: msg.reqId, side: id, result: { url: `/media/${nonce}/${encodeURIComponent(u.name)}?v=${mtime}`, mime, size, mtime } };
     };
     /** fs.media of a side's file or commit: the side checks it (media.read, length 0); the hub issues its own URL and reads the bytes from the side per GET. */
@@ -1542,7 +1557,7 @@ export function createDaemon(opts: {
         const a = await ask(offset, length);
         return a.type === "reply" ? (a.result as MediaReadResult) : undefined;
       };
-      media.set(nonce, { src: { kind: "bytes", read, mime, name }, ws, used: Date.now() });
+      media.set(nonce, { src: { kind: "bytes", read, mime, name }, ws, createdAt: Date.now() });
       return { type: "reply", reqId: msg.reqId, result: { url: `/media/${nonce}/${encodeURIComponent(name)}?v=${msg.hash ?? r.mtime}`, mime, size: r.size, mtime: r.mtime } };
     };
     /** fs.htmlPreview of a side's project: the side builds the preview; the hub validates its reply, issues its own URL and reads the bytes per GET (preview.read). */
@@ -1559,7 +1574,7 @@ export function createDaemon(opts: {
         const a = await call({ type: "preview.read", reqId: "", nonce: u.nonce, key, offset, length });
         return a.type === "reply" ? (a.result as MediaReadResult) : undefined;
       };
-      media.set(nonce, { src: { kind: "sidePage", page: u.page, assets: Number.isSafeInteger(assets) && assets! > 0, read }, ws, used: Date.now() });
+      media.set(nonce, { src: { kind: "sidePage", page: u.page, assets: Number.isSafeInteger(assets) && assets! > 0, read }, ws, createdAt: Date.now() });
       return { type: "reply", reqId: msg.reqId, result: { url: `/artifact/${nonce}/${u.page.split("/").map(encodeURIComponent).join("/")}?v=${result.mtime}`, size: result.size, mtime: result.mtime, ...(result.outside === true && { outside: true }) } };
     };
     const conn: Connection = { ws, send: (m) => send(ws, m), sameHost, sameBrowser, machineTrust, fromHub: virtual.has(ws), nonceFor };
@@ -1616,7 +1631,7 @@ export function createDaemon(opts: {
   let endpointStop: Promise<void> | undefined;
   const stopEndpoints = () => (endpointStop ??= databaseEndpoints.stopAll());
   void databaseEndpoints.rebuildSaved().catch((e: unknown) => console.error("databases: rebuilding Data endpoints failed:", e));
-  http.on("close", () => (workflowService?.stop(), void stopEndpoints().catch(() => {}), clearInterval(sleepTimer), addons?.close(), opts.keepAwake?.close(), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), tui.close(), mediaBlobs.clear()));
+  http.on("close", () => (workflowService?.stop(), void stopEndpoints().catch(() => {}), clearInterval(sleepTimer), addons?.close(), opts.keepAwake?.close(), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), tui.close(), replaceUndo.close(), void flushAdapters(), mediaBlobs.clear()));
   return Object.assign(http, {
     accept,
     /** The actual target of a Discovered source on this daemon (Side database relay, ADR-0048): resolved per connection. */
@@ -1632,6 +1647,8 @@ export function createDaemon(opts: {
       await stopEndpoints().catch((e) => console.error("databases: stopping Data endpoints failed:", e));
       await terminals.closeIn(() => true);
       tui.close();
+      replaceUndo.close();
+      await flushAdapters();
     },
     /** Closes every open connection (browser and attached Hub) without touching terminals or TUI sessions. */
     closeClients: () => {
@@ -1645,6 +1662,9 @@ export function createDaemon(opts: {
         }
       }
     },
+    /** Test seams: the live media nonce table and its shared decoded LRU. */
+    media,
+    mediaDecodeCache,
   });
 }
 

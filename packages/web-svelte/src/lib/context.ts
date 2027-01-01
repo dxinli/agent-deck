@@ -70,6 +70,10 @@ export const FileImageContext = context<(path: string, cwd: string) => Promise<s
 export const StopRunContext = context<(id: string) => Promise<unknown> | void>("StopRun");
 export const ClaudeLoginContext = context<() => void>("ClaudeLogin");
 export const QuoteContext = context<(quote: string) => void>("Quote");
+/** The Session id of a Transcript subtree: keys persisted Markdown `<details>` open state by session + part + block. */
+export const TranscriptSessionContext = context<Ref<string>>("TranscriptSession", constant(""));
+/** Stable key scope (`sessionId:partId`) of the Markdown renderer rendering a Transcript part. */
+export const DetailsScopeContext = context<Ref<string | undefined>>("DetailsScope", constant(undefined));
 export type QuickCompactSource = { open: (id: string) => void; title: (id: string) => string | undefined };
 export const QuickCompactSourceContext = context<QuickCompactSource>("QuickCompactSource");
 export const OpenRunContext = context<(id?: string) => void>("OpenRun");

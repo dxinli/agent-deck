@@ -1073,6 +1073,20 @@ export function createSides(opts: {
   /** Session ID -> side, terminal ID -> side, project/session cwd -> side (not local ones). */
   const sessionSide = new Map<string, string>();
   const terminalSide = new Map<string, string>();
+  /** Drops the temporary ownership caches pointing at a Side that is gone: reconnect and lists re-learn lazily. */
+  function dropSideOwnership(id: string) {
+    for (const [key, owner] of [...sessionSide]) if (owner === id) sessionSide.delete(key);
+    for (const [key, owner] of [...terminalSide]) if (owner === id) terminalSide.delete(key);
+  }
+  /** Drops only the cwds the gone Side claimed alone; shared claims stay in `cwdOwners` so `side_conflict` is preserved (ADR-0052). */
+  function dropSideCwds(id: string) {
+    for (const [p, owners] of [...cwdOwners]) {
+      if (!owners.has(id) || owners.size > 1) continue;
+      cwdOwners.delete(p);
+      if (cwdSide.get(p) === id) cwdSide.delete(p);
+    }
+    for (const [p, owner] of [...cwdSide]) if (owner === id && !cwdOwners.has(p)) cwdSide.delete(p);
+  }
   const cwdSide = new Map<string, string>();
   /** Every Side that has claimed one exact cwd: more than one owner makes path routing ambiguous (ADR 0048). */
   const cwdOwners = new Map<string, Set<string>>();
@@ -1454,6 +1468,8 @@ export function createSides(opts: {
           }
           for (const reqId of [...(requestsOf.get(s.id) ?? [])]) forgetRequest(reqId);
           failDbRelays(s.id, `${s.label} was removed`);
+          dropSideOwnership(s.id);
+          dropSideCwds(s.id);
           if (s.state !== "ready") reject(Object.assign(new Error(`${s.label} was removed`), setupCode && { setup: setupCode }));
           routers.forEach((r) => r.detach(s.id));
           return;
@@ -1523,6 +1539,10 @@ export function createSides(opts: {
         }
         for (const reqId of [...(requestsOf.get(s.id) ?? [])]) forgetRequest(reqId);
         failDbRelays(s.id, `${s.label} stopped`);
+        // Its temporary session/terminal ownership cache goes with the pipe; reconnect/lists re-learn lazily. Unique cwd
+        // claims go too, while shared claims stay in `cwdOwners` so ambiguous paths keep `side_conflict` (ADR-0052).
+        dropSideOwnership(s.id);
+        dropSideCwds(s.id);
         // A mismatch rejects with what the row says (both versions, the way out), not the setup code.
         if (!wasReady) reject(Object.assign(new Error(mismatched && !updating ? mismatchText : message), setupCode && { setup: setupCode }));
         routers.forEach((r) => r.detach(s.id));
@@ -1943,8 +1963,7 @@ export function createSides(opts: {
             delete s.message;
           }
           dropCwdOwner(id);
-          for (const [key, owner] of [...sessionSide]) if (owner === id) sessionSide.delete(key);
-          for (const [key, owner] of [...terminalSide]) if (owner === id) terminalSide.delete(key);
+          dropSideOwnership(id);
           failDbRelays(id, `${s?.label ?? id} was removed`);
           routers.forEach((r) => r.detach(id));
           try {
@@ -2032,8 +2051,7 @@ export function createSides(opts: {
       failDbRelays(id, `${s?.label ?? id} was removed`);
       requestsOf.delete(id);
       clashed.delete(id);
-      for (const [key, owner] of [...sessionSide]) if (owner === id) sessionSide.delete(key);
-      for (const [key, owner] of [...terminalSide]) if (owner === id) terminalSide.delete(key);
+      dropSideOwnership(id);
       dropCwdOwner(id);
       dynamic.delete(id);
       discovered.delete(id);
@@ -2117,6 +2135,7 @@ export function createSides(opts: {
       timers.forEach((t) => clearTimeout(t));
       timers.clear();
       for (const id of [...dbRelays.keys()]) failDbRelays(id, "closed");
+      for (const id of sides.keys()) dropSideOwnership(id);
       sides.forEach((s) => s.proc?.kill());
     },
   };
@@ -2138,6 +2157,22 @@ type ListLike = {
   delta?: true;
   [k: string]: unknown;
 };
+
+/** The terminal stream frames of a Side: ownership is checked synchronously before the slow claim chain (ADR-0053). */
+type TerminalFrameMessage = Extract<ServerMessage, { type: "terminal.output" | "terminal.exit" | "terminal.geometry" }>;
+/** One entry of the per-(side, terminal) staging queue: an arrival-order frame, or a `tui.attach.result` barrier. */
+type TerminalStageEntry = { kind: "frame"; frame: TerminalFrameMessage; bytes: number } | { kind: "barrier"; reqId: string; released?: "ok" | "fail" };
+type TerminalStage = { entries: TerminalStageEntry[]; bytes: number; frameCount: number; recovering: boolean };
+/** A browser-forwarded request: its kind and the fields needed to reconcile terminal ownership on its reply. */
+type ForwardedEntry = { type: string; sessionId?: string; terminalId?: string; cwd?: string };
+/** Per-session/terminal staging bound while a Side terminal frame waits for ownership or its attach result (ADR-0053). */
+const STAGING_MAX_BYTES = 2 * 1024 * 1024;
+const STAGING_MAX_FRAMES = 10_000;
+/** A guard against a Side naming unbounded unknown terminals while none of them is claimed. */
+const STAGING_MAX_TERMINALS = 256;
+/** Bounded negative ownership cache (local sessions) per Side/router. */
+const MAX_DENIED_SESSIONS = 1_000;
+const isTerminalFrame = (m: ServerMessage): m is TerminalFrameMessage => m.type === "terminal.output" || m.type === "terminal.exit" || m.type === "terminal.geometry";
 
 /**
  * Per browser connection: forwards each request to its Side. `session.list` pulls one target (the Hub's list by default or
@@ -2161,6 +2196,8 @@ export function createRouter(opts: {
   mediaTimeoutMs?: number;
   /** Longest wait for a side's list in the lookup of an unlisted session ID (default LOOKUP_TIMEOUT_MS); no answer: the side lists nothing. */
   lookupTimeoutMs?: number;
+  /** Per-terminal staging bound while a Side terminal frame awaits ownership/attach (default 2 MiB, ADR-0053). */
+  stagingMaxBytes?: number;
   /** fs.media of a side's path and Hub re-signing/proxying of tui.image / tui.transcriptMedia (server.ts sideMedia); `call` asks that side. Absent: refused with side_unsupported. */
   media?: (id: string, msg: Extract<ClientMessage, { type: "fs.media" | "tui.image" | "tui.transcriptMedia" }>, call: (m: ClientMessage) => Promise<ServerMessage>) => Promise<ServerMessage>;
   /** artifact.preview of a side's session: the hub forwards it, issues its own URL for the side's page and streams the bytes (server.ts sidePage); `call` asks that side. Absent: refused with side_unsupported. */
@@ -2178,7 +2215,20 @@ export function createRouter(opts: {
   const pending = new Map<string, { id: string; settle: (m: ServerMessage) => void; type: string }>();
   let nextReq = 1;
   /** Requests forwarded to each side, by the browser's reqId: only a reply or error to one of these is accepted from that side (GH-279). */
-  const forwarded = new Map<string, Map<string, { type: string; sessionId?: string }>>();
+  const forwarded = new Map<string, Map<string, ForwardedEntry>>();
+  /** Arrival-ordered terminal frames staged per (side, terminalId) while ownership or an attach result is pending. */
+  const stages = new Map<string, TerminalStage>();
+  const stagingMaxBytes = opts.stagingMaxBytes ?? STAGING_MAX_BYTES;
+  /** In-flight session claims shared by terminal fast paths, replies and attach results (one slow local check per session). */
+  const claims = new Map<string, Promise<boolean>>();
+  /** Per-terminal attach-result handling chains: serialized per terminal, never blocked by another session's slow claim. */
+  const attachTails = new Map<string, Promise<void>>();
+  /** Sessions this router proved are local (or otherwise not this Side's) while no owner entry exists: stops repeated disk checks. */
+  const deniedSessions = new Map<string, Set<string>>();
+  /** Terminal IDs a Side's create/list replies named under a cwd, to reconcile only an unambiguously absent terminal. */
+  const terminalCwd = new Map<string, Map<string, string>>();
+  /** Connection generation per Side: a claim that started before a reconnect must not write ownership into the new pipe. */
+  const sideGenerations = new Map<string, number>();
   /** Deadlines of timed browser-forwarded requests and hub-originated sideCall requests (ADR-0054 D6). */
   const forwardedLedger = createSideRequestLedger();
   const callLedger = createSideRequestLedger();
@@ -2205,9 +2255,10 @@ export function createRouter(opts: {
     const dueCalls = callLedger.takeDue(now);
     for (const due of dueForwarded) {
       const f = forwarded.get(due.side);
-      const type = f?.get(due.reqId)?.type;
+      const entry = f?.get(due.reqId);
       if (!f?.delete(due.reqId)) continue;
-      send(timeoutError(due.reqId, type ?? "request"));
+      if (entry?.type === "tui.attach") settleAttachBarrier(due.side, entry.sessionId, due.reqId, false);
+      send(timeoutError(due.reqId, entry?.type ?? "request"));
     }
     for (const due of dueCalls) {
       const pend = pending.get(due.reqId);
@@ -2228,7 +2279,14 @@ export function createRouter(opts: {
     const owner = sides.sessionSide.get(sessionId);
     if (owner) return owner === side;
     if (sides.contested.has(sessionId)) return false;
-    if (await isLocal(sessionId)) return sides.clash(side, sessionId), false;
+    const generation = sideGenerations.get(side);
+    const stillConnected = () => conns.has(side) && sideGenerations.get(side) === generation;
+    if (await isLocal(sessionId)) {
+      if (stillConnected()) sides.clash(side, sessionId);
+      return false;
+    }
+    // The side may have exited or reconnected while the local check ran: never leave a stale ownership for a gone pipe.
+    if (!stillConnected()) return false;
     // Another claim may have won while the local check ran.
     const now = sides.sessionSide.get(sessionId);
     if (now) return now === side;
@@ -2236,10 +2294,281 @@ export function createRouter(opts: {
     sides.sessionSide.set(sessionId, side);
     return true;
   }
+  const stageKey = (side: string, terminalId: string) => `${side}\u0000${terminalId}`;
+  const claimKey = (side: string, sessionId: string) => `${side}\u0000${sessionId}`;
+  const frameBytes = (m: TerminalFrameMessage) => (m.type === "terminal.output" ? Buffer.byteLength(m.data, "utf8") : 0);
+  const newStage = (): TerminalStage => ({ entries: [], bytes: 0, frameCount: 0, recovering: false });
+  const pruneStage = (key: string) => {
+    const s = stages.get(key);
+    if (s && !s.recovering && s.entries.length === 0) stages.delete(key);
+  };
+  /** The optional `reset` field of `terminal.output` is the approved recovery frame (data: ""): older clients ignore it. */
+  const sendTerminalReset = (side: string, terminalId: string) =>
+    send({ type: "terminal.output", terminalId, data: "", reset: true, side } as unknown as ServerMessage);
+  /** Delivers one terminal stream frame and ends shell terminal ownership on exit (TUI terminals resolve by session ownership). */
+  function deliverTerminalFrame(side: string, frame: TerminalFrameMessage): void {
+    if (frame.type === "terminal.exit") {
+      const terminalId = frame.terminalId;
+      if (tuiSessionOf(terminalId) === undefined) {
+        if (sides.terminalSide.get(terminalId) === side) sides.terminalSide.delete(terminalId);
+        terminalCwd.get(side)?.delete(terminalId);
+      }
+    }
+    send(withSide(side, frame));
+  }
+  /**
+   * Delivers staged frames in arrival order until an unreleased attach barrier blocks; failed barriers drop their
+   * following segment (never a silent splice) and successful ones let the next segment flow after the reply.
+   */
+  function pumpStage(side: string, terminalId: string): void {
+    const key = stageKey(side, terminalId);
+    const stage = stages.get(key);
+    if (!stage) return;
+    const entries = stage.entries;
+    let i = 0;
+    let drop = false;
+    while (i < entries.length) {
+      const e = entries[i]!;
+      if (e.kind === "frame") {
+        stage.bytes -= e.bytes;
+        stage.frameCount -= 1;
+        if (!drop) {
+          deliverTerminalFrame(side, e.frame);
+          if (e.frame.type === "terminal.exit") {
+            stages.delete(key);
+            return;
+          }
+        }
+        i++;
+        continue;
+      }
+      if (e.released === undefined) break;
+      drop = e.released === "fail";
+      i++;
+    }
+    if (i > 0) entries.splice(0, i);
+    pruneStage(key);
+  }
+  /** Stages a frame for a terminal whose ownership or attach result is pending; overflow resets to snapshot recovery. */
+  function appendStagedFrame(side: string, terminalId: string, frame: TerminalFrameMessage): void {
+    const key = stageKey(side, terminalId);
+    let stage = stages.get(key);
+    if (!stage) {
+      if (stages.size >= STAGING_MAX_TERMINALS) {
+        sendTerminalReset(side, terminalId);
+        return;
+      }
+      stage = newStage();
+      stages.set(key, stage);
+    }
+    const bytes = frameBytes(frame);
+    if (stage.bytes + bytes > stagingMaxBytes || stage.frameCount + 1 > STAGING_MAX_FRAMES) {
+      // Drop the staged prefix and ask the browser terminal to re-attach a fresh snapshot: never deliver a torn splice.
+      stage.entries = stage.entries.filter((e): e is Extract<TerminalStageEntry, { kind: "barrier" }> => e.kind === "barrier");
+      stage.bytes = 0;
+      stage.frameCount = 0;
+      stage.recovering = true;
+      sendTerminalReset(side, terminalId);
+      return;
+    }
+    stage.entries.push({ kind: "frame", frame, bytes });
+    stage.bytes += bytes;
+    stage.frameCount += 1;
+  }
+  function dropStageFrames(side: string, terminalId: string): void {
+    const key = stageKey(side, terminalId);
+    const stage = stages.get(key);
+    if (!stage) return;
+    stage.entries = stage.entries.filter((e): e is Extract<TerminalStageEntry, { kind: "barrier" }> => e.kind === "barrier");
+    stage.bytes = 0;
+    stage.frameCount = 0;
+    pruneStage(key);
+  }
+  function clearSideState(side: string): void {
+    const prefix = `${side}\u0000`;
+    for (const key of [...stages.keys()]) if (key.startsWith(prefix)) stages.delete(key);
+    for (const key of [...claims.keys()]) if (key.startsWith(prefix)) claims.delete(key);
+    for (const key of [...attachTails.keys()]) if (key.startsWith(prefix)) attachTails.delete(key);
+    deniedSessions.delete(side);
+    terminalCwd.delete(side);
+  }
+  function denySession(side: string, sessionId: string): void {
+    let set = deniedSessions.get(side);
+    if (!set) deniedSessions.set(side, (set = new Set()));
+    set.add(sessionId);
+    if (set.size > MAX_DENIED_SESSIONS) set.delete(set.values().next().value!);
+  }
+  /** Claims once per (side, session), flushing its staged continuation or remembering a definite local/contested result. */
+  function claimShared(side: string, sessionId: string): Promise<boolean> {
+    const key = claimKey(side, sessionId);
+    const existing = claims.get(key);
+    if (existing) return existing;
+    const generation = sideGenerations.get(side);
+    const claim = claimSession(side, sessionId)
+      .then((ok) => {
+        if (!conns.has(side) || sideGenerations.get(side) !== generation) return ok;
+        if (ok) pumpStage(side, tuiTerminalId(sessionId));
+        else {
+          if (!sides.sessionSide.has(sessionId) && !sides.contested.has(sessionId)) denySession(side, sessionId);
+          dropStageFrames(side, tuiTerminalId(sessionId));
+        }
+        return ok;
+      })
+      .catch((e) => {
+        console.error(`side ${side}: ownership check for ${sessionId} failed: ${(e as Error).message}`);
+        return false;
+      })
+      .finally(() => {
+        if (claims.get(key) === claim) claims.delete(key);
+      });
+    claims.set(key, claim);
+    return claim;
+  }
+  function pushBarrier(side: string, sessionId: string, reqId: string): void {
+    const key = stageKey(side, tuiTerminalId(sessionId));
+    let stage = stages.get(key);
+    if (!stage) {
+      stage = newStage();
+      stages.set(key, stage);
+    }
+    if (!stage.entries.some((e) => e.kind === "barrier" && e.reqId === reqId)) stage.entries.push({ kind: "barrier", reqId });
+    // A fresh reply/attach result starts the live flush for this terminal even after an overflow recovery pause.
+    stage.recovering = false;
+  }
+  function noteAttachResultArrival(side: string, m: Extract<ServerMessage, { type: "tui.attach.result" }>): void {
+    const reqId = typeof m.reqId === "string" && m.reqId !== "" ? m.reqId : undefined;
+    if (!reqId) return;
+    const entry = forwarded.get(side)?.get(reqId);
+    if (!entry || entry.type !== "tui.attach") return;
+    const sessionId = typeof m.sessionId === "string" && m.sessionId !== "" ? m.sessionId : entry.sessionId;
+    if (sessionId) pushBarrier(side, sessionId, reqId);
+  }
+  const replySessionId = (m: ServerMessage): string | undefined => {
+    if (m.type !== "reply") return undefined;
+    const r = m.result as { session?: { id?: unknown } } | null;
+    return r && typeof r === "object" && typeof r.session?.id === "string" ? r.session.id : undefined;
+  };
+  function settleAttachBarrier(side: string, sessionId: string | undefined, reqId: string | undefined, success: boolean): void {
+    if (!sessionId) return;
+    const terminalId = tuiTerminalId(sessionId);
+    const key = stageKey(side, terminalId);
+    const stage = stages.get(key);
+    if (!stage) return;
+    const marker = stage.entries.find((e): e is Extract<TerminalStageEntry, { kind: "barrier" }> => e.kind === "barrier" && (reqId === undefined || e.reqId === reqId));
+    if (!marker) return;
+    marker.released = success ? "ok" : "fail";
+    pumpStage(side, terminalId);
+  }
+  const hasPendingShellResolve = (side: string): boolean => {
+    const f = forwarded.get(side);
+    if (!f) return false;
+    for (const e of f.values()) if (e.type === "terminal.create" || e.type === "terminal.list") return true;
+    return false;
+  };
+  /** Shell terminals learn ownership from create/list replies: flush staged shell frames in order once that reply is sent. */
+  function flushShellStages(side: string): void {
+    const prefix = `${side}\u0000`;
+    for (const [key] of [...stages]) {
+      if (!key.startsWith(prefix)) continue;
+      const terminalId = key.slice(prefix.length);
+      if (tuiSessionOf(terminalId) !== undefined) continue;
+      const owner = sides.terminalSide.get(terminalId);
+      if (owner !== undefined && owner !== side) {
+        stages.delete(key);
+        continue;
+      }
+      if (owner === undefined && hasPendingShellResolve(side)) continue;
+      const stage = stages.get(key);
+      if (!stage) continue;
+      if (stage.recovering) stage.recovering = false;
+      pumpStage(side, terminalId);
+    }
+  }
+  function rememberCreatedTerminalCwd(side: string, m: Extract<ServerMessage, { type: "reply" }>, cwd: string | undefined): void {
+    if (!cwd) return;
+    const r = m.result as { terminal?: { id?: unknown } } | null;
+    const tid = r && typeof r === "object" ? r.terminal?.id : undefined;
+    if (typeof tid !== "string") return;
+    let map = terminalCwd.get(side);
+    if (!map) terminalCwd.set(side, (map = new Map()));
+    map.set(tid, cwd);
+  }
+  /** Reconciles only terminals known under the listed cwd: absence from one cwd's list never proves another cwd's terminal gone. */
+  function reconcileTerminalList(side: string, m: Extract<ServerMessage, { type: "reply" }>, cwd: string | undefined): void {
+    const r = m.result as { terminals?: unknown } | null;
+    if (!cwd || !r || typeof r !== "object" || !Array.isArray(r.terminals)) return;
+    let cwds = terminalCwd.get(side);
+    if (!cwds) terminalCwd.set(side, (cwds = new Map()));
+    const listed = new Set<string>();
+    for (const t of r.terminals) {
+      const tid = t && typeof t === "object" ? (t as { id?: unknown }).id : undefined;
+      if (typeof tid === "string") (listed.add(tid), cwds.set(tid, cwd));
+    }
+    for (const [tid, owner] of [...sides.terminalSide]) {
+      if (owner !== side || cwds.get(tid) !== cwd || listed.has(tid)) continue;
+      sides.terminalSide.delete(tid);
+      cwds.delete(tid);
+      stages.delete(stageKey(side, tid));
+    }
+  }
+  function clearClosedTerminal(side: string, terminalId: string | undefined): void {
+    if (!terminalId) return;
+    if (sides.terminalSide.get(terminalId) === side) sides.terminalSide.delete(terminalId);
+    terminalCwd.get(side)?.delete(terminalId);
+    stages.delete(stageKey(side, terminalId));
+  }
+  /** Synchronous O(1) terminal fast path, off the serial tail: cache hit delivers now; cache miss stages in arrival order. */
+  function handleTerminalFrame(side: string, m: TerminalFrameMessage): void {
+    const terminalId = m.terminalId;
+    const key = stageKey(side, terminalId);
+    const sessionId = tuiSessionOf(terminalId);
+    let state: "owned" | "other" | "unknown";
+    if (sessionId !== undefined) {
+      if (sides.contested.has(sessionId)) state = "other";
+      else {
+        const owner = sides.sessionSide.get(sessionId);
+        if (owner !== undefined) state = owner === side ? "owned" : "other";
+        else if (deniedSessions.get(side)?.has(sessionId)) state = "other";
+        else state = "unknown";
+      }
+    } else {
+      const owner = sides.terminalSide.get(terminalId);
+      if (owner !== undefined) state = owner === side ? "owned" : "other";
+      else state = hasPendingShellResolve(side) ? "unknown" : "owned";
+    }
+    let stage = stages.get(key);
+    if (state === "other") {
+      if (stage) dropStageFrames(side, terminalId);
+      return;
+    }
+    if (stage?.recovering) {
+      if (m.type === "terminal.exit") {
+        stages.delete(key);
+        deliverTerminalFrame(side, m);
+        return;
+      }
+      if (sessionId !== undefined) return; // paused until a fresh tui.attach.result restarts snapshot + live output
+      if (state !== "owned") return;
+      stage.recovering = false;
+    }
+    const hasBarrier = !!stage && stage.entries.some((e) => e.kind === "barrier");
+    if (hasBarrier) {
+      appendStagedFrame(side, terminalId, m);
+      if (sessionId !== undefined && state === "unknown") void claimShared(side, sessionId);
+      return;
+    }
+    if (state === "owned") {
+      pumpStage(side, terminalId);
+      deliverTerminalFrame(side, m);
+      return;
+    }
+    appendStagedFrame(side, terminalId, m);
+    if (sessionId !== undefined) void claimShared(side, sessionId);
+  }
   const noteReply = async (id: string, m: Extract<ServerMessage, { type: "reply" }>, kind: string): Promise<boolean> => {
     const r = m.result as { session?: { id?: unknown }; snapshot?: { heads?: { part?: unknown }[]; page?: { parts?: unknown[] }; aux?: { part?: unknown }[] }; page?: { parts?: unknown[] } } | null;
     if (!r || typeof r !== "object") return true;
-    if (typeof r.session?.id === "string" && !(await claimSession(id, r.session.id))) return false;
+    if (typeof r.session?.id === "string" && !(await claimShared(id, r.session.id))) return false;
     sides.learn(id, m, kind);
     const parts = [...(r.snapshot?.heads?.map((h) => h.part) ?? []), ...(r.snapshot?.page?.parts ?? []), ...(r.snapshot?.aux?.map((a) => a.part) ?? []), ...(r.page?.parts ?? [])];
     // A snapshot answered to `known` holds {ref} entries (GH-771): not parts, nothing to note.
@@ -2287,16 +2616,28 @@ export function createRouter(opts: {
         return undefined;
     }
   };
-  /** `tui.attach.result` is the special reply of a forwarded `tui.attach` (ADR 0048): validate it, clear the pending request, claim the session and stamp its Side. */
+  /**
+   * `tui.attach.result` is the special reply of a forwarded `tui.attach` (ADR 0048): validate it, clear the pending
+   * request, claim the session and stamp its Side. It runs on the per-terminal attach chain, so another session's slow
+   * claim never delays it, and its reply is delivered as one atomic unit before the terminal's staged live frames.
+   */
   async function handleAttachResult(id: string, m: Extract<ServerMessage, { type: "tui.attach.result" }>): Promise<void> {
     const reqId = typeof m.reqId === "string" && m.reqId !== "" ? m.reqId : undefined;
     const f = forwarded.get(id);
     const entry = reqId ? f?.get(reqId) : undefined;
-    if (!reqId || !f || !entry) return;
+    const barrierSession = typeof m.sessionId === "string" && m.sessionId !== "" ? m.sessionId : entry?.sessionId;
+    if (!reqId || !f || !entry) {
+      // A duplicate or stale result must not leave its barrier behind: release whatever its reqId still holds.
+      if (reqId) settleAttachBarrier(id, barrierSession, reqId, true);
+      return;
+    }
     f.delete(reqId);
     forwardedLedger.remove(reqId);
     scheduleDeadline();
-    const bad = (message: string) => send({ type: "error", reqId, code: "bad_side_reply", message });
+    const bad = (message: string) => {
+      settleAttachBarrier(id, barrierSession, reqId, false);
+      send({ type: "error", reqId, code: "bad_side_reply", message });
+    };
     if (entry.type !== "tui.attach") return bad("the Side sent an attach result for another request");
     const okShape =
       typeof m.sessionId === "string" &&
@@ -2311,8 +2652,34 @@ export function createRouter(opts: {
       m.rows >= 1 &&
       m.rows <= 1000;
     if (!okShape || (entry.sessionId !== undefined && entry.sessionId !== m.sessionId)) return bad("the Side sent an unusable attach reply");
-    if (!(await claimSession(id, m.sessionId))) return send(conflict(m));
+    if (!(await claimShared(id, m.sessionId))) {
+      settleAttachBarrier(id, m.sessionId, reqId, false);
+      if (!conns.has(id)) return send({ type: "error", reqId, code: "side_not_ready", message: `${id} is not running` });
+      return send(conflict(m));
+    }
+    if (!conns.has(id)) {
+      settleAttachBarrier(id, m.sessionId, reqId, false);
+      return send({ type: "error", reqId, code: "side_not_ready", message: `${id} is not running` });
+    }
     send({ ...m, side: id });
+    settleAttachBarrier(id, m.sessionId, reqId, true);
+  }
+  /** Handles one attach result on its terminal's own chain: ordered per terminal, independent of other sessions' claims. */
+  function scheduleAttachResult(id: string, m: Extract<ServerMessage, { type: "tui.attach.result" }>): void {
+    const sessionId = typeof m.sessionId === "string" && m.sessionId !== "" ? m.sessionId : undefined;
+    const key = stageKey(id, sessionId !== undefined ? tuiTerminalId(sessionId) : `${typeof m.terminalId === "string" ? m.terminalId : "attach"}`);
+    const prev = attachTails.get(key) ?? Promise.resolve();
+    const next = prev
+      .then(() => handleAttachResult(id, m))
+      .catch((e) => {
+        const reqId = typeof m.reqId === "string" && m.reqId !== "" ? m.reqId : undefined;
+        settleAttachBarrier(id, sessionId, reqId, false);
+        console.error(`side ${id}: ${(e as Error).message}`);
+      })
+      .finally(() => {
+        if (attachTails.get(key) === next) attachTails.delete(key);
+      });
+    attachTails.set(key, next);
   }
   /** A forwarded Side terminal reply names its Side on each TerminalInfo (ADR 0048). */
   const stampTerminalReply = (id: string, kind: string, m: Extract<ServerMessage, { type: "reply" }>): ServerMessage => {
@@ -2331,6 +2698,7 @@ export function createRouter(opts: {
     if (m.type === "reply" || m.type === "error" || isStreamed(m)) {
       const reqId = m.reqId;
       let kind = "";
+      let entry: ForwardedEntry | undefined;
       if (reqId && own.has(reqId)) {
         // A hub request: only the side it was sent to answers it.
         if (pending.get(reqId)?.id !== id) return;
@@ -2343,7 +2711,8 @@ export function createRouter(opts: {
       if (!(m.type === "error" && !reqId)) {
         const f = forwarded.get(id);
         if (!reqId || !f?.has(reqId)) return;
-        kind = f.get(reqId)!.type;
+        entry = f.get(reqId);
+        kind = entry!.type;
         // A search streams results before its reply.
         if (!isStreamed(m)) {
           f.delete(reqId);
@@ -2352,8 +2721,20 @@ export function createRouter(opts: {
         }
       }
       if (m.type === "reply") {
-        if (!(await noteReply(id, m, kind))) return send(conflict(m));
-        return send(withSide(id, stampTerminalReply(id, kind, m)));
+        // A reply naming a session holds its terminal frames (after this reply in the Side stream) until the reply is sent.
+        const sid = replySessionId(m);
+        if (sid && reqId) pushBarrier(id, sid, reqId);
+        if (!(await noteReply(id, m, kind))) {
+          if (sid && reqId) settleAttachBarrier(id, sid, reqId, false);
+          return send(conflict(m));
+        }
+        send(withSide(id, stampTerminalReply(id, kind, m)));
+        if (sid && reqId) settleAttachBarrier(id, sid, reqId, true);
+        if (kind === "terminal.create") rememberCreatedTerminalCwd(id, m, entry?.cwd);
+        if (kind === "terminal.list") reconcileTerminalList(id, m, entry?.cwd);
+        if (kind === "terminal.close") clearClosedTerminal(id, entry?.terminalId);
+        if (kind === "terminal.create" || kind === "terminal.list") flushShellStages(id);
+        return;
       }
       return send(withSide(id, m));
     }
@@ -2375,9 +2756,31 @@ export function createRouter(opts: {
   const router: Router = {
     attach(id) {
       if (conns.has(id)) return;
-      // Messages of one side are handled in order.
+      sideGenerations.set(id, (sideGenerations.get(id) ?? 0) + 1);
+      // Messages of one side are handled in order on the tail; terminal frames take the synchronous fast path and
+      // attach results their per-terminal chain so neither waits on another session's slow ownership claim.
       let tail: Promise<unknown> = Promise.resolve();
-      const c = sides.open(id, (m, rawM) => void (tail = tail.then(() => onSide(id, m, rawM)).catch((e) => console.error(`side ${id}: ${(e as Error).message}`))), opts.machineTrust === true);
+      const onMessage = (m: ServerMessage, rawM?: string) => {
+        if (isTerminalFrame(m)) {
+          try {
+            handleTerminalFrame(id, m);
+          } catch (e) {
+            console.error(`side ${id}: ${(e as Error).message}`);
+          }
+          return;
+        }
+        if (m.type === "tui.attach.result") {
+          try {
+            noteAttachResultArrival(id, m);
+            scheduleAttachResult(id, m);
+          } catch (e) {
+            console.error(`side ${id}: ${(e as Error).message}`);
+          }
+          return;
+        }
+        tail = tail.then(() => onSide(id, m, rawM)).catch((e) => console.error(`side ${id}: ${(e as Error).message}`));
+      };
+      const c = sides.open(id, onMessage, opts.machineTrust === true);
       if (!c) return;
       forwarded.set(id, new Map());
       forwardedLedger.takeSide(id);
@@ -2390,6 +2793,7 @@ export function createRouter(opts: {
     },
     detach(id) {
       if (!conns.delete(id)) return;
+      sideGenerations.set(id, (sideGenerations.get(id) ?? 0) + 1);
       const f = forwarded.get(id);
       forwarded.delete(id);
       // Browser-forwarded requests waiting for this pipe end with side_not_ready (their browser pending settles).
@@ -2398,6 +2802,7 @@ export function createRouter(opts: {
       // A call the side can no longer answer ends with side_not_ready (a GET /media waiting for a piece ends).
       for (const [reqId, pend] of pending) if (pend.id === id) pend.settle({ type: "error", reqId, code: "side_not_ready", message: `${id} stopped` });
       callLedger.takeSide(id);
+      clearSideState(id);
       scheduleDeadline();
       send({ type: "sessions.changed" });
     },
@@ -2594,7 +2999,9 @@ export function createRouter(opts: {
     const c = conns.get(id);
     if (!c) return send({ type: "error", reqId: msg.reqId, code: "side_not_ready", message: `${sides.list().find((s) => s.id === id)?.label ?? id} is not running. Start it in Settings › Sides.` });
     const sessionId = typeof (msg as { sessionId?: unknown }).sessionId === "string" ? (msg as { sessionId: string }).sessionId : undefined;
-    forwarded.get(id)?.set(msg.reqId, { type: msg.type, ...(sessionId !== undefined && { sessionId }) });
+    const terminalId = typeof (msg as { terminalId?: unknown }).terminalId === "string" ? (msg as { terminalId: string }).terminalId : undefined;
+    const cwd = typeof (msg as { cwd?: unknown }).cwd === "string" ? (msg as { cwd: string }).cwd : undefined;
+    forwarded.get(id)?.set(msg.reqId, { type: msg.type, ...(sessionId !== undefined && { sessionId }), ...(terminalId !== undefined && { terminalId }), ...(cwd !== undefined && { cwd }) });
     const policy = sideRequestPolicy(msg.type);
     if (policy.timeoutMs !== undefined && typeof msg.reqId === "string" && msg.reqId !== "") {
       forwardedLedger.add(msg.reqId, { side: id, deadline: Date.now() + policy.timeoutMs, kind: policy.kind });
@@ -2629,31 +3036,35 @@ export function createRouter(opts: {
   async function claimSideList(id: string, m: Extract<ServerMessage, { type: "reply" }>): Promise<Extract<ServerMessage, { type: "reply" }>> {
     const r = m.result as ListLike | null;
     if (!r || typeof r !== "object" || !Array.isArray(r.sessions)) return m;
-    // The scan starts on the first ID that needs a check, once (GH-328, GH-767): cached local transcript IDs.
-    let scan: Promise<Set<string> | undefined> | undefined;
-    const isLocal = async (sid: string) => {
-      if (!opts.localSessionIds) return opts.isLocalSession(sid);
-      const ids = await (scan ??= opts.localSessionIds().catch(() => undefined));
-      return ids ? ids.has(sid) : opts.isLocalSession(sid);
-    };
+    const rows = r.sessions;
+    const hasValidRow = rows.some((s) => !!s && typeof s === "object" && typeof s.id === "string");
+    // One local session-ID snapshot per list (ADR-0053 §5): O(1) local-first filtering, never one disk scan per row (GH-328, GH-767).
+    const localIds = hasValidRow && opts.localSessionIds ? await opts.localSessionIds().catch(() => undefined) : undefined;
     const dropped = new Set<string>();
-    const sessions: ListLike["sessions"] = [];
-    for (const s of r.sessions) {
+    const kept: (ListLike["sessions"][number] | undefined)[] = new Array(rows.length);
+    const checkRow = async (s: ListLike["sessions"][number], index: number): Promise<void> => {
       if (!s || typeof s !== "object" || typeof s.id !== "string") {
-        sessions.push(s);
-        continue;
+        kept[index] = s;
+        return;
       }
-      if (await isLocal(s.id)) {
+      const local = localIds ? localIds.has(s.id) : await opts.isLocalSession(s.id).catch(() => false);
+      if (local) {
         sides.clash(id, s.id);
         dropped.add(s.id);
-        continue;
+        return;
       }
       if (!(await claimSession(id, s.id, async () => false))) {
         dropped.add(s.id);
-        continue;
+        return;
       }
-      sessions.push(s);
+      kept[index] = s;
+    };
+    // Bounded concurrency (8 in flight): no serial microtask/disk wait per row, row order kept by index.
+    const CONCURRENCY = 8;
+    for (let start = 0; start < rows.length; start += CONCURRENCY) {
+      await Promise.all(rows.slice(start, start + CONCURRENCY).map((s, j) => checkRow(s, start + j)));
     }
+    const sessions = kept.filter((s): s is ListLike["sessions"][number] => s !== undefined);
     for (const s of sessions) if (typeof s.cwd === "string") sides.claimCwd(id, s.cwd);
     for (const p of r.projects ?? []) sides.claimCwd(id, p);
     for (const p of (r.recentProjects ?? []).map((x) => x?.cwd)) sides.claimCwd(id, p);
@@ -2689,7 +3100,7 @@ export function createRouter(opts: {
     if (sides.sessionSide.has(sessionId) || sides.contested.has(sessionId)) return;
     const having = [...by].filter(([, ids]) => ids.has(sessionId)).map(([id]) => id);
     if (having.length > 1) sides.contest(sessionId, having);
-    else if (having.length === 1) await claimSession(having[0]!, sessionId);
+    else if (having.length === 1) await claimShared(having[0]!, sessionId);
   }
 
   /** The side a message goes to, by the one rule of its routing class (side-routes.ts). An explicit `side` wins in the forwardable classes. */
@@ -2947,7 +3358,13 @@ export function createRouter(opts: {
         // Per-target list (ADR 0048): ask only that Side, claim its Session IDs and return only its data.
         if (msg.type === "session.list") {
           const r = await sideCall(id, body);
-          return send(r.type === "reply" ? await claimSideList(id, r as Extract<ServerMessage, { type: "reply" }>) : r);
+          if (r.type !== "reply") return send(r);
+          const answer = await claimSideList(id, r as Extract<ServerMessage, { type: "reply" }>);
+          send(answer);
+          // Ownership learned from the list releases this session's staged terminal frames after the list reply.
+          const listed = answer.result as ListLike | null;
+          for (const s of listed?.sessions ?? []) if (s && typeof s === "object" && typeof s.id === "string") pumpStage(id, tuiTerminalId(s.id));
+          return;
         }
         if (msg.type === "machine.openExternal") {
           if (kindOf(id) === "ssh") {
@@ -2996,6 +3413,12 @@ export function createRouter(opts: {
       conns.forEach((c) => c.close());
       conns.clear();
       own.clear();
+      stages.clear();
+      claims.clear();
+      attachTails.clear();
+      deniedSessions.clear();
+      terminalCwd.clear();
+      sideGenerations.clear();
       scheduleDeadline();
     },
   };

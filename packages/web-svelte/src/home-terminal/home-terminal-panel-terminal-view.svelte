@@ -3,10 +3,10 @@
   // It never uses terminal.*: the group is the Side's `home` Shell Terminals, shared by every browser.
   import type { MachineTerminalAttachResult } from "@agent-deck/protocol";
   import type { ConnectionStatus, MachineTerminalMessage } from "@web/client.ts";
-  import { inputParts } from "@web/terminal-panel-model.ts";
+  import { createResizeThrottle, validSize } from "@web/resize-throttle.ts";
+  import { sendInputParts } from "@web/terminal-panel-model.ts";
   import TerminalView from "@/lib/terminal-view.svelte";
   import type { Client } from "./home-terminal.types.ts";
-  import { subscribeMachineTerminal } from "./machine-terminal-events.svelte.ts";
 
   interface Props {
     client: Client;
@@ -30,32 +30,33 @@
   }
   let { client, side, status, connectionEpoch, id, title, cwd, active, focusShell, focusTick, closedIds, onAttachError }: Props = $props();
 
-  // client.onMachineTerminal() is this view's own subscription; the app-connection fan-out carries the same frames
-  // (connect() routes to both), so a per-subscription WeakSet drops the second copy of the same frame object.
-  const listen = (listener: (m: MachineTerminalMessage) => void) => {
-    const seen = new WeakSet<object>();
-    const deliver = (m: MachineTerminalMessage) => {
-      if (seen.has(m)) return;
-      seen.add(m);
-      listener(m);
-    };
-    const offClient = client.onMachineTerminal(deliver);
-    const offBus = subscribeMachineTerminal(deliver);
-    return () => {
-      offClient();
-      offBus();
-    };
-  };
-
+  // One subscription source per view: client.onMachineTerminal delivers each frame to each callback exactly once.
   const subscribeOutput = (listener: (data: string | Uint8Array) => void) =>
-    listen((m) => {
+    client.onMachineTerminal((m: MachineTerminalMessage) => {
       if (m.type === "machine.terminal.output" && m.terminalId === id) listener(m.data);
     });
 
   const subscribeGeometry = (listener: (cols: number, rows: number) => void) =>
-    listen((m) => {
+    client.onMachineTerminal((m: MachineTerminalMessage) => {
       if (m.type === "machine.terminal.geometry" && m.terminalId === id) listener(m.cols, m.rows);
     });
+
+  const sendInput = (data: string) => {
+    if (status !== "connected") return;
+    void sendInputParts(data, (part) => client.request({ type: "machine.terminal.input", side, terminalId: id, data: part })).catch(() => {});
+  };
+  const resizeThrottle = createResizeThrottle((cols, rows) => {
+    if (status !== "connected" || !validSize(cols, rows)) return;
+    void client.request({ type: "machine.terminal.resize", side, terminalId: id, cols, rows }).catch(() => {});
+  });
+  const sendResize = (cols: number, rows: number) => {
+    if (status !== "connected" || !validSize(cols, rows)) return void resizeThrottle.cancel();
+    resizeThrottle.send(cols, rows);
+  };
+  $effect(() => () => resizeThrottle.cancel());
+  $effect(() => {
+    if (status !== "connected") resizeThrottle.cancel();
+  });
 </script>
 
 <TerminalView
@@ -78,10 +79,8 @@
   {subscribeOutput}
   {subscribeGeometry}
   replay={(scrollback) => scrollback}
-  input={(data) => {
-    for (const part of inputParts(data)) client.request({ type: "machine.terminal.input", side, terminalId: id, data: part }).catch(() => {});
-  }}
-  resize={(cols, rows) => void client.request({ type: "machine.terminal.resize", side, terminalId: id, cols, rows }).catch(() => {})}
+  input={sendInput}
+  resize={sendResize}
   detach={() => {
     if (closedIds.has(id)) return;
     void client.request({ type: "machine.terminal.detach", side, terminalId: id }).catch(() => {});

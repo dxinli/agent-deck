@@ -16,8 +16,12 @@ export const TUI_INITIAL_COLS = 120;
 export const TUI_INITIAL_ROWS = 36;
 /** Queue beyond this the shell has not read: refused with input_backlog (DESIGN section 8). */
 const MAX_PENDING_INPUT_BYTES = 1024 * 1024;
-/** A listener with more unsent output than this drops frames until its next replay (C7). */
-const LISTENER_BACKLOG_BYTES = 4 * 1024 * 1024;
+/** A listener with more unsent output than this is paused with one reset frame until it re-attaches (ADR-0052 §4). */
+export const LISTENER_BACKLOG_BYTES = 4 * 1024 * 1024;
+/** Minimum interval between reset frames for the same listener identity (reset storm guard). */
+export const RESET_MIN_INTERVAL_MS = 1000;
+/** Resize requests within this trailing window are coalesced: only the latest applied size reaches the Attach PTY. */
+export const RESIZE_TRAILING_MS = 50;
 
 export type TuiRuntimeOptions = {
   sessionId: string;
@@ -33,15 +37,31 @@ export type TuiRuntimeOptions = {
   writeMaster?: (fd: number, chunk: Buffer) => number;
   makeSource?: (path: string) => FifoSource;
   schedule?: (fn: () => void, ms: number) => NodeJS.Timeout;
+  clear?: (timer: NodeJS.Timeout) => void;
   /** tmux still holds the session after the Attach PTY died (its respawn policy, Q2). */
   hasSession?: (name: string) => Promise<boolean>;
   /** Re-establishes the pipe-pane writer after the FIFO reader ended (the manager re-runs pipe-pane, A6). */
   repairFifo?: () => Promise<void>;
   onState?: (state: "running" | "exited", detail?: string) => void;
+  /** Per-listener bufferedAmount threshold (default `LISTENER_BACKLOG_BYTES`). */
+  listenerBacklogBytes?: number;
+  /** Minimum interval between reset frames for one listener (default `RESET_MIN_INTERVAL_MS`). */
+  resetMinIntervalMs?: number;
+  /** Clock seam for the reset throttle (default Date.now). */
+  now?: () => number;
 };
 
 /** One subscriber of the session's Live Output (its connection is the drop/replay unit). */
-type Listener = { onOutput: (data: string) => void; backlog?: () => number; onResize?: (cols: number, rows: number) => void };
+type Listener = {
+  onOutput: (data: string) => void;
+  backlog?: () => number;
+  onResize?: (cols: number, rows: number) => void;
+  /** A paused slow listener's one reset frame (the client re-attaches to recover the screen). */
+  onReset?: () => void;
+  /** Latched when the listener crossed its backlog threshold: zero further frames until replacement. */
+  suspended: boolean;
+  lastResetAt: number;
+};
 
 /** The runtime of one TUI Session: Attach PTY, FIFO reader, ring, listeners. */
 export type TuiRuntime = {
@@ -50,8 +70,14 @@ export type TuiRuntime = {
   /** Capture-pane backfill (create time): lands before the first attach's snapshot (Q6.7). */
   seedRing(chunk: Buffer): void;
   /** Atomically subscribes `onOutput`/`onResize` and snapshots the ring (no await between register and snapshot, Q1).
-   *  `cols`/`rows` are the pane geometry the snapshot and every following output frame are laid out for. */
-  attach(onOutput: (data: string) => void, backlog?: () => number, onResize?: (cols: number, rows: number) => void): { scrollback: string; cols: number; rows: number; detach: () => void };
+   *  `cols`/`rows` are the pane geometry the snapshot and every following output frame are laid out for. `onReset`
+   *  receives the one reset signal when `backlog` exceeds the runtime's threshold. */
+  attach(
+    onOutput: (data: string) => void,
+    backlog?: () => number,
+    onResize?: (cols: number, rows: number) => void,
+    onReset?: () => void,
+  ): { scrollback: string; cols: number; rows: number; detach: () => void };
   /** Writes queued input to the Attach PTY; the error code when refused or dropped. */
   write(data: string): "unknown_terminal" | "input_backlog" | "write_failed" | undefined;
   /** Resizes the Attach PTY (the tmux window follows it) and tells every subscriber the new geometry. */
@@ -68,10 +94,14 @@ export type TuiRuntime = {
 export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
   const ring = o.ring ?? new TuiRingBuffer();
   const modeTracker = new DecModeTracker();
+  const listenerBacklogBytes = o.listenerBacklogBytes ?? LISTENER_BACKLOG_BYTES;
+  const resetMinIntervalMs = o.resetMinIntervalMs ?? RESET_MIN_INTERVAL_MS;
+  const clock = o.now ?? Date.now;
   const spawnPty = o.spawnPty ?? (o.pty ? () => o.pty as IPty : spawn);
   const writeMaster = o.writeMaster ?? ((fd, chunk) => writeSync(fd, chunk));
   const makeSource = o.makeSource ?? ((path) => createFifoSource({ path }));
   const schedule = o.schedule ?? ((fn, ms) => setTimeout(fn, ms));
+  const clear = o.clear ?? ((timer) => clearTimeout(timer));
   const master: PtyMaster = { fd: -1, socket: { destroyed: true }, pending: [] };
   /** The shell terminal's queue/flush (one implementation, C2); this Attach PTY injects its master writer and timer seam. */
   const flush = () => flushMaster(master, writeMaster, schedule);
@@ -88,12 +118,23 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
   // The pane size the live stream is laid out for: a respawn reuses it so tmux does not snap back to the initial size.
   let cols = TUI_INITIAL_COLS;
   let rows = TUI_INITIAL_ROWS;
+  let resizeTimer: NodeJS.Timeout | undefined;
+  let pendingResize: { cols: number; rows: number } | undefined;
 
   /** The base64 of `frame`, computed lazily once a listener is willing to take it (a lone slow client costs no encoding). */
   const sendFrame = (frame: Buffer) => {
     let data: string | undefined;
     for (const l of listeners) {
-      if ((l.backlog?.() ?? 0) > LISTENER_BACKLOG_BYTES) continue;
+      if (l.suspended) continue;
+      if ((l.backlog?.() ?? 0) > listenerBacklogBytes) {
+        l.suspended = true;
+        const at = clock();
+        if (at - l.lastResetAt >= resetMinIntervalMs) {
+          l.lastResetAt = at;
+          l.onReset?.();
+        }
+        continue;
+      }
       data ??= frame.toString("base64");
       l.onOutput(data);
     }
@@ -115,6 +156,19 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
   };
 
   const seedRing = onChunk;
+
+  /** Applies the latest size of the trailing window and tells every subscriber once. */
+  const applyPendingResize = () => {
+    resizeTimer = undefined;
+    const next = pendingResize;
+    pendingResize = undefined;
+    if (!next || state.phase !== "open" || !open(master) || !pty) return;
+    pty.resize(next.cols, next.rows);
+    if (next.cols === cols && next.rows === rows) return;
+    cols = next.cols;
+    rows = next.rows;
+    for (const l of listeners) if (!l.suspended) l.onResize?.(cols, rows);
+  };
 
   /** Confirms tmux pane/Driver liveness: only an explicit false is a confirmed exit; a probe failure is unconfirmed and
    *  degrades instead of falsely marking a live session exited (ADR-0051 §3). */
@@ -262,8 +316,8 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
       startFifo();
     },
     seedRing,
-    attach(onOutput, backlog, onResize) {
-      const l: Listener = { onOutput, backlog, onResize };
+    attach(onOutput, backlog, onResize, onReset) {
+      const l: Listener = { onOutput, backlog, onResize, onReset, suspended: false, lastResetAt: -Infinity };
       listeners.add(l);
       rebuildDegraded();
       return { scrollback: ring.snapshot().toString("base64"), cols, rows, detach: () => void listeners.delete(l) };
@@ -280,12 +334,10 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
     },
     resize(nextCols, nextRows) {
       rebuildDegraded();
-      if (!open(master) || !pty) return;
-      pty.resize(nextCols, nextRows);
-      if (nextCols === cols && nextRows === rows) return;
-      cols = nextCols;
-      rows = nextRows;
-      for (const l of listeners) l.onResize?.(cols, rows);
+      if (state.phase !== "open" || !open(master) || !pty) return;
+      pendingResize = { cols: nextCols, rows: nextRows };
+      if (resizeTimer !== undefined) return;
+      resizeTimer = schedule(applyPendingResize, RESIZE_TRAILING_MS);
     },
     geometry() {
       return { cols, rows };
@@ -298,6 +350,11 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
     },
     close() {
       state.phase = "closed";
+      if (resizeTimer !== undefined) {
+        clear(resizeTimer);
+        resizeTimer = undefined;
+      }
+      pendingResize = undefined;
       source?.stop();
       source = undefined;
       stopQueue(master);

@@ -1,20 +1,20 @@
 // Area: the file tree, the editor and file history (`fs.*` except `fs.upload`, `history.*`, `media.read`).
 // Per-connection state: the watched paths, the running grep and replace dry run, the replace write flag and the cache of files at a commit;
 // `close` stops them.
-import { closeSync, existsSync, fstatSync, ftruncateSync, statSync, unwatchFile, watchFile, type Stats } from "node:fs";
-import { open } from "node:fs/promises";
+import { closeSync, existsSync, fstatSync, statSync, unwatchFile, watchFile, type Stats } from "node:fs";
+import { open, stat as statAsync, type FileHandle } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { pageKeyOf, pageUrl, publishedKey } from "./artifact-preview.ts";
 import { CHUNK_BYTES, MAX_SEARCH_CHARS, parseEditorCommand, type FsEntry, type FsGrepResult, type FsOpenExternalTargetResult, type MediaReadResult } from "@agent-deck/protocol";
 import type { FilesTypes } from "./areas.ts";
 import type { DaemonContext, MediaRead } from "./daemon-context.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
-import { openChecked, OPEN_READ, OPEN_WRITE, readAll, readdirChecked, real, sameFile, writeAll } from "./fd-check.ts";
+import { openChecked, OPEN_READ, OPEN_WRITE, readAll, readdirChecked, real, sameFile } from "./fd-check.ts";
 import { copyEntry, createEntry, deleteEntry, duplicateFile, readFileChunk, renameEntry, walkEntry, writeFileChunk } from "./fs-ops.ts";
 import { gitBlobRead, gitBlobRef } from "./git.ts";
 import { GitRequestError, gitRequest, read as gitRead } from "./git-request.ts";
 import { findInFiles, GREP_LIMITS, GrepError, matcher, parseGlobs } from "./grep.ts";
-import { HistoryError } from "./local-history.ts";
+import { HistoryError, MAX_BYTES as LOCAL_HISTORY_MAX_BYTES } from "./local-history.ts";
 import { MEDIA_BLOB_MAX, MEDIA_CHUNK, MEDIA_TTL_MS, mediaType } from "./media.ts";
 import { findOnPath, isOpenWith, openTarget } from "./open-external.ts";
 import { replaceInFiles, ReplaceError, undoReplace } from "./replace.ts";
@@ -38,6 +38,55 @@ import { MAX_FILE_BYTES, decodeText } from "./text-file.ts";
 
 // ponytail: stat polling, robust to atomic rename-writes and WSL; fs.watch per directory if many tabs make polling costly.
 export const WATCH_INTERVAL_MS = 1000;
+/** Largest accepted fs.write content (UTF-8 bytes); bigger writes fail with the existing too_large error. */
+export const FS_WRITE_MAX_BYTES = 32 * 1024 * 1024;
+
+/** Writes `data` at the start of an async file handle. */
+const writeAllFh = async (fh: FileHandle, data: Buffer): Promise<void> => {
+  let at = 0;
+  while (at < data.length) {
+    const { bytesWritten } = await fh.write(data, at, data.length - at, at);
+    if (bytesWritten <= 0) throw new Error("short write");
+    at += bytesWritten;
+  }
+};
+
+/** Reads up to `size` bytes from the start of an async file handle. */
+const readAllFh = async (fh: FileHandle, size: number): Promise<Buffer> => {
+  const buf = Buffer.alloc(size);
+  let got = 0;
+  while (got < size) {
+    const { bytesRead } = await fh.read(buf, got, size - got, got);
+    if (bytesRead <= 0) break;
+    got += bytesRead;
+  }
+  return buf.subarray(0, got);
+};
+
+/** Async openChecked: opens the canonical path and proves the fd is still that file (same no-follow/inode check). */
+const openCheckedFh = async (canonical: string, flags: number): Promise<FileHandle> => {
+  const fh = await open(canonical, flags);
+  if (!sameFile(fh.fd, canonical)) {
+    await fh.close().catch(() => {});
+    throw Object.assign(new Error("changed during the request"), { code: "ECHANGED" });
+  }
+  return fh;
+};
+
+/** Current content for Local history, read asynchronously up to its byte cap (undefined when unreadable/too large). */
+const readBackupText = async (file: string): Promise<string | undefined> => {
+  let fh: FileHandle | undefined;
+  try {
+    fh = await openCheckedFh(file, OPEN_READ);
+    const st = await fh.stat();
+    if (!st.isFile() || st.size > LOCAL_HISTORY_MAX_BYTES) return undefined;
+    return (await readAllFh(fh, st.size)).toString("utf8");
+  } catch {
+    return undefined;
+  } finally {
+    if (fh) await fh.close().catch(() => {});
+  }
+};
 
 export type FilesAreaContext = Pick<DaemonContext, "git" | "allowed" | "outsideGrants" | "inside" | "roots" | "missingInRoots" | "localHistory" | "replaceUndo" | "reposOf" | "lastOpen" | "appSettings" | "media" | "mediaBlobs" | "fsOps" | "uploads" | "checkArtifact" | "within" | "sessionMediaFile" | "workflow"> & { opts: Pick<DaemonContext["opts"], "openExternal"> };
 
@@ -121,27 +170,29 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
     if (code === "EISDIR") return r.fail("not_a_file", `not a file: ${path}`);
     return r.fail("fs_error", String(err));
   };
-  /** fs.write and history.restore: the conflict check, the history entry of the content being replaced, then the write. */
-  const writeChecked = (r: Respond, file: string, path: string, content: string, baseMtime: number | undefined, reason: "save" | "restore" = "save") => {
-    let fd: number | undefined;
+  /** fs.write and history.restore: the size and conflict checks, the async history backup of the replaced content, then the async fd write. */
+  const writeChecked = async (r: Respond, file: string, path: string, content: string, baseMtime: number | undefined, reason: "save" | "restore" = "save") => {
+    if (Buffer.byteLength(content, "utf8") > FS_WRITE_MAX_BYTES) return r.fail("too_large", `larger than ${FS_WRITE_MAX_BYTES} bytes: ${path}`);
+    let fh: FileHandle | undefined;
     try {
-      fd = openChecked(file, OPEN_WRITE);
-      const st = fstatSync(fd);
+      fh = await openCheckedFh(file, OPEN_WRITE);
+      const st = await fh.stat();
       if (!st.isFile()) return r.fail("not_a_file", `not a file: ${path}`);
       if (baseMtime !== undefined && st.mtimeMs !== baseMtime) return r.fail("conflict", `changed on disk since it was read: ${path}`);
-      localHistory.before(file, reason);
+      const before = await readBackupText(file);
+      if (before !== undefined) localHistory.before(file, reason, before);
       const data = Buffer.from(content);
-      ftruncateSync(fd, 0);
-      writeAll(fd, data);
+      await fh.truncate(0);
+      await writeAllFh(fh, data);
       // Closed first: NTFS may set the write time when the handle closes, and the editor keeps this value as its next baseMtime.
-      closeSync(fd);
-      fd = undefined;
+      await fh.close();
+      fh = undefined;
       touched(file);
-      return r.reply({ mtime: statSync(file).mtimeMs });
+      return r.reply({ mtime: (await statAsync(file)).mtimeMs });
     } catch (err) {
       return fsFail(r, err, path);
     } finally {
-      if (fd !== undefined) closeSync(fd);
+      if (fh !== undefined) await fh.close().catch(() => {});
     }
   };
 
@@ -275,8 +326,7 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
       if (!conn.fromHub) return res.fail("bad_request", "nonce reads are for the hub only");
       if (typeof msg.nonce !== "string" || !msg.nonce) return res.fail("bad_request", "nonce must be a non-empty string");
       const e = media.get(msg.nonce);
-      if (!e || e.ws !== conn.ws || (e.src.kind !== "file" && e.src.kind !== "bytes") || Date.now() - e.used >= MEDIA_TTL_MS) return res.fail("unknown_nonce", "no such media");
-      e.used = Date.now();
+      if (!e || e.ws !== conn.ws || (e.src.kind !== "file" && e.src.kind !== "bytes") || Date.now() - e.createdAt >= MEDIA_TTL_MS) return res.fail("unknown_nonce", "no such media");
       if (e.src.kind === "bytes") {
         const piece = await e.src.read(msg.offset, msg.length);
         return piece ? res.reply(piece) : res.fail("not_found", "no such media");
@@ -300,7 +350,7 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
       const args = { path: msg.path, cwd: msg.cwd, hash: msg.hash };
       const read: MediaRead = (offset, length) => readMedia({ ...args, offset, length }).then((x) => ("code" in x ? undefined : x));
       const name = msg.path.split(/[\\/]/).pop() ?? "";
-      media.set(nonce, { src: { kind: "bytes", read, mime: r.mime, name }, ws: conn.ws, used: Date.now() });
+      media.set(nonce, { src: { kind: "bytes", read, mime: r.mime, name }, ws: conn.ws, createdAt: Date.now() });
       return res.reply({ url: `/media/${nonce}/${encodeURIComponent(name)}?v=${msg.hash}`, mime: r.mime, size: r.size, mtime: 0 });
     }
     const own = allowed(msg.path) ? undefined : sessionMediaFile(msg.path, msg.sessionId);
@@ -313,7 +363,7 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
       const mime = mediaType(file);
       if (!mime) return res.fail("unsupported_type", `not an image, video or audio file: ${msg.path}`);
       const nonce = conn.nonceFor(file);
-      media.set(nonce, { src: { kind: "file", path: file, ...(own && { root: own.root }) }, ws: conn.ws, used: Date.now() });
+      media.set(nonce, { src: { kind: "file", path: file, ...(own && { root: own.root }) }, ws: conn.ws, createdAt: Date.now() });
       return res.reply({ url: `/media/${nonce}/${encodeURIComponent(basename(file))}?v=${st.mtimeMs}`, mime, size: st.size, mtime: st.mtimeMs });
     } catch (err) {
       return res.fail("fs_error", String(err));
@@ -337,7 +387,7 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
     if (!key) return r.fail("path_not_allowed", `the name cannot be served: ${msg.path}`);
     const dir = rel ? root : undefined;
     const nonce = conn.nonceFor(`page\0${dir ?? ""}\0${c.path}`);
-    media.set(nonce, { src: { kind: "page", named: file, path: c.path, key, ...(dir && { root: dir }) }, ws: conn.ws, used: Date.now() });
+    media.set(nonce, { src: { kind: "page", named: file, path: c.path, key, ...(dir && { root: dir }) }, ws: conn.ws, createdAt: Date.now() });
     return r.reply({ url: pageUrl(nonce, key, c.mtime), size: c.size, mtime: c.mtime, ...(!rel && { outside: true }), ...(conn.fromHub && { assets: dir ? 1 : 0 }) });
   };
 

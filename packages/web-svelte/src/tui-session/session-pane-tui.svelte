@@ -6,8 +6,9 @@
   import type { ActionTarget, SessionAction } from "@web/session-action.ts";
   import type { Client } from "@/files/terminal-panel.types.ts";
   import { createResizeThrottle, validSize } from "@web/resize-throttle.ts";
+  import { DEFAULT_TRANSCRIPT_REFRESH_COALESCE_MS } from "@web/transcript-window.ts";
   import { decodeTuiOutput } from "@web/tui-output.ts";
-  import { inputParts } from "@web/terminal-panel-model.ts";
+  import { sendInputParts } from "@web/terminal-panel-model.ts";
   import TerminalView, { type TerminalController } from "@/lib/terminal-view.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import type { Key } from "@web/i18n.ts";
@@ -76,36 +77,121 @@
   /** false after a daemon that advertises the query rejects tui.context (unknown_type), or an older daemon has no flag. */
   let contextSupported = $state(true);
   const contextQuery = $derived(s.capabilities?.contextMeter?.contextMeterQuery === true);
+  const CONTEXT_COALESCE_MS = DEFAULT_TRANSCRIPT_REFRESH_COALESCE_MS;
   let contextFor = "";
   let contextSeq = 0;
-  $effect(() => {
-    const sid = s.id;
-    const shown = onScreen;
-    const connected = status === "connected";
-    const query = contextQuery;
-    // Read every refetch trigger here so the effect follows them: Session id, transcript.changed tick, a reconnect,
-    // the connection itself, and the client.
-    void transcriptTick;
-    void connectionEpoch;
-    void client;
-    if (contextFor !== sid) {
-      contextFor = sid;
-      contextUsage = undefined;
+  let contextGen = 0;
+  let contextTimer: ReturnType<typeof setTimeout> | undefined;
+  let contextQueued = false;
+  let contextInFlight = false;
+  let contextDirty = false;
+  let contextEligible = false;
+  let contextCwd = "";
+  let contextClient: Client | undefined;
+  const clearContextTimer = () => {
+    if (contextTimer !== undefined) {
+      clearTimeout(contextTimer);
+      contextTimer = undefined;
     }
-    if (!query || !shown || !connected || !contextSupported || !sid) return;
+  };
+  const cancelContext = () => {
+    clearContextTimer();
+    contextQueued = false;
+    contextInFlight = false;
+    contextDirty = false;
+    contextEligible = false;
+    contextGen++;
+    contextSeq++;
+  };
+  const runContext = () => {
+    contextTimer = undefined;
+    if (!contextEligible || contextInFlight || !contextClient || !contextFor) return;
+    contextDirty = false;
+    contextInFlight = true;
+    const gen = ++contextGen;
     const seq = ++contextSeq;
-    const cwd = s.cwd;
-    client.request<TuiContextResult>({ type: "tui.context", sessionId: sid, cwd }).then(
+    const sid = contextFor;
+    const cwd = contextCwd;
+    contextClient.request<TuiContextResult>({ type: "tui.context", sessionId: sid, cwd }).then(
       (r) => {
         if (seq !== contextSeq || contextFor !== sid) return;
         contextUsage = r?.contextUsage;
       },
       (e: Error & { code?: string }) => {
         if (seq !== contextSeq || contextFor !== sid) return;
-        if (e.code === "unknown_type") contextSupported = false;
+        if (e.code === "unknown_type") {
+          contextSupported = false;
+          contextEligible = false;
+        }
       },
-    );
+    ).finally(() => {
+      if (gen !== contextGen) return;
+      contextInFlight = false;
+      if (contextDirty && contextEligible) scheduleContext(0);
+    });
+  };
+  const scheduleContext = (delayMs: number) => {
+    contextDirty = true;
+    if (!contextEligible || contextInFlight) return;
+    if (delayMs <= 0) {
+      if (contextQueued) return;
+      clearContextTimer();
+      contextQueued = true;
+      queueMicrotask(() => {
+        contextQueued = false;
+        if (!contextEligible || contextInFlight) return;
+        if (contextDirty) runContext();
+      });
+      return;
+    }
+    if (contextTimer !== undefined || contextQueued) return;
+    contextTimer = setTimeout(() => {
+      contextTimer = undefined;
+      if (!contextEligible || contextInFlight) return;
+      if (contextDirty) runContext();
+    }, delayMs);
+  };
+  let contextLast = { shown: false, connected: false, epoch: undefined as number | undefined, tick: 0, cwd: "", query: false, client: undefined as Client | undefined };
+  $effect(() => {
+    const sid = s.id;
+    const shown = onScreen;
+    const connected = status === "connected";
+    const query = contextQuery;
+    const epoch = connectionEpoch;
+    const tickNow = transcriptTick;
+    const cwd = s.cwd;
+    void client;
+    if (contextFor !== sid) {
+      contextFor = sid;
+      contextUsage = undefined;
+      cancelContext();
+      contextLast = { shown, connected, epoch, tick: tickNow, cwd, query, client };
+      contextCwd = cwd;
+      contextClient = client;
+      contextEligible = query && shown && connected && contextSupported && !!sid;
+      if (contextEligible) scheduleContext(0);
+      return;
+    }
+    const immediate =
+      shown !== contextLast.shown ||
+      connected !== contextLast.connected ||
+      epoch !== contextLast.epoch ||
+      cwd !== contextLast.cwd ||
+      query !== contextLast.query ||
+      client !== contextLast.client;
+    const tickChanged = tickNow !== contextLast.tick;
+    contextLast = { shown, connected, epoch, tick: tickNow, cwd, query, client };
+    contextCwd = cwd;
+    contextClient = client;
+    contextEligible = query && shown && connected && contextSupported && !!sid;
+    if (!contextEligible) {
+      cancelContext();
+      return;
+    }
+    if (immediate) scheduleContext(0);
+    else if (tickChanged) scheduleContext(CONTEXT_COALESCE_MS);
   });
+  $effect(() => () => cancelContext());
   // Attach/replay lifecycle (reconnect, exited→live restart, attached true→false fallback) is owned by TerminalView's
   // pure session controller: this pane only hands it the semantic signals (`enabled`, `sessionState`, `attached`).
   const attach = () =>
@@ -119,9 +205,10 @@
   // base64 on the wire (raw pane bytes are not UTF-8): the bytes go to xterm.write as they are. A string would be
   // read as UTF-16 code points, turning CJK/emoji into Latin-1 garbage (C8).
   const replay = (scrollback: string) => decodeTuiOutput(scrollback);
-  const subscribeOutput = (listener: (data: string | Uint8Array) => void) =>
+  const subscribeOutput = (listener: (data: string | Uint8Array) => void, onReset?: () => void) =>
     client.onTerminal((m) => {
       if (m.type !== "terminal.output" || m.terminalId !== termId) return;
+      if (m.reset) return void onReset?.();
       listener(decodeTuiOutput(m.data));
     });
   /** Another view resized the pane: live frames are laid out for that grid, so this xterm follows it. */
@@ -144,11 +231,10 @@
   /** A hook-reported error (Pi extension image attachment failure) shares the header's inline error line. */
   const headerError = $derived(error ?? tuiState?.error);
   const sendInput = (data: string) => {
-    for (const part of inputParts(data))
-      client.request({ type: "terminal.input", terminalId: termId, data: part }).then(
-        () => (error = undefined),
-        (e: Error) => e.message !== "disconnected" && (error = e.message),
-      );
+    void sendInputParts(data, (part) => client.request({ type: "terminal.input", terminalId: termId, data: part })).then(
+      () => (error = undefined),
+      (e: Error) => e.message !== "disconnected" && (error = e.message),
+    );
   };
   /** A3/R14: a pasted or dropped file is uploaded (the existing upload path), then either the daemon attaches the
    *  uploaded path for this CLI (`tui.imagePaste`: validate/format, writing nothing on failure) or, on an older daemon
@@ -273,12 +359,12 @@
       <p class="shrink-0 border-b bg-muted/40 px-3 py-2 text-sm text-muted-foreground" data-testid="tui-external-notice">{t("tui.externalNotice")}</p>
     {/if}
     <div class="min-h-0 flex-1">
-      <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} cwd={s.cwd} {contextUsage} onContextUsage={(u) => (transcriptContextUsage = u)} />
+      <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} cwd={s.cwd} poll={external} visible={onScreen} {contextUsage} onContextUsage={(u) => (transcriptContextUsage = u)} />
     </div>
   </div>
 {:else if mode === "transcript"}
   <div class="flex min-h-0 flex-1 flex-col" data-testid="tui-transcript-mode">
-    <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} cwd={s.cwd} {contextUsage} onContextUsage={(u) => (transcriptContextUsage = u)} />
+    <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} cwd={s.cwd} poll={external} visible={onScreen} {contextUsage} onContextUsage={(u) => (transcriptContextUsage = u)} />
   </div>
 {:else}
   <div class="relative flex min-h-0 flex-1">

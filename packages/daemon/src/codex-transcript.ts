@@ -635,6 +635,8 @@ export function firstUserMessage(file: string): string | undefined {
 export type CodexTranscriptReaderOptions = {
   /** `$CODEX_HOME/session_index.jsonl` titles, fresh per call (rename updates the index). */
   indexTitles: () => Map<string, string>;
+  /** Fingerprint of `session_index.jsonl` (`size:mtimeMs`) so title checks can skip unchanged polls. */
+  indexTitleStamp?: () => string;
   /** Locate any rollout file by conversation id (child rollouts included) for subagent runs. */
   findRolloutFile: (id: string) => string | undefined;
   /** Where Codex's clipboard images live (default: the system temp folder; tests pass a fake folder). */
@@ -1018,6 +1020,7 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
     prompts: async (ref, known) => (await load(ref)).prompts.delta(known, { transcriptId: ref.id }),
     context: async (ref) => (await load(ref)).contextUsage,
     media,
+    ...(opts.indexTitleStamp && { titleStamp: () => opts.indexTitleStamp!() }),
     title: async (ref) => {
       const index = opts.indexTitles().get(ref.id)?.trim();
       if (index) return index;

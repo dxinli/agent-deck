@@ -2,7 +2,7 @@
 import { Buffer } from "node:buffer";
 import type { IPty } from "node-pty";
 import { describe, expect, it, vi } from "vitest";
-import { createTuiRuntime, type TuiRuntimeOptions } from "../../src/tui-session/runtime.ts";
+import { createTuiRuntime, RESIZE_TRAILING_MS, type TuiRuntimeOptions } from "../../src/tui-session/runtime.ts";
 import { TuiRingBuffer } from "../../src/tui-session/ring-buffer.ts";
 import type { FifoSource } from "../../src/tui-session/fifo.ts";
 
@@ -154,10 +154,34 @@ describe("the Attach PTY of a TUI Session (fake PTY, fake FIFO)", () => {
     expect(rt.write("k")).toBe("unknown_terminal");
   });
 
-  it("resize reaches the Attach PTY only while it is open", () => {
-    const { rt, pty } = setup();
+  it("coalesces resize in a 50 ms trailing window and applies/broadcasts only the latest size", () => {
+    const { rt, pty, timers } = setup();
+    const sizes: string[] = [];
+    const { detach } = rt.attach(() => {}, () => 0, (c, r) => sizes.push(`${c}x${r}`));
+    const before = pty.resizes.length;
     rt.resize(100, 40);
-    expect(pty.resizes).toContainEqual({ cols: 100, rows: 40 });
+    rt.resize(110, 42);
+    rt.resize(120, 44);
+    const pending = timers.filter((t) => t.ms === RESIZE_TRAILING_MS);
+    expect(pending).toHaveLength(1);
+    // Nothing reaches the Attach PTY until the window ends.
+    expect(pty.resizes).toHaveLength(before);
+    expect(sizes).toEqual([]);
+    pending[0]!.fn();
+    expect(pty.resizes.slice(before)).toEqual([{ cols: 120, rows: 44 }]);
+    expect(sizes).toEqual(["120x44"]);
+    detach();
+  });
+
+  it("a pending trailing resize is cancelled by close and ignored after the runtime exited", () => {
+    const { rt, pty, timers } = setup();
+    rt.resize(100, 40);
+    const pending = timers.filter((t) => t.ms === RESIZE_TRAILING_MS);
+    expect(pending).toHaveLength(1);
+    const before = pty.resizes.length;
+    rt.close();
+    pending[0]!.fn();
+    expect(pty.resizes).toHaveLength(before);
   });
 
   it("one Attach PTY respawn keeps the session; retry exhaustion with tmux alive degrades and re-attach rebuilds", { tags: ["regression"] }, async () => {
@@ -210,15 +234,70 @@ describe("the Attach PTY of a TUI Session (fake PTY, fake FIFO)", () => {
     expect(states).toEqual(["exited"]);
   });
 
-  it("a slow listener drops its chunks while the session keeps serving the others", () => {
-    const { rt } = setup();
-    const slowCalls: string[] = [];
+  it("a slow listener is paused with one reset frame while ring and modes keep updating; re-attach resumes in order", { tags: ["regression"] }, () => {
+    const ring = new TuiRingBuffer(1024);
+    const { rt } = setup({ ring });
     const fastCalls: string[] = [];
+    const slowCalls: string[] = [];
+    let resetCalls = 0;
+    let backlog = 0;
     rt.attach((d) => fastCalls.push(d), () => 0);
-    rt.attach((d) => slowCalls.push(d), () => 8 * 1024 * 1024);
-    for (let i = 0; i < 10; i++) rt.onFifoChunk(Buffer.from(`burst${i}\n`));
-    expect(fastCalls.length).toBeGreaterThan(0);
+    rt.attach(
+      (d) => slowCalls.push(d),
+      () => backlog,
+      undefined,
+      () => resetCalls++,
+    );
+    rt.onFifoChunk(Buffer.from("one\n"));
+    expect(slowCalls).toEqual([Buffer.from("one\n").toString("base64")]);
+    // Crossing the default 4 MiB bufferedAmount threshold pauses this listener and sends one reset frame.
+    backlog = 4 * 1024 * 1024 + 1;
+    rt.onFifoChunk(Buffer.from("\x1b[?2004hburst\n"));
+    expect(resetCalls).toBe(1);
+    expect(slowCalls).toHaveLength(1);
+    expect(fastCalls.at(-1)).toBe(Buffer.from("\x1b[?2004hburst\n").toString("base64"));
+    // While paused the listener gets zero frames and no reset storms; the ring and mode tracker still update.
+    rt.onFifoChunk(Buffer.from("more\n"));
+    rt.onFifoChunk(Buffer.from("more2\n"));
+    expect(slowCalls).toHaveLength(1);
+    expect(resetCalls).toBe(1);
+    expect(rt.modes()).toEqual([2004]);
+    // Re-attach creates a fresh listener: the snapshot contains the paused-time bytes and live frames resume in order.
+    backlog = 0;
+    const resumed: string[] = [];
+    const attached = rt.attach(
+      (d) => resumed.push(d),
+      () => 0,
+      undefined,
+      () => {
+        throw new Error("a drained re-attach must not reset");
+      },
+    );
+    expect(attached.scrollback).toBe(Buffer.from("one\n\x1b[?2004hburst\nmore\nmore2\n").toString("base64"));
+    rt.onFifoChunk(Buffer.from("resumed\n"));
+    expect(resumed).toEqual([Buffer.from("resumed\n").toString("base64")]);
+    expect(slowCalls).toHaveLength(1);
+  });
+
+  it("configures the listener backlog threshold and reset callback per runtime", () => {
+    let clock = 0;
+    const { rt } = setup({ listenerBacklogBytes: 16, resetMinIntervalMs: 1000, now: () => clock });
+    const slowCalls: string[] = [];
+    const resets: number[] = [];
+    rt.attach(
+      (d) => slowCalls.push(d),
+      () => 17,
+      undefined,
+      () => resets.push(clock),
+    );
+    rt.onFifoChunk(Buffer.from("a"));
+    clock = 500;
+    rt.onFifoChunk(Buffer.from("b"));
     expect(slowCalls).toEqual([]);
+    expect(resets).toEqual([0]);
+    clock = 1500;
+    rt.onFifoChunk(Buffer.from("c"));
+    expect(resets).toEqual([0]);
   });
 
   it("close kills the Attach PTY and stops the reader; tmux is not touched (and no respawn after the close)", () => {

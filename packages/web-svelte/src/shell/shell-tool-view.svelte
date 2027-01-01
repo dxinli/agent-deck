@@ -352,7 +352,7 @@
                   <PaneFallback />
                 {:then m}
                   {@const HomeTerminalPanel = m.default}
-                  <HomeTerminalPanel {client} side={s} active={s === side} />
+                  <HomeTerminalPanel {client} side={s} active={s === side} status={app.conn.status} />
                 {/await}
               </div>
             {/each}
