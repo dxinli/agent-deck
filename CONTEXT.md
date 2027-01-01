@@ -61,8 +61,16 @@ Daemon 的 CLI 进程使用的 Claude 凭据：Default（Daemon 的环境）、C
 _Avoid_: profile, user
 
 **External provider**:
-外部工具（AI Toolbox、CC Switch 等）写进 CLI 自己配置文件的 provider：Claude 看 `<claudeDir>/settings.json` 的 `env.ANTHROPIC_BASE_URL`，Codex 看 `<codexHome>/config.toml` 的 `model_provider` → `[model_providers.<id>]` 的 `base_url`。存在时 agent-deck 的账号设置让位（不注入账号 token、账号选择器禁用，ADR-0043）。只看 user 级文件，每次现读磁盘；Pi 不算。
+外部工具（AI Toolbox、CC Switch 等）写进 CLI 自己配置文件的 provider：Claude 看 `<claudeDir>/settings.json` 的 `env.ANTHROPIC_BASE_URL`，Codex 看 `<codexHome>/config.toml` 的 `model_provider` → `[model_providers.<id>]` 的 `base_url`。存在时 agent-deck 的账号设置让位（不注入账号 token、账号选择器禁用，ADR-0043）。只看 user 级文件，每次现读磁盘；Pi 不算。与 **Provider apply** 区分：前者是检测与让位，后者是用户显式写入配置。
 _Avoid_: custom provider, third-party provider, gateway
+
+**Provider profile**:
+外部工具（如 CC Switch）为某个 CLI 保存的一套 provider 配置：base URL、凭据、模型映射等。Claude 是 `env` 块，Codex 是 provider 顶层字段与 `[model_providers.<id>]` 段，Pi 是 `models.json` 的 provider 条目以及默认 provider/模型设置。agent-deck 只读取用户选中的 profile 文件，不存储、不编辑它。
+_Avoid_: provider preset, provider config, gateway
+
+**Provider apply**:
+用户显式把一份 **Provider profile** 的字段合并写入目标 Daemon 主机上的 CLI user 级配置（Claude/Codex/Pi），保留无关配置；不创建、不保存、不编辑 provider 本身，也不自动重启运行中的 Session。它按用户选择写入配置，与 **External provider** 的检测/让位是两件事；ADR-0049。
+_Avoid_: provider sync, provider import, hub cli
 
 **Label**:
 用户给 Project 或 Side 选的名字和图标，存在 Daemon settings 里、所有浏览器共享。只替换 UI 里的文件夹名或机器名，不换查找用的路径。

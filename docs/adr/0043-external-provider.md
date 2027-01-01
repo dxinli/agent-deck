@@ -2,6 +2,7 @@
 
 - 状态：accepted（2026-12-30）；已实现
 - 关联：[CONTEXT.md](../../CONTEXT.md)、`docs/reference/settings.md`、`docs/architecture/sessions.md`、`docs/architecture/protocol.md`
+- 修订：[ADR-0049](0049-provider-apply.md) 新增用户显式触发的 **Provider apply** 写入层（把浏览器选中的外部 Provider profile 合并写入 Hub 的 CLI user 级配置）；本 ADR 第 1 条“不写 CLI 的 provider 字段”按此限定为不管理/编辑 provider，provider 编辑/存储仍归外部工具，检测与让位规则不变。
 
 ## 背景
 
