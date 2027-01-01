@@ -15,7 +15,7 @@ import { gitBlobRead, gitBlobRef } from "./git.ts";
 import { GitRequestError, gitRequest, read as gitRead } from "./git-request.ts";
 import { findInFiles, GREP_LIMITS, GrepError, matcher, parseGlobs } from "./grep.ts";
 import { HistoryError } from "./local-history.ts";
-import { MEDIA_BLOB_CACHE_MAX, MEDIA_BLOB_MAX, MEDIA_CHUNK, MEDIA_TTL_MS, mediaType } from "./media.ts";
+import { MEDIA_BLOB_MAX, MEDIA_CHUNK, MEDIA_TTL_MS, mediaType } from "./media.ts";
 import { findOnPath, isOpenWith, openTarget } from "./open-external.ts";
 import { replaceInFiles, ReplaceError, undoReplace } from "./replace.ts";
 import { clearSearchCache as clearSearch, searchFiles } from "./search.ts";
@@ -39,10 +39,10 @@ import { MAX_FILE_BYTES, decodeText } from "./text-file.ts";
 // ponytail: stat polling, robust to atomic rename-writes and WSL; fs.watch per directory if many tabs make polling costly.
 export const WATCH_INTERVAL_MS = 1000;
 
-export type FilesAreaContext = Pick<DaemonContext, "git" | "allowed" | "outsideGrants" | "inside" | "roots" | "missingInRoots" | "localHistory" | "replaceUndo" | "reposOf" | "lastOpen" | "appSettings" | "media" | "fsOps" | "uploads" | "checkArtifact" | "within" | "sessionMediaFile" | "workflow"> & { opts: Pick<DaemonContext["opts"], "openExternal"> };
+export type FilesAreaContext = Pick<DaemonContext, "git" | "allowed" | "outsideGrants" | "inside" | "roots" | "missingInRoots" | "localHistory" | "replaceUndo" | "reposOf" | "lastOpen" | "appSettings" | "media" | "mediaBlobs" | "fsOps" | "uploads" | "checkArtifact" | "within" | "sessionMediaFile" | "workflow"> & { opts: Pick<DaemonContext["opts"], "openExternal"> };
 
 export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<FilesTypes> {
-  const { git, allowed, outsideGrants, inside, roots, missingInRoots, localHistory, replaceUndo, reposOf, lastOpen, appSettings, media, fsOps, uploads, checkArtifact, within, sessionMediaFile, workflow, opts } = ctx;
+  const { git, allowed, outsideGrants, inside, roots, missingInRoots, localHistory, replaceUndo, reposOf, lastOpen, appSettings, media, mediaBlobs, fsOps, uploads, checkArtifact, within, sessionMediaFile, workflow, opts } = ctx;
   /** Invalidates caches for a written path and wakes the Workflow monitor so active runs re-check local `.scratch` changes. */
   const touched = (path?: string) => {
     invalidateFileCaches(path);
@@ -58,25 +58,6 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
   const unwatchAll = () => {
     watched.forEach((w) => unwatchFile(w.real, w.listener));
     watched.clear();
-  };
-  /** Files at a commit that media.read read (a commit's file never changes): least recently used first, at most MEDIA_BLOB_CACHE_MAX bytes per connection. */
-  const blobs = new Map<string, Buffer>();
-  let blobBytes = 0;
-  const blobCached = (key: string) => {
-    const b = blobs.get(key);
-    if (b) (blobs.delete(key), blobs.set(key, b));
-    return b;
-  };
-  const blobKeep = (key: string, buf: Buffer) => {
-    const prev = blobs.get(key);
-    if (prev) (blobs.delete(key), (blobBytes -= prev.length));
-    blobs.set(key, buf);
-    blobBytes += buf.length;
-    for (const [k, b] of blobs) {
-      if (blobBytes <= MEDIA_BLOB_CACHE_MAX || k === key) break;
-      blobs.delete(k);
-      blobBytes -= b.length;
-    }
   };
   type MediaFail = { code: string; message: string; size?: number };
   /** One piece of a checked media file: extension check, no-follow open and the same-file/dev check as GET /media. */
@@ -110,13 +91,19 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
     if (m.hash !== undefined) {
       const o = await gitRequest(git, m, gitRead(async (cwd, inside) => {
         if (!mime) throw new GitRequestError("unsupported_type", `not an image, video or audio file: ${path}`);
-        const key = `${cwd}\0${String(m.hash)}\0${path}`;
-        let buf = blobCached(key);
-        // Size only (the first read of every GET): git cat-file -s, no blob read.
-        if (!buf && m.length === 0) return { data: "", size: (await gitBlobRef(cwd, m.hash as string, path, inside, MEDIA_BLOB_MAX)).size, mtime: 0, mime };
+        const requestKey = `${cwd}\0${String(m.hash)}\0${path}`;
+        const contentKey = mediaBlobs.bound(requestKey);
+        let buf = contentKey === undefined ? undefined : mediaBlobs.get(contentKey);
+        if (!buf && m.length === 0) {
+          const ref = await gitBlobRef(cwd, m.hash as string, path, inside, MEDIA_BLOB_MAX);
+          mediaBlobs.bind(requestKey, `${ref.top}\0${ref.oid}`);
+          return { data: "", size: ref.size, mtime: 0, mime };
+        }
         if (!buf) {
-          buf = await gitBlobRead(await gitBlobRef(cwd, m.hash as string, path, inside, MEDIA_BLOB_MAX));
-          blobKeep(key, buf);
+          const ref = await gitBlobRef(cwd, m.hash as string, path, inside, MEDIA_BLOB_MAX);
+          const key = `${ref.top}\0${ref.oid}`;
+          mediaBlobs.bind(requestKey, key);
+          buf = await mediaBlobs.load(key, () => gitBlobRead(ref));
         }
         return { data: buf.subarray(m.offset, m.offset + m.length).toString("base64"), size: buf.length, mtime: 0, mime };
       }));
@@ -549,8 +536,6 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
   return {
     handlers,
     close() {
-      blobs.clear();
-      blobBytes = 0;
       unwatchAll();
       grepping?.abort();
       replacing?.abort();

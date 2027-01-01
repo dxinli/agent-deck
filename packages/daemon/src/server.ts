@@ -20,7 +20,7 @@ import { createOutsideGrants } from "./outside-grants.ts";
 import { foreignPointer, refusedPath, winPathKind } from "./remote-path.ts";
 import { type FsOpsContext } from "./fs-ops.ts";
 import { openChecked, OPEN_READ, readAt, real } from "./fd-check.ts";
-import { MEDIA_CHUNK, MEDIA_HEADERS, MEDIA_TTL_MS, mediaType, parseRange } from "./media.ts";
+import { MEDIA_BLOB_CACHE_MAX, MEDIA_CHUNK, MEDIA_HEADERS, MEDIA_TTL_MS, createMediaBlobCache, mediaType, parseRange } from "./media.ts";
 import { performance } from "node:perf_hooks";
 import { createPerf, setPerf, type PerfMonitor } from "./perf.ts";
 import { connectAreas } from "./areas.ts";
@@ -206,6 +206,8 @@ export function createDaemon(opts: {
   codexLogin?: Parameters<typeof createCodexConfig>[0]["login"];
   /** Longest wait for one media piece from a side before its GET is cut (default 30 s; tests shorten it). */
   sideCallTimeoutMs?: number;
+  /** Total bytes of git blobs cached across every connection for media.read pieces (default 128 MiB). */
+  mediaBlobCacheMaxBytes?: number;
   sides?: Sides;
   keepAwake?: KeepAwake;
   /** Test seam: the TUI Session manager (a fake stands in for tmux and the Attach PTY, C11). */
@@ -326,6 +328,8 @@ export function createDaemon(opts: {
   const missingWorktreeRow = (path: string): Worktree => ({ path, main: false, missing: true });
   /** The undo records of applied `fs.replace` calls, shared by every connection. */
   const replaceUndo = createReplaceUndo();
+  /** Git blobs read for media.read/fs.media, shared by every connection (content-addressed, bounded). */
+  const mediaBlobs = createMediaBlobCache(opts.mediaBlobCacheMaxBytes ?? MEDIA_BLOB_CACHE_MAX);
   /** Local history (local-history.ts): `before()` is the one entry point for every write that replaces file content. */
   const localHistory = createLocalHistory({ dir: opts.historyDir ?? join(tmpdir(), `agent-deck-history-${randomUUID()}`), settings: (path) => historySettings(appSettings.get(), path), allowed: (p) => allowed(p) });
   const secrets = opts.secrets ?? createSecrets();
@@ -1343,6 +1347,7 @@ export function createDaemon(opts: {
     isRemoving,
     inDir,
     media,
+    mediaBlobs,
     fsOps,
     replaceUndo,
     uploads,
@@ -1605,7 +1610,7 @@ export function createDaemon(opts: {
   let endpointStop: Promise<void> | undefined;
   const stopEndpoints = () => (endpointStop ??= databaseEndpoints.stopAll());
   void databaseEndpoints.rebuildSaved().catch((e: unknown) => console.error("databases: rebuilding Data endpoints failed:", e));
-  http.on("close", () => (workflowService?.stop(), void stopEndpoints().catch(() => {}), clearInterval(sleepTimer), addons?.close(), opts.keepAwake?.close(), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), tui.close()));
+  http.on("close", () => (workflowService?.stop(), void stopEndpoints().catch(() => {}), clearInterval(sleepTimer), addons?.close(), opts.keepAwake?.close(), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), tui.close(), mediaBlobs.clear()));
   return Object.assign(http, {
     accept,
     /** The actual target of a Discovered source on this daemon (Side database relay, ADR-0048): resolved per connection. */
