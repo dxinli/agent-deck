@@ -22,6 +22,10 @@ import {
 } from "@web/transcript-window.ts";
 import type { Client } from "@/files/terminal-panel.types.ts";
 
+/** In-memory Transcript reading position kept across /tools or view remounts (never persisted). */
+export type TranscriptScrollState = { anchor?: string; pinned: boolean };
+
+
 type TranscriptRequest = { type: "tui.transcript"; sessionId: string; cwd?: string; before?: string; anchor?: string; after?: string };
 
 export class TuiTranscript {
@@ -242,7 +246,8 @@ export class TuiTranscript {
 
   /** Loads the page starting at an anchor (Turn navigator jump) and replaces the window with it. Returns false when
    *  the request failed (the previous window stays, the error shows). */
-  async loadAnchor(client: Client, anchorId: string): Promise<boolean> {
+  async loadAnchor(client: Client, anchorId: string, o: { cwd?: string } = {}): Promise<boolean> {
+    if (o.cwd !== undefined) this.cwd = o.cwd;
     if (!this.sessionId) return false;
     const seq = ++this.seq;
     this.loading = true;

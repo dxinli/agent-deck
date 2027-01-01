@@ -191,7 +191,7 @@
   const imageMarkerLine = (tm: Terminal, y: number): string | undefined => (rowMayHaveImage(tm, y) ? imageLine(tm, y) : undefined);
   const refreshImageBoxes = () => {
     const tm = term?.t;
-    if (!imageSrc || !tm) {
+    if (!imageSrc || !tm || !shown) {
       if (imageBoxes.length) imageBoxes = [];
       return;
     }
@@ -230,7 +230,7 @@
     if (!same) imageBoxes = out;
   };
   const scheduleImageBoxes = () => {
-    if (!imageSrc || imageFrame) return;
+    if (!imageSrc || imageFrame || !shown) return;
     imageFrame = requestAnimationFrame(() => {
       imageFrame = 0;
       refreshImageBoxes();
@@ -260,8 +260,15 @@
     imageSeq++;
     thumb = undefined;
   };
+  // A hidden terminal (inactive tab or the Transcript view's keepalive terminal) skips overlay scanning and hover UI.
+  $effect(() => {
+    if (shown) return;
+    imageBoxes = [];
+    hoveredImage = undefined;
+    clearThumb();
+  });
   const onImageMove = (e: PointerEvent) => {
-    if (!imageSrc || e.pointerType === "touch") return;
+    if (!imageSrc || !shown || e.pointerType === "touch") return;
     const hit = imageAtPoint(e.clientX, e.clientY);
     if (!hit) {
       if (hoveredImage) hoveredImage = undefined;
@@ -293,13 +300,13 @@
     if (url) lightbox = { n, url };
   };
   const onImagePointerDown = (e: PointerEvent) => {
-    if (e.button !== 0 || !imageSrc) return;
+    if (!shown || e.button !== 0 || !imageSrc) return;
     pointerDown = { x: e.clientX, y: e.clientY, hadSel: !!term?.t.hasSelection() };
   };
   const onImageClick = (e: MouseEvent) => {
     const down = pointerDown;
     pointerDown = undefined;
-    if (!imageSrc || !down || e.button !== 0) return;
+    if (!shown || !imageSrc || !down || e.button !== 0) return;
     if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
     // A drag that selected text is not a click on the placeholder.
     if (!down.hadSel && term?.t.hasSelection()) return;

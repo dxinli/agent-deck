@@ -12,6 +12,10 @@
   }
   let { id, s, visible }: Props = $props();
   const app = useApp();
+  const onScreen = $derived(visible ?? id === app.ws.activeId);
+  $effect(() => {
+    if (onScreen) app.ws.noteSessionVisible(id);
+  });
   // Loaded once, outside the render: an `{#await import()}` inside the template destroyed the mounted pane on every tab switch.
   const tuiPane = lazyModule(() => import("@/tui-session/session-pane-tui.svelte").then((m) => m.default));
 </script>
@@ -30,7 +34,12 @@
       card={app.conn.tuiCards[s.id]}
       transcriptTick={app.conn.transcriptTicks[s.id] ?? 0}
       active={id === app.ws.activeId}
-      visible={visible ?? id === app.ws.activeId}
+      visible={onScreen}
+      attachEnabled={app.ws.sessionAttachAllowed(id, onScreen)}
+      mode={app.ws.sessionMode(s.id)}
+      onModeChange={(next) => app.ws.setSessionMode(s.id, next)}
+      transcriptScroll={app.ws.transcriptScrollOf(s.id)}
+      onTranscriptScroll={(state) => app.ws.saveTranscriptScroll(s.id, state)}
       onUpload={app.send.upload(() => ({ sessionId: s.id }), s.cwd)}
       onHeaderAction={(a) => app.actions.sessionAction("tab")(s.id, a)}
       onPanes={app.ws.lg ? undefined : () => app.panels.openSheet()}

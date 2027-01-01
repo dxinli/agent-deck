@@ -299,6 +299,10 @@ const render = (
     onUpload?: (file: File) => Promise<string>;
     onHeaderAction?: (a: SessionAction) => void;
     connectionEpoch?: number;
+    mode?: "tui" | "transcript";
+    onModeChange?: (m: "tui" | "transcript") => void;
+    transcriptScroll?: { anchor?: string; pinned: boolean };
+    onTranscriptScroll?: (s: { anchor?: string; pinned: boolean }) => void;
   } = {},
 ) =>
   act(async () =>
@@ -1244,18 +1248,73 @@ describe("M2 semantic side channel in the pane", () => {
     expect(el.querySelector('[data-testid="tui-mode-tui"]')!.getAttribute("aria-pressed")).toBe("false");
     expect((c.request as unknown as { mock: { calls: [{ type: string }][] } }).mock.calls.some(([m]) => m.type === "tui.transcript")).toBe(true);
     expect((c.request as unknown as { mock: { calls: [{ type: string }][] } }).mock.calls.some(([m]) => m.type === "session.subscribe")).toBe(false);
-    // The terminal unmounts and detaches in Transcript mode; the tmux Session keeps running.
-    expect(xterm.all[0]!.disposed).toBe(true);
-    expect(c.sent().some((m) => m.type === "tui.detach")).toBe(true);
-    // Switching back mounts a new terminal and input reaches the CLI again.
+    // Transcript mode keeps the same xterm mounted and attached (hidden keepalive): no detach, no dispose, and
+    // background output still reaches xterm while the terminal is hidden.
+    expect(xterm.all).toHaveLength(1);
+    expect(xterm.all[0]!.disposed).toBe(false);
+    expect(c.sent().some((m) => m.type === "tui.detach")).toBe(false);
+    const termView = el.querySelector<HTMLElement>('[data-testid="terminal-view"]')!;
+    expect(termView.classList.contains("hidden")).toBe(true);
+    c.emit({ type: "terminal.output", terminalId: "tui:tui-s1", data: Buffer.from("background\n").toString("base64") } as never);
+    await flush();
+    expect(xterm.all[0]!.written).toContainEqual(bytes("background\n"));
+    // Input and resize are gated while the Transcript is shown.
+    const inputsWhileHidden = c.sent().filter((m) => m.type === "terminal.input").length;
+    xterm.all[0]!.data!("hidden\r");
+    xterm.all[0]!.resize?.({ cols: 99, rows: 33 });
+    await resizeWindow();
+    expect(c.sent().filter((m) => m.type === "terminal.input").length).toBe(inputsWhileHidden);
+    expect(c.sent().filter((m) => m.type === "terminal.resize")).toEqual([]);
+    // Switching back restores the same continuously attached terminal: no duplicate xterm, no new attach, no detach.
     el.querySelector<HTMLElement>('[data-testid="tui-mode-tui"]')!.click();
     await settle();
     await flush();
     expect(el.querySelector("[data-testid=tui-transcript-panel]")).toBeFalsy();
-    expect(xterm.all).toHaveLength(2);
-    xterm.all[1]!.data!("hi\r");
+    expect(xterm.all).toHaveLength(1);
+    expect(xterm.all[0]!.disposed).toBe(false);
+    expect(termView.classList.contains("hidden")).toBe(false);
+    expect((c.request as unknown as { mock: { calls: [{ type: string }][] } }).mock.calls.filter(([m]) => m.type === "tui.attach")).toHaveLength(1);
+    expect(c.sent().some((m) => m.type === "tui.detach")).toBe(false);
+    xterm.all[0]!.data!("hi\r");
     await settle();
     expect(c.sent()).toContainEqual(expect.objectContaining({ type: "terminal.input", terminalId: "tui:tui-s1", data: "hi\r" }));
+  });
+
+  it("restores a saved Transcript anchor and falls back to the newest page when the saved anchor is stale", async () => {
+    const parts = Array.from({ length: 30 }, (_, i) => ({ type: "user_text" as const, id: `p${i + 1}`, text: `part ${i + 1}`, images: [] }));
+    const requests: { type: string; anchor?: string }[] = [];
+    const clientFor = () => {
+      const c = fakeClient();
+      c.request = vi.fn(async (m: { type: string; anchor?: string; sessionId?: string }) => {
+        if (m.type === "tui.attach") return { sessionId: "tui-s1", terminalId: "tui:tui-s1", scrollback: "" };
+        if (m.type === "tui.transcript") {
+          requests.push(m);
+          if (m.anchor === "p10") return { parts: parts.slice(9), older: "p10", transcriptId: "T" };
+          if (m.anchor === "stale") throw Object.assign(new Error("unknown anchor: stale"), { code: "bad_request" });
+          return { parts, older: "p1", transcriptId: "T" };
+        }
+        if (m.type === "tui.transcriptPrompts") return { transcriptId: "T", epoch: "e1", reset: true, prompts: [] };
+        if (m.type === "tui.context") return {};
+        return {};
+      }) as never;
+      return c;
+    };
+    const saved = vi.fn();
+    await render(clientFor(), "connected", true, { state: "running", attached: true }, { mode: "transcript", transcriptScroll: { anchor: "p10", pinned: false }, onTranscriptScroll: saved });
+    await flush();
+    await settle();
+    expect.soft(requests.some((r) => r.anchor === "p10"), "anchored page requested on restore").toBe(true);
+    await vi.waitFor(() => expect(saved).toHaveBeenCalledWith(expect.objectContaining({ anchor: "p10", pinned: false })), { timeout: 1000 });
+
+    await act(() => root.render(null));
+    await settle();
+    requests.length = 0;
+    saved.mockClear();
+    await render(clientFor(), "connected", true, { state: "running", attached: true }, { mode: "transcript", transcriptScroll: { anchor: "stale", pinned: false }, onTranscriptScroll: saved });
+    await flush();
+    await settle();
+    expect.soft(requests.slice(0, 2).map((r) => r.anchor), "stale anchor falls back to latest page").toEqual(["stale", undefined]);
+    await vi.waitFor(() => expect(saved).toHaveBeenCalledWith(expect.objectContaining({ pinned: true })), { timeout: 1000 });
   });
 
   it("shows the Turn navigator in Transcript mode, previews a prompt and requests the anchored page for an unloaded prompt", async () => {

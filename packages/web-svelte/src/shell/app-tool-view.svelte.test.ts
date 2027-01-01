@@ -116,6 +116,7 @@ describe("opening the unified Tool view from the workspace", () => {
     expect.soft(localStorage.getItem("agent-deck.standalone-active"), "removed standalone-active key stays absent").toBeNull();
 
     // In-app Back returns to the source workspace URL including the Session hash and replays the terminal snapshot.
+    // The local 10k xterm scrollback is NOT preserved across /tools unmount: the new xterm receives only the snapshot replay.
     shellMockState.writes.length = 0;
     const before = attachCount();
     await click(q('[data-testid="tool-view-back"]')!);
@@ -128,7 +129,7 @@ describe("opening the unified Tool view from the workspace", () => {
     await vi.waitFor(() => expect(attachCount()).toBeGreaterThan(before), { timeout: 3000 });
     expect.soft(attachCount(), "Session re-attached").toBeGreaterThan(before);
     await vi.waitFor(() => expect(shellMockState.writes).toContain("snapshot-line\r\n"), { timeout: 3000 });
-    expect.soft(shellMockState.writes, "terminal snapshot replayed").toContain("snapshot-line\r\n");
+    expect.soft(shellMockState.writes, "terminal snapshot replayed").toEqual(["snapshot-line\r\n"]);
     expect.soft(shellMockState.connects, "still a single connection").toBe(1);
   });
 
@@ -420,6 +421,145 @@ describe("unknown /tools/* routes", () => {
     expect.soft(location.hash, "linked Session hash kept").toBe(`#${ID}`);
     expect.soft(q('[data-testid="tool-view"]'), "no Tool view").toBeNull();
     expect.soft(q('[data-testid="session-area"]'), "Session rendered").not.toBeNull();
+  });
+});
+
+describe("returning from Tool view", () => {
+  const B = "22222222-3333-4444-5555-666666666666";
+  const C = "33333333-4444-5555-6666-777777777777";
+  const rowFor = (id: string, title: string, cwd = `/p/${title.toLowerCase()}`): SessionListItem => ({ ...TEST_CLI_FIELDS, id, cwd, state: "idle", title, lastActivity: 0, transcript: true, terminalId: `tui:${id}` });
+  const seedRows = (rows: SessionListItem[], extra: Record<string, unknown> = {}) =>
+    seedReplies({
+      "session.list": { sessions: rows, projects: rows.map((r) => r.cwd) },
+      "tui.attach": (m: { sessionId: string }) => ({ sessionId: m.sessionId, terminalId: `tui:${m.sessionId}`, scrollback: SNAP }),
+      ...extra,
+    });
+  const attachOf = (id: string) => sent.filter((m) => m.type === "tui.attach" && m.sessionId === id).length;
+  const detachOf = (id: string) => sent.filter((m) => m.type === "tui.detach" && m.sessionId === id).length;
+
+  it("attaches only the visible tab on return; a hidden tab attaches on first visibility and stays attached on later switches", async () => {
+    seedRows([rowFor(ID, "Demo", "/p/demo"), rowFor(B, "Second")]);
+    localStorage.setItem("agent-deck.tabs", JSON.stringify([ID, B]));
+    localStorage.setItem("agent-deck.sidebarView", JSON.stringify({ kind: "tui" }));
+    await mountAt(`/#${ID}`);
+    await vi.waitFor(() => expect(tabIds(page.el)).toEqual([ID, B]), { timeout: 3000 });
+    await vi.waitFor(() => expect(attachOf(ID) + attachOf(B)).toBe(2), { timeout: 3000 });
+    expect.soft([attachOf(ID), attachOf(B)], "initial residency attaches both open tabs").toEqual([1, 1]);
+
+    await click(doc('[data-testid="tools-toggle"]')!);
+    await vi.waitFor(() => expect(toolView()).not.toBeNull(), { timeout: 3000 });
+    await vi.waitFor(() => expect(detachOf(ID) + detachOf(B)).toBeGreaterThanOrEqual(2), { timeout: 3000 });
+    const beforeBack = { a: attachOf(ID), b: attachOf(B) };
+
+    await click(q('[data-testid="tool-view-back"]')!);
+    await vi.waitFor(() => expect(location.pathname).toBe("/"), { timeout: 3000 });
+    await vi.waitFor(() => expect(q('[data-testid="session-area"]')).not.toBeNull(), { timeout: 3000 });
+    await vi.waitFor(() => expect(attachOf(ID)).toBe(beforeBack.a + 1), { timeout: 3000 });
+    await settle(80);
+    expect.soft(attachOf(B), "hidden tab does not attach on return").toBe(beforeBack.b);
+
+    // The hidden tab attaches the first time it becomes visible...
+    q(`[data-testid="sidebar"] [data-session-id="${B}"]`)!.click();
+    await vi.waitFor(() => expect(attachOf(B)).toBe(beforeBack.b + 1), { timeout: 3000 });
+    const firstVisible = { a: attachOf(ID), b: attachOf(B) };
+    await settle(80);
+    expect.soft([attachOf(ID), attachOf(B)], "no duplicate attach after first visibility").toEqual([firstVisible.a, firstVisible.b]);
+
+    // ...and stays attached through later tab switches (no detach and no re-attach).
+    q(`[data-testid="sidebar"] [data-session-id="${ID}"]`)!.click();
+    await settle(80);
+    expect.soft([attachOf(ID), attachOf(B)], "switching away keeps the hidden tab attached").toEqual([firstVisible.a, firstVisible.b]);
+    q(`[data-testid="sidebar"] [data-session-id="${B}"]`)!.click();
+    await settle(80);
+    expect.soft([attachOf(ID), attachOf(B)], "switching back does not re-attach").toEqual([firstVisible.a, firstVisible.b]);
+    expect.soft(sent.filter((m) => m.type === "tui.detach" && (m.sessionId === ID || m.sessionId === B)).length, "no detach from tab switches").toBe(2);
+  });
+
+  it("in Split view attaches both visible panes immediately on return, and not a third hidden tab", async () => {
+    seedRows([rowFor(ID, "Demo", "/p/demo"), rowFor(B, "Second"), rowFor(C, "Third")]);
+    localStorage.setItem("agent-deck.tabs", JSON.stringify([ID, B, C]));
+    localStorage.setItem("agent-deck.split", JSON.stringify({ dir: "row", ids: [ID, B], at: 0, ratio: 0.5 }));
+    await mountAt(`/#${ID}`);
+    await vi.waitFor(() => expect(attachOf(ID) + attachOf(B) + attachOf(C)).toBe(3), { timeout: 3000 });
+    await click(doc('[data-testid="tools-toggle"]')!);
+    await vi.waitFor(() => expect(toolView()).not.toBeNull(), { timeout: 3000 });
+    await vi.waitFor(() => expect(detachOf(ID) + detachOf(B)).toBeGreaterThanOrEqual(2), { timeout: 3000 });
+    const beforeBack = { a: attachOf(ID), b: attachOf(B), c: attachOf(C) };
+
+    await click(q('[data-testid="tool-view-back"]')!);
+    await vi.waitFor(() => expect(location.pathname).toBe("/"), { timeout: 3000 });
+    await vi.waitFor(() => expect(q('[data-testid="session-area"]')).not.toBeNull(), { timeout: 3000 });
+    await vi.waitFor(() => expect(attachOf(ID)).toBe(beforeBack.a + 1), { timeout: 3000 });
+    await vi.waitFor(() => expect(attachOf(B)).toBe(beforeBack.b + 1), { timeout: 3000 });
+    await settle(80);
+    expect.soft(attachOf(C), "hidden third tab stays lazy").toBe(beforeBack.c);
+  });
+
+  it("restores the per-session mode, Transcript reading position and Files tree expanded folders after /tools", async () => {
+    const parts = Array.from({ length: 30 }, (_, i) => ({ type: "user_text" as const, id: `p${i + 1}`, text: `part ${i + 1}`, images: [] }));
+    seedRows([rowFor(ID, "Demo", "/p/demo")], {
+      "fs.list": (m: { path?: string }) => ({
+        entries:
+          m.path === "/p/demo"
+            ? [{ name: "src", path: "/p/demo/src", isDir: true }]
+            : m.path === "/p/demo/src"
+              ? [{ name: "a.ts", path: "/p/demo/src/a.ts", isDir: false }]
+              : [],
+      }),
+      "tui.transcript": (m: { anchor?: string; before?: string; after?: string }) => {
+        if (m.anchor === "p10") return { parts: parts.slice(9), older: "p10", transcriptId: "T" };
+        return { parts, older: "p1", transcriptId: "T" };
+      },
+      "tui.transcriptPrompts": { epoch: "e1", reset: true, prompts: [] },
+    });
+    await mountAt(`/#${ID}`);
+    await vi.waitFor(() => expect(attachCount()).toBe(1), { timeout: 3000 });
+
+    // Switch the Session to Transcript mode and scroll away from the bottom (top visible part p10).
+    await vi.waitFor(() => expect(q('[data-testid="tui-transcript-toggle"]')).not.toBeNull(), { timeout: 3000 });
+    await click(q('[data-testid="tui-transcript-toggle"]')!);
+    await vi.waitFor(() => expect(q('[data-testid="tui-transcript-panel"] [role="log"]')).not.toBeNull(), { timeout: 3000 });
+    await settle(80);
+    const log = q<HTMLElement>('[data-testid="tui-transcript-panel"] [role="log"]')!;
+    Object.defineProperty(log, "clientHeight", { configurable: true, value: 200 });
+    Object.defineProperty(log, "scrollHeight", { configurable: true, value: 2400 });
+    log.scrollTop = 2200;
+    log.dispatchEvent(new Event("scroll"));
+    await settle(40);
+    log.scrollTop = 800;
+    log.dispatchEvent(new Event("scroll"));
+    await settle(80);
+
+    // Expand a folder in the Files tree of the Side panel.
+    await click(q('[data-testid="panel-toggle"]')!);
+    await vi.waitFor(() => expect(q('[data-testid="file-tree"]')).not.toBeNull(), { timeout: 3000 });
+    const srcRow = () => q('[data-testid="tree-entry"][data-path="/p/demo/src"]');
+    await vi.waitFor(() => expect(srcRow()).not.toBeNull(), { timeout: 3000 });
+    await click(srcRow()!);
+    await vi.waitFor(() => expect(srcRow()!.getAttribute("aria-expanded")).toBe("true"), { timeout: 3000 });
+    await vi.waitFor(() => expect(q('[data-testid="tree-entry"][data-path="/p/demo/src/a.ts"]')).not.toBeNull(), { timeout: 3000 });
+
+    await click(doc('[data-testid="tools-toggle"]')!);
+    await vi.waitFor(() => expect(toolView()).not.toBeNull(), { timeout: 3000 });
+    await vi.waitFor(() => expect(detachOf(ID)).toBeGreaterThan(0), { timeout: 3000 });
+    const beforeBack = sent.length;
+
+    await click(q('[data-testid="tool-view-back"]')!);
+    await vi.waitFor(() => expect(location.pathname).toBe("/"), { timeout: 3000 });
+    await vi.waitFor(() => expect(q('[data-testid="session-area"]')).not.toBeNull(), { timeout: 3000 });
+
+    // Mode restored to Transcript: the terminal view stays mounted hidden (keepalive) and transcript requests its anchored page.
+    await vi.waitFor(() => expect(q('[data-testid="tui-transcript-mode"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(q('[data-testid="tui-transcript-toggle"]')?.getAttribute("aria-pressed"), "Transcript mode restored").toBe("true");
+    expect.soft(q('[data-testid="terminal-view"]')?.classList.contains("hidden"), "keepalive terminal hidden").toBe(true);
+    await vi.waitFor(() => expect(sent.slice(beforeBack).some((m) => m.type === "tui.transcript" && m.anchor === "p10")).toBe(true), { timeout: 3000 });
+
+    // Files tree expanded folders restored for the Session.
+    const toggle = q('[data-testid="panel-toggle"]')!;
+    if (toggle.getAttribute("aria-expanded") !== "true") await click(toggle);
+    await vi.waitFor(() => expect(q('[data-testid="file-tree"]')).not.toBeNull(), { timeout: 3000 });
+    await vi.waitFor(() => expect(q('[data-testid="tree-entry"][data-path="/p/demo/src"]')?.getAttribute("aria-expanded")).toBe("true"), { timeout: 3000 });
+    expect.soft(sent.slice(beforeBack).some((m) => m.type === "fs.list" && m.path === "/p/demo/src"), "expanded folder listed again").toBe(true);
   });
 });
 

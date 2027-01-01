@@ -85,6 +85,10 @@
     handleRef?: { current: FileTreeHandle | undefined };
     /** Told whether the filter field has a query (the tree then shows results). */
     onFilter?: (active: boolean) => void;
+    /** Expanded folders restored on mount (in-memory per-session state; default empty). */
+    expandedDirs?: ReadonlySet<string> | readonly string[];
+    /** Reports the new expanded folder set whenever it changes. */
+    onExpandedChange?: (dirs: ReadonlySet<string>) => void;
   };
   let {
     client: rawClient,
@@ -110,6 +114,8 @@
     dirtyUnder,
     handleRef,
     onFilter,
+    expandedDirs,
+    onExpandedChange,
   }: Props = $props();
 
   /** Every request of this tree names its Side explicitly (ADR 0048); the Hub-local tree keeps the plain client. */
@@ -118,7 +124,11 @@
   /** Commands that move focus themselves (an input, a dialog, the editor): the menu does not return it to the row. */
   const MOVES_FOCUS = new Set<TreeCommand>(["open", "changes", "repoChanges", "repoGraph", "mention", "rename", "duplicate", "delete", "newFile", "newFolder"]);
 
-  let model = $state.raw<TreeModel>({ dirs: {}, expanded: new Set() });
+  let model = $state.raw<TreeModel>({ dirs: {}, expanded: new Set(untrack(() => expandedDirs) ?? []) });
+  const setExpanded = (expanded: Set<string>) => {
+    model = { ...model, expanded };
+    onExpandedChange?.(expanded);
+  };
   /** Per-folder latest-request guard for `fs.list` replies. */
   const dirRequests = new LatestRequest();
   let query = $state("");
@@ -185,13 +195,13 @@
   );
 
   const expand = (dir: string) => {
-    model = { ...model, expanded: new Set(model.expanded).add(dir) };
+    setExpanded(new Set(model.expanded).add(dir));
     if (!Array.isArray(model.dirs[dir])) void list(dir);
   };
   const collapse = (dir: string) => {
     const expanded = new Set(model.expanded);
     expanded.delete(dir);
-    model = { ...model, expanded };
+    setExpanded(expanded);
   };
 
   // The root on mount; every listed folder again after a reload.
@@ -269,14 +279,21 @@
   /** Lists and expands the folders above `path` (and `path` itself with `expandSelf`), scrolls its row into view and focuses it when asked. */
   export async function reveal(path: string, focus: boolean, expandSelf = false) {
     query = "";
+    let expanded = new Set(model.expanded);
+    let changed = false;
     for (const dir of ancestors(expandSelf ? joinPath(path, "x") : path, cwd)) {
-      model = { ...model, expanded: new Set(model.expanded).add(dir) };
+      if (!expanded.has(dir)) {
+        expanded = new Set(expanded).add(dir);
+        changed = true;
+        model = { ...model, expanded };
+      }
       if (!Array.isArray(model.dirs[dir])) await list(dir);
     }
+    if (changed) onExpandedChange?.(expanded);
     goTo(path, focus);
   }
   export function collapseAll() {
-    model = { ...model, expanded: new Set() };
+    setExpanded(new Set());
   }
   /** Lists `dir` again (for a later change of a folder's content). */
   export const refreshDir = list;

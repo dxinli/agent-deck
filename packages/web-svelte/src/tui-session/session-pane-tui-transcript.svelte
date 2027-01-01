@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { ContextUsage, TuiTranscriptMediaResult } from "@agent-deck/protocol";
-  import { tick as nextTick } from "svelte";
+  import { tick as nextTick, untrack } from "svelte";
   import type { Client } from "@/files/terminal-panel.types.ts";
   import { MediaContext, TranscriptSessionContext } from "@/lib/context";
   import { t } from "@/lib/runes/i18n.svelte";
@@ -11,7 +11,7 @@
   import { timeline, type TimelineItem } from "@web/store.ts";
   import { DEFAULT_TRANSCRIPT_REFRESH_COALESCE_MS } from "@web/transcript-window.ts";
   import TurnNavigator from "./turn-navigator.svelte";
-  import { TuiTranscript } from "./tui-transcript.svelte.ts";
+  import { TuiTranscript, type TranscriptScrollState } from "./tui-transcript.svelte.ts";
 
   /** The read-only Transcript view of a TUI Session (GH-7 plan §2.6, DESIGN §9): request/reply pages from the
    *  transcript file, the images of human prompts inside their messages, the shared timeline renderers and the Turn
@@ -35,8 +35,12 @@
     contextUsage?: ContextUsage;
     /** Reports the Transcript's own context usage up to the Session header (the separate Transcript header is gone). */
     onContextUsage?: (usage: ContextUsage | undefined) => void;
+    /** Saved reading position for this Session (in-memory workspace slice); restored once on mount/session change. */
+    savedScroll?: TranscriptScrollState;
+    /** Saves the reading position (top visible anchor + bottom-follow state). */
+    onScrollStateChange?: (state: TranscriptScrollState) => void;
   }
-  let { client, sessionId, tick, cwd, poll = false, visible = true, contextUsage, onContextUsage }: Props = $props();
+  let { client, sessionId, tick, cwd, poll = false, visible = true, contextUsage, onContextUsage, savedScroll, onScrollStateChange }: Props = $props();
   TranscriptSessionContext.set({
     get current() {
       return sessionId;
@@ -68,6 +72,8 @@
   let roundAgain = false;
   let dirty = true;
   let loadedSession = "";
+  let restoreTarget = $state<{ key: string; pinned: false } | undefined>();
+  let pendingRestore: TranscriptScrollState | undefined;
 
   const clearTimer = () => {
     if (timer !== undefined) {
@@ -83,6 +89,21 @@
     roundAgain = false;
     store.cancelPending();
   };
+  /** Reloads the saved anchored page through the existing anchor path; a stale/invalid anchor falls back to the newest page. */
+  const restoreAnchored = async (cl: Client, session: string, anchor: string, cwdNow?: string): Promise<void> => {
+    // Set the restore target before the anchored page's parts can mount the timeline (each tab stays unpinned).
+    restoreTarget = { key: anchor, pinned: false };
+    let ok = false;
+    try {
+      ok = await store.loadAnchor(cl, anchor, { cwd: cwdNow });
+    } catch {
+      ok = false;
+    }
+    if (ok && store.parts.some((p) => p.id === anchor)) return;
+    // A stale/invalid anchor falls back to the newest page with bottom-follow semantics.
+    restoreTarget = undefined;
+    await store.load(cl, session, { merge: false, cwd: cwdNow });
+  };
   const runRound = () => {
     timer = undefined;
     if (!visible || !sessionId) return;
@@ -92,7 +113,12 @@
     const myCwd = cwd;
     const myClient = client;
     const gen = ++inFlightGen;
-    const load = store.load(myClient, mySession, { merge: myTick > 0, cwd: myCwd });
+    const restore = pendingRestore;
+    pendingRestore = undefined;
+    const load =
+      restore && restore.pinned === false && restore.anchor
+        ? restoreAnchored(myClient, mySession, restore.anchor, myCwd)
+        : store.load(myClient, mySession, { merge: myTick > 0, cwd: myCwd });
     const prompts = store.loadPrompts(myClient, mySession, { cwd: myCwd });
     inFlight = Promise.all([load, prompts])
       .then(
@@ -162,6 +188,9 @@
       loadedSession = sid;
       cancelRound();
       store.reset(sid);
+      restoreTarget = undefined;
+      const saved = untrack(() => savedScroll);
+      pendingRestore = saved && saved.pinned === false && saved.anchor ? { anchor: saved.anchor, pinned: false } : undefined;
       lastVisible = shown;
       lastTick = tickNow;
       lastCwd = cwdNow;
@@ -289,6 +318,8 @@
           {markerKeys}
           onActiveMarker={(k) => (activeAnchorId = k)}
           onViewportAnchor={(k) => store.setViewportAnchor(k)}
+          onScrollStateChange={(state) => onScrollStateChange?.({ ...(state.anchor !== undefined && { anchor: state.anchor }), pinned: state.pinned })}
+          restore={restoreTarget}
           highlightKey={highlightId}
           {reveal}
           hasNewer={store.newer !== undefined}

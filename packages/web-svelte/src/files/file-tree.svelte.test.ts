@@ -654,6 +654,20 @@ it("right-click Copy on a selected row copies the whole selection; a selected fo
   expect(treeClipboard.get()?.items.map((i) => i.path)).toEqual(["/p/src"]);
 });
 
+it("restores expanded folders on mount and reports expanded changes for the session slice", async () => {
+  const onExpandedChange = vi.fn();
+  const t = await setup({ expandedDirs: new Set(["/p/src"]), onExpandedChange });
+  await wait();
+  expect(t.row("/p/src").getAttribute("aria-expanded")).toBe("true");
+  expect(t.row("/p/src/app.ts")).toBeTruthy();
+  expect(t.request.mock.calls.some(([m]) => m.type === "fs.list" && m.path === "/p/src")).toBe(true);
+  await click(t.row("/p/src"));
+  expect(t.row("/p/src").getAttribute("aria-expanded")).toBe("false");
+  expect([...onExpandedChange.mock.calls.at(-1)![0]]).toEqual([]);
+  await click(t.row("/p/src"));
+  expect([...onExpandedChange.mock.calls.at(-1)![0]]).toEqual(["/p/src"]);
+});
+
 it("a slow older folder list reply cannot overwrite newer entries or a newer error", { tags: ["regression"] }, async () => {
   const t = await setup();
   type Pending = { resolve: (r: { entries: { name: string; path: string; isDir: boolean }[] }) => void; reject: (e: unknown) => void };
