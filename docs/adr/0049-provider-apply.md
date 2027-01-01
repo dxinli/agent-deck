@@ -1,6 +1,6 @@
 # ADR-0049：Provider apply（浏览器选文件写入 Hub 的 CLI provider 配置）
 
-- 状态：accepted（2027-01-01）；实现中（Claude 与 Codex 端到端已实现，Pi 待后续切片）
+- 状态：accepted（2027-01-01）；已实现
 - 关联：修订 [ADR-0043](0043-external-provider.md) 第 1 条（“不写 CLI 的 provider 字段”限定为不管理/编辑 provider，新增用户显式触发的 Provider apply 写入层；检测与让位规则不变）与 [ADR-0014](0014-pi-cli-tui-sessions.md) C5（Pi `models.json` 在 Provider apply 下可写，其它情况仍严格只读）；沿用 [ADR-0015](0015-whole-machine-filesystem-trust.md)、[ADR-0023](0023-hub-attach-and-sides.md)、[ADR-0048](0048-side-full-support-and-discovery.md)；[CONTEXT.md](../../CONTEXT.md)
 
 ## 背景
@@ -38,6 +38,6 @@
 
 ## 后果
 
-- 文档：`CONTEXT.md` 新增 **Provider profile** 与 **Provider apply** 并更新 **External provider** 的关联；修订 ADR-0043、ADR-0014。实现时同步更新 `docs/reference/settings.md`、`docs/architecture/sessions.md`、`docs/architecture/protocol.md`。
-- 代码（待实现）：协议新增窄的 Provider apply 消息族（预览/应用；`hub` 路由，Remote browser 可发）；daemon 新增解析、字段提取、diff 与安全写入模块（复用 `codex-config.ts` 的 TOML 文本编辑风格与 `external-provider.ts` 的配置目录解析）；web 在 Settings › Files & Git 新增 Provider 区块与文件选择/预览/应用 UI；补 Claude/Codex/Pi 提取、拒绝非法输入、保留无关字段、原子写与备份、协议/信任边界测试。
+- 文档：`CONTEXT.md` 新增 **Provider profile** 与 **Provider apply** 并更新 **External provider** 的关联；修订 ADR-0043、ADR-0014；同步更新 `docs/reference/settings.md`、`docs/architecture/sessions.md`、`docs/architecture/protocol.md`。
+- 代码（已实现）：协议新增窄的 Provider apply 消息族（预览/应用；`hub` 路由，Remote browser 可发）；daemon 新增解析、字段提取、diff 与安全写入模块（复用 `codex-config.ts` 的 TOML 文本编辑风格与 `external-provider.ts` 的配置目录解析）；web 在 Settings › Files & Git 新增 Provider 区块与文件选择/预览/应用 UI；已补 Claude/Codex/Pi 提取、拒绝非法输入、保留无关字段、原子写与备份、协议/信任边界测试。
 - 不改变：外部工具仍是 provider 的编辑/存储方；运行中的 Session 不自动重启；ADR-0043 检测与让位、ADR-0014 其它 Pi 只读约束不变；Pi 不参与 external provider 判定。

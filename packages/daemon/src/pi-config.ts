@@ -1,8 +1,8 @@
 // The Pi CLI's config dialogs (ADR-0014): MCP servers through `pi mcp …` and the Pi mcp.json files, Pi packages through
 // `pi install/remove/list/update` and settings.json, and skills + prompt templates listed read-only from Pi's discovery
 // locations. The dialog wire shapes stay the same so the web UI needs no CLI branch. User-initiated MCP and package
-// edits are the only Pi config writes agent-deck performs (C5 exception in ADR-0014); session JSONL, auth.json,
-// models.json, trust.json and caches stay read-only.
+// edits here and explicit Provider apply (provider-apply.ts, ADR-0049) are the only Pi config writes agent-deck performs
+// (C5 exception in ADR-0014); session JSONL, auth.json, trust.json, mcp-auth.json, logs and caches stay read-only.
 import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";

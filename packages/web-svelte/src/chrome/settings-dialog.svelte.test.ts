@@ -184,6 +184,42 @@ describe("Settings dialog", () => {
     expect(calls.find((c) => c.type === "provider.apply")).toEqual({ type: "provider.apply", input: { cli: "codex", config, catalog } });
   });
 
+  it("Files & Git Provider section includes Pi and runs a Pi preview/apply through the dialog", async () => {
+    const preview = {
+      cli: "pi",
+      summary: { cli: "pi", files: ["models.json", "settings.json"], fields: 2, items: [{ key: "providers.shared.baseUrl", value: "https://new.example/v1" }, { key: "settings.defaultProvider", value: "shared" }] },
+      diff: [{ path: "providers.shared.baseUrl", change: "add", after: "https://new.example/v1" }, { path: "settings.defaultProvider", change: "update", before: "old", after: "shared" }],
+      changed: true,
+    };
+    const applied = { cli: "pi", changed: true, backups: ["models.json.x.bak"] };
+    const { q, pick, calls } = await render({
+      reply: (m: Request) => (m.type === "provider.preview" ? preview : m.type === "provider.apply" ? applied : undefined),
+    });
+    pick("files");
+    expect(q("settings-provider-pi")).not.toBeNull();
+    const models = JSON.stringify({ providers: { shared: { baseUrl: "https://new.example/v1" } } });
+    const settings = JSON.stringify({ defaultProvider: "shared" });
+    const modelsInput = q("settings-provider-pi-models") as HTMLInputElement;
+    Object.defineProperty(modelsInput, "files", { value: [new File([models], "models.json", { type: "application/json" })], configurable: true });
+    modelsInput.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => expect(calls.some((c) => c.type === "provider.preview")).toBe(true));
+    await vi.waitFor(() => expect(q("settings-provider-pi-diff")).not.toBeNull());
+    flushSync();
+    expect(calls.find((c) => c.type === "provider.preview")).toEqual({ type: "provider.preview", input: { cli: "pi", models } });
+
+    const settingsInput = q("settings-provider-pi-settings") as HTMLInputElement;
+    Object.defineProperty(settingsInput, "files", { value: [new File([settings], "settings.json", { type: "application/json" })], configurable: true });
+    settingsInput.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => expect(calls.filter((c) => c.type === "provider.preview")).toHaveLength(2));
+    await vi.waitFor(() => expect((q("settings-provider-pi-apply") as HTMLButtonElement).disabled).toBe(false));
+    flushSync();
+    expect(calls.filter((c) => c.type === "provider.preview")[1]).toEqual({ type: "provider.preview", input: { cli: "pi", models, settings } });
+    q("settings-provider-pi-apply")!.click();
+    await vi.waitFor(() => expect(calls.some((c) => c.type === "provider.apply")).toBe(true));
+    await vi.waitFor(() => expect(q("settings-provider-pi-result")).not.toBeNull());
+    expect(calls.find((c) => c.type === "provider.apply")).toEqual({ type: "provider.apply", input: { cli: "pi", models, settings } });
+  });
+
   it("a switch saves its own patch; a refused save shows the daemon's error in a banner", async () => {
     const { q, pick, calls, props } = await render();
     pick("general");

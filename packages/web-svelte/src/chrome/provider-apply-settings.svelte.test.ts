@@ -37,12 +37,40 @@ const CODEX_PREVIEW: ProviderApplyPreviewResult = {
 };
 const CODEX_APPLIED: ProviderApplyResult = { cli: "codex", changed: true, backups: ["config.toml.2027-01-01T00-00-00-000Z.bak"] };
 
+const PI_MODELS = JSON.stringify({ providers: { shared: { baseUrl: "https://new.example/v1", apiKey: "sk-pi-secret-999" } } });
+const PI_SETTINGS = JSON.stringify({ defaultProvider: "shared", defaultModel: "new-model", enabledModels: ["new-model"] });
+const PI_PREVIEW: ProviderApplyPreviewResult = {
+  cli: "pi",
+  summary: {
+    cli: "pi",
+    files: ["models.json", "settings.json"],
+    fields: 3,
+    items: [
+      { key: "providers.shared.baseUrl", value: "https://new.example/v1" },
+      { key: "providers.shared.apiKey", value: "***", secret: true },
+      { key: "settings.defaultProvider", value: "shared" },
+    ],
+  },
+  diff: [
+    { path: "providers.shared.baseUrl", change: "add", after: "https://new.example/v1" },
+    { path: "settings.defaultProvider", change: "update", before: "old", after: "shared" },
+  ],
+  changed: true,
+};
+const PI_APPLIED: ProviderApplyResult = { cli: "pi", changed: true, backups: ["models.json.2027-01-01T00-00-00-000Z.bak"] };
+
 function setup(handler?: (msg: any) => unknown) {
   const request = vi.fn(async (msg: any) => {
     const r = handler?.(msg);
     if (r !== undefined) return r;
-    if (msg.type === "provider.preview") return msg.input?.cli === "codex" ? CODEX_PREVIEW : PREVIEW;
-    return msg.input?.cli === "codex" ? CODEX_APPLIED : APPLIED;
+    if (msg.type === "provider.preview") {
+      if (msg.input?.cli === "codex") return CODEX_PREVIEW;
+      if (msg.input?.cli === "pi") return PI_PREVIEW;
+      return PREVIEW;
+    }
+    if (msg.input?.cli === "codex") return CODEX_APPLIED;
+    if (msg.input?.cli === "pi") return PI_APPLIED;
+    return APPLIED;
   });
   view?.unmount();
   view = render(ProviderApply, { request });
@@ -60,6 +88,8 @@ async function chooseInput(id: string, text: string, name: string, type = "text/
 const chooseCodexConfig = (text: string) => chooseInput("settings-provider-codex-config", text, "config.toml", "text/plain");
 const chooseCodexCatalog = (text: string) =>
   chooseInput("settings-provider-codex-catalog", text, "cc-switch-model-catalog.json", "application/json");
+const choosePiModels = (text = PI_MODELS) => chooseInput("settings-provider-pi-models", text, "models.json", "application/json");
+const choosePiSettings = (text = PI_SETTINGS) => chooseInput("settings-provider-pi-settings", text, "settings.json", "application/json");
 
 async function chooseFile(text: string, name = "settings.json") {
   const input = q<HTMLInputElement>("settings-provider-claude-file")!;
@@ -308,5 +338,143 @@ describe("Provider apply settings section: Codex", () => {
     expect(request.mock.calls[3]![0]).toEqual({ type: "provider.preview", input: { cli: "codex", config: CODEX_CONFIG, catalog: CODEX_CATALOG } });
     await vi.waitFor(() => expect(q("settings-provider-codex-diff-empty")).not.toBeNull());
     expect(q<HTMLButtonElement>("settings-provider-codex-apply")!.disabled).toBe(true);
+  });
+});
+
+describe("Provider apply settings section: Pi", () => {
+  it("shows a Pi block with models.json and optional settings.json inputs and a disabled Apply", () => {
+    setup();
+    const pi = q("settings-provider-pi")!;
+    expect(pi).not.toBeNull();
+    expect(pi.textContent).toContain("models.json");
+    expect(pi.textContent).toContain("settings.json");
+    expect(q("settings-provider-pi-models")).not.toBeNull();
+    expect(q("settings-provider-pi-settings")).not.toBeNull();
+    expect(q<HTMLButtonElement>("settings-provider-pi-apply")!.disabled).toBe(true);
+    expect(q("settings-provider-pi-preview")).toBeNull();
+  });
+
+  it("picks models.json, previews the Pi profile and applies the same content", async () => {
+    const { request } = setup();
+    await choosePiModels();
+    await vi.waitFor(() => expect(q("settings-provider-pi-preview")).not.toBeNull());
+    expect(request).toHaveBeenCalledWith({ type: "provider.preview", input: { cli: "pi", models: PI_MODELS } });
+    expect(q("settings-provider-pi-summary")!.textContent).toContain("providers.shared.baseUrl");
+    expect(q("settings-provider-pi-summary")!.textContent).toContain("https://new.example/v1");
+    expect(q("settings-provider-pi-diff")!.textContent).toContain("providers.shared.baseUrl");
+    expect(q<HTMLButtonElement>("settings-provider-pi-apply")!.disabled).toBe(false);
+    expect(q("settings-provider-pi-error")).toBeNull();
+
+    q<HTMLButtonElement>("settings-provider-pi-apply")!.click();
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    expect(request.mock.calls[1]![0]).toEqual({ type: "provider.apply", input: { cli: "pi", models: PI_MODELS } });
+    await vi.waitFor(() => expect(q("settings-provider-pi-result")).not.toBeNull());
+    expect(q("settings-provider-pi-result")!.textContent).toContain("Applied to the Pi config");
+    expect(q<HTMLButtonElement>("settings-provider-pi-apply")!.disabled).toBe(true);
+    expect(q("settings-provider-pi-preview-again")).not.toBeNull();
+  });
+
+  it("re-previews with the optional settings.json and applies models and settings together", async () => {
+    const { request } = setup();
+    await choosePiModels();
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    await choosePiSettings();
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    expect(request.mock.calls[1]![0]).toEqual({ type: "provider.preview", input: { cli: "pi", models: PI_MODELS, settings: PI_SETTINGS } });
+    await vi.waitFor(() => expect(q("settings-provider-pi-preview")).not.toBeNull());
+    expect(q("settings-provider-pi-settings-filename")!.textContent).toContain("settings.json");
+    expect(q("settings-provider-pi-summary")!.textContent).toContain("settings.defaultProvider");
+    expect(q("settings-provider-pi-diff")!.textContent).toContain("settings.defaultProvider");
+    expect(q<HTMLButtonElement>("settings-provider-pi-apply")!.disabled).toBe(false);
+
+    q<HTMLButtonElement>("settings-provider-pi-apply")!.click();
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(3));
+    expect(request.mock.calls[2]![0]).toEqual({ type: "provider.apply", input: { cli: "pi", models: PI_MODELS, settings: PI_SETTINGS } });
+    await vi.waitFor(() => expect(q("settings-provider-pi-result")).not.toBeNull());
+  });
+
+  it("holds a settings.json selected before models.json and includes it once models are picked", async () => {
+    const { request } = setup();
+    await choosePiSettings();
+    expect(request).not.toHaveBeenCalled();
+    expect(q("settings-provider-pi-settings-filename")!.textContent).toContain("settings.json");
+    expect(q<HTMLButtonElement>("settings-provider-pi-apply")!.disabled).toBe(true);
+    await choosePiModels();
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    expect(request.mock.calls[0]![0]).toEqual({ type: "provider.preview", input: { cli: "pi", models: PI_MODELS, settings: PI_SETTINGS } });
+    await vi.waitFor(() => expect(q("settings-provider-pi-preview")).not.toBeNull());
+  });
+
+  it("shows the daemon's Pi validation error and keeps Apply disabled", async () => {
+    setup((msg) => {
+      if (msg.type !== "provider.preview" || msg.input?.cli !== "pi") return undefined;
+      throw Object.assign(new Error("Pi models.json must contain a providers object"), { code: "bad_provider" });
+    });
+    await choosePiModels("{}");
+    await vi.waitFor(() => expect(q("settings-provider-pi-error")).not.toBeNull());
+    const err = q("settings-provider-pi-error")!;
+    expect(err.getAttribute("role")).toBe("alert");
+    expect(err.textContent).toContain("must contain a providers object");
+    expect(q<HTMLButtonElement>("settings-provider-pi-apply")!.disabled).toBe(true);
+    expect(q("settings-provider-pi-preview")).toBeNull();
+  });
+
+  it("disables Pi Apply when the diff is empty", async () => {
+    setup((msg) => (msg.type === "provider.preview" && msg.input?.cli === "pi" ? { ...PI_PREVIEW, diff: [], changed: false } : undefined));
+    await choosePiModels();
+    await vi.waitFor(() => expect(q("settings-provider-pi-diff-empty")).not.toBeNull());
+    expect(q("settings-provider-pi-diff-empty")!.textContent).toContain("already matches");
+    expect(q<HTMLButtonElement>("settings-provider-pi-apply")!.disabled).toBe(true);
+  });
+
+  it("refuses oversized Pi models and settings files locally without sending a preview", async () => {
+    const { request } = setup();
+    await choosePiModels("x".repeat(MAX_PROVIDER_APPLY_BYTES + 1));
+    expect(q("settings-provider-pi-error")!.textContent).toContain("larger than the Provider apply limit");
+    expect(request).not.toHaveBeenCalled();
+    expect(q<HTMLButtonElement>("settings-provider-pi-apply")!.disabled).toBe(true);
+
+    await choosePiModels();
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    await choosePiSettings("x".repeat(MAX_PROVIDER_APPLY_BYTES + 1));
+    expect(q("settings-provider-pi-error")!.textContent).toContain("larger than the Provider apply limit");
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(q<HTMLButtonElement>("settings-provider-pi-apply")!.disabled).toBe(true);
+  });
+
+  it("keeps Pi preview and Apply state independent from Claude and Codex", async () => {
+    const { request } = setup();
+    await chooseFile(JSON.stringify({ env: { A: "1" } }));
+    await vi.waitFor(() => expect(q("settings-provider-claude-preview")).not.toBeNull());
+    await chooseCodexConfig(CODEX_CONFIG);
+    await vi.waitFor(() => expect(q("settings-provider-codex-preview")).not.toBeNull());
+    await choosePiModels();
+    await vi.waitFor(() => expect(q("settings-provider-pi-preview")).not.toBeNull());
+    q<HTMLButtonElement>("settings-provider-pi-apply")!.click();
+    await vi.waitFor(() => expect(q("settings-provider-pi-result")).not.toBeNull());
+    expect(q("settings-provider-claude-result")).toBeNull();
+    expect(q("settings-provider-codex-result")).toBeNull();
+    expect(q<HTMLButtonElement>("settings-provider-claude-apply")!.disabled).toBe(false);
+    expect(q<HTMLButtonElement>("settings-provider-codex-apply")!.disabled).toBe(false);
+    expect(request.mock.calls.filter((c) => c[0].type === "provider.apply")).toEqual([[{ type: "provider.apply", input: { cli: "pi", models: PI_MODELS } }]]);
+  });
+
+  it("preview again after Pi Apply re-sends models and settings and shows the empty diff", async () => {
+    let piPreviews = 0;
+    const { request } = setup((msg) => {
+      if (msg.type !== "provider.preview" || msg.input?.cli !== "pi") return undefined;
+      return ++piPreviews <= 2 ? PI_PREVIEW : { ...PI_PREVIEW, diff: [], changed: false };
+    });
+    await choosePiModels();
+    await vi.waitFor(() => expect(q<HTMLButtonElement>("settings-provider-pi-apply")!.disabled).toBe(false));
+    await choosePiSettings();
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    q<HTMLButtonElement>("settings-provider-pi-apply")!.click();
+    await vi.waitFor(() => expect(q("settings-provider-pi-preview-again")).not.toBeNull());
+    q("settings-provider-pi-preview-again")!.click();
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(4));
+    expect(request.mock.calls[3]![0]).toEqual({ type: "provider.preview", input: { cli: "pi", models: PI_MODELS, settings: PI_SETTINGS } });
+    await vi.waitFor(() => expect(q("settings-provider-pi-diff-empty")).not.toBeNull());
+    expect(q<HTMLButtonElement>("settings-provider-pi-apply")!.disabled).toBe(true);
   });
 });

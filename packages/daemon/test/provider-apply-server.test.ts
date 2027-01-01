@@ -837,6 +837,483 @@ model = "gpt-5-mini"
   });
 });
 
+const piModelsTarget = () => join(piAgentDir, "models.json");
+const piSettingsTarget = () => join(piAgentDir, "settings.json");
+const piFileNames = () => readdirSync(piAgentDir);
+
+const PI_MODELS_TARGET = `${JSON.stringify(
+  {
+    $schema: "https://pi.example/models.schema.json",
+    providers: {
+      "hub-only": { name: "Hub Only", baseUrl: "https://hub.example/v1", api: "openai-completions", models: [{ id: "hub-model", contextWindow: 1000 }] },
+      shared: { name: "Old Shared", baseUrl: "https://old.example/v1", api: "openai-completions", apiKey: "sk-pi-old-secret-111", models: [{ id: "old-model" }] },
+    },
+  },
+  null,
+  2,
+)}\n`;
+
+const PI_MODELS_UPLOAD = JSON.stringify({
+  $schema: "https://ignored.example/schema.json",
+  providers: {
+    shared: {
+      name: "New Shared",
+      baseUrl: "https://new.example/v1",
+      api: "openai-completions",
+      apiKey: "sk-pi-secret-999",
+      headers: { Authorization: "Bearer pi-header-secret-999" },
+      models: [{ id: "new-model", name: "New Model", contextWindow: 200000 }],
+    },
+    "new-provider": { name: "New Provider", baseUrl: "https://new-provider.example/v1", apiKey: "sk-pi-new-secret-999" },
+  },
+});
+
+const PI_SETTINGS_TARGET = `${JSON.stringify(
+  {
+    theme: "dark",
+    packages: ["npm:@example/pi-tools@1.0.0"],
+    sessionDir: "custom-sessions",
+    defaultProvider: "old-provider",
+    defaultModel: "old-model",
+    enabledModels: ["old-model"],
+  },
+  null,
+  2,
+)}\n`;
+
+const PI_SETTINGS_UPLOAD = JSON.stringify({
+  defaultProvider: "shared",
+  defaultModel: "new-model",
+  enabledModels: ["new-model"],
+  packages: ["npm:@example/ignored@9.9.9"],
+  sessionDir: "ignored-sessions",
+});
+
+describe("Provider apply: Pi", () => {
+  it("previews and merges providers (override same key, keep Hub-only) and the three optional settings fields", async () => {
+    const c = await client();
+    const spies = [vi.spyOn(console, "error"), vi.spyOn(console, "log"), vi.spyOn(console, "warn")].map((s) => s.mockImplementation(() => {}));
+    try {
+      writeFileSync(piModelsTarget(), PI_MODELS_TARGET);
+      writeFileSync(piSettingsTarget(), PI_SETTINGS_TARGET);
+      const preview = await c.req({ type: "provider.preview", input: { cli: "pi", models: PI_MODELS_UPLOAD, settings: PI_SETTINGS_UPLOAD } });
+      expect(preview.type, JSON.stringify(preview)).toBe("reply");
+      expect(preview.result.cli).toBe("pi");
+      expect(preview.result.summary).toMatchObject({ cli: "pi", files: ["models.json", "settings.json"] });
+      expect(preview.result.summary.items).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ key: "providers.shared.baseUrl", value: "https://new.example/v1" }),
+          expect.objectContaining({ key: "providers.shared.apiKey", value: "***", secret: true }),
+          expect.objectContaining({ key: "providers.shared.headers.Authorization", value: "***", secret: true }),
+          expect.objectContaining({ key: "providers.new-provider.name", value: "New Provider" }),
+          expect.objectContaining({ key: "settings.defaultProvider", value: "shared" }),
+          expect.objectContaining({ key: "settings.defaultModel", value: "new-model" }),
+          expect.objectContaining({ key: "settings.enabledModels", value: '["new-model"]' }),
+        ]),
+      );
+      expect(preview.result.diff).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ path: "providers.shared.name", change: "update", before: "Old Shared", after: "New Shared" }),
+          expect.objectContaining({ path: "providers.shared.baseUrl", change: "update", before: "https://old.example/v1", after: "https://new.example/v1" }),
+          expect.objectContaining({ path: "providers.shared.apiKey", change: "update", before: "***", after: "***", secret: true }),
+          expect.objectContaining({ path: "providers.shared.headers.Authorization", change: "add", after: "***", secret: true }),
+          expect.objectContaining({ path: "providers.shared.models.0.id", change: "update", before: "old-model", after: "new-model" }),
+          expect.objectContaining({ path: "providers.new-provider.baseUrl", change: "add", after: "https://new-provider.example/v1" }),
+          expect.objectContaining({ path: "providers.new-provider.apiKey", change: "add", after: "***", secret: true }),
+          expect.objectContaining({ path: "settings.defaultProvider", change: "update", before: "old-provider", after: "shared" }),
+          expect.objectContaining({ path: "settings.defaultModel", change: "update", before: "old-model", after: "new-model" }),
+          expect.objectContaining({ path: "settings.enabledModels", change: "update", before: '["old-model"]', after: '["new-model"]' }),
+        ]),
+      );
+      expect(preview.result.diff.some((d: { path: string }) => d.path.includes("hub-only") || d.path.includes("theme") || d.path.includes("packages") || d.path.includes("sessionDir"))).toBe(false);
+      expect(preview.result.changed).toBe(true);
+      expect(JSON.stringify(preview)).not.toContain("sk-pi-secret-999");
+      expect(JSON.stringify(preview)).not.toContain("sk-pi-new-secret-999");
+      expect(JSON.stringify(preview)).not.toContain("pi-header-secret-999");
+      expect(JSON.stringify(preview)).not.toContain("sk-pi-old-secret-111");
+      expect(readFileSync(piModelsTarget(), "utf8")).toBe(PI_MODELS_TARGET);
+      expect(readFileSync(piSettingsTarget(), "utf8")).toBe(PI_SETTINGS_TARGET);
+      expect(piFileNames().sort()).toEqual(["models.json", "settings.json"]);
+
+      const applied = await c.req({ type: "provider.apply", input: { cli: "pi", models: PI_MODELS_UPLOAD, settings: PI_SETTINGS_UPLOAD } });
+      expect(applied).toMatchObject({ type: "reply", result: { cli: "pi", changed: true } });
+      expect(applied.result.backups).toHaveLength(2);
+      expect(JSON.stringify(applied)).not.toContain("sk-pi-secret-999");
+      expect(JSON.parse(readFileSync(piModelsTarget(), "utf8"))).toEqual({
+        $schema: "https://pi.example/models.schema.json",
+        providers: {
+          "hub-only": { name: "Hub Only", baseUrl: "https://hub.example/v1", api: "openai-completions", models: [{ id: "hub-model", contextWindow: 1000 }] },
+          shared: {
+            name: "New Shared",
+            baseUrl: "https://new.example/v1",
+            api: "openai-completions",
+            apiKey: "sk-pi-secret-999",
+            headers: { Authorization: "Bearer pi-header-secret-999" },
+            models: [{ id: "new-model", name: "New Model", contextWindow: 200000 }],
+          },
+          "new-provider": { name: "New Provider", baseUrl: "https://new-provider.example/v1", apiKey: "sk-pi-new-secret-999" },
+        },
+      });
+      expect(JSON.parse(readFileSync(piSettingsTarget(), "utf8"))).toEqual({
+        theme: "dark",
+        packages: ["npm:@example/pi-tools@1.0.0"],
+        sessionDir: "custom-sessions",
+        defaultProvider: "shared",
+        defaultModel: "new-model",
+        enabledModels: ["new-model"],
+      });
+      const backups = applied.result.backups as string[];
+      const modelsBackup = backups.find((n) => n.startsWith("models.json."))!;
+      const settingsBackup = backups.find((n) => n.startsWith("settings.json."))!;
+      expect(modelsBackup).toMatch(/^models\.json\.\d{4}-\d{2}-\d{2}T.*\.bak$/);
+      expect(settingsBackup).toMatch(/^settings\.json\.\d{4}-\d{2}-\d{2}T.*\.bak$/);
+      expect(readFileSync(join(piAgentDir, modelsBackup), "utf8")).toBe(PI_MODELS_TARGET);
+      expect(readFileSync(join(piAgentDir, settingsBackup), "utf8")).toBe(PI_SETTINGS_TARGET);
+      expect(piFileNames().some((n) => n.endsWith(".tmp"))).toBe(false);
+      if (posix) {
+        for (const n of ["models.json", "settings.json", modelsBackup, settingsBackup]) expect(statSync(join(piAgentDir, n)).mode & 0o777).toBe(0o600);
+      }
+      for (const spy of spies) expect(spy.mock.calls.flat().map(String).join(" ")).not.toContain("sk-pi-secret-999");
+      expect(existsSync(appSettingsFile) ? readFileSync(appSettingsFile, "utf8") : "").not.toContain("sk-pi-secret-999");
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+      c.close();
+    }
+  });
+
+  it("creates missing models.json and settings.json with 0600 and only creates settings when a merged field is present", async () => {
+    const c = await client();
+    try {
+      const models = JSON.stringify({ providers: { p: { name: "P", baseUrl: "https://p.example/v1", apiKey: "sk-pi-secret-999" } } });
+      const first = await c.req({ type: "provider.apply", input: { cli: "pi", models, settings: JSON.stringify({ defaultProvider: "p" }) } });
+      expect(first).toMatchObject({ type: "reply", result: { cli: "pi", changed: true, backups: [] } });
+      expect(JSON.parse(readFileSync(piModelsTarget(), "utf8"))).toEqual({ providers: { p: { name: "P", baseUrl: "https://p.example/v1", apiKey: "sk-pi-secret-999" } } });
+      expect(JSON.parse(readFileSync(piSettingsTarget(), "utf8"))).toEqual({ defaultProvider: "p" });
+      if (posix) {
+        expect(statSync(piModelsTarget()).mode & 0o777).toBe(0o600);
+        expect(statSync(piSettingsTarget()).mode & 0o777).toBe(0o600);
+      }
+
+      rmSync(piModelsTarget());
+      rmSync(piSettingsTarget());
+      const second = await c.req({ type: "provider.apply", input: { cli: "pi", models } });
+      expect(second).toMatchObject({ type: "reply", result: { cli: "pi", changed: true, backups: [] } });
+      expect(piFileNames()).toEqual(["models.json"]);
+
+      const third = await c.req({ type: "provider.apply", input: { cli: "pi", models, settings: JSON.stringify({ packages: ["ignored"] }) } });
+      expect(third).toMatchObject({ type: "reply", result: { cli: "pi", changed: false, backups: [] } });
+      expect(piFileNames()).toEqual(["models.json"]);
+      const preview = await c.req({ type: "provider.preview", input: { cli: "pi", models, settings: "{}" } });
+      expect(preview).toMatchObject({ type: "reply", result: { diff: [], changed: false } });
+    } finally {
+      c.close();
+    }
+  });
+
+  it("merges only uploaded settings fields, keeps other Hub settings and ignores settings when not uploaded (other Pi files stay read-only)", async () => {
+    const c = await client();
+    try {
+      const models = JSON.stringify({ providers: { shared: { baseUrl: "https://new.example/v1" } } });
+      writeFileSync(piModelsTarget(), models);
+      writeFileSync(piSettingsTarget(), PI_SETTINGS_TARGET);
+      const uploadedSettings = JSON.stringify({ defaultModel: "only-model", packages: ["ignored"] });
+      const preview = await c.req({ type: "provider.preview", input: { cli: "pi", models, settings: uploadedSettings } });
+      expect(preview.result.diff).toEqual([expect.objectContaining({ path: "settings.defaultModel", change: "update", before: "old-model", after: "only-model" })]);
+      expect(preview.result.summary.files).toEqual(["models.json", "settings.json"]);
+      const applied = await c.req({ type: "provider.apply", input: { cli: "pi", models, settings: uploadedSettings } });
+      expect(applied).toMatchObject({ type: "reply", result: { cli: "pi", changed: true } });
+      expect(JSON.parse(readFileSync(piSettingsTarget(), "utf8"))).toEqual({
+        theme: "dark",
+        packages: ["npm:@example/pi-tools@1.0.0"],
+        sessionDir: "custom-sessions",
+        defaultProvider: "old-provider",
+        defaultModel: "only-model",
+        enabledModels: ["old-model"],
+      });
+      const backups = applied.result.backups as string[];
+      expect(backups).toHaveLength(1);
+      expect(backups[0]).toMatch(/^settings\.json\./);
+
+      // Without a settings upload the malformed settings target is neither read nor written; other Pi files are untouched.
+      writeFileSync(piModelsTarget(), PI_MODELS_TARGET);
+      writeFileSync(piSettingsTarget(), "{broken");
+      const other = {
+        "auth.json": JSON.stringify({ token: "sk-pi-auth-keep-1" }),
+        "trust.json": JSON.stringify({ trusted: ["/repo"] }),
+        "mcp-auth.json": JSON.stringify({ srv: { accessToken: "sk-pi-mcp-keep-1" } }),
+      };
+      for (const [name, text] of Object.entries(other)) writeFileSync(join(piAgentDir, name), text);
+      const before = new Map([...Object.keys(other), "settings.json"].map((name) => [name, readFileSync(join(piAgentDir, name), "utf8")]));
+      const previewModelsOnly = await c.req({ type: "provider.preview", input: { cli: "pi", models: PI_MODELS_UPLOAD } });
+      expect(previewModelsOnly.type, JSON.stringify(previewModelsOnly)).toBe("reply");
+      expect(previewModelsOnly.result.summary.files).toEqual(["models.json"]);
+      expect(previewModelsOnly.result.diff.some((d: { path: string }) => d.path.startsWith("settings."))).toBe(false);
+      const appliedModelsOnly = await c.req({ type: "provider.apply", input: { cli: "pi", models: PI_MODELS_UPLOAD } });
+      expect(appliedModelsOnly).toMatchObject({ type: "reply", result: { cli: "pi", changed: true } });
+      expect(appliedModelsOnly.result.backups).toHaveLength(1);
+      expect(appliedModelsOnly.result.backups[0]).toMatch(/^models\.json\./);
+      for (const [name, text] of before) expect(readFileSync(join(piAgentDir, name), "utf8"), name).toBe(text);
+      expect(readFileSync(piModelsTarget(), "utf8")).not.toBe(PI_MODELS_TARGET);
+    } finally {
+      c.close();
+    }
+  });
+
+  it("writes and backs up only the changed file and is idempotent on repeat", async () => {
+    const c = await client();
+    try {
+      const first = await c.req({ type: "provider.apply", input: { cli: "pi", models: PI_MODELS_UPLOAD, settings: PI_SETTINGS_UPLOAD } });
+      expect(first).toMatchObject({ type: "reply", result: { cli: "pi", changed: true, backups: [] } });
+      const old = new Date("2020-01-01T00:00:00.000Z");
+      utimesSync(piModelsTarget(), old, old);
+      utimesSync(piSettingsTarget(), old, old);
+      const modelsMtime = statSync(piModelsTarget()).mtimeMs;
+      const settingsMtime = statSync(piSettingsTarget()).mtimeMs;
+      const again = await c.req({ type: "provider.preview", input: { cli: "pi", models: PI_MODELS_UPLOAD, settings: PI_SETTINGS_UPLOAD } });
+      expect(again).toMatchObject({ type: "reply", result: { diff: [], changed: false } });
+      const noop = await c.req({ type: "provider.apply", input: { cli: "pi", models: PI_MODELS_UPLOAD, settings: PI_SETTINGS_UPLOAD } });
+      expect(noop).toMatchObject({ type: "reply", result: { cli: "pi", changed: false, backups: [] } });
+      expect(statSync(piModelsTarget()).mtimeMs).toBe(modelsMtime);
+      expect(statSync(piSettingsTarget()).mtimeMs).toBe(settingsMtime);
+      expect(piFileNames().sort()).toEqual(["models.json", "settings.json"]);
+
+      const settingsOnly = await c.req({ type: "provider.apply", input: { cli: "pi", models: PI_MODELS_UPLOAD, settings: JSON.stringify({ defaultModel: "another-model" }) } });
+      expect(settingsOnly).toMatchObject({ type: "reply", result: { cli: "pi", changed: true } });
+      expect(settingsOnly.result.backups).toHaveLength(1);
+      expect(settingsOnly.result.backups[0]).toMatch(/^settings\.json\./);
+      expect(statSync(piModelsTarget()).mtimeMs).toBe(modelsMtime);
+      expect(JSON.parse(readFileSync(piSettingsTarget(), "utf8")).defaultModel).toBe("another-model");
+
+      utimesSync(piSettingsTarget(), old, old);
+      const newSettingsMtime = statSync(piSettingsTarget()).mtimeMs;
+      const uploaded = JSON.parse(PI_MODELS_UPLOAD) as { providers: Record<string, unknown> };
+      const newModels = JSON.stringify({ providers: { ...uploaded.providers, "new-provider": { name: "Updated", baseUrl: "https://updated.example/v1" } } });
+      const modelsOnly = await c.req({ type: "provider.apply", input: { cli: "pi", models: newModels } });
+      expect(modelsOnly).toMatchObject({ type: "reply", result: { cli: "pi", changed: true } });
+      expect(modelsOnly.result.backups).toHaveLength(1);
+      expect(modelsOnly.result.backups[0]).toMatch(/^models\.json\./);
+      expect(statSync(piSettingsTarget()).mtimeMs).toBe(newSettingsMtime);
+    } finally {
+      c.close();
+    }
+  });
+
+  it.each([
+    ["invalid JSON", "{not json sk-pi-secret-999"],
+    ["a non-object JSON value", JSON.stringify([])],
+    ["missing providers", JSON.stringify({ $schema: "x" })],
+    ["null providers", JSON.stringify({ providers: null })],
+    ["array providers", JSON.stringify({ providers: [] })],
+    ["string providers", JSON.stringify({ providers: "sk-pi-secret-999" })],
+    ["a provider entry that is not an object", JSON.stringify({ providers: { bad: "nope" } })],
+    ["a provider entry that is an array", JSON.stringify({ providers: { bad: [] } })],
+    ["provider models that are not an array", JSON.stringify({ providers: { bad: { models: {} } } })],
+    ["a model entry that is not an object", JSON.stringify({ providers: { bad: { models: ["m"] } } })],
+    ["a model entry missing id", JSON.stringify({ providers: { bad: { models: [{ name: "M" }] } } })],
+    ["a model entry with a non-string id", JSON.stringify({ providers: { bad: { models: [{ id: 7 }] } } })],
+    ["a model entry with an empty id", JSON.stringify({ providers: { bad: { models: [{ id: "" }] } } })],
+    ["a non-string provider baseUrl", JSON.stringify({ providers: { bad: { baseUrl: 7 } } })],
+    ["a non-string provider apiKey", JSON.stringify({ providers: { bad: { apiKey: 7 } } })],
+    ["provider headers that are not an object", JSON.stringify({ providers: { bad: { headers: "x" } } })],
+    ["non-string provider header values", JSON.stringify({ providers: { bad: { headers: { Authorization: 7 } } } })],
+    ["a non-boolean provider authHeader", JSON.stringify({ providers: { bad: { authHeader: "yes" } } })],
+    ["a non-positive model contextWindow", JSON.stringify({ providers: { bad: { models: [{ id: "m", contextWindow: 0 }] } } })],
+    ["a non-boolean model reasoning", JSON.stringify({ providers: { bad: { models: [{ id: "m", reasoning: "yes" }] } } })],
+    ["model input with an unknown modality", JSON.stringify({ providers: { bad: { models: [{ id: "m", input: ["pdf"] }] } } })],
+    ["model headers with non-string values", JSON.stringify({ providers: { bad: { models: [{ id: "m", headers: { Authorization: 7 } }] } } })],
+  ])("rejects invalid Pi models.json (%s) without touching targets or echoing secrets", async (_label, models) => {
+    const c = await client();
+    const spies = [vi.spyOn(console, "error"), vi.spyOn(console, "log"), vi.spyOn(console, "warn")].map((s) => s.mockImplementation(() => {}));
+    try {
+      const oldModels = JSON.stringify({ providers: { keep: { baseUrl: "https://keep.example/v1" } } });
+      const oldSettings = JSON.stringify({ defaultProvider: "keep" });
+      writeFileSync(piModelsTarget(), oldModels);
+      writeFileSync(piSettingsTarget(), oldSettings);
+      const settings = JSON.stringify({ defaultProvider: "changed" });
+      const preview = await c.req({ type: "provider.preview", input: { cli: "pi", models, settings } });
+      expect(preview).toMatchObject({ type: "error", code: "bad_provider" });
+      expect(JSON.stringify(preview)).not.toContain("sk-pi-secret-999");
+      const applied = await c.req({ type: "provider.apply", input: { cli: "pi", models, settings } });
+      expect(applied).toMatchObject({ type: "error", code: "bad_provider" });
+      expect(JSON.stringify(applied)).not.toContain("sk-pi-secret-999");
+      for (const spy of spies) expect(spy.mock.calls.flat().map(String).join(" ")).not.toContain("sk-pi-secret-999");
+      expect(readFileSync(piModelsTarget(), "utf8")).toBe(oldModels);
+      expect(readFileSync(piSettingsTarget(), "utf8")).toBe(oldSettings);
+      expect(piFileNames().sort()).toEqual(["models.json", "settings.json"]);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+      c.close();
+    }
+  });
+
+  it.each([
+    ["invalid JSON", "{not json sk-pi-secret-999"],
+    ["a non-object JSON value", JSON.stringify(["x"])],
+    ["a non-string defaultProvider", JSON.stringify({ defaultProvider: 7 })],
+    ["null defaultModel", JSON.stringify({ defaultModel: null })],
+    ["non-string enabledModels", JSON.stringify({ enabledModels: "m1" })],
+    ["enabledModels with a non-string element", JSON.stringify({ enabledModels: ["m1", 7] })],
+  ])("rejects invalid Pi settings.json (%s) without touching either target", async (_label, settings) => {
+    const c = await client();
+    try {
+      const oldModels = JSON.stringify({ providers: { keep: { baseUrl: "https://keep.example/v1" } } });
+      const oldSettings = JSON.stringify({ defaultProvider: "keep" });
+      writeFileSync(piModelsTarget(), oldModels);
+      writeFileSync(piSettingsTarget(), oldSettings);
+      const models = JSON.stringify({ providers: { shared: { baseUrl: "https://new.example/v1" } } });
+      const preview = await c.req({ type: "provider.preview", input: { cli: "pi", models, settings } });
+      expect(preview).toMatchObject({ type: "error", code: "bad_provider" });
+      expect(JSON.stringify(preview)).not.toContain("sk-pi-secret-999");
+      const applied = await c.req({ type: "provider.apply", input: { cli: "pi", models, settings } });
+      expect(applied).toMatchObject({ type: "error", code: "bad_provider" });
+      expect(JSON.stringify(applied)).not.toContain("sk-pi-secret-999");
+      expect(readFileSync(piModelsTarget(), "utf8")).toBe(oldModels);
+      expect(readFileSync(piSettingsTarget(), "utf8")).toBe(oldSettings);
+      expect(piFileNames().sort()).toEqual(["models.json", "settings.json"]);
+    } finally {
+      c.close();
+    }
+  });
+
+  it("refuses malformed or incompatible Hub Pi targets and leaves them unchanged", async () => {
+    const c = await client();
+    try {
+      const modelsUpload = JSON.stringify({ providers: { shared: { baseUrl: "https://new.example/v1" } } });
+      const settingsUpload = JSON.stringify({ defaultProvider: "shared" });
+      for (const old of [
+        "{broken",
+        "[]",
+        JSON.stringify({ providers: "bad" }),
+        JSON.stringify({ providers: { bad: "nope" } }),
+        JSON.stringify({ providers: { bad: { models: {} } } }),
+        JSON.stringify({ providers: { bad: { models: [{ name: "no-id" }] } } }),
+      ]) {
+        writeFileSync(piModelsTarget(), old);
+        const preview = await c.req({ type: "provider.preview", input: { cli: "pi", models: modelsUpload } });
+        expect(preview, old).toMatchObject({ type: "error", code: "target_invalid" });
+        const applied = await c.req({ type: "provider.apply", input: { cli: "pi", models: modelsUpload } });
+        expect(applied, old).toMatchObject({ type: "error", code: "target_invalid" });
+        expect(readFileSync(piModelsTarget(), "utf8"), old).toBe(old);
+        expect(existsSync(piSettingsTarget())).toBe(false);
+      }
+      rmSync(piModelsTarget());
+      for (const old of ["{broken", "[]", JSON.stringify({ defaultProvider: 7 }), JSON.stringify({ enabledModels: "bad" })]) {
+        writeFileSync(piSettingsTarget(), old);
+        const applied = await c.req({ type: "provider.apply", input: { cli: "pi", models: modelsUpload, settings: settingsUpload } });
+        expect(applied, old).toMatchObject({ type: "error", code: "target_invalid" });
+        expect(readFileSync(piSettingsTarget(), "utf8"), old).toBe(old);
+        expect(existsSync(piModelsTarget())).toBe(false);
+      }
+    } finally {
+      c.close();
+    }
+  });
+
+  it("enforces the upload size cap for models.json and settings.json before parsing", async () => {
+    const c = await client();
+    try {
+      const huge = "x".repeat(MAX_PROVIDER_APPLY_BYTES + 1);
+      expect(await c.req({ type: "provider.preview", input: { cli: "pi", models: huge } })).toMatchObject({ type: "error", code: "too_large" });
+      const models = JSON.stringify({ providers: { p: { baseUrl: "https://p.example/v1" } } });
+      expect(await c.req({ type: "provider.preview", input: { cli: "pi", models, settings: huge } })).toMatchObject({ type: "error", code: "too_large" });
+      expect(await c.req({ type: "provider.apply", input: { cli: "pi", models, settings: huge } })).toMatchObject({ type: "error", code: "too_large" });
+      expect(piFileNames()).toEqual([]);
+    } finally {
+      c.close();
+    }
+  });
+
+  it("lets an authenticated Remote browser preview and apply Pi files, ignores client paths and leaves External provider detection unchanged", async () => {
+    const c = await client("box.tail1234.ts.net");
+    try {
+      const extra = { path: join(base, "evil.json"), target: join(base, "evil2.json") };
+      expect(await c.req({ type: "settings.get" })).toMatchObject({ type: "reply", result: { daemon: { externalProvider: { claude: false, codex: false } } } });
+      expect(await c.req({ type: "fs.read", path: piModelsTarget() })).toMatchObject({ type: "error", code: "path_not_allowed" });
+      const preview = await c.req({ type: "provider.preview", input: { cli: "pi", models: PI_MODELS_UPLOAD, settings: PI_SETTINGS_UPLOAD }, ...extra });
+      expect(preview.type).toBe("reply");
+      expect(JSON.stringify(preview)).not.toContain("sk-pi-secret-999");
+      const applied = await c.req({ type: "provider.apply", input: { cli: "pi", models: PI_MODELS_UPLOAD, settings: PI_SETTINGS_UPLOAD }, ...extra });
+      expect(applied).toMatchObject({ type: "reply", result: { cli: "pi", changed: true } });
+      expect(JSON.parse(readFileSync(piModelsTarget(), "utf8")).providers.shared.baseUrl).toBe("https://new.example/v1");
+      expect(JSON.parse(readFileSync(piSettingsTarget(), "utf8")).defaultProvider).toBe("shared");
+      expect(existsSync(join(base, "evil.json"))).toBe(false);
+      expect(existsSync(join(base, "evil2.json"))).toBe(false);
+      expect(await c.req({ type: "settings.get" })).toMatchObject({ type: "reply", result: { daemon: { externalProvider: { claude: false, codex: false } } } });
+    } finally {
+      c.close();
+    }
+  });
+
+  it("redacts Pi credentials and URL secrets without masking a provider id that contains token", async () => {
+    const c = await client();
+    try {
+      const id = "qianwenai-token-plan";
+      writeFileSync(piModelsTarget(), JSON.stringify({ providers: { [id]: { name: "Old", baseUrl: "https://old.example/v1", apiKey: "sk-old-secret" } } }, null, 2) + "\n");
+      const uploaded = JSON.stringify({
+        providers: {
+          [id]: {
+            name: "New Token Plan",
+            baseUrl: "https://user:pass@new.example/v1?api_key=sk-query-secret",
+            apiKey: "sk-pi-secret-999",
+            headers: { "X-Api-Key": "sk-pi-header-secret-999" },
+          },
+        },
+      });
+      const preview = await c.req({ type: "provider.preview", input: { cli: "pi", models: uploaded } });
+      expect(preview.type, JSON.stringify(preview)).toBe("reply");
+      expect(preview.result.summary.items).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ key: `providers.${id}.name`, value: "New Token Plan" }),
+          expect.objectContaining({ key: `providers.${id}.apiKey`, value: "***", secret: true }),
+          expect.objectContaining({ key: `providers.${id}.headers.X-Api-Key`, value: "***", secret: true }),
+        ]),
+      );
+      const baseUrlItem = preview.result.summary.items.find((i: { key: string }) => i.key === `providers.${id}.baseUrl`);
+      expect(baseUrlItem.value).toContain("new.example/v1");
+      expect(preview.result.diff).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ path: `providers.${id}.name`, change: "update", before: "Old", after: "New Token Plan" }),
+          expect.objectContaining({ path: `providers.${id}.apiKey`, change: "update", before: "***", after: "***", secret: true }),
+          expect.objectContaining({ path: `providers.${id}.headers.X-Api-Key`, change: "add", after: "***", secret: true }),
+        ]),
+      );
+      for (const secret of ["sk-old-secret", "pass", "sk-query-secret", "sk-pi-secret-999", "sk-pi-header-secret-999"]) expect(JSON.stringify(preview)).not.toContain(secret);
+      const applied = await c.req({ type: "provider.apply", input: { cli: "pi", models: uploaded } });
+      expect(applied).toMatchObject({ type: "reply", result: { cli: "pi", changed: true } });
+      expect(JSON.parse(readFileSync(piModelsTarget(), "utf8")).providers[id]).toEqual({
+        name: "New Token Plan",
+        baseUrl: "https://user:pass@new.example/v1?api_key=sk-query-secret",
+        apiKey: "sk-pi-secret-999",
+        headers: { "X-Api-Key": "sk-pi-header-secret-999" },
+      });
+    } finally {
+      c.close();
+    }
+  });
+
+  it.skipIf(!posix || process.getuid?.() === 0)("keeps models.json and settings.json unchanged and cleans temp files when writing fails", async () => {
+    const c = await client();
+    try {
+      const oldModels = JSON.stringify({ providers: { keep: { baseUrl: "https://keep.example/v1" } } });
+      const oldSettings = JSON.stringify({ defaultProvider: "keep" });
+      writeFileSync(piModelsTarget(), oldModels);
+      writeFileSync(piSettingsTarget(), oldSettings);
+      chmodSync(piAgentDir, 0o500);
+      try {
+        const applied = await c.req({ type: "provider.apply", input: { cli: "pi", models: PI_MODELS_UPLOAD, settings: PI_SETTINGS_UPLOAD } });
+        expect(applied).toMatchObject({ type: "error", code: "write_failed" });
+        expect(readFileSync(piModelsTarget(), "utf8")).toBe(oldModels);
+        expect(readFileSync(piSettingsTarget(), "utf8")).toBe(oldSettings);
+        expect(piFileNames().sort()).toEqual(["models.json", "settings.json"]);
+      } finally {
+        chmodSync(piAgentDir, 0o700);
+      }
+    } finally {
+      c.close();
+    }
+  });
+});
+
 describe("Provider apply: does not restart running sessions", () => {
   it("applies to the config on disk without calling any session lifecycle method", async () => {
     const dir = mkdtempSync(join(tmpdir(), "provider-apply-tui-"));
@@ -883,7 +1360,7 @@ describe("Provider apply: does not restart running sessions", () => {
       privateDir: join(dir, "state"),
       claudeDir: join(dir, "claude"),
       codexHome: join(dir, "codex"),
-      piAgentDir,
+      piAgentDir: join(dir, "pi-agent"),
       cliAdapters,
       tui: fakeTui,
       appSettings: createSettings({ file: join(dir, "settings.json") }),
@@ -919,6 +1396,21 @@ describe("Provider apply: does not restart running sessions", () => {
       await vi.waitFor(() => expect(sent.some((m) => m.reqId === codexReq)).toBe(true), { timeout: 5000 });
       expect(sent.find((m) => m.reqId === codexReq)).toMatchObject({ type: "reply", result: { cli: "codex", changed: true } });
       expect(plainToml(readFileSync(join(dir, "codex", "config.toml"), "utf8"))).toMatchObject({ model_provider: "x", agents: { max_threads: 2 } });
+      const piReq = "apply-pi-1";
+      ws.emit(
+        "message",
+        Buffer.from(
+          JSON.stringify({
+            type: "provider.apply",
+            reqId: piReq,
+            input: { cli: "pi", models: PI_MODELS_UPLOAD, settings: PI_SETTINGS_UPLOAD },
+          }),
+        ),
+      );
+      await vi.waitFor(() => expect(sent.some((m) => m.reqId === piReq)).toBe(true), { timeout: 5000 });
+      expect(sent.find((m) => m.reqId === piReq)).toMatchObject({ type: "reply", result: { cli: "pi", changed: true } });
+      expect(JSON.parse(readFileSync(join(dir, "pi-agent", "models.json"), "utf8")).providers.shared.baseUrl).toBe("https://new.example/v1");
+      expect(JSON.parse(readFileSync(join(dir, "pi-agent", "settings.json"), "utf8")).defaultProvider).toBe("shared");
       expect(restart).not.toHaveBeenCalled();
       expect(closeSession).not.toHaveBeenCalled();
       expect(create).not.toHaveBeenCalled();
