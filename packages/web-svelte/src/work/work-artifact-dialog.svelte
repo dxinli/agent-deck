@@ -13,7 +13,7 @@
   import { t } from "@/lib/runes/i18n.svelte";
   import { watch } from "@/shell/runes.svelte.ts";
   import WorkDetailDialog from "./work-detail-dialog.svelte";
-  import { workErrorText } from "./work-display.ts";
+  import { artifactDisplayTitle, workErrorText } from "./work-display.ts";
 
   export type ArtifactSelection = { kind: "scratch"; path: string } | { kind: "session"; partId: string };
 
@@ -66,7 +66,7 @@
   const dirty = $derived(editable && draft !== disk);
   const dialogTitle = $derived.by(() => {
     if (selection?.kind === "session") return activeSession?.title || t("files.artifacts.untitled");
-    return activeScratch?.title ?? t("app.work.artifacts.title");
+    return activeScratch ? artifactDisplayTitle(activeScratch.title, activeScratch.feature) : t("app.work.artifacts.title");
   });
 
   function resetScratch() {

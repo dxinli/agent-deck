@@ -46,7 +46,7 @@
   import WorkSpecDialog from "./work-spec-dialog.svelte";
   import WorkTicketDialog from "./work-ticket-dialog.svelte";
   import { cacheDropCwd, cacheGet, cacheSet } from "./work-list-cache.ts";
-  import { isScratchPath, ticketBadge, trackerText, workErrorText, workSpecKey } from "./work-display.ts";
+  import { artifactDisplayTitle, isScratchPath, ticketBadge, trackerText, workErrorText, workSpecKey } from "./work-display.ts";
 
   let { client: rawClient, cwd, side = LOCAL_SIDE, sessionView, visible = true, onOpenSession }: { client: Client; cwd: string; side?: string; sessionView?: SessionView; visible?: boolean; onOpenSession?: (sessionId: string, session?: SessionInfo) => void } = $props();
   /** Every Work request names its Side explicitly (ADR 0048); the Hub-local pane keeps the plain client. */
@@ -813,51 +813,48 @@
     </nav>
   {:else}
     <nav class="flex min-h-0 flex-1 flex-col overflow-auto p-1" aria-label={t("app.work.artifacts.title")} data-testid="work-artifact-list">
-      <span class="px-2 py-1 font-medium text-muted-foreground text-xs">{t("app.work.artifacts.project")}</span>
       {#if !artifacts}
         {#if loading}<p aria-live="polite" class="p-2 text-muted-foreground text-xs" data-testid="work-loading">{t("app.work.artifacts.loading")}</p>{/if}
-      {:else if artifacts.length === 0}
-        <p class="p-2 text-muted-foreground text-xs">{t("app.work.artifacts.empty")}</p>
+      {:else if artifacts.length === 0 && sessionRows.length === 0}
+        <p class="p-2 text-muted-foreground text-xs" data-testid="work-artifacts-empty">{t("app.work.artifacts.empty")}</p>
       {:else}
-        {#each artifactGroups as group (group.feature)}
-          {#if group.feature}
-            <span class="px-3 pt-1 text-muted-foreground text-xs" data-testid="work-artifact-feature">{group.feature}</span>
-          {/if}
-          {#each group.rows as artifact (artifact.path)}
+        {#if artifacts.length > 0}
+          <span class="px-2 py-1 font-medium text-muted-foreground text-xs">{t("app.work.artifacts.project")}</span>
+          {#each artifactGroups as group (group.feature)}
+            {#if group.feature}
+              <span class="px-3 pt-1 text-muted-foreground text-xs" data-testid="work-artifact-feature">{group.feature}</span>
+            {/if}
+            {#each group.rows as artifact (artifact.path)}
+              <button
+                type="button"
+                class={`flex flex-col items-start gap-0.5 rounded px-2 py-1 text-left ${scratchPath(activeSelection) === artifact.path ? "bg-muted" : "hover:bg-muted/50"}`}
+                aria-pressed={scratchPath(activeSelection) === artifact.path}
+                onclick={(e) => openArtifact({ kind: "scratch", path: artifact.path }, e.currentTarget)}
+                title={artifact.path}
+                data-testid="scratch-artifact-row"
+                data-artifact-path={artifact.path}
+              >
+                <span class="max-w-full truncate text-sm">{artifactDisplayTitle(artifact.title, artifact.feature)}</span>
+              </button>
+            {/each}
+          {/each}
+        {/if}
+        {#if sessionRows.length > 0}
+          <span class="mt-2 px-2 py-1 font-medium text-muted-foreground text-xs">{t("app.work.artifacts.session")}</span>
+          {#each sessionRows as row (row.partId)}
             <button
               type="button"
-              class={`flex flex-col items-start gap-0.5 rounded px-2 py-1 text-left ${scratchPath(activeSelection) === artifact.path ? "bg-muted" : "hover:bg-muted/50"}`}
-              aria-pressed={scratchPath(activeSelection) === artifact.path}
-              onclick={(e) => openArtifact({ kind: "scratch", path: artifact.path }, e.currentTarget)}
-              title={artifact.path}
-              data-testid="scratch-artifact-row"
-              data-artifact-path={artifact.path}
+              class={`flex flex-col items-start gap-0.5 rounded px-2 py-1 text-left ${activeSelection?.kind === "session" && activeSelection.partId === row.partId ? "bg-muted" : "hover:bg-muted/50"}`}
+              aria-pressed={activeSelection?.kind === "session" && activeSelection.partId === row.partId}
+              onclick={(e) => openArtifact({ kind: "session", partId: row.partId }, e.currentTarget)}
+              data-testid="session-artifact-row"
+              data-artifact-part={row.partId}
             >
-              <span class="max-w-full truncate text-sm">{artifact.title}</span>
-              <span class="max-w-full truncate text-muted-foreground text-xs">{artifact.feature}</span>
+              <span class="max-w-full truncate text-sm">{row.title || t("files.artifacts.untitled")}</span>
+              {#if row.fileName}<span class="max-w-full truncate text-muted-foreground text-xs">{row.fileName}</span>{/if}
             </button>
           {/each}
-        {/each}
-      {/if}
-      <span class="mt-2 px-2 py-1 font-medium text-muted-foreground text-xs">{t("app.work.artifacts.session")}</span>
-      {#if !sessionView}
-        <p class="p-2 text-muted-foreground text-xs">{t("app.work.artifacts.noSession")}</p>
-      {:else if sessionRows.length === 0}
-        <p class="p-2 text-muted-foreground text-xs">{t("files.artifacts.empty")}</p>
-      {:else}
-        {#each sessionRows as row (row.partId)}
-          <button
-            type="button"
-            class={`flex flex-col items-start gap-0.5 rounded px-2 py-1 text-left ${activeSelection?.kind === "session" && activeSelection.partId === row.partId ? "bg-muted" : "hover:bg-muted/50"}`}
-            aria-pressed={activeSelection?.kind === "session" && activeSelection.partId === row.partId}
-            onclick={(e) => openArtifact({ kind: "session", partId: row.partId }, e.currentTarget)}
-            data-testid="session-artifact-row"
-            data-artifact-part={row.partId}
-          >
-            <span class="max-w-full truncate text-sm">{row.title || t("files.artifacts.untitled")}</span>
-            {#if row.fileName}<span class="max-w-full truncate text-muted-foreground text-xs">{row.fileName}</span>{/if}
-          </button>
-        {/each}
+        {/if}
       {/if}
     </nav>
   {/if}

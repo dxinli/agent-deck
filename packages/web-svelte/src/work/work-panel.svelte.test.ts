@@ -472,6 +472,35 @@ it("switches to the Artifacts view, groups pages by feature, remembers the view 
   expect.soft(localStorage.getItem("agent-deck.workView"), "localStorage.getItem(\"agent-deck.workView\")").toBe("specs");
 });
 
+it("shows one compact empty state with no section headings when the Artifacts view has nothing", async () => {
+  const c = fake({ artifacts: [], result: () => ({ ...resultFor("open"), artifacts: [] }) });
+  await mount(c.client, { sessionView: emptySession() });
+  q("work-view-artifacts")!.click();
+  await settle();
+  expect.soft(q("work-artifacts-empty")!.textContent, "single empty message").toBe("No artifacts yet.");
+  expect.soft(q("work-artifact-list")!.textContent, "no Project pages / Session artifacts headings").toBe("No artifacts yet.");
+});
+
+it("shows a Project Artifact without repeating its feature slug and hides Session artifacts when no Session is open", async () => {
+  const feature = "grill-20270101";
+  const path = `/p/.scratch/${feature}/grilling.html`;
+  const title = `Grilling Notes — 运行时性能优化（范围与程度） · ${feature}`;
+  const artifacts: ScratchArtifact[] = [{ path, title, feature }];
+  const c = fake({ artifacts, result: () => ({ ...resultFor("open"), artifacts }) });
+  await mount(c.client);
+  q("work-view-artifacts")!.click();
+  await settle();
+  expect.soft(q("work-artifact-feature")!.textContent, "the feature is the group header").toBe(feature);
+  expect.soft(q("scratch-artifact-row")!.textContent, "the row shows only the page title").toBe("Grilling Notes — 运行时性能优化（范围与程度）");
+  expect.soft(document.body.textContent, "no Session artifacts section without an open Session").not.toContain("Session artifacts");
+  expect.soft(document.body.textContent, "no raw noSession hint").not.toContain("Show a session");
+
+  q("scratch-artifact-row")!.click();
+  await vi.waitFor(() => expect(q("work-detail-dialog")).not.toBeNull());
+  expect.soft(q("work-detail-dialog")!.textContent, "the dialog title drops the redundant slug too").toContain("Grilling Notes — 运行时性能优化（范围与程度）");
+  expect.soft(q("work-detail-dialog")!.textContent, "the dialog title drops the redundant slug too").not.toContain(feature);
+});
+
 it("clicking a Spec opens the existing detail dialog, reads its body and saves a scratch spec through fs.write", async () => {
   const c = fake();
   await mount(c.client);
