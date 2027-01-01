@@ -21,7 +21,7 @@
     "test:branch": "vitest run --changed origin/main",
     "test:related": "vitest related --run",
     "test:untagged": "vitest list --tags-filter=\"!user-visible && !regression && !contract\"",
-    "test:perf": "tsx packages/e2e/perf/tui-budgets.ts"
+    "test:perf": "node packages/e2e/perf/synthetic-workload.mjs --self-check && tsx packages/e2e/perf/tui-budgets.ts && tsx packages/e2e/perf/reconnect-burst.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.3",
