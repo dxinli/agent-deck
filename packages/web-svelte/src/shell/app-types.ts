@@ -218,7 +218,7 @@ export interface PanelsSlice {
   /** The owning Side the Side panel / Bottom panel / Pane sheet panes act on (the active tab's side). */
   readonly panelSide: string;
   readonly panelCwd: string | undefined; readonly projectCwd: string | undefined;
-  readonly changedPaths: string[]; readonly changeCount: number; listedChanges: { id: string; n: number } | undefined;
+  readonly changeCount: number; listedChanges: { id: string; n: number } | undefined;
   readonly repos: GitRepo[] | null | undefined; readonly repoList: RepoList | undefined; readonly isGit: boolean; readonly treeStamp: string | undefined; readonly gitChecked: string | undefined;
   reloadRepos(): void;
   areaPanes(a: DockArea): PaneId[]; selectable(a: DockArea): PaneId[]; activeOf(a: DockArea): PaneId | undefined;

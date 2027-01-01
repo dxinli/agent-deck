@@ -31,24 +31,67 @@ export type TmuxAdapterOptions = {
   run?: TmuxRunner;
 };
 
-/** The default runner: one detached tmux process; a missing binary reports status 127 like a shell would. */
-const spawnRunner: TmuxRunner = (argv) =>
-  new Promise((resolve) => {
-    const child = spawn(argv[0]!, argv.slice(1), { detached: true, stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    child.stdout?.setEncoding("utf8");
-    child.stderr?.setEncoding("utf8");
-    child.stdout?.on("data", (d) => (stdout += d));
-    child.stderr?.on("data", (d) => (stderr += d));
-    const done = (status: number) => {
-      child.stdout?.destroy();
-      child.stderr?.destroy();
-      resolve({ status, stdout, stderr });
-    };
-    child.on("error", (err) => done((err as NodeJS.ErrnoException).code === "ENOENT" ? 127 : 1));
-    child.on("close", (status) => done(status ?? 1));
-  });
+/** Default guards for every default tmux child (ADR-0051 §3): 5 s timeout and an explicit output cap, so a hung tmux
+ *  client or a runaway probe never holds creation/polling forever or grows memory without bound. */
+export const TMUX_RUN_TIMEOUT_MS = 5_000;
+export const TMUX_RUN_MAX_BUFFER_BYTES = 4 * 1024 * 1024;
+
+export type SpawnRunnerOptions = { timeoutMs?: number; maxBufferBytes?: number };
+
+/** Builds the default runner: one detached tmux process; a missing binary reports status 127 like a shell would. A
+ *  timeout or exceeded output cap kills the child and resolves a failed run, which flows into the existing tmux
+ *  probe-failure fallback (`failOf` -> tmux_failed / tmux_missing paths). */
+export function createSpawnRunner(o: SpawnRunnerOptions = {}): TmuxRunner {
+  const timeoutMs = o.timeoutMs ?? TMUX_RUN_TIMEOUT_MS;
+  const maxBufferBytes = o.maxBufferBytes ?? TMUX_RUN_MAX_BUFFER_BYTES;
+  return (argv) =>
+    new Promise((resolve) => {
+      const child = spawn(argv[0]!, argv.slice(1), { detached: true, stdio: ["ignore", "pipe", "pipe"] });
+      const stdout: Buffer[] = [];
+      const stderr: Buffer[] = [];
+      let bytes = 0;
+      let settled = false;
+      let timer: NodeJS.Timeout | undefined;
+      const kill = () => {
+        try {
+          child.kill("SIGKILL");
+        } catch {}
+      };
+      const done = (status: number, failure?: string) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        const out = Buffer.concat(stdout).toString("utf8");
+        const base = Buffer.concat(stderr).toString("utf8");
+        const err = failure ? (base ? `${base}\n${failure}` : failure) : base;
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        resolve({ status, stdout: out, stderr: err });
+      };
+      const onData = (target: Buffer[]) => (d: Buffer) => {
+        if (settled) return;
+        bytes += d.length;
+        if (bytes > maxBufferBytes) {
+          kill();
+          done(1, `tmux command output exceeded ${maxBufferBytes} bytes`);
+          return;
+        }
+        target.push(d);
+      };
+      child.stdout?.on("data", onData(stdout));
+      child.stderr?.on("data", onData(stderr));
+      timer = setTimeout(() => {
+        kill();
+        done(1, `tmux command timed out after ${timeoutMs}ms`);
+      }, timeoutMs);
+      timer.unref?.();
+      child.on("error", (err) => done((err as NodeJS.ErrnoException).code === "ENOENT" ? 127 : 1));
+      child.on("close", (status) => done(status ?? 1));
+    });
+}
+
+/** The default runner used by the adapter (5 s timeout, 4 MiB output cap). */
+export const spawnRunner: TmuxRunner = createSpawnRunner();
 
 /** The adapter's methods (DESIGN section 7 command table + the missing probe). */
 export type TmuxAdapter = ReturnType<typeof createTmuxAdapter>;
@@ -141,23 +184,33 @@ export function createTmuxAdapter(o: TmuxAdapterOptions) {
     attachArgv(name: string): string[] {
       return [...base(), "attach-session", "-t", name];
     },
-    /** The session options of DESIGN section 7, set right after new-session and on a live reconnect (one option per call). */
+    /** The session options of DESIGN section 7, set right after new-session and on a live reconnect: one tmux invocation
+     *  with `;`-separated commands (argv token, never a shell string), every option/value/scope kept equivalent. */
     async setSessionOptions(name: string): Promise<void> {
-      for (let i = 0; i < TMUX_SESSION_OPTS.length; i += 2) await exec(["set", "-g", TMUX_SESSION_OPTS[i]!, TMUX_SESSION_OPTS[i + 1]!]);
+      const words: string[] = [];
+      for (let i = 0; i < TMUX_SESSION_OPTS.length; i += 2) {
+        if (i > 0) words.push(";");
+        words.push("set", "-g", TMUX_SESSION_OPTS[i]!, TMUX_SESSION_OPTS[i + 1]!);
+      }
+      await exec(words);
     },
     /** Writes `<configDir>/tmux.conf` (0600) when missing or different; `-f` of every command needs it to exist. A tmux
      *  server that was already running keeps the config it started with, so the extended-key options are also applied to
-     *  it directly before a new session (no server yet or an old tmux that rejects an option: ignored; the file applies). */
+     *  it directly in one `;`-chained invocation when the file is written (no server yet or an old tmux that rejects an
+     *  option: ignored; the file applies). When the file already matches, neither the rewrite nor the redundant `set`
+     *  child calls run. */
     async ensureConfig(): Promise<void> {
       const text = tmuxConf(await tmuxVersion());
       let same = false;
       try {
         same = !!o.configFile && existsSync(o.configFile) && readFileSync(o.configFile, "utf8") === text;
       } catch {}
-      if (!same) writeFileSync(o.configFile ?? "", text, { mode: 0o600 });
+      if (same) return;
+      writeFileSync(o.configFile ?? "", text, { mode: 0o600 });
       try {
-        const res = await run([...base(), "set", "-g", "extended-keys", "on"]);
-        if (res.status === 0 && text !== TMUX_CONF) await run([...base(), "set", "-g", "extended-keys-format", "csi-u"]);
+        const words = ["set", "-g", "extended-keys", "on"];
+        if (text !== TMUX_CONF) words.push(";", "set", "-g", "extended-keys-format", "csi-u");
+        await run([...base(), ...words]);
       } catch {}
     },
     async unpipePane(name: string): Promise<void> {

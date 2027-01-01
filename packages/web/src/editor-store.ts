@@ -10,6 +10,7 @@ import { baseName, inDir } from "./paths.ts";
 import { editorKey, editorKeyParts } from "./pane-ref.ts";
 import { diskChanged, dropTabs, goneTab, isDirty, isMarkdown, mediaKind, movedPath, moveTabs, opened, openedMedia, pin, placeTab, readFailure, reload, restoredTab, saveBase, saved, type EditorTransport, type Tab } from "./files.ts";
 import { loadSaved, toSaved, writeSaved, type EditorStorage, type SavedDrafts, type SavedTab } from "./editor-persist.ts";
+import { LatestRequest } from "./latest-request.ts";
 import { withSide } from "./side-client.ts";
 
 type Client = ReturnType<typeof connect>;
@@ -75,6 +76,8 @@ export function createEditorStore(getClient: () => Client | undefined, storage: 
   const listeners = new Set<() => void>();
   const parked = new Map<string, EditorState>();
   let openSeq = 0;
+  /** Only the newest refresh per editor key may write its content or error back. */
+  const latestRefresh = new LatestRequest();
   /** The mounted editor (one at a time: the side panel shows none while the file dialog is open). */
   const view: { current: EditorView | undefined } = { current: undefined };
 
@@ -223,9 +226,11 @@ export function createEditorStore(getClient: () => Client | undefined, storage: 
   async function refresh(key: string) {
     const current = state.tabs[key];
     if (!current) return;
+    const request = latestRefresh.begin(key);
     try {
       if (current.transport === "machine") {
         const r = await clientFor(current.side).request<MachineReadResult>({ type: "machine.read", side: current.side, path: current.path });
+        if (!request.isCurrent()) return;
         const before = current.draft;
         update(key, (t) => {
           let next = diskChanged(t, r);
@@ -237,14 +242,17 @@ export function createEditorStore(getClient: () => Client | undefined, storage: 
       }
       if (current.media) {
         const m = await clientFor(current.side).request<FsMediaResult>({ type: "fs.media", path: current.path });
+        if (!request.isCurrent()) return;
         return update(key, (t) => ({ ...t, media: m, mtime: m.mtime, error: undefined, notice: undefined }));
       }
       const r = await clientFor(current.side).request<FsReadResult>({ type: "fs.read", path: current.path });
+      if (!request.isCurrent()) return;
       const before = current.draft;
       update(key, (t) => diskChanged(t, r));
       // The draft was replaced by the disk version: a parked state would hold the old document.
       if (state.tabs[key]?.draft !== before) parked.delete(key);
     } catch (e) {
+      if (!request.isCurrent()) return;
       if ((e as Error).message === "disconnected" || state.tabs[key]?.gone) return;
       const f = readFailure(e as RequestError);
       const code = (e as RequestError).code;

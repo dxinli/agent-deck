@@ -596,7 +596,7 @@ describe("restart() a Missing-cwd Pi Session", () => {
 
     // Pi chose "Continue in D": a startup SessionStart with the same conversation id and hook cwd D.
     expect(s.manager.hook(ID, s.hookToken(), { type: "session_start", reason: "startup", sessionId: PI_A, sessionFile: file, cwd: target })).toBe("ok");
-    expect(s.rows()[0]).toMatchObject({ cwd: target, cliSessionId: PI_A, name: basename(target), state: "running" });
+    await vi.waitFor(() => expect(s.rows()[0]).toMatchObject({ cwd: target, cliSessionId: PI_A, name: basename(target), state: "running" }));
     expect(s.rows()[0]).not.toHaveProperty("previousCliSessionIds");
     expect(s.manager.list().find((r) => r.id === ID)).toMatchObject({ cwd: target, cliSessionId: PI_A, state: "idle" });
     // The transcript still finds its history by cliSessionId across directories (header cwd is the old one).
@@ -618,7 +618,7 @@ describe("restart() a Missing-cwd Pi Session", () => {
     expect(s.manager.hook(ID, s.hookToken(), { type: "session_start", reason: "startup", sessionId: PI_B, sessionFile: newFile, cwd: target })).toBe("ok");
     expect(s.rows()).toHaveLength(1);
     expect(s.manager.list()).toHaveLength(1);
-    expect(s.rows()[0]).toMatchObject({ cwd: target, cliSessionId: PI_B, previousCliSessionIds: [PI_A], name: basename(target), state: "running" });
+    await vi.waitFor(() => expect(s.rows()[0]).toMatchObject({ cwd: target, cliSessionId: PI_B, previousCliSessionIds: [PI_A], name: basename(target), state: "running" }));
     expect(s.manager.list().find((r) => r.id === ID)).toMatchObject({ cwd: target, cliSessionId: PI_B, state: "idle" });
     expect(s.manager.conversationIds().has(PI_A)).toBe(true);
     expect(s.manager.conversationIds().has(PI_B)).toBe(true);
@@ -738,7 +738,7 @@ describe("create() adopting a Missing-cwd External Pi conversation", () => {
     expect(s.manager.hook(sessionId, s.hookToken(sessionId), { type: "session_start", reason: "startup", sessionId: PI_B, sessionFile: newFile, cwd: target })).toBe("ok");
     expect(s.rows()).toHaveLength(1);
     expect(s.manager.list()).toHaveLength(1);
-    expect(s.rows()[0]).toMatchObject({ sessionId, cwd: target, cliSessionId: PI_B, previousCliSessionIds: [PI_A], name: basename(target), state: "running" });
+    await vi.waitFor(() => expect(s.rows()[0]).toMatchObject({ sessionId, cwd: target, cliSessionId: PI_B, previousCliSessionIds: [PI_A], name: basename(target), state: "running" }));
     expect(s.manager.list().find((r) => r.id === sessionId)).toMatchObject({ cwd: target, cliSessionId: PI_B, state: "idle" });
     expect(s.manager.conversationIds().has(PI_A)).toBe(true);
     expect(s.manager.conversationIds().has(PI_B)).toBe(true);

@@ -18,7 +18,7 @@ import {
 } from "@agent-deck/protocol";
 import { readMainChainOfFile, titleFromPrompt, toTranscriptMessage, TITLE_MAX } from "../transcript-reader.ts";
 import type { CliTranscriptMedia, CliTranscriptReader, CliTranscriptRef } from "../cli/adapter.ts";
-import { FILE_STOP, FINGERPRINT_BYTES, fingerprintAt, parseJsonlLine, streamJsonl, type StreamStats } from "./transcript-stream.ts";
+import { FILE_STOP, FINGERPRINT_BYTES, fingerprintAt, parseJsonlLine, STREAM_MAX_LINE_BYTES, streamJsonl, type StreamStats } from "./transcript-stream.ts";
 import { decodeNewerCursor, encodeNewerCursor, ForwardParts, IndexedSink, PartWindow, TargetParts, windowForward, windowPage } from "../transcript-parts.ts";
 import { PromptIndex } from "../prompt-index.ts";
 import { compactMedia, dataUrlOf, trimPage } from "../transcript-media.ts";
@@ -31,6 +31,8 @@ export type TimelineReaderOptions = {
   mainOf?: (ref: TimelineRef) => Promise<readonly unknown[]>;
   /** Read the file directly: streaming parse, incremental appends and a bounded parts window (daemon production path). */
   incremental?: boolean;
+  /** Override the per-entry retained-parts hard byte cap (default 16 MiB). */
+  windowHardMaxBytes?: number;
 };
 
 /** One base64 image payload of a transcript part, as the file holds it (before `trimPage` omits large ones). */
@@ -74,8 +76,8 @@ function observeTitleRow(fields: TitleFields, row: unknown): boolean {
   return false;
 }
 
-function newEntrySink(compact = true): EntrySink {
-  const window = new PartWindow();
+function newEntrySink(compact = true, hardMaxBytes?: number): EntrySink {
+  const window = new PartWindow(undefined, undefined, undefined, hardMaxBytes);
   const prompts = new PromptIndex();
   const feed = new IndexedSink(window, prompts);
   const fields: TitleFields = {};
@@ -153,30 +155,41 @@ function feedLinearRow(cursor: LinearCursor, row: unknown, start?: number): bool
   return true;
 }
 
-async function tryLinearFile(file: string, sink: PartSink): Promise<{ ok: true; cursor: LinearCursor; stats: StreamStats } | { ok: false }> {
+async function tryLinearFile(file: string, sink: PartSink, maxLineBytes: number | undefined = STREAM_MAX_LINE_BYTES): Promise<{ ok: true; cursor: LinearCursor; stats: StreamStats } | { ok: false }> {
   const cursor: LinearCursor = { adapter: createAdapter(), sink, started: false, tailUuid: undefined };
   let nonlinear = false;
-  const stats = await streamJsonl(file, 0, ({ row, start }) => {
-    if (!feedLinearRow(cursor, row, start)) {
-      nonlinear = true;
-      return FILE_STOP;
-    }
-    if (sink.done?.()) return FILE_STOP;
-  });
+  const stats = await streamJsonl(
+    file,
+    0,
+    ({ row, start }) => {
+      if (!feedLinearRow(cursor, row, start)) {
+        nonlinear = true;
+        return FILE_STOP;
+      }
+      if (sink.done?.()) return FILE_STOP;
+    },
+    { ...(maxLineBytes !== undefined && { maxLineBytes }) },
+  );
   return nonlinear || (stats.stopped && !sink.done?.()) ? { ok: false } : { ok: true, cursor, stats };
 }
 
 /** Exact equivalent of readMainChainOfFile over a stream: pass 1 finds the leaf and parent links without keeping rows;
  *  pass 2 converts only the rows on that chain. Used for branched/rewound/disconnected transcripts (linear fast path failed). */
-async function convertFileExact(file: string, sink: PartSink): Promise<void> {
+async function convertFileExact(file: string, sink: PartSink, maxLineBytes: number | undefined = STREAM_MAX_LINE_BYTES): Promise<void> {
+  const lineOpts = maxLineBytes !== undefined ? { maxLineBytes } : {};
   const meta = new Map<string, { parent?: string; start: number }>();
   let leaf: string | undefined;
-  await streamJsonl(file, 0, ({ row, start }) => {
-    sink.onRow?.(row);
-    if (!isRow(row) || typeof row.uuid !== "string") return;
-    meta.set(row.uuid, { parent: typeof row.parentUuid === "string" ? row.parentUuid : undefined, start });
-    if ((row.type === "user" || row.type === "assistant") && !row.isSidechain) leaf = row.uuid;
-  });
+  await streamJsonl(
+    file,
+    0,
+    ({ row, start }) => {
+      sink.onRow?.(row);
+      if (!isRow(row) || typeof row.uuid !== "string") return;
+      meta.set(row.uuid, { parent: typeof row.parentUuid === "string" ? row.parentUuid : undefined, start });
+      if ((row.type === "user" || row.type === "assistant") && !row.isSidechain) leaf = row.uuid;
+    },
+    lineOpts,
+  );
   if (leaf === undefined) return;
   const uuids: string[] = [];
   const seen = new Set<string>();
@@ -205,22 +218,27 @@ async function convertFileExact(file: string, sink: PartSink): Promise<void> {
   const adapter = createAdapter();
   let ci = 0;
   let mismatch = false;
-  await streamJsonl(file, 0, ({ row, start }) => {
-    if (ci >= chain.length) return FILE_STOP;
-    if (start > chain[ci]!.start) {
-      mismatch = true;
-      return FILE_STOP;
-    }
-    if (chain[ci]!.start !== start) return;
-    ci++;
-    if (!isRow(row) || typeof row.uuid !== "string" || !onMainChain(row)) return;
-    sink.at?.(start);
-    try {
-      for (const part of adapter.convert(toTranscriptMessage(row))) sink.add(part);
-    } catch {}
-    if (sink.done?.()) return FILE_STOP;
-    if (ci >= chain.length) return FILE_STOP;
-  });
+  await streamJsonl(
+    file,
+    0,
+    ({ row, start }) => {
+      if (ci >= chain.length) return FILE_STOP;
+      if (start > chain[ci]!.start) {
+        mismatch = true;
+        return FILE_STOP;
+      }
+      if (chain[ci]!.start !== start) return;
+      ci++;
+      if (!isRow(row) || typeof row.uuid !== "string" || !onMainChain(row)) return;
+      sink.at?.(start);
+      try {
+        for (const part of adapter.convert(toTranscriptMessage(row))) sink.add(part);
+      } catch {}
+      if (sink.done?.()) return FILE_STOP;
+      if (ci >= chain.length) return FILE_STOP;
+    },
+    lineOpts,
+  );
   if (mismatch || (ci < chain.length && !sink.done?.())) {
     // The file changed between the two passes; read the whole chain once.
     const full = createAdapter();
@@ -254,13 +272,18 @@ async function scanLinearRange(file: string, offset: number, sink: PartSink): Pr
   const cursor: LinearCursor = { adapter: createAdapter(), sink, started: false, tailUuid: undefined };
   let ok = true;
   try {
-    await streamJsonl(file, offset, ({ row, start }) => {
-      if (!feedLinearRow(cursor, row, start)) {
-        ok = false;
-        return FILE_STOP;
-      }
-      if (sink.done?.()) return FILE_STOP;
-    });
+    await streamJsonl(
+      file,
+      offset,
+      ({ row, start }) => {
+        if (!feedLinearRow(cursor, row, start)) {
+          ok = false;
+          return FILE_STOP;
+        }
+        if (sink.done?.()) return FILE_STOP;
+      },
+      { maxLineBytes: STREAM_MAX_LINE_BYTES },
+    );
   } catch {
     return false;
   }
@@ -327,6 +350,7 @@ type Entry = { stamp: string; sink: EntrySink; state?: LinearState };
 export function createTimelineReader(opts: TimelineReaderOptions): TimelineReader {
   const incremental = opts.incremental === true;
   const mainOf = opts.mainOf;
+  const hardMaxBytes = opts.windowHardMaxBytes;
   const cache = new Map<string, Entry>();
   const locks = new Map<string, Promise<void>>();
 
@@ -339,10 +363,10 @@ export function createTimelineReader(opts: TimelineReaderOptions): TimelineReade
     cache.set(file, entry);
     while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value!);
   };
-  const emptyEntry = (): Entry => ({ stamp: "", sink: newEntrySink(false) });
+  const emptyEntry = (): Entry => ({ stamp: "", sink: newEntrySink(false, hardMaxBytes) });
 
   const loadFileEntry = async (file: string, stamp: string, st: { ino: number | bigint }): Promise<Entry> => {
-    const sink = newEntrySink(true);
+    const sink = newEntrySink(true, hardMaxBytes);
     let linear: Awaited<ReturnType<typeof tryLinearFile>>;
     try {
       linear = await tryLinearFile(file, sink);
@@ -371,7 +395,7 @@ export function createTimelineReader(opts: TimelineReaderOptions): TimelineReade
         entry.state = { adapter: linear.cursor.adapter, offset, fingerprint, ino: Number(st.ino ?? 0), started: linear.cursor.started, tailUuid: linear.cursor.tailUuid, canAppend: true };
       return entry;
     }
-    const exactSink = newEntrySink(true);
+    const exactSink = newEntrySink(true, hardMaxBytes);
     try {
       await convertFileExact(file, exactSink);
     } catch {
@@ -466,7 +490,7 @@ export function createTimelineReader(opts: TimelineReaderOptions): TimelineReade
             return FILE_STOP;
           }
         },
-        { fh, stat: st },
+        { fh, stat: st, maxLineBytes: STREAM_MAX_LINE_BYTES },
       );
       if (nonlinear || stats.stopped) return false;
       state.started = cursor.started;
@@ -527,7 +551,7 @@ export function createTimelineReader(opts: TimelineReaderOptions): TimelineReade
       failed = true;
     }
     if (failed) return emptyEntry();
-    const sink = newEntrySink(true);
+    const sink = newEntrySink(true, hardMaxBytes);
     convertMessages(main, sink);
     const entry: Entry = { stamp, sink };
     keep(ref.file, entry);
@@ -580,16 +604,17 @@ export function createTimelineReader(opts: TimelineReaderOptions): TimelineReade
   };
 
   const findPartFile = async (file: string, partId: string): Promise<Part | undefined> => {
+    // Media retrieval needs the original payload of an over-cap line: scan raw lines without the line cap.
     const attempt = new FindPart(partId);
     try {
-      const lin = await tryLinearFile(file, attempt);
+      const lin = await tryLinearFile(file, attempt, Number.POSITIVE_INFINITY);
       if (lin.ok) return attempt.part;
     } catch {
       return undefined;
     }
     const exact = new FindPart(partId);
     try {
-      await convertFileExact(file, exact);
+      await convertFileExact(file, exact, Number.POSITIVE_INFINITY);
     } catch {
       return undefined;
     }

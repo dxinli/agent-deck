@@ -261,3 +261,51 @@ it("fs requests of a Side tab carry the Side explicitly; Hub-local tabs stay unc
   await store.open("/p/pic.png", { cwd: "/p", side: "wsl:Ubuntu", preview: false });
   expect(request).toHaveBeenCalledWith({ type: "fs.media", path: "/p/pic.png", side: "wsl:Ubuntu" });
 });
+
+it("a late slower refresh does not overwrite newer content or a newer error", { tags: ["regression"] }, async () => {
+  const { store, request } = setup({ "/p/a.ts": "v0" });
+  const key = K("/p/a.ts");
+  await store.open("/p/a.ts", { cwd: "/p", preview: false });
+  expect(store.get().tabs[key]!.disk).toBe("v0");
+  type Pending = { resolve: (r: { content: string; mtime: number }) => void; reject: (e: unknown) => void };
+  const pending: Pending[] = [];
+  request.mockImplementation((m: Msg) =>
+    m.type === "fs.read"
+      ? new Promise((resolve, reject) => {
+          pending.push({ resolve: resolve as Pending["resolve"], reject });
+        })
+      : Promise.resolve({}),
+  );
+
+  // Slow v1 after fast v2: v2 stays.
+  const slow = store.refresh(key);
+  const fast = store.refresh(key);
+  expect(pending).toHaveLength(2);
+  pending[1]!.resolve({ content: "v2", mtime: 2 });
+  await fast;
+  expect(store.get().tabs[key]!.disk).toBe("v2");
+  pending[0]!.resolve({ content: "v1", mtime: 1 });
+  await slow;
+  expect(store.get().tabs[key]!.disk).toBe("v2");
+
+  // Slow error after fast content: the newer content and no error stay.
+  const slowErr = store.refresh(key);
+  const fastOk = store.refresh(key);
+  pending[3]!.resolve({ content: "v3", mtime: 3 });
+  await fastOk;
+  pending[2]!.reject(Object.assign(new Error("disk gone"), { code: "not_found" }));
+  await slowErr;
+  expect(store.get().tabs[key]!.disk).toBe("v3");
+  expect(store.get().tabs[key]!.error).toBeUndefined();
+
+  // Slow old content after a newer error/notice: the notice and its content stay.
+  const slowContent = store.refresh(key);
+  const fastErr = store.refresh(key);
+  pending[5]!.reject(Object.assign(new Error("binary raw"), { code: "binary", size: 2048 }));
+  await fastErr;
+  expect(store.get().tabs[key]!.notice).toBeDefined();
+  pending[4]!.resolve({ content: "stale", mtime: 4 });
+  await slowContent;
+  expect(store.get().tabs[key]!.disk).toBe("v3");
+  expect(store.get().tabs[key]!.notice).toBeDefined();
+});

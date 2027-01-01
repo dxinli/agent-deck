@@ -56,7 +56,7 @@
   MediaContext.set((partId, index) =>
     client
       .request<TuiTranscriptMediaResult>({ type: "tui.transcriptMedia", sessionId, partId, index, ...(cwd !== undefined && { cwd }) })
-      .then((r) => r.url),
+      .then((r) => ({ url: r.url, bytes: r.size })),
   );
 
   const COALESCE_MS = DEFAULT_TRANSCRIPT_REFRESH_COALESCE_MS;
