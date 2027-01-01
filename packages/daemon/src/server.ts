@@ -529,7 +529,14 @@ export function createDaemon(opts: {
     const hit = worktreeLists.get(cwd);
     if (hit && hit.stamp === stamp) return hit.list;
     const sp = perfMon.span("worktree.list");
-    const entry = { stamp, list: listWorktrees(cwd, inside).finally(() => sp.end()) };
+    const list = (async () => {
+      try {
+        return await listWorktrees(cwd, inside);
+      } finally {
+        sp.end();
+      }
+    })();
+    const entry = { stamp, list };
     worktreeLists.set(cwd, entry);
     void entry.list.then((l) => l === null && stamp !== "-" && worktreeLists.get(cwd) === entry && worktreeLists.delete(cwd));
     return entry.list;
@@ -638,14 +645,20 @@ export function createDaemon(opts: {
             let rows: Scanned | undefined;
             if (stamp && last) {
               const sp = perfMon.span("session.scan");
-              rows = await a.transcript.patch(last, stamp);
-              sp.end();
+              try {
+                rows = await a.transcript.patch(last, stamp);
+              } finally {
+                sp.end();
+              }
               if (rows) lastScans.set(a.id, { stamp, result: rows });
             }
             if (!rows) {
               const sp = perfMon.span("session.scanAll");
-              rows = await a.transcript.list();
-              sp.end();
+              try {
+                rows = await a.transcript.list();
+              } finally {
+                sp.end();
+              }
               if (stamp === undefined) lastScans.delete(a.id);
               else lastScans.set(a.id, { stamp, result: rows });
             }

@@ -10,7 +10,7 @@ import { PERF_CLIENT_MARKS, newHistogram, percentile, record, summarize, type Hi
 
 /** Every ClientMessage type, from the routing table (side-routes.ts); any other request type is counted as "other". */
 export const KNOWN_TYPES: ReadonlySet<string> = new Set(Object.keys(ROUTES));
-const CMDS = new Set(["git", "claude", "node", "docker", "wsl", "powershell", "tailscale", "npm", "sh", "bash", "cmd", "taskkill", "osascript", "notify-send"]);
+const CMDS = new Set(["git", "claude", "codex", "pi", "tmux", "node", "docker", "wsl", "powershell", "tailscale", "npm", "sh", "bash", "cmd", "taskkill", "osascript", "notify-send"]);
 export const GIT_SUBS = ["status", "log", "show", "diff", "diff-tree", "rev-parse", "worktree", "for-each-ref", "branch", "cat-file", "ls-files", "symbolic-ref", "merge-base", "rev-list", "config", "check-ignore", "grep", "merge-tree", "fetch"] as const;
 
 /** The git subcommand of an argument list (skips `-c x=y`, `-C dir` and `--flags`), from the allowlist, else "other". */
@@ -40,7 +40,7 @@ export type PerfMonitor = {
   /** First-send marks of a browser (ms): known names and finite values 0..600000 only; off records nothing. */
   client(marks: Record<string, unknown>): void;
   span(name: PerfSpanName, parent?: PerfSpanHandle): PerfSpanHandle;
-  /** Bytes of parsed transcript entries retained for live mirrors (a gauge, not a histogram). */
+  /** Bytes of parsed transcript entries retained for live mirrors (historical gauge kept in the report shape; not a histogram). */
   retained(bytes: number): void;
   /** A child process of a seam that the diagnostics channel cannot see (worker thread). Returns the exit function. */
   child(o: { cmd: string; args?: readonly string[]; cwd?: string; thread: "main" | "worker" }): (exit: number | "error" | "signal") => void;
@@ -97,7 +97,18 @@ const LONG_LIVED = 600_000;
 /** Largest first-send mark a browser may report (ms). */
 const CLIENT_MARK_MAX = 600_000;
 /** Longest a span may stay open; then it closes as `<name>.timeout`. */
-const SPAN_MAX: Partial<Record<PerfSpanName, number>> = { "session.start": 60_000 };
+const SPAN_MAX: Partial<Record<PerfSpanName, number>> = {
+  "session.start": 60_000,
+  "side.start": 30_000,
+  "side.install": 30_000,
+  "side.spawn": 30_000,
+  "side.firstFrame": 30_000,
+  "worktree.list": 30_000,
+  "session.scan": 30_000,
+  "session.scanAll": 30_000,
+};
+/** Fallback for any span name not in SPAN_MAX (never leaves the watchdog running on a leak). */
+const SPAN_DEFAULT_MAX = 30_000;
 
 const NOOP_END = () => {};
 const NOOP_SPAN: PerfSpanHandle = { id: 0, end: NOOP_END };
@@ -209,7 +220,7 @@ export function createPerf(o: PerfOptions = {}): PerfMonitor {
   };
   const check = () => {
     const t = now();
-    for (const [id, s] of open) if (SPAN_MAX[s.name] !== undefined && t - s.t0 >= SPAN_MAX[s.name]!) endSpan(id, true);
+    for (const [id, s] of open) if (t - s.t0 >= (SPAN_MAX[s.name] ?? SPAN_DEFAULT_MAX)) endSpan(id, true);
     const late = t - expected;
     expected = t + WATCH_MS;
     if (late >= SLEEP_GAP_MS) return void noteGap(t);
@@ -334,7 +345,7 @@ export function createPerf(o: PerfOptions = {}): PerfMonitor {
       if (!on) return NOOP_END;
       const e = { id: ++nextId, type: KNOWN_TYPES.has(type) ? type : "other", cwd };
       const t0 = now();
-      // Time from the socket message to here: parse and sync work before the handler (the wait before Node reads the socket is not visible).
+      // Time from the socket message to here: mostly the JSON.parse gap before request() plus sync work before the handler (the wait before Node reads the socket is not visible).
       if (receivedAt && receivedAt > 0) record(hist(st.queue, e.type), Math.max(0, t0 - receivedAt));
       flight.push(e);
       return () =>

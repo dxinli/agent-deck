@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createPerf, type PerfMonitor } from "../src/perf.ts";
+import { cmdLabel, createPerf, type PerfMonitor } from "../src/perf.ts";
 
 let clock = 0;
 let perfs: PerfMonitor[] = [];
@@ -45,6 +45,32 @@ describe("spans", () => {
     q.end();
   });
 
+  it("closes every span the daemon opens at the timeout and stops the watchdog when they close", { tags: ["regression"] }, () => {
+    const { p } = make();
+    p.setEnabled(true);
+    const used = ["side.start", "side.install", "side.spawn", "side.firstFrame", "worktree.list", "session.scan", "session.scanAll"] as const;
+    const handles = used.map((name) => p.span(name));
+    tick(29_999);
+    const before = p.report().spans as Record<string, { n: number } | undefined>;
+    for (const name of used) expect(before[`${name}.timeout`]).toBeUndefined();
+    tick(1);
+    const after = p.report().spans as Record<string, { n: number } | undefined>;
+    for (const name of used) expect(after[`${name}.timeout`]?.n).toBe(1);
+    expect(vi.getTimerCount()).toBe(1);
+    handles.forEach((s) => s.end());
+  });
+
+  it("closes an unlisted span with the 30 s fallback timeout instead of leaving the watchdog running", { tags: ["regression"] }, () => {
+    const { p } = make();
+    p.setEnabled(true);
+    const s = p.span("transcript.sync");
+    expect(vi.getTimerCount()).toBe(2);
+    tick(30_000);
+    expect((p.report().spans as Record<string, { n: number } | undefined>)["transcript.sync.timeout"]?.n).toBe(1);
+    expect(vi.getTimerCount()).toBe(1);
+    s.end();
+  });
+
   it("records the retained transcript window as a number; off records nothing and Clear drops it", () => {
     const { p } = make();
     p.setEnabled(true);
@@ -82,6 +108,26 @@ describe("privacy", () => {
     expect(json).not.toContain("/home/");
     expect(json).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
     expect(json).toContain("git.status");
+  });
+});
+
+describe("child process labels", () => {
+  it("labels tmux, codex and pi by their own command names, not other", { tags: ["regression"] }, () => {
+    expect(cmdLabel("/usr/bin/tmux")).toBe("tmux");
+    expect(cmdLabel("C:\\tools\\codex.exe")).toBe("codex");
+    expect(cmdLabel("pi")).toBe("pi");
+    const { p } = make();
+    p.setEnabled(true);
+    for (const cmd of ["/usr/bin/tmux", "codex", "pi"] as const) {
+      const done = p.child({ cmd, args: [], thread: "main" });
+      clock += 1;
+      done(0);
+    }
+    const children = p.report().children;
+    expect(children.tmux?.n).toBe(1);
+    expect(children.codex?.n).toBe(1);
+    expect(children.pi?.n).toBe(1);
+    expect(children.other).toBeUndefined();
   });
 });
 

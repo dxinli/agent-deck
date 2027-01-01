@@ -212,4 +212,4 @@ ls ~/.config/agent-deck/tui-sessions.json
 
 ## 性能
 
-性能预算与回归门禁见 ADR-0009；测量脚本在 `packages/e2e/perf/`（`tui-budgets.ts`、`reconnect-burst.ts`，需真浏览器/真 CLI，不进 CI）。
+性能预算与回归门禁见 ADR-0009 与 ADR-0050；本地入口 `npm run test:perf`（TUI 预算脚本 `packages/e2e/perf/tui-budgets.ts`，另有工作台综合脚本 `reconnect-burst.ts`；需真浏览器与 tmux，不进 CI），报告默认写到 `.vitest/perf/`，可用 `--baseline <file>` 对比基线（p95 退化 >10% 时非零退出）。
