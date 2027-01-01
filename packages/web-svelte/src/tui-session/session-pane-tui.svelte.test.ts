@@ -910,6 +910,106 @@ it("an attached pane attaches once more when the daemon reports attached: false,
   expect(attaches(c)).toBe(before + 1);
 });
 
+it("a late old attach snapshot never overwrites the newer screen", async () => {
+  const c = fakeClient();
+  const original = c.request as unknown as (m: { type: string; sessionId?: string }) => Promise<unknown>;
+  const pending: { resolve: (v: unknown) => void }[] = [];
+  c.request = vi.fn((m: { type: string; sessionId?: string }) => {
+    if (m.type === "tui.attach") return new Promise((resolve) => pending.push({ resolve }));
+    return original(m);
+  }) as never;
+  let epoch = $state(1);
+  await act(async () =>
+    root.render(h(SessionPaneTui, {
+      id: "tui-s1",
+      s: session,
+      client: c as never,
+      status: "connected",
+      tuiState: { state: "running", attached: true },
+      active: true,
+      onHeaderAction: () => {},
+      get connectionEpoch() {
+        return epoch;
+      },
+    })),
+  );
+  await flush();
+  expect(pending).toHaveLength(1);
+  // A reconnect (connectionEpoch) starts a newer attach while the old reply is still in flight.
+  epoch = 2;
+  await flush();
+  expect(pending).toHaveLength(2);
+  const t = xterm.all[0]!;
+  pending[1]!.resolve({ sessionId: "tui-s1", terminalId: "tui:tui-s1", scrollback: Buffer.from("new\n").toString("base64") });
+  await flush();
+  expect(t.resets).toBe(1);
+  expect(t.written).toEqual([bytes("new\n")]);
+  // The older snapshot resolves after the newer one: it must not reset or write over the new screen.
+  pending[0]!.resolve({ sessionId: "tui-s1", terminalId: "tui:tui-s1", scrollback: Buffer.from("old\n").toString("base64") });
+  await flush();
+  expect(t.resets).toBe(1);
+  expect(t.written).toEqual([bytes("new\n")]);
+  expect(attaches(c)).toBe(2);
+});
+
+it("each exited round-trip and combined trigger attaches exactly once", { tags: ["regression"] }, async () => {
+  const c = fakeClient();
+  const st = $state<{ state: "running" | "idle" | "exited"; attached?: boolean }>({ state: "running", attached: true });
+  let epoch = $state(1);
+  await act(async () =>
+    root.render(h(SessionPaneTui, {
+      id: "tui-s1",
+      s: session,
+      client: c as never,
+      status: "connected",
+      active: true,
+      onHeaderAction: () => {},
+      get tuiState() {
+        return st;
+      },
+      get connectionEpoch() {
+        return epoch;
+      },
+    })),
+  );
+  await flush();
+  expect(attaches(c)).toBe(1);
+  // A non-exit state change does not re-attach.
+  st.state = "idle";
+  await flush();
+  expect(attaches(c)).toBe(1);
+  st.state = "exited";
+  await flush();
+  expect(attaches(c)).toBe(1);
+  // exited -> idle and a socket epoch bump land in the same update: one valid attach, not two.
+  await act(async () => {
+    st.state = "idle";
+    epoch = 2;
+  });
+  await flush();
+  expect(attaches(c)).toBe(2);
+});
+
+it("a late attach result after unmount writes nothing into the disposed terminal", async () => {
+  const c = fakeClient();
+  const pending: { resolve: (v: unknown) => void }[] = [];
+  c.request = vi.fn((m: { type: string }) => {
+    if (m.type === "tui.attach") return new Promise((resolve) => pending.push({ resolve }));
+    return Promise.resolve({});
+  }) as never;
+  await render(c, "connected");
+  await flush();
+  expect(pending).toHaveLength(1);
+  const t = xterm.all[0]!;
+  await act(() => root.render(null));
+  await settle();
+  expect(t.disposed).toBe(true);
+  pending[0]!.resolve({ sessionId: "tui-s1", terminalId: "tui:tui-s1", scrollback: Buffer.from("late\n").toString("base64") });
+  await flush();
+  expect(t.resets).toBe(0);
+  expect(t.written).toEqual([]);
+});
+
 /** Opens the header's `...` session menu (the same menu as the sidebar row's). */
 const headerMenu = async () => {
   el.querySelector<HTMLElement>('[data-testid="tui-header-menu"]')!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }));
