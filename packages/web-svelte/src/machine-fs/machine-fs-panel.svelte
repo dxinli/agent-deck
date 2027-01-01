@@ -153,7 +153,6 @@
   const parentColumnPath = $derived(singleRootParent ? null : up);
   const home = $derived(info ? machineHomeAvailability(info) : { usable: false as const, reason: "no_home" as const });
   let entriesReadOnly = $state.raw<boolean | undefined>(undefined);
-  const wholeMachine = $derived(!!info?.wholeMachine);
   const readOnlyDir = $derived(!!info && loc !== null && (isMachineReadOnlyPath(loc) || !!entriesReadOnly));
   const canSearch = $derived(!!info && isSearchAllowed(info, loc) && !readOnlyDir);
 
@@ -640,10 +639,6 @@
 
 <div class="flex min-h-0 flex-1 flex-col" data-testid="machine-fs" data-side={side}>
   <div class="flex h-13 shrink-0 items-center gap-1.5 border-b px-2 font-[500] text-[14px]">
-    <Badge variant="outline" class="hidden shrink-0 text-[10px] lg:inline-flex" data-testid="machine-fs-scope">
-      {wholeMachine ? ft("app.filesystem.scopeWhole") : ft("app.filesystem.scopeRoots")}
-    </Badge>
-
     <nav class="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto" aria-label={ft("app.filesystem.breadcrumb")} data-testid="machine-fs-breadcrumbs">
       {#each crumbs as crumb (crumb.path === null ? "roots" : crumb.path)}
         {@const last = crumb === crumbs[crumbs.length - 1]}

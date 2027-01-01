@@ -71,7 +71,7 @@
 - 侧栏顶部有 **Side selector**：选项为 **本机（Hub）** 与就绪的 **Configured Side**，本机显示为“本机（Hub）”（tooltip / 副标题带 hostname）；默认本机，按浏览器以独立键 `agent-deck.sidebarSide` 记住上次选择（Open Project 仍用自己的 `agent-deck.side`）。切换后侧栏的项目、会话列表、搜索、Needs attention、Clean up、新建 worktree、项目设置、移除项目等全部只作用于当前选中的 **本机（Hub）** 或 **Side**。
 - **Hub 本机的会话只在“本机（Hub）”视图出现**，不与 Side 会话混排；不再做跨 Side 的项目 / 会话合并（没有合并组与 `multiSide`；列表里的 `origins` 只是该列表所属目标自己的仓库来源信息）。
 - 本机与多个 Side 的 Session tab 可以同时打开；每个 tab 在 `agent-deck.tab-meta` 保存所属 `side` 与标题快照（`agent-deck.tabs` 仍是旧格式的 `string[]`）。Side tab 显示 Side badge 与工具提示里的 Side；Side panel / Bottom panel / Pane sheet / Tool view 跟随 active tab 的所属侧；从通知、侧栏或深链打开 Side 会话会自动把 Side selector 切到对应 Side。
-- New session 草稿按所属目标隔离：本机 prompt 草稿键为 `new`，每个 Side 为 `new:<side>`；项目 cwd / 标题草稿也随当前选中的本机（Hub）或 Side 保存。项目选择器只列当前所选目标的 Project / Worktree；Open Project、Tool view、跨 Side 复制等目标选择器只提供本机（Hub）与就绪的 Configured Side，并提供“管理 Side…”入口。
+- New session 草稿按所属目标隔离：本机 prompt 草稿键为 `new`，每个 Side 为 `new:<side>`；项目 cwd / 标题草稿也随当前选中的本机（Hub）或 Side 保存。项目选择器只列当前所选目标的 Project / Worktree；Open Project、跨 Side 复制等目标选择器只提供本机（Hub）与就绪的 Configured Side，并提供“管理 Side…”入口；Tool view 页头只保留同一个 Side selector（即使只有本机也显示），不再重复显示管理入口，管理统一走 Settings › Sides。
 - **离线行为**：Configured Side 掉线 / blocked / removed 后从正常选择器移除，只在 Settings 显示状态、原因与 Retry / Update；已打开的该 Side 会话 tab 保留身份与标题（来自 `agent-deck.tab-meta` / 缓存行），显示 `tab-offline` 遮罩与状态 / 可用的 Retry / Update 按钮，不渲染假的可操作会话；Side 回来后重新拉取该 Side 的行与标题并重新 attach。不显示缓存会话列表；daemon 不再使用 `side-lists.json` 缓存或合并其他 Side 的列表。
 
 ## 能力对等
@@ -92,7 +92,7 @@
 
 - **Host-local browser**（在 Hub 本机、经 loopback 连上来）：Hub 从真实连接判定，并把这个信任带给 Side。只有它拿到 **Tool view** 里整机的 Filesystem 和 **HOME Terminal**。
 - **Remote browser**（Tailscale、LAN、另一台机器）：只能看每个 Side 允许的根目录（allowlist）。
-- **Filesystem 区域**（**Tool view** 主区域，按页面级 Side 选择器打开，`machine-fs/`、`machine-policy.ts`）：
+- **Filesystem 区域**（**Tool view** 主区域，按页面级 Side 选择器打开，`machine-fs/`、`machine-policy.ts`）：无论 Host-local 整机还是 Remote allowlist 策略，顶部栏与面包屑外观保持一致——不显示 “Whole machine / Allowed folders” 这类范围徽标，路径统一按完整路径分段显示（`home / sakura / ...`）；策略差异只体现在可访问范围、越界保护与操作能力上。
   - Host-local：以 `/` 为根，从该 Side 的 HOME 开始；界面不单列 `/` 根层（面包屑从第一层目录起算）；顶部路径（面包屑）承载层级，右侧 Contents 是当前目录列表，左侧是当前目录的上一级目录列表（例如路径为 `/home/me/code` 时，左侧是 `/home/me` 的目录列表，右侧是 `/home/me/code` 的目录列表）；切换目录时左侧父级列表随之更新，并高亮、滚动到当前目录所在行；左侧顶部是带搜索图标的筛选输入框（按名称筛选当前父级列表，不显示挂载点/只读/受保护徽标）；左侧列表和 Contents 里目录排在文件前，目录只用文件夹图标，文件类型图标只用于文件；符号链接目标路径在悬浮提示里显示，不在列表里另起一行；Contents 行右侧只显示文件大小与挂载点 / 只读 / 受保护 / 越界 / 循环 / 特殊徽标，修改时间放在行悬浮提示里（`YYYY-MM-DD HH:mm` 24 小时制），文件操作（Duplicate、Copy、Cut、Copy to、Move、Rename、Delete）与 Open in app 一起收在右键菜单里，不在行内常显按钮；顶部边界（整机 `/`、Remote 多 root 的 Roots 列表）没有上一级列表；除 Project 专属功能（Git pane、Work pane、git 标记、Timeline）外与 Files 一样。
   - Remote：只看 allowlist 根；多个根显示成合成 Roots 列表，进入某个 root 后左侧列 Roots 列表（上一级）并高亮当前 root；单 root 直接进入 root，顶部左侧显示合成 root 行（与 Host-local 父级列表外观一致，不读取根外目录）；面包屑与 Host-local 一样按完整路径分段显示（`home / sakura / ...`），位于 root 之上的祖先段仅展示、不可点击；Up 止于 root；HOME 快捷只在 HOME 位于根内时出现；不探不报根外任何东西（符号链接越界显示为越界项，不跟随）。
   - 窄屏（`< md`）：隐藏左侧父级列与父级筛选，只显示右侧 Contents/编辑器；目录操作栏仍显示在右侧列表上方，层级切换依靠面包屑、HOME 与 Up。

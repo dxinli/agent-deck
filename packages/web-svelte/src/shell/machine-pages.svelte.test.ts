@@ -303,9 +303,10 @@ describe("unified Tool view page", () => {
     expect.soft(q('[data-testid="tool-view-back"]'), "Back button").not.toBeNull();
     expect.soft(q('[data-testid="tool-view-close"]'), "Close button").not.toBeNull();
     expect.soft(q('[data-testid="tool-view-title"]')?.textContent, "Tool view title").toBe("Tools");
-    expect.soft(sideSelect(), "no Side selector for a single Side").toBeNull();
-    expect.soft(q('[data-testid="tool-view-side-label"]')?.textContent, "Side label").toBe("This machine (Hub)");
-    expect.soft(q('[data-testid="tool-view-side-label"]')?.getAttribute("title"), "local hostname hint").toContain("hubbox");
+    expect.soft(sideSelect(), "Side selector shown even with only this machine").not.toBeNull();
+    expect.soft(sideSelect()?.value, "selected Side label").toBe("local");
+    expect.soft(sideSelect()?.getAttribute("title"), "local hostname hint").toContain("hubbox");
+    expect.soft([...sideSelect()!.querySelectorAll("option")].map((o) => [o.value, o.textContent]), "local Side list option").toEqual([["local", "This machine (Hub)"]]);
     expect.soft(view.querySelectorAll('[data-testid="tool-view-side-select"], [data-testid="tool-view-side-label"]'), "one page-level Side selector").toHaveLength(1);
     expect.soft(
       view.querySelectorAll('[data-testid="machine-fs-side-select"], [data-testid="machine-fs-side"], [data-testid="home-terminal-side-select"], [data-testid="home-terminal-side"]'),
@@ -618,8 +619,9 @@ describe("one Side at a time, switching preserves each Side's state", () => {
     await settle();
     await vi.waitFor(() => expect(location.search).toBe("?side=local"), { timeout: 3000 });
     expect.soft(visibleMachineFs()?.dataset.side, "offline Side falls back to local").toBe("local");
-    expect.soft(sideSelect(), "no selector with only this machine").toBeNull();
-    expect.soft(q('[data-testid="tool-view-side-label"]')?.textContent, "local label").toBe("This machine (Hub)");
+    expect.soft(sideSelect(), "selector stays with only this machine").not.toBeNull();
+    expect.soft(sideSelect()?.value, "falls back to local").toBe("local");
+    expect.soft([...sideSelect()!.querySelectorAll("option")].map((o) => o.value), "only local remains").toEqual(["local"]);
 
     // Blocked: also stays out of the normal selector and view.
     replies["side.list"] = { sides: [localSide(), { ...side(WSL, "WSL: Ubuntu"), blocked: { reason: "tmux_missing", message: "no tmux" } }] };
@@ -636,24 +638,29 @@ describe("one Side at a time, switching preserves each Side's state", () => {
     expect.soft(page.el.querySelector('[data-testid="tool-view-side"].hidden[data-side="wsl:Ubuntu"]'), "removed Side view unmounted").toBeNull();
   });
 
-  it("the Tool view Manage Sides entry opens Settings at the Sides group; the local option carries its hostname hint", async () => {
+  it("the Tool view header keeps the Side selector with the local hostname hint and has no Manage Sides button", async () => {
     await mount({ sides: [localSide(), side(WSL, "WSL: Ubuntu")] });
     await click(toolsButton());
     await vi.waitFor(() => expect(visibleMachineFs()).not.toBeNull(), { timeout: 3000 });
     expect.soft(sideSelect()?.getAttribute("title"), "selected Side tooltip with hostname").toContain("This machine (Hub) · hubbox");
-    await click(q('[data-testid="tool-view-manage-sides"]')!);
-    await vi.waitFor(() => expect(localStorage.getItem("agent-deck.settingsGroup")).toBe("sides"), { timeout: 3000 });
-    expect.soft(localStorage.getItem("agent-deck.settingsGroup"), "Settings opens at Sides").toBe("sides");
+    expect.soft(q('[data-testid="tool-view-manage-sides"]'), "no Manage Sides button in the Tools header").toBeNull();
   });
 });
 
 describe("permissions and availability gates", () => {
   it("Filesystem keeps the Remote browser roots-only view (no whole-machine scope)", async () => {
     const remote = infoFor("local", { wholeMachine: false, roots: ["/home/u"], homeUsable: true, syntheticRoots: false });
-    await mount({ sides: [localSide()], extra: { "machine.info": remote } });
+    await mount({
+      sides: [localSide()],
+      extra: {
+        "machine.info": remote,
+        "machine.list": (m: { path?: string | null }) => ({ path: m.path ?? "/home/u", entries: [] }),
+      },
+    });
     await click(toolsButton());
     await vi.waitFor(() => expect(visibleMachineFs()).not.toBeNull(), { timeout: 3000 });
-    expect.soft(visibleMachineFs()?.querySelector('[data-testid="machine-fs-scope"]')?.textContent, "Remote scope label").toBe("Allowed folders");
+    expect.soft(visibleMachineFs()?.querySelector('[data-testid="machine-fs-scope"]'), "no policy/scope badge in header").toBeNull();
+    expect.soft([...visibleMachineFs()!.querySelectorAll('[data-testid="machine-fs-crumb"]')].map((c) => c.textContent!.trim()), "path segments match the local UI").toEqual(["home", "u"]);
     expect.soft(visibleMachineFs()?.querySelector('[data-testid="machine-fs-home"]')?.hasAttribute("disabled"), "HOME inside roots remains usable").toBe(false);
     expect.soft(
       sent.filter((m) => m.type === "machine.list").every((m) => m.side === "local" && (m.path === null || String(m.path).startsWith("/home/u"))),
