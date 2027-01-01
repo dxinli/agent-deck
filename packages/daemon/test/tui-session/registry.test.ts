@@ -1,10 +1,10 @@
 // @module-tag user-visible
 import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
-import { createRegistry, metaOf, parseRegistry, type TuiMeta } from "../../src/tui-session/registry.ts";
+import { describe, expect, it, vi } from "vitest";
+import { createRegistry, metaOf, parseRegistry, PREVIOUS_CLI_SESSION_IDS_MAX, type TuiMeta } from "../../src/tui-session/registry.ts";
 
 // The registry file (<stateDir>/tui-sessions.json, 0600): the rows that survive a daemon restart. A lost or corrupt
 // file must never lose a live session (reconcile re-adopts it), a newer daemon's file is left untouched, and every
@@ -236,5 +236,98 @@ describe("Workflow run metadata (ADR-0046)", () => {
       version: 1,
       sessions: [meta({ workflow })],
     });
+  });
+});
+
+describe("previousCliSessionIds hard cap", () => {
+  const uuid = (n: number) => `${n.toString(16).padStart(8, "0")}-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
+
+  it("caps legacy and new data to the last 512 complete strings (no probabilistic summary)", () => {
+    expect(PREVIOUS_CLI_SESSION_IDS_MAX).toBe(512);
+    const ids = Array.from({ length: 600 }, (_, i) => uuid(i + 1));
+    const expected = ids.slice(-512);
+    // Legacy over-long arrays are migrated by keeping the tail.
+    expect(parseRegistry({ version: 1, sessions: [{ ...meta(), previousCliSessionIds: ids }] })).toEqual({
+      version: 1,
+      sessions: [meta({ previousCliSessionIds: expected })],
+    });
+    expect(metaOf({ ...meta(), previousCliSessionIds: ids })).toEqual(meta({ previousCliSessionIds: expected }));
+
+    // Invalid ids and the current conversation id are filtered before the tail is kept.
+    const noisy = [...ids, "bad", 42 as never, CLAUDE, ids[0]!];
+    const filtered = parseRegistry({ version: 1, sessions: [{ ...meta(), previousCliSessionIds: noisy }] }).sessions[0]!.previousCliSessionIds!;
+    expect(filtered).toHaveLength(512);
+    expect(filtered).not.toContain("bad");
+    expect(filtered).not.toContain(CLAUDE);
+    expect(filtered).toEqual(ids.slice(-512));
+  });
+
+  it("migrates an over-long registry file on load and persists the capped array", () => {
+    const d = dir();
+    const file = join(d, "tui-sessions.json");
+    const ids = Array.from({ length: 700 }, (_, i) => uuid(i + 1));
+    writeFileSync(file, JSON.stringify({ version: 1, sessions: [{ ...meta(), previousCliSessionIds: ids }] }), { mode: 0o600 });
+    const reg = createRegistry({ file });
+    expect(reg.get().sessions[0]!.previousCliSessionIds).toEqual(ids.slice(-512));
+    reg.change(() => {});
+    expect((JSON.parse(readFileSync(file, "utf8")) as { sessions: TuiMeta[] }).sessions[0]!.previousCliSessionIds).toEqual(ids.slice(-512));
+  });
+});
+
+describe("registry commit coalescing", () => {
+  it("coalesces scheduled metadata changes into one atomic write in the 100ms window", async () => {
+    const d = dir();
+    const file = join(d, "tui-sessions.json");
+    const saves: string[] = [];
+    const reg = createRegistry({ file, onSave: (mode) => saves.push(mode) });
+    vi.useFakeTimers();
+    try {
+      reg.change((rows) => (rows.sessions = [meta({ name: "initial" })]));
+      expect(saves).toEqual(["sync"]);
+      reg.schedule((rows) => (rows.sessions = [meta({ name: "one" })]));
+      reg.schedule((rows) => (rows.sessions = [meta({ name: "two" })]));
+      reg.schedule((rows) => (rows.sessions = [meta({ name: "three" })]));
+      expect(JSON.parse(readFileSync(file, "utf8")).sessions[0].name).toBe("initial");
+      await vi.advanceTimersByTimeAsync(99);
+      expect(JSON.parse(readFileSync(file, "utf8")).sessions[0].name).toBe("initial");
+      await vi.advanceTimersByTimeAsync(1);
+      await reg.flush();
+      expect(saves).toEqual(["sync", "async"]);
+      expect(JSON.parse(readFileSync(file, "utf8")).sessions[0].name).toBe("three");
+      expect(readdirSync(dirname(file)).filter((n) => n.includes(".tmp"))).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a structural change flushes pending scheduled metadata immediately and cancels its timer", async () => {
+    const d = dir();
+    const file = join(d, "tui-sessions.json");
+    const saves: string[] = [];
+    const reg = createRegistry({ file, onSave: (mode) => saves.push(mode) });
+    vi.useFakeTimers();
+    try {
+      reg.schedule((rows) => (rows.sessions = [meta({ name: "metadata" })]));
+      expect(existsSync(file)).toBe(false);
+      reg.change((rows) => (rows.sessions = [meta({ name: "structural" })]));
+      expect(JSON.parse(readFileSync(file, "utf8")).sessions[0].name).toBe("structural");
+      expect(saves).toEqual(["sync"]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await reg.flush();
+      expect(saves).toEqual(["sync"]);
+      expect(JSON.parse(readFileSync(file, "utf8")).sessions[0].name).toBe("structural");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("flushSync() flushes pending metadata for graceful shutdown", async () => {
+    const d = dir();
+    const file = join(d, "tui-sessions.json");
+    const reg = createRegistry({ file });
+    reg.schedule((rows) => (rows.sessions = [meta({ name: "pending" })]));
+    expect(existsSync(file)).toBe(false);
+    reg.flushSync();
+    expect(JSON.parse(readFileSync(file, "utf8")).sessions[0].name).toBe("pending");
   });
 });

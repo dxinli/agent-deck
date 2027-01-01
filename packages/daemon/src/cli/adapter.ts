@@ -192,6 +192,8 @@ export type CliTranscriptReader = {
   media(ref: CliTranscriptRef, partId: string, index: number): Promise<CliTranscriptMedia | undefined>;
   /** The derived title, or undefined. */
   title(ref: CliTranscriptRef): Promise<string | undefined>;
+  /** Fingerprint of title sources outside the transcript (e.g. a CLI title index's mtime/size), when present; undefined when titles derive only from the transcript. */
+  titleStamp?(ref: CliTranscriptRef): string | undefined;
   /** Drops the cache of one transcript or all of it. */
   drop(file?: string): void;
 };
