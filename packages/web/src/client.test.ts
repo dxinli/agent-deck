@@ -105,3 +105,75 @@ describe("machine.terminal events (ADR 0015)", () => {
     c.close();
   });
 });
+
+describe("fs.changed 100 ms frame coalescing", () => {
+  function setup() {
+    const sockets: FakeSocket[] = [];
+    class Socket extends FakeSocket {
+      constructor(url: string, protocols?: string | string[]) {
+        super(url, protocols);
+        sockets.push(this);
+      }
+    }
+    vi.stubGlobal("WebSocket", Socket);
+    const received: unknown[] = [];
+    const c = connect({
+      url: "ws://127.0.0.1:4280/ws",
+      token: "",
+      wakeEvents: () => () => {},
+      fsChangedWindowMs: 100,
+    });
+    c.onFsChanged((m) => void received.push(m));
+    sockets[0]!.fire("open");
+    const send = (m: unknown) => sockets[0]!.fire("message", { data: JSON.stringify(m) });
+    return { c, send, received };
+  }
+  const tick = async () => {
+    for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  };
+
+  it("dedupes the same path within one 100 ms window and dispatches the latest mtime once", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const h = setup();
+    try {
+      for (let i = 1; i <= 5; i++) h.send({ type: "fs.changed", path: "/p/a.ts", mtime: i });
+      await tick();
+      expect(h.received).toEqual([]);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(h.received).toEqual([{ type: "fs.changed", path: "/p/a.ts", mtime: 5 }]);
+      // The next window dispatches again (a new change) and keeps side-stamped events apart from local ones.
+      h.send({ type: "fs.changed", path: "/p/a.ts", mtime: 6, side: "wsl:Ubuntu" });
+      h.send({ type: "fs.changed", path: "/p/a.ts", mtime: 7 });
+      await tick();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(h.received).toHaveLength(3);
+      expect(h.received.slice(1)).toEqual([
+        { type: "fs.changed", path: "/p/a.ts", mtime: 6, side: "wsl:Ubuntu" },
+        { type: "fs.changed", path: "/p/a.ts", mtime: 7 },
+      ]);
+    } finally {
+      h.c.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("50 fs.changed frames within 1s are merged into bounded 100 ms dispatches and the latest disk state is delivered", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const h = setup();
+    try {
+      for (let i = 1; i <= 50; i++) {
+        h.send({ type: "fs.changed", path: "/p/a.ts", mtime: i });
+        if (i % 5 === 0) {
+          await tick();
+          await vi.advanceTimersByTimeAsync(100);
+        }
+      }
+      expect(h.received.length).toBeGreaterThan(0);
+      expect(h.received.length).toBeLessThanOrEqual(10);
+      expect(h.received.at(-1)).toEqual({ type: "fs.changed", path: "/p/a.ts", mtime: 50 });
+    } finally {
+      h.c.close();
+      vi.useRealTimers();
+    }
+  });
+});

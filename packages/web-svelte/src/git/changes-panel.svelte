@@ -1,7 +1,7 @@
 <script lang="ts">
   // Changes tab: files changed in the session, or in the working tree against HEAD or a branch, each with its diff, like OpenCode's review panel.
-  // Re-reads the files whenever a call changes one, so the diffs follow Claude live, and on `fs.changed` (Bash or outside edits).
-  // The files panel owns this connection's fs.watch list; App adds the changed files to it.
+  // Re-reads the files whenever a call changes one, so the diffs follow Claude live, and on `fs.changed` of watched files.
+  // It relies on the shared fs-watch registry (open editor files and the Work pane) plus visible coalesced refresh, window focus and its own operations; it does not own a watch list.
   import ArchiveIcon from "@lucide/svelte/icons/archive";
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
   import ArrowRightIcon from "@lucide/svelte/icons/arrow-right";
@@ -16,18 +16,18 @@
   import Maximize2Icon from "@lucide/svelte/icons/maximize-2";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import Rows2Icon from "@lucide/svelte/icons/rows-2";
-  import { LOCAL_SIDE, type FsMediaResult, type FsReadResult, type GitDiff, type GitDiffResult, type GitLogResult, type GitOperation, type GitOperationResult, type GitStatusResult } from "@agent-deck/protocol";
+  import { LOCAL_SIDE, type GitDiff, type GitDiffResult, type GitLogResult, type GitOperation, type GitOperationResult, type GitStatusResult } from "@agent-deck/protocol";
   import { untrack, type Snippet } from "svelte";
-  import { fileStats, sessionChanges, type Stats } from "@web/changes.ts";
+  import { createChangesReadScheduler, type ReadSide } from "@web/changes-read-scheduler.ts";
+  import { sessionChanges } from "@web/changes.ts";
   import { setChangesSelected } from "@web/changes-focus.ts";
   import { isLargeStats } from "@web/diff-stats.ts";
-  import { badgeOf, cachedRows, fileTree, folderPaths, KIND_COLOR, KIND_KEY, listItems, MODE_KEY, OP_RESULT_IDS, slashed, stableRows, SUB_PARALLEL, SUB_PROBES, treeOrder, type Disk, type Folder, type ImagePane, type Row } from "@web/changes-panel-model.ts";
+  import { badgeOf, cachedRows, fileTree, folderPaths, KIND_COLOR, KIND_KEY, listItems, MODE_KEY, OP_RESULT_IDS, slashed, stableRows, SUB_PARALLEL, SUB_PROBES, treeOrder, type Disk, type Folder, type Row } from "@web/changes-panel-model.ts";
   import { loadListView, loadListWidth, loadStyle, saveListView, saveListWidth, saveStyle, type DiffStyle } from "@web/changes-panel-prefs.ts";
-  import type { RequestError } from "@web/client.ts";
   import { DIFF_MODES, loadDiffMode, loadDiffScope, repoRoot, saveDiffMode, saveDiffScope, sessionDiffChoice, type DiffMode, type DiffScope } from "@web/diff-mode.ts";
-  import { fileMention, mediaKind, readFailure } from "@web/files.ts";
+  import { fileMention } from "@web/files.ts";
   import { pathKey } from "@web/file-tree-model.ts";
-  import { commitable, commitPaths, eachLimited, gitEol, gitRows, type GitRow } from "@web/git-changes.ts";
+  import { commitable, commitPaths, eachLimited, gitRows, type GitRow } from "@web/git-changes.ts";
   import { ofRepo } from "@web/git-branch-menu-text.ts";
   import { runRemoteOp } from "@web/git-remote-ops.ts";
   import { cn } from "@web/lib/utils";
@@ -73,7 +73,6 @@
   const SCOPES = ["project", "all"] as const;
   const STYLES = ["unified", "split"] as const;
   type Choice = { mode: DiffMode; ref?: string; refRepo?: string };
-  type Side = { base?: string; before?: string; after?: string; error?: string; notice?: boolean; stats?: Stats; large?: boolean; image?: { before?: ImagePane; after?: ImagePane } };
   type GitListRow = GitRow & { dirty?: number; dirtyOnly?: boolean; repoRel?: string };
 
   /** `hidden`: mounted behind another pane, only to report `onCount` for the pane tab / Git pane. */
@@ -154,11 +153,18 @@
     return lastChanges;
   });
   let disk = $state.raw<Record<string, Disk>>({});
+  let sides = $state.raw<Record<string, ReadSide>>({});
   let reload = $state(0);
+  /** Explicit refresh/local-write counter: only those mark the next `git.diff` fresh; routine external fs.changed does not. */
+  let freshGen = 0;
   const bump = () => (reload += 1);
+  const bumpFresh = () => {
+    freshGen += 1;
+    bump();
+  };
   // Refresh and a finished git operation: the changed files are read again too (a file change alone reads that file only).
   const bumpAll = () => {
-    bump();
+    bumpFresh();
     reloadAll += 1;
   };
   /** The toolbar Refresh: re-reads the status, every diff and the repository list. */
@@ -197,73 +203,36 @@
   };
 
   // Reads of the changed files: one per file, when its calls or results changed (a new tool result of file A reads A only), when the file changed on disk, or on Reload.
-  const readAt = new Map<string, string>();
-  const stale = new Set<string>();
-  const readSeq = new Map<string, number>();
   let readClient: unknown;
-  let readAllSeen = 0;
-  let readCount = 0;
-  let alive = true;
   let reloadAll = $state(0);
   let touched = $state(0);
-  // Replies that arrive together land in one update of `disk` (a timer tick): 3000 files do not redraw the list 3000 times.
-  let buffer: Record<string, Disk> = {};
-  let flushing = false;
-  const flush = () => {
-    flushing = false;
-    if (!alive) return;
-    disk = { ...disk, ...buffer };
-    buffer = {};
-  };
-  const land = (path: string, seq: number, d: Disk) => {
-    if (!alive || readSeq.get(path) !== seq) return;
-    buffer[path] = d;
-    if (flushing) return;
-    flushing = true;
-    setTimeout(flush, 0);
-  };
-  const readFile = (path: string) => {
-    const seq = ++readCount;
-    readSeq.set(path, seq);
-    client
-      .request<FsReadResult>({ type: "fs.read", path })
-      .then((r): Disk => ({ content: r.content }))
-      .catch((e: RequestError): Disk => {
-        if (e.code === "not_found") return { content: "", deleted: true };
-        const f = readFailure(e);
-        return { error: f.text, notice: f.notice };
-      })
-      .then((d) => land(path, seq, d));
-  };
+  const scheduler = createChangesReadScheduler({
+    request: (msg) => client.request(msg),
+    onChange: (snapshot) => {
+      disk = snapshot.disk;
+      sides = snapshot.sides;
+    },
+  });
   $effect(() => {
     void [key, reloadAll, touched, client];
     untrack(() => {
       if (readClient !== client) {
         readClient = client;
-        readAt.clear();
-        readSeq.clear();
-        buffer = {};
+        scheduler.reset();
       }
-      const all = reloadAll !== readAllSeen;
-      readAllSeen = reloadAll;
-      const listed = new Set(changes.map((c) => c.path));
-      for (const p of [...readAt.keys()]) if (!listed.has(p)) readAt.delete(p);
-      for (const c of changes) {
-        const k = `${c.calls.length}\n${c.results.filter(Boolean).length}`;
-        if (!all && readAt.get(c.path) === k && !stale.has(c.path)) continue;
-        readAt.set(c.path, k);
-        stale.delete(c.path);
-        readFile(c.path);
-      }
+      scheduler.syncSession(
+        changes.map((c) => ({ path: c.path, version: `${c.calls.length}\n${c.results.filter(Boolean).length}` })),
+        { reloadAll },
+      );
     });
   });
-  $effect(() => () => void (alive = false));
+  $effect(() => () => scheduler.dispose());
   $effect(() => {
     void [client, key];
     const listed = new Set(changes.map((c) => c.path));
     return client.onFsChanged((m) => {
       if (!listed.has(m.path)) return;
-      stale.add(m.path);
+      scheduler.markStale(m.path);
       touched += 1;
     });
   });
@@ -310,8 +279,8 @@
   const effective = $derived<DiffMode>(git === false ? "session" : mode);
   const gitMode = $derived(effective !== "session");
   let diffSeq = 0;
-  /** The reload counter and session-changes key of the last git.diff request (undefined: none yet). */
-  let diffToken: string | undefined;
+  /** The fresh-generation + session-changes key of the last git.diff request (undefined: none yet). */
+  let diffFreshToken: string | undefined;
   let gd = $state.raw<{ mode?: DiffMode; repo?: string; diff?: GitDiff; error?: string }>({});
   let branches = $state.raw<string[]>([]);
   // Bumped by every git.diff reply: the before/after sides of the files on screen are read again.
@@ -323,10 +292,10 @@
       if (!gitMode || hidden) return;
       let live = true;
       const seq = ++diffSeq;
-      // Only a read that a change caused is fresh (the unified refresh, changed file, a new tool result): it never joins a daemon read that started before the change. A turn end drops the daemon's shares itself.
-      const token = `${reload}\n${key}`;
-      const freshRead = diffToken !== undefined && token !== diffToken;
-      diffToken = token;
+      // Only an explicit refresh or a local write (including a new tool result) is fresh once: it never joins a daemon read that started before the change. Routine external fs.changed refreshes are not fresh.
+      const freshToken = `${freshGen}\n${key}`;
+      const freshRead = diffFreshToken !== undefined && freshToken !== diffFreshToken;
+      diffFreshToken = freshToken;
       client.request<GitDiffResult>({ type: "git.diff", cwd: gitCwd, ...ex, ...(freshRead && { fresh: true as const }), base: effective === "uncommitted" ? "head" : "branch", ...(refChoice && { ref: refChoice }) }).then(
         (r) => {
           // A reply of an older read (another mode, branch or reload since) is dropped.
@@ -432,8 +401,6 @@
   });
 
   // Sides of the git modes, read for the files on screen only: the before side from the base commit, the after side from the disk.
-  let sides = $state.raw<Record<string, Side>>({});
-  const asked = new Set<string>();
   // Another repository: nothing of the previous one (branches, file sides, selection) stays.
   let lastRepo = untrack(() => gitCwd);
   $effect(() => {
@@ -442,8 +409,7 @@
     lastRepo = c;
     untrack(() => {
       branches = [];
-      sides = {};
-      asked.clear();
+      scheduler.resetRepo();
       selected = undefined;
     });
   });
@@ -609,52 +575,31 @@
     void [client, gitCwd, gitDiff, gitList, wantedKey, gen];
     untrack(() => {
       if (!gitDiff) return;
-      const d = gitDiff;
-      const want = new Set(wantedKey ? wantedKey.split("\n") : []);
-      for (const r of gitList) {
-        if (r.submodule || r.nested) continue;
-        const id = `${gen}\n${d.base}\n${r.path}`;
-        if (!want.has(r.path) || asked.has(id)) continue;
-        asked.add(id);
-        if (mediaKind(r.path) === "image") {
-          const pane = (p: Promise<FsMediaResult>) =>
-            p.then(
-              (media): ImagePane => ({ media }),
-              (e: RequestError): ImagePane => ({ error: readFailure(e).text, notice: readFailure(e).notice }),
-            );
-          Promise.all([
-            r.kind === "A" || !d.base ? undefined : pane(client.request<FsMediaResult>({ type: "fs.media", cwd: gitCwd, ...ex, hash: d.base, path: r.oldPath ?? r.rel })),
-            r.kind === "D" ? undefined : pane(client.request<FsMediaResult>({ type: "fs.media", path: r.path })),
-          ]).then(([before, after]) => (sides = { ...sides, [r.path]: { base: d.base, image: { before, after } } }));
-          continue;
-        }
-        const fileAt = (hash: string, path: string) => client.request<FsReadResult>({ type: "git.fileAt", cwd: gitCwd, ...ex, hash, path }).then((x) => x.content);
-        Promise.all([
-          r.kind === "A" || !d.base ? "" : fileAt(d.base, r.oldPath ?? r.rel),
-          r.kind === "D" ? "" : client.request<FsReadResult>({ type: "fs.read", path: r.path }).then((x) => x.content),
-        ]).then(
-          ([before, rawAfter]) => {
-            // A change that is only the line endings (git counted lines, LF against CRLF) stays visible.
-            const norm = gitEol(before, rawAfter);
-            const after = norm === before && rawAfter !== before && r.stats && r.stats.added + r.stats.removed > 0 ? rawAfter : norm;
-            // No numstat of the daemon (binary, untracked past the limit): the stats come from the sides, bounded; none means a large diff.
-            const stats = r.stats ? undefined : fileStats(before, after, r.path);
-            sides = { ...sides, [r.path]: { base: d.base, before, after, stats, ...(!r.stats && !stats && { large: true }) } };
-          },
-          (e: RequestError) => {
-            const f = readFailure(e);
-            sides = { ...sides, [r.path]: { base: d.base, error: f.text, notice: f.notice } };
-          },
-        );
-      }
+      scheduler.syncSides({
+        cwd: gitCwd,
+        exact: !!repo,
+        base: gitDiff.base,
+        gen,
+        wanted: wantedKey ? wantedKey.split("\n") : [],
+        rows: gitList
+          .filter((r) => !r.submodule && !r.nested)
+          .map((r) => ({ path: r.path, rel: r.rel, kind: r.kind, ...(r.oldPath !== undefined && { oldPath: r.oldPath }), ...(r.stats && { stats: r.stats }) })),
+      });
     });
   });
-  // A listed file changed on disk (Bash, another tool): the list and the sides are read again.
+  // A listed file changed on disk (Bash, another tool): the list and the sides are read again (not fresh: a routine external change).
   $effect(() => {
     void [client, gitMode, gitList];
     if (!gitMode) return;
     const listed = new Set(gitList.map((r) => r.path));
     return client.onFsChanged((m) => listed.has(m.path) && bump());
+  });
+  // Returning to the window refreshes the visible panel: external edits while away, read fresh once as an explicit user action.
+  $effect(() => {
+    if (hidden) return;
+    const onFocus = () => bumpAll();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
   });
   // Previous/next file like OpenCode's review toolbar: cycles the listed files, also on ←/→ while focus is not in a text field.
   const cycle = (step: number) => {
@@ -715,7 +660,12 @@
   // A hunk rolls back at once, no dialog.
   const repoName = $derived(selectorShown && selectedRepo ? repoLabel(selectedRepo) : undefined);
   const rollbackHunk = (row: Row, hunk: { newStart: number; lines: string[] }) =>
-    void runRemoteOp(client, { type: "git.rollbackHunk", cwd: gitCwd, ...(repo && { exact: true as const }), path: row.rel!, hunk }, ofRepo(t("files.changes.rolledBackHunk", { name: filePath(row.path, cwd).name }), repoName), ofRepo(t("files.changes.rollingBack"), repoName), onGitWrite);
+    void runRemoteOp(client, { type: "git.rollbackHunk", cwd: gitCwd, ...(repo && { exact: true as const }), path: row.rel!, hunk }, ofRepo(t("files.changes.rolledBackHunk", { name: filePath(row.path, cwd).name }), repoName), ofRepo(t("files.changes.rollingBack"), repoName), gitWrote);
+  /** A local git write finished: re-read everything and mark the next `git.diff` fresh once. */
+  const gitWrote = () => {
+    bumpFresh();
+    onGitWrite?.();
+  };
   const hunkProps = (r: Row) => (commitMode && (r.kind === "M" || r.kind === "R") && !r.submodule && !r.nested && r.rel !== undefined ? { onHunk: (h: { newStart: number; lines: string[] }) => rollbackHunk(r, h), hunkDisabled: opRunning } : {});
   const rowElOf = (path: string) => [...document.querySelectorAll<HTMLElement>('[data-testid="changed-file"]')].find((e) => e.dataset.path === path);
   /** GH-612: Open, Copy path, Copy relative path, then open in an app (not for a repository or submodule row; disabled once the file is deleted). */
@@ -1180,7 +1130,7 @@
       </div>
     {/if}
     {#if commitMode && !operation}
-      <CommitBox {client} cwd={gitCwd} {project} exact={!!repo} {repoName} rows={commitRows} {checked} onChecked={(c: Set<string>) => (checked = c)} base={gitDiff?.base} onCommitted={onGitWrite} onRollback={(p: string[]) => (rollbackPaths = p)} {generateGap} />
+      <CommitBox {client} cwd={gitCwd} {project} exact={!!repo} {repoName} rows={commitRows} {checked} onChecked={(c: Set<string>) => (checked = c)} base={gitDiff?.base} onCommitted={gitWrote} onRollback={(p: string[]) => (rollbackPaths = p)} {generateGap} />
       <RollbackDialog
         {client}
         cwd={gitCwd}
@@ -1190,7 +1140,7 @@
         onClose={() => (rollbackPaths = undefined)}
         onDone={(p: string[]) => {
           checked = new Set([...checked].filter((x) => !p.includes(commitRows.find((r) => r.path === x)?.rel ?? "")));
-          onGitWrite?.();
+          gitWrote();
         }}
       />
     {/if}
