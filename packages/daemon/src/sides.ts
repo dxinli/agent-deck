@@ -625,10 +625,246 @@ function lines(stream: Readable, onLine: (line: string) => void, max = Infinity,
   });
 }
 
+/** The raw JSON text of a side `{c,m}` message line (undefined for another shape): lets identical broadcast lines share one Hub serialization. */
+function rawMessageText(line: string): string | undefined {
+  const m = /^\{"c":\d+,"m":/.exec(line);
+  if (!m || !line.endsWith("}")) return undefined;
+  return line.slice(m[0].length, -1);
+}
+
+/** Bounded shared-serialization LRU for Side broadcasts (`withSide` applied once per unique raw message across browser routers). */
+const sideEventCache = new Map<string, string>();
+let sideEventCacheChars = 0;
+const SIDE_EVENT_CACHE_MAX_ENTRIES = 64;
+const SIDE_EVENT_CACHE_MAX_CHARS = 4 * 1024 * 1024;
+const SIDE_EVENT_CACHE_MAX_KEY = 512 * 1024;
+function serializedSideEvent(id: string, rawM: string, msg: ServerMessage): string {
+  if (rawM.length > SIDE_EVENT_CACHE_MAX_KEY) return JSON.stringify(msg);
+  const key = `${id}\0${rawM}`;
+  const hit = sideEventCache.get(key);
+  if (hit !== undefined) {
+    sideEventCache.delete(key);
+    sideEventCache.set(key, hit);
+    return hit;
+  }
+  const data = JSON.stringify(msg);
+  sideEventCache.set(key, data);
+  sideEventCacheChars += key.length + data.length;
+  while (sideEventCache.size > SIDE_EVENT_CACHE_MAX_ENTRIES || sideEventCacheChars > SIDE_EVENT_CACHE_MAX_CHARS) {
+    const first = sideEventCache.entries().next().value as [string, string] | undefined;
+    if (!first) break;
+    sideEventCache.delete(first[0]);
+    sideEventCacheChars -= first[0].length + first[1].length;
+  }
+  return data;
+}
+
+/** Unflushed bytes allowed on a Side pipe direction before large data frames wait for drain (ADR 0053 / ticket 236). */
+export const SIDE_PIPE_MAX_BUFFERED_BYTES = 16 * 1024 * 1024;
+/** Hard cap of small control frames queued while a Side pipe is backpressured. */
+export const SIDE_CONTROL_QUEUE_MAX = 1000;
+/** How long a Side pipe may stay blocked without draining before it is failed (triggers the existing reconnect). */
+export const SIDE_PIPE_NO_DRAIN_MS = 30_000;
+/** Longest raw git stdout a Side forwards in one frame; over it answers a small `too_large` error frame. */
+export const SIDE_GIT_MAX_STDOUT_BYTES = 16 * 1024 * 1024;
+
+type PipeFrameKind = "control" | "data";
+type PipeWriter = {
+  write(line: string, kind: PipeFrameKind): void;
+  bufferedBytes(): number;
+  blocked(): boolean;
+  subscribe(cb: (blocked: boolean) => void): () => void;
+  dispose(): void;
+};
+
+/** Hub -> Side frames that carry file chunks, uploads or git input: held behind drain during backpressure. */
+const LARGE_CLIENT_FRAME_TYPES: ReadonlySet<string> = new Set(["fs.write", "fs.writeChunk", "fs.upload", "machine.write", "machine.writeChunk", "machine.copy", "fs.replace", "machine.replace", "tui.imagePaste"]);
+
+function sideFrameKind(frame: object, line: string): PipeFrameKind {
+  const f = frame as { g?: unknown; db?: { data?: unknown }; m?: { type?: unknown } };
+  if (f.g !== undefined) return "data";
+  if (f.db && typeof f.db === "object" && typeof f.db.data === "string") return "data";
+  if (line.length > 128 * 1024) return "data";
+  const t = f.m && typeof f.m === "object" ? f.m.type : undefined;
+  if (typeof t === "string" && LARGE_CLIENT_FRAME_TYPES.has(t)) return "data";
+  return "control";
+}
+
+/**
+ * A bounded line writer for one direction of a Side pipe (ADR 0052/0053, ticket 236). It never lets the Node stream
+ * buffer or its own pending queues grow without bound: data frames wait for `drain`/capacity, small control frames
+ * keep priority with their own hard cap, and a pipe that stops draining for `noDrainMs` fails through `onFail`.
+ */
+function createPipeWriter(stream: Writable, o: { maxBufferedBytes: number; noDrainMs: number; controlQueueMax: number; onFail: (why: string) => void }): PipeWriter {
+  const maxBytes = Math.max(1, Math.floor(o.maxBufferedBytes));
+  const noDrainMs = Math.max(0, o.noDrainMs);
+  const controlMax = Math.max(1, Math.floor(o.controlQueueMax));
+  type Item = { line: string; bytes: number };
+  const controls: Item[] = [];
+  const data: Item[] = [];
+  let queuedBytes = 0;
+  let needDrain = false;
+  let disposed = false;
+  let failed = false;
+  let stallSince = 0;
+  let lastWl = -1;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let lastBlocked = false;
+  const subs = new Set<(b: boolean) => void>();
+  const wl = () => stream.writableLength ?? 0;
+  const total = () => wl() + queuedBytes;
+  const isBlocked = () => failed || needDrain || total() >= maxBytes;
+  const stalled = () => !disposed && !failed && (needDrain || controls.length > 0 || data.length > 0);
+  const emit = () => {
+    const b = isBlocked();
+    if (b === lastBlocked) return;
+    lastBlocked = b;
+    for (const cb of [...subs]) {
+      try {
+        cb(b);
+      } catch {
+        // A listener must not break the pipe.
+      }
+    }
+  };
+  const clearTimer = () => {
+    if (timer !== undefined) clearInterval(timer);
+    timer = undefined;
+  };
+  const stop = () => {
+    clearTimer();
+    stream.off("drain", onDrain);
+    stream.off("error", onError);
+    stream.off("close", onClose);
+  };
+  function fail(why: string): void {
+    if (failed || disposed) return;
+    failed = true;
+    controls.length = 0;
+    data.length = 0;
+    queuedBytes = 0;
+    stop();
+    o.onFail(why);
+  }
+  function ensureTimer(): void {
+    if (timer !== undefined || disposed || failed) return;
+    timer = setInterval(tick, 10);
+    timer.unref?.();
+  }
+  function startStall(): void {
+    if (stallSince !== 0) return;
+    stallSince = Date.now();
+    lastWl = wl();
+    ensureTimer();
+  }
+  function progress(): void {
+    const cur = wl();
+    if (cur !== lastWl) {
+      lastWl = cur;
+      stallSince = Date.now();
+      ensureTimer();
+    }
+  }
+  function tick(): void {
+    if (disposed || failed) return;
+    progress();
+    pump();
+    if (!stalled()) return;
+    if (noDrainMs === 0 || Date.now() - stallSince >= noDrainMs) fail(`did not drain within ${noDrainMs}ms`);
+  }
+  function pump(): void {
+    while (!disposed && !failed) {
+      const q = controls.length > 0 ? controls : data;
+      if (q.length === 0) break;
+      const item = q[0]!;
+      const cur = wl();
+      const isControl = q === controls;
+      // Small control frames may pass queued data while the stream still has budget; data waits for drain/capacity.
+      if (!isControl && needDrain) break;
+      if (cur > 0 && cur + item.bytes > maxBytes) break;
+      q.shift();
+      queuedBytes -= item.bytes;
+      startStall();
+      let ok = true;
+      try {
+        ok = stream.write(item.line);
+      } catch {
+        fail("stream write failed");
+        return;
+      }
+      if (!ok) needDrain = true;
+      if (!isControl && !ok) break;
+    }
+    if (stalled()) startStall();
+    else {
+      clearTimer();
+      stallSince = 0;
+      lastWl = -1;
+    }
+    emit();
+  }
+  function onDrain(): void {
+    if (disposed || failed) return;
+    needDrain = false;
+    stallSince = Date.now();
+    lastWl = wl();
+    pump();
+  }
+  function onError(): void {
+    fail("stream error");
+  }
+  function onClose(): void {
+    if (!disposed) fail("stream closed");
+  }
+  stream.on("drain", onDrain);
+  stream.on("error", onError);
+  stream.on("close", onClose);
+  return {
+    write(line, kind) {
+      if (disposed || failed) return;
+      const item: Item = { line, bytes: Buffer.byteLength(line) };
+      if (kind === "control") {
+        controls.push(item);
+        queuedBytes += item.bytes;
+        pump();
+        if (controls.length > controlMax) fail("control queue overflow");
+        return;
+      }
+      if (queuedBytes + item.bytes > maxBytes && !(data.length === 0 && controls.length === 0 && queuedBytes === 0)) {
+        fail("data queue overflow");
+        return;
+      }
+      data.push(item);
+      queuedBytes += item.bytes;
+      pump();
+    },
+    bufferedBytes: total,
+    blocked: isBlocked,
+    subscribe(cb) {
+      subs.add(cb);
+      try {
+        cb(isBlocked());
+      } catch {
+        // Ignore listener failures.
+      }
+      return () => void subs.delete(cb);
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      controls.length = 0;
+      data.length = 0;
+      queuedBytes = 0;
+      subs.clear();
+      stop();
+    },
+  };
+}
+
 type GitCall = { ok: (o: GitRunOutput) => void; fail: (e: Error) => void; timer: NodeJS.Timeout };
 type DbRelayEntry = { frame: (f: SideDbFrame) => void; fail: (message: string) => void };
-type SideRelayEntry = { closed: boolean; done: boolean; opened: boolean; socket?: Socket; pending: Buffer[]; pendingBytes: number };
-type Side = SideInfo & { /** GH-523: the side has a session running or waiting for the user (its `running` frame). */ running?: boolean; proc?: SideProcess; starting?: Promise<void>; conns: Map<number, (m: ServerMessage) => void>; gits: Map<number, GitCall>; killTree?: boolean; /** `reconnecting`: when the pipe dropped, and the attach tries since. */ lost?: { at: number; tries: number }; /** `updateRemote` runs: a mismatch or an ended pipe is not final, the Hub there is replaced and this Hub attaches again. */ updatingRemote?: boolean; /** Counts the ready frames of this Side (an update waits for the next one). */ gen?: number; /** The Hub there was started by an attach (its `ready` frame): only such a Hub gets this Hub's settings and its Grace period. */ startedBy?: "attach"; beat?: ReturnType<typeof setInterval>; /** Removed from the Hub while a process was running: its late exit is ignored. */ removed?: boolean };
+type SideRelayEntry = { closed: boolean; done: boolean; opened: boolean; socket?: Socket; pending: Buffer[]; pendingBytes: number; inputPaused?: boolean; outputPaused?: boolean };
+type Side = SideInfo & { /** GH-523: the side has a session running or waiting for the user (its `running` frame). */ running?: boolean; proc?: SideProcess; starting?: Promise<void>; conns: Map<number, (m: ServerMessage, rawM?: string) => void>; gits: Map<number, GitCall>; killTree?: boolean; writer?: ReturnType<typeof createPipeWriter>; /** The pipe was failed (protocol error or no-drain timeout): ignore late writes until the next process. */ pipeFailed?: boolean; stdoutPaused?: number; /** `reconnecting`: when the pipe dropped, and the attach tries since. */ lost?: { at: number; tries: number }; /** `updateRemote` runs: a mismatch or an ended pipe is not final, the Hub there is replaced and this Hub attaches again. */ updatingRemote?: boolean; /** Counts the ready frames of this Side (an update waits for the next one). */ gen?: number; /** The Hub there was started by an attach (its `ready` frame): only such a Hub gets this Hub's settings and its Grace period. */ startedBy?: "attach"; beat?: ReturnType<typeof setInterval>; /** Removed from the Hub while a process was running: its late exit is ignored. */ removed?: boolean };
 
 let nextGit = 0;
 
@@ -702,6 +938,12 @@ export function createSides(opts: {
   heartbeatMs?: number;
   /** Longest line a side may write (default MAX_SIDE_LINE_CHARS; tests lower it). */
   maxLineChars?: number;
+  /** Unflushed bytes allowed on a Side's stdin before large data frames wait for drain (default 16 MiB). */
+  pipeMaxBufferedBytes?: number;
+  /** How long a Side's stdin may stay blocked without draining before the pipe is failed (default 30 s). */
+  pipeNoDrainMs?: number;
+  /** Hard cap of small control frames held while a Side's stdin is backpressured (default 1,000). */
+  controlQueueMax?: number;
 }) {
   const sides = new Map<string, Side>(opts.targets.map((t) => [t.id, { ...t, state: "off", conns: new Map(), gits: new Map() }]));
   const staticIds = new Set(opts.targets.map((t) => t.id));
@@ -884,13 +1126,72 @@ export function createSides(opts: {
       changed();
     }
   }
-  const write = (s: Side, frame: object) => {
+  const write = (s: Side, frame: object, kind?: "control" | "data") => {
+    if (!s.proc || s.pipeFailed) return;
+    let line: string;
     try {
-      s.proc?.stdin.write(JSON.stringify(frame) + "\n");
+      line = JSON.stringify(frame) + "\n";
     } catch {
-      // Exited: its exit handler resets it.
+      return;
+    }
+    try {
+      s.writer ??= createPipeWriter(s.proc.stdin, {
+        maxBufferedBytes: opts.pipeMaxBufferedBytes ?? SIDE_PIPE_MAX_BUFFERED_BYTES,
+        noDrainMs: opts.pipeNoDrainMs ?? SIDE_PIPE_NO_DRAIN_MS,
+        controlQueueMax: opts.controlQueueMax ?? SIDE_CONTROL_QUEUE_MAX,
+        onFail: (why) => failSidePipe(s, why),
+      });
+      s.writer.write(line, kind ?? sideFrameKind(frame, line));
+    } catch {
+      failSidePipe(s, "stdin write failed");
     }
   };
+
+  /** The data/connection part of a Side disconnect (also settled immediately on protocol errors and pipe failures). */
+  function dropSideConnection(s: Side, reason: string) {
+    for (const [gid, c] of [...s.gits]) {
+      clearTimeout(c.timer);
+      c.fail(new SideGone(reason, true));
+      s.gits.delete(gid);
+    }
+    for (const reqId of [...(requestsOf.get(s.id) ?? [])]) forgetRequest(reqId);
+    s.conns.clear();
+    s.running = false;
+    failDbRelays(s.id, reason);
+    for (const r of [...routers]) r.detach(s.id);
+  }
+
+  /** Stops reading Side stdout while a Data relay's browser socket is slow (its `drain` resumes it). */
+  function pauseSideOutput(s: Side): void {
+    s.stdoutPaused = (s.stdoutPaused ?? 0) + 1;
+    if (s.stdoutPaused === 1) s.proc?.stdout.pause();
+  }
+  function resumeSideOutput(s: Side): void {
+    if (!s.stdoutPaused) return;
+    s.stdoutPaused--;
+    if (s.stdoutPaused === 0) s.proc?.stdout.resume();
+  }
+
+  /** Fails a slow or protocol-broken pipe: settles every waiting request now and kills the Side process (its exit reconnects). */
+  function failSidePipe(s: Side, why: string) {
+    if (s.pipeFailed) return;
+    s.pipeFailed = true;
+    const proc = s.proc;
+    s.writer?.dispose();
+    s.writer = undefined;
+    console.error(`side ${s.id}: ${why}; closing the pipe`);
+    dropSideConnection(s, `${s.label} stopped`);
+    try {
+      proc?.kill();
+    } catch {
+      // Already gone.
+    }
+    try {
+      (proc?.stdin as (Writable & { destroy?: () => void }) | undefined)?.destroy?.();
+    } catch {
+      // Already closed.
+    }
+  }
 
   // Performance monitor spans (GH-272) of a start in progress; the whole start, its install phase and the wait for the first frame.
   const spans = new WeakMap<Side, { top: PerfSpanHandle; install?: PerfSpanHandle; frame?: PerfSpanHandle }>();
@@ -1034,6 +1335,10 @@ export function createSides(opts: {
         throw new Error(message);
       }
       await new Promise<void>((resolve, reject) => {
+      s.writer?.dispose();
+      s.writer = undefined;
+      delete s.pipeFailed;
+      delete s.stdoutPaused;
       s.proc = proc;
       // The Hub there checks our schema range first (ADR 0023).
       write(s, { hello: { schema: SIDE_SCHEMA } });
@@ -1058,7 +1363,9 @@ export function createSides(opts: {
       proc.stdin.on("error", () => {});
       let dropped = 0;
       let seen = Date.now();
+      let protocolBroken = false;
       lines(proc.stdout, (line) => {
+        if (protocolBroken) return;
         const phase = /^AGENT_DECK_PHASE (installing|starting)$/.exec(line.trim());
         if (phase) return setPhase(s, phase[1] as SidePhase);
         const setup = /^AGENT_DECK_SETUP (\S+) ?(.*)$/.exec(line.trim());
@@ -1103,7 +1410,7 @@ export function createSides(opts: {
             const ms = opts.heartbeatMs ?? 15_000;
             // The Grace period of a Hub the attach started; a Hub the user started ignores it.
             write(s, { grace: SIDE_GRACE_MINUTES * 60_000 });
-            s.beat = setInterval(() => (Date.now() - seen >= 3 * ms ? proc.kill() : write(s, { hb: 1 })), ms);
+            s.beat = setInterval(() => (Date.now() - seen >= 3 * ms && !s.stdoutPaused ? proc.kill() : write(s, { hb: 1 })), ms);
             s.beat.unref();
           }
           // An opt-in kind (SSH) is remembered only once "Start with Agent Deck" is on; a saved one keeps its key fresh.
@@ -1120,10 +1427,21 @@ export function createSides(opts: {
           if (!owner || owner === s.id) opts.onPush?.({ ...f.push, side: s.id });
         } else if (f.kind === "db") {
           dbRelays.get(s.id)?.get(f.r)?.frame(f);
-        } else s.conns.get(f.c)?.(f.m);
-      }, opts.maxLineChars ?? MAX_SIDE_LINE_CHARS, () => console.error(`side ${s.id}: dropped a line (too long, more than ${opts.maxLineChars ?? MAX_SIDE_LINE_CHARS} chars)`));
+        } else {
+          const rawM = f.m.type === "terminal.output" ? undefined : rawMessageText(line);
+          s.conns.get(f.c)?.(f.m, rawM);
+        }
+      }, opts.maxLineChars ?? MAX_SIDE_LINE_CHARS, () => {
+        if (protocolBroken) return;
+        protocolBroken = true;
+        console.error(`side ${s.id}: dropped a line (too long, more than ${opts.maxLineChars ?? MAX_SIDE_LINE_CHARS} chars)`);
+        failSidePipe(s, "protocol error");
+      });
       proc.on("exit", (code) => {
         clearInterval(s.beat);
+        s.writer?.dispose();
+        s.writer = undefined;
+        delete s.stdoutPaused;
         if (s.removed) {
           delete s.blocked;
           blockedChecks.delete(s.id);
@@ -1215,7 +1533,7 @@ export function createSides(opts: {
     return s.starting;
   }
 
-  function open(id: string, onMessage: (m: ServerMessage) => void, machineTrust = false): Conn | undefined {
+  function open(id: string, onMessage: (m: ServerMessage, rawM?: string) => void, machineTrust = false): Conn | undefined {
     const s = sides.get(id);
     if (s?.state !== "ready") return undefined;
     const c = nextConn++;
@@ -1244,7 +1562,20 @@ export function createSides(opts: {
       let opened = false;
       let settled = false;
       let cleaned = false;
+      let clientPaused = false;
+      let pausedOutput = false;
+      let unsubscribeWriter: (() => void) | undefined;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      const resumeClient = () => {
+        if (!clientPaused) return;
+        clientPaused = false;
+        if (!client.destroyed) client.resume();
+      };
+      const resumeOutput = () => {
+        if (!pausedOutput) return;
+        pausedOutput = false;
+        resumeSideOutput(s);
+      };
       const cleanup = () => {
         if (cleaned) return;
         cleaned = true;
@@ -1253,6 +1584,11 @@ export function createSides(opts: {
         client.off("close", onClientClose);
         client.off("error", onClientError);
         client.off("data", onClientData);
+        client.off("drain", onClientDrain);
+        unsubscribeWriter?.();
+        unsubscribeWriter = undefined;
+        resumeOutput();
+        resumeClient();
       };
       const fail = (message: string) => {
         if (cleaned) return;
@@ -1274,10 +1610,21 @@ export function createSides(opts: {
         }
       };
       const onClientError = () => onClientClose();
+      const onClientDrain = () => {
+        if (cleaned) return;
+        resumeOutput();
+      };
       const onClientData = (chunk: Buffer | string) => {
         if (cleaned) return;
         const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
-        for (let i = 0; i < buf.length; i += DB_RELAY_CHUNK_BYTES) write(s, { db: { r, data: buf.subarray(i, i + DB_RELAY_CHUNK_BYTES).toString("base64") } });
+        for (let i = 0; i < buf.length; i += DB_RELAY_CHUNK_BYTES) {
+          if (cleaned) return;
+          write(s, { db: { r, data: buf.subarray(i, i + DB_RELAY_CHUNK_BYTES).toString("base64") } });
+        }
+        if (s.writer?.blocked() && !clientPaused && !client.destroyed) {
+          clientPaused = true;
+          client.pause();
+        }
       };
       const entry: DbRelayEntry = {
         frame: (f) => {
@@ -1295,7 +1642,12 @@ export function createSides(opts: {
           if ("data" in f) {
             if (client.destroyed) return;
             const buf = Buffer.from(f.data, "base64");
-            if (buf.length) client.write(buf);
+            if (!buf.length) return;
+            const ok = client.write(buf);
+            if (!ok && !pausedOutput) {
+              pausedOutput = true;
+              pauseSideOutput(s);
+            }
             return;
           }
           if ("close" in f) {
@@ -1308,9 +1660,23 @@ export function createSides(opts: {
       client.once("close", onClientClose);
       client.once("error", onClientError);
       client.on("data", onClientData);
+      client.on("drain", onClientDrain);
       relays.set(r, entry);
       timer = setTimeout(() => fail("database relay open timed out"), 10_000);
       timer.unref?.();
+      // Flow control: pause the browser TCP source while the Side pipe is backpressured; resume when it drains.
+      const writer = s.writer;
+      if (writer) {
+        unsubscribeWriter = writer.subscribe((blocked) => {
+          if (cleaned) return;
+          if (blocked) {
+            if (!clientPaused && !client.destroyed) {
+              clientPaused = true;
+              client.pause();
+            }
+          } else resumeClient();
+        });
+      }
       write(s, { db: { r, op: "open", sourceKey } });
     });
   }
@@ -1783,6 +2149,8 @@ export function createRouter(opts: {
   /** Fixed whole-machine trust of the browser connection this router serves (ADR 0015). */
   machineTrust?: boolean;
   send: (m: ServerMessage) => void;
+  /** Sends an already serialized frame (shared side broadcast text); falls back to `send` when absent. */
+  sendSerialized?: (data: string) => void;
   local: (msg: ClientMessage) => Promise<void>;
   localCall: LocalCall;
   isLocalSession: (id: string) => Promise<boolean>;
@@ -1958,7 +2326,7 @@ export function createRouter(opts: {
     return { ...m, result: { ...r, ...(terminal !== undefined && { terminal }), ...(terminals !== undefined && { terminals }) } };
   };
   /** One message of side `id`, after the ones before it (a claim may wait for the local check). */
-  const onSide = async (id: string, m: ServerMessage) => {
+  const onSide = async (id: string, m: ServerMessage, rawM?: string) => {
     if (m.type === "tui.attach.result") return handleAttachResult(id, m);
     if (m.type === "reply" || m.type === "error" || isStreamed(m)) {
       const reqId = m.reqId;
@@ -2000,14 +2368,16 @@ export function createRouter(opts: {
     if (m.type === "sessions.changed" && m.deleted !== undefined && sides.sessionSide.get(m.deleted) !== id) return send({ type: "sessions.changed", side: id });
     // A shell terminal's exit ends its ownership entry (TUI `tui:` terminals resolve by session ownership instead).
     if (m.type === "terminal.exit" && tuiSessionOf(m.terminalId) === undefined && sides.terminalSide.get(m.terminalId) === id) sides.terminalSide.delete(m.terminalId);
-    send(withSide(id, m));
+    const out = withSide(id, m);
+    if (opts.sendSerialized && rawM !== undefined && m.type !== "terminal.output") return opts.sendSerialized(serializedSideEvent(id, rawM, out));
+    send(out);
   };
   const router: Router = {
     attach(id) {
       if (conns.has(id)) return;
       // Messages of one side are handled in order.
       let tail: Promise<unknown> = Promise.resolve();
-      const c = sides.open(id, (m) => void (tail = tail.then(() => onSide(id, m)).catch((e) => console.error(`side ${id}: ${(e as Error).message}`))), opts.machineTrust === true);
+      const c = sides.open(id, (m, rawM) => void (tail = tail.then(() => onSide(id, m, rawM)).catch((e) => console.error(`side ${id}: ${(e as Error).message}`))), opts.machineTrust === true);
       if (!c) return;
       forwarded.set(id, new Map());
       forwardedLedger.takeSide(id);
@@ -2677,23 +3047,51 @@ export function runSide(opts: {
   onGrace?: (ms: number) => void;
   /** Resolves the actual target of a Data source on this Side (ADR-0048) for each relay connection; absent: the relay is unavailable. */
   databaseTarget?: (sourceKey: string) => Promise<{ host: string; port: number } | undefined>;
+  /** Unflushed bytes allowed on the Side's stdout before large data frames wait for drain (default 16 MiB). */
+  pipeMaxBufferedBytes?: number;
+  /** How long the Side's stdout may stay blocked without draining before the pipe ends (default 30 s). */
+  pipeNoDrainMs?: number;
+  /** Hard cap of small control frames held while the Side's stdout is backpressured (default 1,000). */
+  controlQueueMax?: number;
+  /** Longest git stdout raw bytes forwarded in one reply frame (default 16 MiB); over it is a small too_large error frame. */
+  maxGitStdoutBytes?: number;
+  /** Longest input line from the Hub before the pipe ends as a protocol error (default MAX_SIDE_LINE_CHARS; tests lower it). */
+  maxLineChars?: number;
 }) {
   const sockets = new Map<number, SideSocket>();
   const sideDbRelays = new Map<number, SideRelayEntry>();
   let ended = false;
   let beat: ReturnType<typeof setInterval> | undefined;
   let seen = Date.now();
-  const write = (s: string) => void (!ended && opts.output.write(s + "\n"));
-  const writeDb = (frame: object) => write(JSON.stringify({ db: frame }));
+  let outputWriter: PipeWriter | undefined;
+  let inputPaused = 0;
+  const pauseInput = () => {
+    if (inputPaused++ === 0) opts.input.pause();
+  };
+  const resumeInput = () => {
+    if (inputPaused > 0 && --inputPaused === 0) opts.input.resume();
+  };
+  const outputMessageKind = (data: string): PipeFrameKind => (data.length > 64 * 1024 || data.startsWith('{"type":"terminal.output"') ? "data" : "control");
+  const write = (s: string, kind: PipeFrameKind = "control") => {
+    if (ended || !outputWriter) return;
+    outputWriter.write(s + "\n", kind);
+  };
+  const writeDb = (frame: object) => write(JSON.stringify({ db: frame }), typeof (frame as { data?: unknown }).data === "string" ? "data" : "control");
   const handleHubDb = (db: HubDbFrame) => {
     if (db.kind === "open") {
       if (sideDbRelays.has(db.r)) return void writeDb({ r: db.r, error: "duplicate relay" });
       const entry: SideRelayEntry = { closed: false, done: false, opened: false, pending: [], pendingBytes: 0 };
       sideDbRelays.set(db.r, entry);
+      const releaseInput = () => {
+        if (!entry.inputPaused) return;
+        entry.inputPaused = false;
+        resumeInput();
+      };
       const fail = (message: string) => {
         if (entry.done) return;
         entry.done = true;
         sideDbRelays.delete(db.r);
+        releaseInput();
         entry.socket?.destroy();
         writeDb({ r: db.r, error: message });
       };
@@ -2704,10 +3102,20 @@ export function runSide(opts: {
           if (!target) return fail("source unavailable");
           const sock = connect(target.port, target.host);
           entry.socket = sock;
+          sock.on("drain", () => {
+            if (entry.inputPaused) {
+              entry.inputPaused = false;
+              resumeInput();
+            }
+          });
           sock.once("connect", () => {
             if (entry.done || entry.closed) return sock.destroy();
             entry.opened = true;
             writeDb({ r: db.r, ok: true });
+            if (outputWriter?.blocked()) {
+              entry.outputPaused = true;
+              sock.pause();
+            }
             for (const chunk of entry.pending) sock.write(chunk);
             entry.pending = [];
             entry.pendingBytes = 0;
@@ -2716,8 +3124,13 @@ export function runSide(opts: {
             if (entry.done || entry.closed || !entry.opened) return;
             const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
             for (let i = 0; i < buf.length; i += DB_RELAY_CHUNK_BYTES) writeDb({ r: db.r, data: buf.subarray(i, i + DB_RELAY_CHUNK_BYTES).toString("base64") });
+            if (outputWriter?.blocked() && !entry.outputPaused) {
+              entry.outputPaused = true;
+              sock.pause();
+            }
           });
           const finish = () => {
+            releaseInput();
             if (entry.done || entry.closed) return;
             entry.done = true;
             sideDbRelays.delete(db.r);
@@ -2736,13 +3149,20 @@ export function runSide(opts: {
       entry.closed = true;
       entry.done = true;
       sideDbRelays.delete(db.r);
+      if (entry.inputPaused) {
+        entry.inputPaused = false;
+        resumeInput();
+      }
       entry.socket?.destroy();
       return;
     }
     const buf = Buffer.from(db.data, "base64");
     if (!buf.length) return;
     if (entry.socket && !entry.socket.destroyed && entry.opened) {
-      entry.socket.write(buf);
+      if (!entry.socket.write(buf) && !entry.inputPaused) {
+        entry.inputPaused = true;
+        pauseInput();
+      }
       return;
     }
     entry.pending.push(buf);
@@ -2751,15 +3171,21 @@ export function runSide(opts: {
       entry.closed = true;
       entry.done = true;
       sideDbRelays.delete(db.r);
+      if (entry.inputPaused) {
+        entry.inputPaused = false;
+        resumeInput();
+      }
       entry.socket?.destroy();
       writeDb({ r: db.r, error: "relay buffer exceeded" });
     }
   };
-  /** The pipe is over (EOF, error or missed heartbeats): its virtual connections close like a closed browser tab; sessions and terminals live on. */
+  /** The pipe is over (EOF, error, protocol error, no-drain timeout or missed heartbeats): its virtual connections close like a closed browser tab; sessions and terminals live on. */
   const end = () => {
     if (ended) return;
     ended = true;
     clearInterval(beat);
+    outputWriter?.dispose();
+    outputWriter = undefined;
     sockets.forEach((s) => s.close());
     for (const entry of sideDbRelays.values()) {
       entry.closed = true;
@@ -2767,11 +3193,38 @@ export function runSide(opts: {
       entry.socket?.destroy();
     }
     sideDbRelays.clear();
+    inputPaused = 0;
     opts.input.destroy();
     opts.output.end();
     opts.onEnd?.();
   };
+  outputWriter = createPipeWriter(opts.output, {
+    maxBufferedBytes: opts.pipeMaxBufferedBytes ?? SIDE_PIPE_MAX_BUFFERED_BYTES,
+    noDrainMs: opts.pipeNoDrainMs ?? SIDE_PIPE_NO_DRAIN_MS,
+    controlQueueMax: opts.controlQueueMax ?? SIDE_CONTROL_QUEUE_MAX,
+    onFail: (why) => {
+      console.error(`side output: ${why}; closing the pipe`);
+      end();
+    },
+  });
+  // Flow control: pause the database target sockets while the Side output is backpressured; resume when it drains.
+  outputWriter.subscribe((blocked) => {
+    for (const entry of sideDbRelays.values()) {
+      const sock = entry.socket;
+      if (!sock || sock.destroyed) continue;
+      if (blocked) {
+        if (!entry.outputPaused) {
+          entry.outputPaused = true;
+          sock.pause();
+        }
+      } else if (entry.outputPaused) {
+        entry.outputPaused = false;
+        sock.resume();
+      }
+    }
+  });
   lines(opts.input, (line) => {
+    if (ended) return;
     let f: { c?: number; o?: unknown; t?: unknown; m?: unknown; x?: unknown; g?: number; git?: GitRunOptions; hb?: unknown; grace?: unknown; hello?: unknown; db?: unknown };
     try {
       f = JSON.parse(line);
@@ -2786,13 +3239,19 @@ export function runSide(opts: {
     if (typeof f.grace === "number" && f.grace > 0) return opts.onGrace?.(f.grace);
     if (typeof f.g === "number" && f.git) {
       const g = f.g;
-      const answer = (a: object) => write(JSON.stringify({ g, ...a }));
-      if (!opts.git) return answer({ out: "", err: "", error: { message: "no git" } });
+      const answer = (a: { out?: string; [k: string]: unknown }, kind: PipeFrameKind = a.out ? "data" : "control") => write(JSON.stringify({ g, ...a }), kind);
+      if (!opts.git) return answer({ out: "", err: "", error: { message: "no git" } }, "control");
+      const maxGit = opts.maxGitStdoutBytes ?? SIDE_GIT_MAX_STDOUT_BYTES;
+      const tooLarge = (bytes: number, stderr: string) => answer({ out: "", err: stderr, error: { message: `git output too large (${bytes} bytes, limit ${maxGit})`, code: "too_large" } }, "control");
       // The side's own GIT_* (a login profile may set GIT_DIR, GIT_WORK_TREE ...) is dropped, whatever it is: git gets the hub's env only,
       // like the wsl.exe path (fixed list, `wslExeEnv`). The hub sends every GIT_* variable it wants (the repository pin included).
       opts.git({ ...f.git, env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_"))), ...f.git.env, ...(f.git.env.WSLENV && { WSLENV: [f.git.env.WSLENV, process.env.WSLENV].filter(Boolean).join(":") }) } }).then(
-        (r) => answer({ out: r.stdout.toString("base64"), err: r.stderr }),
-        (e: Error & { stdout?: Buffer; stderr?: string; code?: string | number; killed?: boolean; signal?: string }) => answer({ out: (e.stdout ?? Buffer.alloc(0)).toString("base64"), err: e.stderr ?? "", error: { message: e.message, code: e.code, killed: !!e.killed, signal: e.signal } }),
+        (r) => (r.stdout.length > maxGit ? tooLarge(r.stdout.length, r.stderr) : answer({ out: r.stdout.toString("base64"), err: r.stderr })),
+        (e: Error & { stdout?: Buffer; stderr?: string; code?: string | number; killed?: boolean; signal?: string }) => {
+          const stdout = e.stdout ?? Buffer.alloc(0);
+          if (stdout.length > maxGit) return tooLarge(stdout.length, e.stderr ?? "");
+          answer({ out: stdout.toString("base64"), err: e.stderr ?? "", error: { message: e.message, code: e.code, killed: !!e.killed, signal: e.signal } });
+        },
       );
       return;
     }
@@ -2807,8 +3266,8 @@ export function runSide(opts: {
       // A repeated `{c,o}` for a live connection is ignored: it neither replaces the socket nor changes its trust.
       if (sockets.has(c)) return;
       const ws = new SideSocket(
-        (data) => write(`{"c":${c},"m":${data}}`),
-        () => (opts.output as Writable & { writableLength?: number }).writableLength ?? 0,
+        (data) => write(`{"c":${c},"m":${data}}`, outputMessageKind(data)),
+        () => outputWriter?.bufferedBytes() ?? 0,
       );
       sockets.set(c, ws);
       // Whole-machine trust is fixed by this first `{c,o}` only (ADR 0015); a browser message can never set it.
@@ -2822,7 +3281,7 @@ export function runSide(opts: {
       const m = f.m;
       sockets.get(c)?.emit("message", typeof m === "object" && m !== null && !Array.isArray(m) ? m : JSON.stringify(m));
     }
-  });
+  }, opts.maxLineChars ?? MAX_SIDE_LINE_CHARS, () => end());
   opts.input.on("end", end);
   if (opts.heartbeatMs) {
     const ms = opts.heartbeatMs;
@@ -2830,10 +3289,10 @@ export function runSide(opts: {
     beat.unref();
   }
   // killTree: this side ends a timed-out git's process group; an older side that did not restart sends none (the hub refuses remote git to it).
-  write(JSON.stringify({ ready: true, killTree: true, ...(opts.heartbeatMs && { hb: true }), ...opts.ready }));
+  write(JSON.stringify({ ready: true, killTree: true, ...(opts.heartbeatMs && { hb: true }), ...opts.ready }), "control");
   return {
-    push: (p: PushPayload) => write(JSON.stringify({ push: p })),
-    running: (on: boolean) => write(JSON.stringify({ running: on })),
+    push: (p: PushPayload) => write(JSON.stringify({ push: p }), "control"),
+    running: (on: boolean) => write(JSON.stringify({ running: on }), "control"),
     end,
   };
 }

@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { request as httpRequest } from "node:http";
 import { hostname, tmpdir } from "node:os";
 import { join, sep } from "node:path";
-import { PassThrough } from "node:stream";
+import { PassThrough, Writable } from "node:stream";
 import type { AddressInfo } from "node:net";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
@@ -1253,6 +1253,43 @@ describe("git frames", () => {
     expect(s.wslReady("Ubuntu")).toBeUndefined();
   });
 
+  it("returns a small too_large error frame for git stdout over 16 MiB while exactly 16 MiB still forwards", async () => {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const exit = new EventEmitter();
+    runSide({
+      ready: { schema: [2, 2], version: "1.0.0" },
+      input: stdin,
+      output: stdout,
+      accept: () => {},
+      git: (async (o: { args: string[] }) => ({ stdout: Buffer.alloc((o.args[0] === "big" ? 17 : 16) * 1024 * 1024, "z"), stderr: "" })) as never,
+    });
+    const proc: SideProcess = { stdin, stdout, stderr: new PassThrough(), kill: () => exit.emit("exit", 0), on: (e, l) => exit.on(e, l) };
+    const s = createSides({ targets: [wslSide("Ubuntu")], restartMs: [], spawn: async () => proc });
+    await s.start("wsl:Ubuntu");
+    const output: string[] = [];
+    stdout.on("data", (d) => output.push(String(d)));
+    try {
+      output.length = 0;
+      const exact = await s.git("wsl:Ubuntu", { cwd: "/", args: ["exact"], env: {} });
+      expect(exact.stdout.length).toBe(16 * 1024 * 1024);
+      await vi.waitFor(() => expect(output.join("")).toContain('"g":'));
+      expect(output.join("").length).toBeGreaterThan(16 * 1024 * 1024);
+      output.length = 0;
+      const err = await s.git("wsl:Ubuntu", { cwd: "/", args: ["big"], env: {} }).then(
+        () => undefined,
+        (e: Error & { code?: string; stdout?: Buffer }) => e,
+      );
+      expect(err).toMatchObject({ code: "too_large" });
+      expect(err?.stdout?.length).toBe(0);
+      await vi.waitFor(() => expect(output.join("")).toContain('"code":"too_large"'));
+      expect(output.join("").length).toBeLessThan(10_000);
+      expect(output.join("")).not.toContain("zzzz");
+    } finally {
+      s.close();
+    }
+  });
+
   it("a side without a git runner answers an error instead of hanging", { tags: ["regression"] }, async () => {
     const side = gitSide();
     const s = createSides({ targets: [wslSide("Ubuntu")], restartMs: [], spawn: async () => side.proc });
@@ -1538,6 +1575,36 @@ describe("side request timeouts and error receipts", () => {
     }
   });
 
+  it("disconnects and settles every pending request when a Side writes a line over maxLineChars", { tags: ["regression"] }, async () => {
+    const side = manualSide();
+    const s = createSides({ targets: [wslSide("Ubuntu")], posixLocal: true, discoverMs: 0, discover: async () => [], spawn: () => side.proc, maxLineChars: 300 });
+    await s.start("wsl:Ubuntu");
+    const sent: ServerMessage[] = [];
+    const router = createRouter({
+      sides: s,
+      send: (m) => sent.push(m),
+      local: async () => {},
+      localCall: async (m) => ({ type: "reply", reqId: m.reqId, result: {} }),
+      isLocalSession: async () => false,
+    });
+    try {
+      await router.handle({ type: "fs.read", side: "wsl:Ubuntu", path: "/p/a", reqId: "fwd-big" } as never);
+      const listRequest = router.handle({ type: "session.list", side: "wsl:Ubuntu", reqId: "list-big" } as never);
+      const gitRequest = s.git("wsl:Ubuntu", { cwd: "/", args: ["status"], env: {} });
+      (side.proc.stdout as PassThrough).write("x".repeat(1000) + "\n");
+      await listRequest;
+      await expect(gitRequest).rejects.toBeInstanceOf(SideGone);
+      expect(sent.filter((m) => m.type === "error")).toEqual([
+        expect.objectContaining({ reqId: "fwd-big", code: "side_not_ready" }),
+        expect.objectContaining({ reqId: "list-big", code: "side_not_ready" }),
+      ]);
+      expect(s.list().find((x) => x.id === "wsl:Ubuntu")?.state).not.toBe("ready");
+    } finally {
+      router.close();
+      s.close();
+    }
+  });
+
   it("uses 60s for writes, 15s for receipt controls, no deadline for fire-and-forget, and clears replaced deadlines", async () => {
     vi.useFakeTimers();
     const t = await setup(["wsl:Ubuntu"]);
@@ -1562,6 +1629,91 @@ describe("side request timeouts and error receipts", () => {
       expect(t.sides.list().find((x) => x.id === "wsl:Ubuntu")?.state).toBe("ready");
     } finally {
       t.close();
+      vi.useRealTimers();
+    }
+  });
+});
+
+
+describe("Side pipe backpressure", () => {
+  function gatedStream() {
+    const chunks: string[] = [];
+    const pending: (() => void)[] = [];
+    let auto = true;
+    const stream = new Writable({
+      highWaterMark: 64,
+      write(chunk, _enc, cb) {
+        chunks.push(String(chunk));
+        if (auto) cb();
+        else pending.push(() => cb());
+      },
+    });
+    return {
+      stream,
+      chunks,
+      hold() {
+        auto = false;
+      },
+      release() {
+        auto = true;
+        for (const cb of pending.splice(0)) cb();
+      },
+    };
+  }
+
+  it("bounds buffered stdin, lets small control frames pass and resumes data frames in order on drain", async () => {
+    const gated = gatedStream();
+    const stdout = new PassThrough();
+    const exit = new EventEmitter();
+    const proc: SideProcess = { stdin: gated.stream, stdout, stderr: new PassThrough(), kill: () => exit.emit("exit", 0), on: (e, l) => exit.on(e, l) };
+    const s = createSides({ targets: [wslSide("Ubuntu")], restartMs: [], spawn: async () => proc, pipeMaxBufferedBytes: 2048, pipeNoDrainMs: 60_000 });
+    try {
+      stdout.write(JSON.stringify({ ready: true, schema: [2, 2], version: "1.0.0" }) + "\n");
+      await s.start("wsl:Ubuntu");
+      const conn = s.open("wsl:Ubuntu", () => {})!;
+      gated.hold();
+      const messages = Array.from({ length: 5 }, (_, i) => ({ type: "fs.write", path: `/f${i}`, content: "a".repeat(160), reqId: `r${i}` }));
+      for (const m of messages) conn.send(m as never);
+      conn.close(); // a small control frame after the queued data
+      expect(gated.stream.writableLength).toBeLessThanOrEqual(2048);
+      expect(gated.chunks.length).toBeLessThan(6);
+      gated.release();
+      await vi.waitFor(() => {
+        const parsed = gated.chunks.join("").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+        expect(parsed.filter((f) => f.m?.type === "fs.write").map((f) => f.m.reqId)).toEqual(["r0", "r1", "r2", "r3", "r4"]);
+        const closeAt = parsed.findIndex((f) => f.x === 1);
+        const lastDataAt = parsed.map((f) => f.m?.type).lastIndexOf("fs.write");
+        expect(closeAt).toBeGreaterThanOrEqual(0);
+        expect(closeAt).toBeLessThan(lastDataAt);
+      });
+    } finally {
+      s.close();
+    }
+  });
+
+  it("fails a slow Side pipe after the no-drain timeout and settles pending requests", async () => {
+    vi.useFakeTimers();
+    const gated = gatedStream();
+    const stdout = new PassThrough();
+    const exit = new EventEmitter();
+    const proc: SideProcess = { stdin: gated.stream, stdout, stderr: new PassThrough(), kill: () => exit.emit("exit", 0), on: (e, l) => exit.on(e, l) };
+    const s = createSides({ targets: [wslSide("Ubuntu")], restartMs: [], spawn: async () => proc, pipeMaxBufferedBytes: 512, pipeNoDrainMs: 100 });
+    const sent: ServerMessage[] = [];
+    const router = createRouter({ sides: s, send: (m) => sent.push(m), local: async () => {}, localCall: async (m) => ({ type: "reply", reqId: m.reqId, result: {} }), isLocalSession: async () => false });
+    try {
+      stdout.write(JSON.stringify({ ready: true, schema: [2, 2], version: "1.0.0" }) + "\n");
+      await s.start("wsl:Ubuntu");
+      gated.hold();
+      const pending = router.handle({ type: "fs.write", side: "wsl:Ubuntu", path: "/p", content: "x".repeat(500), reqId: "slow-1" } as never);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(s.list().find((x) => x.id === "wsl:Ubuntu")?.state).toBe("ready");
+      await vi.advanceTimersByTimeAsync(70);
+      await pending;
+      expect(sent.find((m) => m.type === "error" && m.reqId === "slow-1")).toMatchObject({ code: "side_not_ready" });
+      expect(s.list().find((x) => x.id === "wsl:Ubuntu")?.state).not.toBe("ready");
+    } finally {
+      router.close();
+      s.close();
       vi.useRealTimers();
     }
   });

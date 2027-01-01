@@ -209,6 +209,28 @@ function scriptedSide(onMsg: (m: { type: string; reqId: string } & Record<string
   };
 }
 
+/** A Side pipe that opens a virtual connection per Hub router and lets the test send one broadcast line to every connection. */
+function broadcastSide() {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const exit = new EventEmitter();
+  const conns: number[] = [];
+  let buf = "";
+  stdout.write(JSON.stringify({ ready: true, schema: [2, 2], version: "1.0.0" }) + "\n");
+  stdin.on("data", (d) => {
+    buf += d;
+    const lines = buf.split("\n");
+    buf = lines.pop()!;
+    for (const line of lines) {
+      if (!line) continue;
+      const f = JSON.parse(line) as { c?: unknown; o?: unknown };
+      if (typeof f.c === "number" && f.o !== undefined) conns.push(f.c);
+    }
+  });
+  const proc: SideProcess = { stdin, stdout, stderr: new PassThrough(), kill: () => exit.emit("exit", 0), on: (e, l) => exit.on(e, l) };
+  return { proc, conns, broadcast: (mRaw: string) => conns.forEach((c) => stdout.write(`{"c":${c},"m":${mRaw}}\n`)) };
+}
+
 const closeAll: (() => void)[] = [];
 afterEach(() => {
   for (const f of closeAll.splice(0).reverse()) f();
@@ -321,6 +343,47 @@ async function client(port: number) {
   };
   return { ws, inbox, waitFor, request, attach };
 }
+
+describe("Side broadcasts to multiple browsers", () => {
+  it("delivers a Side broadcast with identical JSON content to every connected browser", async () => {
+    const side = broadcastSide();
+    const sides = createSides({ targets: [wslSide("Ubuntu")], spawn: () => side.proc, posixLocal: true, discoverMs: 0, discover: async () => [] });
+    closeAll.push(() => sides.close());
+    await sides.start("wsl:Ubuntu");
+    const { port } = await startHub(sides);
+    const a = await client(port);
+    const b = await client(port);
+    await vi.waitFor(() => expect(side.conns.length).toBe(2));
+    side.broadcast(JSON.stringify({ type: "transcript.changed", sessionId: "s1" }));
+    const ma = await a.waitFor((m) => m.type === "transcript.changed");
+    const mb = await b.waitFor((m) => m.type === "transcript.changed");
+    expect(ma).toEqual(mb);
+    expect(ma).toMatchObject({ type: "transcript.changed", sessionId: "s1", side: "wsl:Ubuntu" });
+  });
+
+  it("serializes a Side broadcast once for all target browser sockets", async () => {
+    const side = broadcastSide();
+    const sides = createSides({ targets: [wslSide("Ubuntu")], spawn: () => side.proc, posixLocal: true, discoverMs: 0, discover: async () => [] });
+    closeAll.push(() => sides.close());
+    await sides.start("wsl:Ubuntu");
+    const { port } = await startHub(sides);
+    const a = await client(port);
+    const b = await client(port);
+    await vi.waitFor(() => expect(side.conns.length).toBe(2));
+    const marker = "serialize-once-marker-7f3a";
+    const spy = vi.spyOn(JSON, "stringify");
+    try {
+      side.broadcast(`{"type":"transcript.changed","sessionId":"${marker}"}`);
+      const ma = await a.waitFor((m) => m.type === "transcript.changed" && (m as { sessionId?: string }).sessionId === marker);
+      const mb = await b.waitFor((m) => m.type === "transcript.changed" && (m as { sessionId?: string }).sessionId === marker);
+      expect(ma).toEqual(mb);
+      const serialized = spy.mock.results.map((r) => r.value).filter((v): v is string => typeof v === "string" && v.includes(marker) && v.includes('"side":"wsl:Ubuntu"'));
+      expect(serialized).toHaveLength(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
 
 describe("Side TUI create / attach / terminal routing (daemon WebSocket + in-process Side)", () => {
   it("creates a session on the Side by cwd, attaches it, forwards terminal input/resize and streams output/geometry with the source Side", async () => {
