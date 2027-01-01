@@ -223,6 +223,10 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "settings.get" }
   /** Sets only the fields in `patch`; reply `{settings}`, error `bad_settings` for an invalid value. Broadcasts `settings_changed`. */
   | { type: "settings.set"; patch: SettingsPatch }
+  /** Provider apply (ADR-0049) preview: parse and validate the uploaded CLI provider files (no target path, never writes) and reply ProviderApplyPreviewResult with a summary and a redacted field-level diff. `hub` route; an authenticated Remote browser may send it. Errors: bad_request, too_large, bad_provider, target_invalid, not_supported. */
+  | { type: "provider.preview"; input: ProviderApplyInput }
+  /** Provider apply (ADR-0049): re-parse and validate `input` like `provider.preview`, then write only the Hub user-level CLI config for `input.cli` (same-directory timestamp backup, temp file + atomic replace, 0600; unchanged input writes and backs up nothing). Reply ProviderApplyResult. `hub` route, never forwarded to a Side. Errors: bad_request, too_large, bad_provider, target_invalid, not_supported, write_failed. */
+  | { type: "provider.apply"; input: ProviderApplyInput }
   /** Sets one Project's entry of `projects.overrides` (`side`: its Side id, `cwd`: its own folder) and keeps every other entry, so two browsers saving different Projects both persist. `overrides` replaces that Project's entry; `null` or an empty object removes it. Same checks as the whole-map patch. Reply SettingsResult, error `bad_settings`; broadcasts `settings_changed`. A daemon that replies `projectPatch` has it; an older one answers `unknown_type`. */
   | { type: "settings.project"; side: string; cwd: string; overrides: ProjectOverrides | null }
   /** GH-622 "I'll be back": upserts the Back mark of an assistant reply. A new mark makes the daemon send the brief turn at once. `remindMs` (a whole number, BACK_REMIND_MIN_MS..BACK_REMIND_MAX_MS) sets the reminder `now + remindMs` on the daemon's clock and re-arms a fired one (Snooze); `null` removes it (Dismiss). Reply `{}`; broadcasts `settings_changed`. Errors bad_request, unknown_session, too_many_marks, back_unsupported (a Side). */
@@ -771,6 +775,28 @@ export const DRAFT_TOKEN = /^[0-9a-f]{64}$/;
 /** fs.upload size cap; the client checks it before reading the file. */
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 export type UploadResult = { path: string };
+
+/** Provider apply (ADR-0049): largest uploaded file accepted by `provider.preview` / `provider.apply` (UTF-8 bytes); bigger input is refused with `too_large`. */
+export const MAX_PROVIDER_APPLY_BYTES = 2 * 1024 * 1024;
+/** Provider apply: largest total uploaded content of one request (UTF-8 bytes). */
+export const MAX_PROVIDER_APPLY_TOTAL_BYTES = 4 * 1024 * 1024;
+/** The CLIs Provider apply supports (ADR-0049). */
+export type ProviderApplyCli = "claude" | "codex" | "pi";
+/** The uploaded Provider profile files, keyed by role; never a target path. Claude: `settings`; Codex: `config` and optional `catalog`; Pi: `models` and optional `settings`. */
+export type ProviderApplyInput =
+  | { cli: "claude"; settings: string }
+  | { cli: "codex"; config: string; catalog?: string }
+  | { cli: "pi"; models: string; settings?: string };
+/** One field-level diff entry; `before`/`after` are display values already redacted on the daemon (`***` for credentials). */
+export type ProviderApplyDiff = { path: string; change: "add" | "update" | "remove"; before?: string; after?: string; secret?: true };
+/** One parsed Provider profile summary entry (already redacted). */
+export type ProviderApplySummaryItem = { key: string; value: string; secret?: true };
+/** The parsed Provider profile summary: file roles, number of profile fields and redacted field values. */
+export type ProviderApplySummary = { cli: ProviderApplyCli; files: string[]; fields: number; items: ProviderApplySummaryItem[] };
+/** Reply to `provider.preview`: parsed summary and redacted field-level diff; `changed` is false when the Hub config already matches. */
+export type ProviderApplyPreviewResult = { cli: ProviderApplyCli; summary: ProviderApplySummary; diff: ProviderApplyDiff[]; changed: boolean };
+/** Reply to `provider.apply`: whether anything was written and the backup file names created in the target directory. */
+export type ProviderApplyResult = { cli: ProviderApplyCli; changed: boolean; backups: string[] };
 
 /**
  * WebSocket subprotocols (browsers cannot set headers on a WebSocket): the client offers

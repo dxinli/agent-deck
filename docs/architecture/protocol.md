@@ -35,12 +35,20 @@
 | `fanOut` | 所有 ready 的 Side（`push.focus`、`fs.watch` 分发；`fs.watch` 带显式 `side` 时只发该 Side） |
 
 - **按 Side 拉取（ADR-0048）**：`session.list` 是 `named` 路由——`side` 缺省或 `"local"` 只返回 Hub 本机列表（结构、排序、version / delta 与本机原有行为一致），`side: <id>` 转发给该 Side（`since` 一并转发）并只返回该 Side 的列表；不再通过 `fanOut` 合并所有 Side，也不再在回复里携带全量 `sides` / `docker` / `ssh` 字段。Hub 收到 Side 的列表回复后把其中 Session ID 登记到 `sessionSide`（本地优先、contested 冲突过滤），并学习该 Side 的 cwd 供旧请求兜底。未知 `side` 返回 `unknown_side`，离线的 Configured Side 返回 `side_not_ready`。daemon 不使用 `side-lists.json` 缓存。
+- **Provider apply（`hub` 路由）**：`provider.preview` / `provider.apply` 只在 Hub 自己处理，不转发到 Side；已认证 Remote browser 可发送窄动作，但只能提交受支持文件内容，目标路径由 Hub Daemon 解析。详见下方“Provider apply 消息”。
 - **Side 管理消息（全部 `hub` 路由）**：
   - `side.list`：回复 `SideListResult { sides: SideInfo[] }`，本机 `local` 行在首并带 `hostname`；`SideInfo` 有 `id`、`label`、`state: off|starting|ready|reconnecting|error`、`machine?`、`hostname?`、`blocked? { reason: SideCheckReason, message }`、`mismatch? { local, remote, localSchema, remoteSchema?, remoteOlder }`、`update?`、`updatePending?`、`autoStart?`、`autoUpdate?: false`、`missing?` 等。只有 Configured Side（加 local）出现在这里。
   - `side.discover`：仅 Settings 触发的只读发现 + 握手；回复 `SideDiscoveryResult { candidates: SideCandidate[] }`，含 `id`、`kind`、`name`、`label`、`aliases[]`、`fingerprint`（不可逆摘要）、`platform`、`hostname`、可选 `agentDeck { version, schema?, compatible }`；失败与 Self 已过滤、同指纹别名已合并。
   - `side.check`：只读检查，回复 `SideCheck { verdict, reason?, message?, key, facts }`；`SideCheckFacts` 含 `tmux?`（版本行）与 `clis?`（各受支持 CLI 的版本行，缺失的 CLI 不出现），另有 Node.js / 构建工具 / installed / target / tools / hub 等事实；`SideCheckReason` 包含 `tmux_missing`、`cli_missing` 等。
   - `side.start { side, setup?: "never"|"needed"|"force" }`：先 `side.check`，`tmux_missing` / `cli_missing` 以 `side_failed` 拒绝；成功回复 `{}`。`side.prefs { side, start?, update? }` 保存 Start with Agent Deck / 自动更新；`side.updateRemote { side }` 让旧 build 的 Side 更新后重附着；`side.remove { side }` 移除 Configured Side 并清 Hub 记录、runtime 与该 Side 的 Data endpoint 映射 / relay（端口退休），回复 `{}` / `unknown_side`；`ssh.add { command, alias? }` 写 ssh config 并回复 `{ side: "ssh:<alias>" }`。
 - **TUI 路由（ADR-0048）**：`tui.create` → `path`；按 `sessionId` 的 `tui.attach` / `tui.detach` / `tui.restart` / `tui.close` / `tui.rename` / `tui.delete` / `tui.imagePaste` 等 → `session`；`tui.transcript` / `tui.transcriptPrompts` / `tui.context` → `sessionOrPath`；`tui.image` / `tui.transcriptMedia` → `sessionOrPath` + Hub 媒体代理 hook（Side URL 重新签发为 Hub `/media/<nonce>/...`，每个 GET 经 Side `media.read { nonce }` 读分片；`media.read` 的 `nonce` 变体是 Hub 专用）。`tui.attach.result` 作为已转发请求的特殊回复校验（请求类型 / reqId / sessionId / 形状）、清理 pending 并 claim 归属；`tui:<sessionId>` 的 `terminal.input` / `terminal.resize` 按 `(side, sessionId)` 归属解析。会话 / 工作台请求显式携带 `side`；可转发类优先认显式 `side`，未知显式 `side` 返回 `unknown_side`、已知但离线返回 `side_not_ready`（不回退路径 / Hub），同路径多 Side 且未显式指定返回 `side_conflict`。`terminal.*` 接受显式 `side`，转发的 `terminal.create` / `terminal.list` 回复中每个 `TerminalInfo` 带 `side`（Hub 本机不带）；`fs.upload` 走 `sessionOrPath`（Side 会话上传落到该 Side）；`settings.get` / `fs.copy` 为 `named`；`settings.project { side, cwd, overrides }` 是 Hub 路由并在保存后同步给已附着启动的 Side；`fs.watch` / `push.focus` 为 `fanOut`（`fs.watch` 显式 `side` 只发该 Side，`push.focus` 按 session 归属过滤）。Side 转发的 `reply` / `error` / 流式事件（`fs.changed`、`sessions.changed`、`sessions.search.result`、`project.clone.progress`、`terminal.output/exit/geometry`、`tui.attach.result`、`tui.state`、`permission` / `permission.resolved`、`transcript.changed`、`settings_changed`）带来源 `side`；跨 Side / contested 的会话事件被丢弃，`sessions.changed { deleted }` 只在删除属于该 Side 时保留。`PushPayload.side` 随 Side push 与通知点击传递；Service Worker 点击通知时向打开的标签页发 `{ type: "open", sessionId, side }` 或打开 `/?side=<side>#<sessionId>`。
+
+### Provider apply 消息（ADR-0049）
+
+- 窄消息族：`provider.preview` 与 `provider.apply`，均为 `hub` 路由（不转发到任何 Side，忽略消息里的 `side`）。已认证的 Remote browser 可以发送（与 `settings.set` 同一认证边界），但只能提交受支持文件的内容；不接受客户端目标路径，也不开放通用 home 文件读写。
+- 请求体：`{ input }`，按 CLI 判别：Claude `{ cli: "claude", settings: string }`（浏览器选的 `settings.json` 全文）；Codex `{ cli: "codex", config, catalog? }` 与 Pi `{ cli: "pi", models, settings? }` 的形状在协议类型中预留（当前切片仅 Claude 端到端可用，其它返回 `not_supported`）。上传内容上限：单文件 `MAX_PROVIDER_APPLY_BYTES`（2 MiB，UTF-8 字节）、一次请求总计 `MAX_PROVIDER_APPLY_TOTAL_BYTES`（4 MiB），在解析前按字节检查并回 `too_large`。
+- 两阶段：`provider.preview` 解析、校验并回复 `ProviderApplyPreviewResult { cli, summary, diff, changed }`，其中 `summary` 是文件角色、字段数与脱敏后的字段值，`diff` 是字段级 `add / update / remove`（`before` / `after` 已是显示值，凭据值脱敏为 `***`，`secret: true`），预览绝不写盘；`provider.apply` 重新校验同一 `input`，仅在同目录备份（已有目标、时间戳 `0600`）、同目录临时文件（`0600`）+ 原子 `rename` 后写入 Hub 本机 CLI user 级配置，目标缺失时创建（`0600`），无变化时不写盘不备份，回复 `ProviderApplyResult { cli, changed, backups }`。错误码：`bad_request`（消息字段形状）、`too_large`、`bad_provider`（上传文件解析/结构校验失败）、`target_invalid`（已有 Hub 目标无法解析）、`not_supported`、`write_failed`；错误消息不回显上传内容或凭据。
+- 凭据不进入 agent-deck settings / DB / 日志；解析错误与 daemon 捕获不会记录上传文本（不把原始 `JSON.parse` 异常抛到日志）。
 
 ### Daemon 生命周期消息
 
@@ -66,7 +74,7 @@
 
 ## 配置目录与文件
 
-`<configDir>` = `$XDG_CONFIG_HOME/agent-deck`（默认 `~/.config/agent-deck`）；Windows 上无 `XDG_CONFIG_HOME` 时 `%APPDATA%\agent-deck`（除非旧的 `~/.config/agent-deck` 存在）。
+`<configDir>` = `$XDG_CONFIG_HOME/agent-deck`（默认 `~/.config/agent-deck`）；Windows 上无 `XDG_CONFIG_HOME` 时 `%APPDATA%\agent-deck`（除非旧的 `~/.config/agent-deck` 存在）。它与 CLI 的 user 级配置目录是两套路径：Provider apply 只写后者（`<claudeDir>` 遵守 `CLAUDE_CONFIG_DIR` 或 `~/.claude`，`<codexHome>` 遵守 `CODEX_HOME` 或 `~/.codex`，`<piAgentDir>` 遵守 `PI_CODING_AGENT_DIR` 或 `~/.pi/agent`），临时文件与时间戳备份都在目标文件同目录。
 
 | 文件 | 内容 |
 |---|---|
@@ -125,7 +133,7 @@
 - token/Origin/Host 校验；attach socket 与 tmux socket 0600；hook 端点仅 loopback、每会话 token（ADR-0008）。
 - 路径 allowlist（`--roots`，默认 home）；`--lan` 明文，token 在网络上可读。
 - Addon 在 sandbox iframe 里运行，按 manifest 声明的 capability 授权（`docs/architecture/addons.md`）。
-- 日志脱敏（git URL 里的凭据等）。
+- 日志脱敏（git URL 里的凭据等）；Provider apply 的上传内容、Provider profile 与凭据不写入 agent-deck settings / DB / 日志，不出现在错误消息与命令行参数中，预览/摘要中的凭据值脱敏为 `***`。
 
 ## 更新（GitHub Releases）
 
@@ -139,3 +147,4 @@
 
 - 包版本在 `packages/agent-deck/package.json`；`update.ts` 读 GitHub Releases 的 `latest.json`（`AGENT_DECK_UPDATE_URL` 可覆盖），校验 SHA-256 后装到 `versions/`；单一 Launcher 启动最新版。不发布 npm 包。
 - Side 兼容看帧 schema 范围 `[2,2]`（ADR-0048；旧 Side 在 Settings 提示更新，不做旧 Side 降级分支；`side.updateRemote` 让旧 Side 更新后重新附着）。
+- Provider apply 的 `provider.preview` / `provider.apply` 是新增的 `hub` 路由消息，不转发到 Side，因此不需要改 Side 帧 schema；旧 Daemon 对未知消息回 `unknown_type`。

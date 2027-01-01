@@ -1,6 +1,6 @@
 # ADR-0049：Provider apply（浏览器选文件写入 Hub 的 CLI provider 配置）
 
-- 状态：accepted（2027-01-01）；待实现
+- 状态：accepted（2027-01-01）；实现中（Claude 端到端已实现，Codex / Pi 待后续切片）
 - 关联：修订 [ADR-0043](0043-external-provider.md) 第 1 条（“不写 CLI 的 provider 字段”限定为不管理/编辑 provider，新增用户显式触发的 Provider apply 写入层；检测与让位规则不变）与 [ADR-0014](0014-pi-cli-tui-sessions.md) C5（Pi `models.json` 在 Provider apply 下可写，其它情况仍严格只读）；沿用 [ADR-0015](0015-whole-machine-filesystem-trust.md)、[ADR-0023](0023-hub-attach-and-sides.md)、[ADR-0048](0048-side-full-support-and-discovery.md)；[CONTEXT.md](../../CONTEXT.md)
 
 ## 背景

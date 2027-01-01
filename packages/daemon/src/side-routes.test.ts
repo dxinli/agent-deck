@@ -69,6 +69,9 @@ describe("Hub routing table", () => {
   it("addons stay on the Hub: list, install and approval are never forwarded to a Side", { tags: ["contract"] }, () => {
     for (const t of ["addons.list", "addons.install", "addons.discover", "addons.approve", "addons.setEnabled", "addons.uninstall", "addons.update"]) expect(routeOf(t)).toEqual({ by: "hub" });
   });
+  it("Provider apply preview and apply stay on the Hub and never forward to a Side", { tags: ["contract"] }, () => {
+    for (const t of ["provider.preview", "provider.apply"]) expect(routeOf(t)).toEqual({ by: "hub" });
+  });
   it("Settings Side discovery and management stay on the Hub, never forwarded to a Side", () => {
     for (const t of ["side.discover", "side.check", "side.list", "side.remove", "side.start", "side.updateRemote", "side.prefs", "ssh.add"]) expect(routeOf(t)).toEqual({ by: "hub" });
   });
