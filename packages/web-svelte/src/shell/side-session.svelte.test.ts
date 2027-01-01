@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem, SideInfo } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
+import { pickSide } from "@/chrome/settings-test-utils.svelte";
 import { emitTerminal, replies, renderApp, resetFakeDaemon, resize, sent, sessionsChanged, settle, tabIds, tuiState } from "./app-test-utils.svelte.ts";
 
 const xterm = vi.hoisted(() => ({
@@ -86,10 +87,9 @@ const localRow: SessionListItem = { ...TEST_CLI_FIELDS, id: LOCAL, cwd: "/p/loca
 const sideRow: SessionListItem = { ...TEST_CLI_FIELDS, id: SIDE, cwd: "/srv/ubuntu", state: "running", terminalId: `tui:${SIDE}`, title: "Ubuntu work", lastActivity: 1, transcript: false };
 const bySideList = (m: { side?: string }) =>
   m.side === "wsl:Ubuntu" ? { sessions: [sideRow], projects: ["/srv/ubuntu"] } : { sessions: [localRow], projects: ["/p/local"] };
-const sideSelect = () => document.querySelector<HTMLSelectElement>('[data-testid="sidebar-side-select"]')!;
+const sideSelect = () => document.querySelector<HTMLButtonElement>('[data-testid="sidebar-side-select"]')!;
 const chooseSide = async (value: string) => {
-  sideSelect().value = value;
-  sideSelect().dispatchEvent(new Event("change", { bubbles: true }));
+  await pickSide(sideSelect(), value);
   await settle();
 };
 
@@ -136,10 +136,7 @@ describe("Side TUI session in the shell", () => {
     location.hash = "";
     page = renderApp();
     await settle();
-    const select = () => document.querySelector<HTMLSelectElement>('[data-testid="sidebar-side-select"]')!;
-    select().value = "wsl:Ubuntu";
-    select().dispatchEvent(new Event("change", { bubbles: true }));
-    await settle();
+    await chooseSide("wsl:Ubuntu");
     const row = () => document.querySelector<HTMLElement>(`[data-testid="session-item"][data-session-id="${SIDE}"]`);
     await vi.waitFor(() => expect(row()).not.toBeNull(), { timeout: 3000 });
     row()!.click();
@@ -177,7 +174,7 @@ describe("Side TUI session in the shell", () => {
     location.hash = `#${SIDE}`;
     page = renderApp();
     await frames();
-    await vi.waitFor(() => expect(sideSelect()?.value).toBe("wsl:Ubuntu"), { timeout: 3000 });
+    await vi.waitFor(() => expect(sideSelect()?.textContent?.trim()).toBe("WSL: Ubuntu"), { timeout: 3000 });
     expect(localStorage.getItem("agent-deck.sidebarSide")).toBe("wsl:Ubuntu");
     expect(tabIds(page.el)).toContain(SIDE);
     expect(JSON.parse(localStorage.getItem("agent-deck.tab-meta") ?? "{}")[SIDE]).toMatchObject({ side: "wsl:Ubuntu" });
@@ -191,7 +188,7 @@ describe("Side TUI session in the shell", () => {
     location.hash = `#${LOCAL}`;
     page = renderApp();
     await settle();
-    await vi.waitFor(() => expect(sideSelect()?.value).toBe("local"), { timeout: 3000 });
+    await vi.waitFor(() => expect(sideSelect()?.textContent?.trim()).toBe("Hub"), { timeout: 3000 });
     expect(localStorage.getItem("agent-deck.sidebarSide")).toBe("local");
     expect(tabIds(page.el)).toContain(LOCAL);
     expect(JSON.parse(localStorage.getItem("agent-deck.tab-meta") ?? "{}")[LOCAL]).toMatchObject({ side: "local" });
@@ -211,18 +208,18 @@ describe("Side TUI session in the shell", () => {
     location.hash = "";
     page = renderApp();
     await settle();
-    await vi.waitFor(() => expect(sideSelect()?.value).toBe("wsl:Ubuntu"), { timeout: 3000 });
+    await vi.waitFor(() => expect(sideSelect()?.textContent?.trim()).toBe("WSL: Ubuntu"), { timeout: 3000 });
     const open = (data: Record<string, unknown>) => {
       for (const l of listeners) l(new MessageEvent("message", { data }));
     };
     // A Hub session without a side hint is resolved from the Hub list and makes the selector local, never a Side.
     open({ type: "open", sessionId: LOCAL });
-    await vi.waitFor(() => expect(sideSelect()?.value).toBe("local"), { timeout: 3000 });
+    await vi.waitFor(() => expect(sideSelect()?.textContent?.trim()).toBe("Hub"), { timeout: 3000 });
     expect(localStorage.getItem("agent-deck.sidebarSide")).toBe("local");
     expect(tabIds(page.el)).toContain(LOCAL);
     // A Side session (with the optional side hint) switches to its Side.
     open({ type: "open", sessionId: SIDE, side: "wsl:Ubuntu" });
-    await vi.waitFor(() => expect(sideSelect()?.value).toBe("wsl:Ubuntu"), { timeout: 3000 });
+    await vi.waitFor(() => expect(sideSelect()?.textContent?.trim()).toBe("WSL: Ubuntu"), { timeout: 3000 });
     expect(tabIds(page.el)).toContain(SIDE);
     expect(JSON.parse(localStorage.getItem("agent-deck.tab-meta") ?? "{}")[SIDE]).toMatchObject({ side: "wsl:Ubuntu" });
   });
@@ -283,7 +280,7 @@ describe("Side TUI session in the shell", () => {
     await chooseSide("wsl:Ubuntu");
     document.querySelector<HTMLElement>(`[data-tab-id="${LOCAL}"] [role="tab"]`)!.click();
     await settle();
-    expect(sideSelect().value).toBe("wsl:Ubuntu");
+    expect(sideSelect().textContent?.trim()).toBe("WSL: Ubuntu");
     await vi.waitFor(() => expect(document.querySelector<HTMLElement>('[data-testid="side-panel"]')?.dataset.side).toBe("local"), { timeout: 3000 });
     expect.soft(document.querySelector<HTMLElement>('[data-testid="bottom-panel"]')?.dataset.side, "bottom panel follows the local tab").toBe("local");
     await vi.waitFor(() => expect(asks().some((m) => m.type === "fs.list" && m.path === "/p/local" && !("side" in m))).toBe(true), { timeout: 3000 });
@@ -316,7 +313,7 @@ describe("Side TUI session in the shell", () => {
     location.hash = `#${SIDE}`;
     page = renderApp();
     await frames();
-    await vi.waitFor(() => expect(sideSelect()?.value).toBe("wsl:Ubuntu"), { timeout: 3000 });
+    await vi.waitFor(() => expect(sideSelect()?.textContent?.trim()).toBe("WSL: Ubuntu"), { timeout: 3000 });
     document.querySelector<HTMLElement>('[data-testid="panes-button"]')!.click();
     await settle();
     const sheet = document.querySelector<HTMLElement>('[data-testid="pane-sheet"]')!;
@@ -347,13 +344,13 @@ describe("Side TUI session in the shell", () => {
     page = renderApp();
     await settle();
     expect(tabIds(page.el)).toEqual([LOCAL, SIDE]);
-    expect(sideSelect().value).toBe("local");
+    expect(sideSelect().textContent?.trim()).toBe("Hub");
     expect(document.querySelector(`[data-tab-id="${SIDE}"]`)!.textContent).toContain("Ubuntu work");
     expect(document.querySelector(`[data-tab-id="${LOCAL}"]`)!.textContent).toContain("Local work");
     // Clicking the Side tab makes it active; its session row comes from the hydrated Side list, not a switch of the sidebar selector.
     document.querySelector<HTMLElement>(`[data-tab-id="${SIDE}"] [role="tab"]`)!.click();
     await frames();
-    expect(sideSelect().value).toBe("local");
+    expect(sideSelect().textContent?.trim()).toBe("Hub");
     expect(document.querySelector('[data-testid="tui-session-header"]')).not.toBeNull();
     await vi.waitFor(() => expect(asks().some((m) => m.type === "tui.attach" && m.sessionId === SIDE)).toBe(true), { timeout: 3000 });
   });
@@ -370,7 +367,7 @@ describe("Side TUI session in the shell", () => {
     location.hash = `#${LOCAL}`;
     page = renderApp();
     await frames();
-    expect(sideSelect().value).toBe("local");
+    expect(sideSelect().textContent?.trim()).toBe("Hub");
     await vi.waitFor(() => expect(document.querySelectorAll('[data-testid="split"]').length).toBe(2), { timeout: 3000 });
     expect(document.querySelector(`[data-tab-id="${SIDE}"]`)!.textContent).toContain("Ubuntu work");
     await vi.waitFor(() => expect(asks().some((m) => m.type === "tui.attach" && m.sessionId === SIDE)).toBe(true), { timeout: 3000 });
@@ -379,7 +376,7 @@ describe("Side TUI session in the shell", () => {
     document.querySelector<HTMLElement>(`[data-testid="split"][data-session-id="${SIDE}"]`)!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true }));
     await settle();
     await vi.waitFor(() => expect(document.querySelector<HTMLElement>('[data-testid="side-panel"]')?.dataset.side).toBe("wsl:Ubuntu"), { timeout: 3000 });
-    expect(sideSelect().value).toBe("local");
+    expect(sideSelect().textContent?.trim()).toBe("Hub");
   });
 
   it("Side session's Bottom panel Shell Terminal creates, attaches, inputs, resizes, streams, closes and detaches on the owning Side", async () => {
@@ -397,7 +394,7 @@ describe("Side TUI session in the shell", () => {
     location.hash = `#${SIDE}`;
     page = renderApp();
     await frames();
-    await vi.waitFor(() => expect(sideSelect()?.value).toBe("wsl:Ubuntu"), { timeout: 3000 });
+    await vi.waitFor(() => expect(sideSelect()?.textContent?.trim()).toBe("WSL: Ubuntu"), { timeout: 3000 });
     // Open the Side panel header's Terminal toggle to mount the Shell Terminal in the Bottom panel.
     document.querySelector<HTMLElement>('[data-testid="panel-toggle"]')!.click();
     await settle();
@@ -489,7 +486,7 @@ describe("Side TUI session in the shell", () => {
     location.hash = `#${SIDE}`;
     page = renderApp();
     await frames();
-    await vi.waitFor(() => expect(sideSelect()?.value).toBe("wsl:Ubuntu"), { timeout: 3000 });
+    await vi.waitFor(() => expect(sideSelect()?.textContent?.trim()).toBe("WSL: Ubuntu"), { timeout: 3000 });
     document.querySelector<HTMLElement>('[data-testid="panel-toggle"]')!.click();
     await settle();
     document.querySelector<HTMLElement>('[data-testid="side-terminal-toggle"]')!.click();
@@ -523,7 +520,7 @@ describe("Side TUI session in the shell", () => {
     location.hash = `#${SIDE}`;
     page = renderApp();
     await frames();
-    await vi.waitFor(() => expect(sideSelect()?.value).toBe("wsl:Ubuntu"), { timeout: 3000 });
+    await vi.waitFor(() => expect(sideSelect()?.textContent?.trim()).toBe("WSL: Ubuntu"), { timeout: 3000 });
     document.querySelector<HTMLElement>('[data-testid="panel-toggle"]')!.click();
     await settle();
     const tab = () => document.querySelector<HTMLElement>('[data-testid="pane-addon:example:stats"]');
@@ -555,7 +552,7 @@ describe("Side TUI session in the shell", () => {
     await settle();
     await vi.waitFor(() => expect(document.querySelector('[data-testid="tab-offline"]')).not.toBeNull(), { timeout: 3000 });
     expect(tabIds(page.el)).toEqual([SIDE]);
-    expect(sideSelect().value).toBe("local");
+    expect(sideSelect().textContent?.trim()).toBe("Hub");
     expect(document.querySelector('[data-testid="tab-offline"]')!.getAttribute("data-side")).toBe("wsl:Ubuntu");
     expect(asks().some((m) => m.type === "session.list" && m.side === "wsl:Ubuntu")).toBe(false);
     expect(JSON.parse(localStorage.getItem("agent-deck.tab-meta") ?? "{}")[SIDE]).toMatchObject({ side: "wsl:Ubuntu", title: "Ubuntu work" });
@@ -566,7 +563,7 @@ describe("Side TUI session in the shell", () => {
     location.hash = `#${SIDE}`;
     page = renderApp();
     await frames();
-    expect(sideSelect().value).toBe("wsl:Ubuntu");
+    expect(sideSelect().textContent?.trim()).toBe("WSL: Ubuntu");
     page.unmount();
     document.body.innerHTML = "";
     // Reload with the Side offline and the local selector remembered: the tab stays, selector falls back to this Hub, no Side request.
@@ -579,7 +576,7 @@ describe("Side TUI session in the shell", () => {
     await settle();
     await vi.waitFor(() => expect(document.querySelector('[data-testid="tab-offline"]')).not.toBeNull(), { timeout: 3000 });
     expect(tabIds(page.el)).toEqual([SIDE]);
-    expect(sideSelect().value).toBe("local");
+    expect(sideSelect().textContent?.trim()).toBe("Hub");
     expect(document.querySelector('[data-testid="tab-offline"]')!.textContent).toContain("Ubuntu work");
     expect(document.querySelector('[data-testid="tab-offline"]')!.getAttribute("data-side")).toBe("wsl:Ubuntu");
     expect(document.querySelector('[data-testid="empty-main"]')).toBeNull();
@@ -688,7 +685,7 @@ describe("Side TUI session in the shell", () => {
     // A Side error code shows the clear user-facing message.
     document.querySelector<HTMLElement>('[data-testid="sidebar-search-close"]')?.click();
     await settle(0);
-    if (sideSelect().value !== "wsl:Ubuntu") await chooseSide("wsl:Ubuntu");
+    if (sideSelect().textContent?.trim() !== "WSL: Ubuntu") await chooseSide("wsl:Ubuntu");
     replies["tui.restart"] = () => Promise.reject(Object.assign(new Error("raw busy detail"), { code: "session_running" }));
     await vi.waitFor(() => expect(row(EXITED)).not.toBeNull(), { timeout: 3000 });
     row(EXITED)!.click();
@@ -772,7 +769,7 @@ describe("Side TUI session in the shell", () => {
     await vi.waitFor(() => expect(document.querySelector('[data-testid="tab-offline"]')).not.toBeNull(), { timeout: 3000 });
     expect(document.querySelector('[data-testid="tab-offline"]')!.getAttribute("data-side")).toBe("wsl:Ubuntu");
     expect(tabIds(page.el)).toEqual([SIDE]);
-    expect(sideSelect().value).toBe("local");
+    expect(sideSelect().textContent?.trim()).toBe("Hub");
     expect(location.search).toBe("");
     expect(JSON.parse(localStorage.getItem("agent-deck.tab-meta") ?? "{}")[SIDE]).toMatchObject({ side: "wsl:Ubuntu" });
     expect(asks().some((m) => m.type === "session.list" && m.side === "wsl:Ubuntu")).toBe(false);
@@ -793,7 +790,7 @@ describe("Side TUI session in the shell", () => {
     location.hash = `#${MISSING}`;
     page = renderApp();
     await frames();
-    await vi.waitFor(() => expect(sideSelect().value).toBe("wsl:Ubuntu"), { timeout: 3000 });
+    await vi.waitFor(() => expect(sideSelect().textContent?.trim()).toBe("WSL: Ubuntu"), { timeout: 3000 });
     await chooseSide("local");
     await vi.waitFor(() => expect(document.querySelector('[data-testid="tui-resume"]')).not.toBeNull(), { timeout: 3000 });
     document.querySelector<HTMLElement>('[data-testid="tui-resume"]')!.click();
@@ -823,7 +820,7 @@ describe("Side TUI session in the shell", () => {
     location.hash = `#${EXT}`;
     page = renderApp();
     await frames();
-    await vi.waitFor(() => expect(sideSelect().value).toBe("wsl:Ubuntu"), { timeout: 3000 });
+    await vi.waitFor(() => expect(sideSelect().textContent?.trim()).toBe("WSL: Ubuntu"), { timeout: 3000 });
     await chooseSide("local");
     await vi.waitFor(() => expect(document.querySelector('[data-testid="tui-continue"]')).not.toBeNull(), { timeout: 3000 });
     document.querySelector<HTMLElement>('[data-testid="tui-continue"]')!.click();

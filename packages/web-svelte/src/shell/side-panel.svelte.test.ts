@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem, SideInfo } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
+import { pickSide } from "@/chrome/settings-test-utils.svelte";
 import { replies, renderApp, resetFakeDaemon, sent, settle } from "./app-test-utils.svelte.ts";
 
 vi.mock("@xterm/xterm", async () => (await import("./app-shell-test-mocks.ts")).xtermModule());
@@ -34,7 +35,7 @@ const frames = async () => {
   }
   await settle();
 };
-const sideSelect = () => document.querySelector<HTMLSelectElement>('[data-testid="sidebar-side-select"]')!;
+const sideSelect = () => document.querySelector<HTMLButtonElement>('[data-testid="sidebar-side-select"]')!;
 
 beforeEach(() => {
   resetFakeDaemon();
@@ -82,8 +83,7 @@ describe("Side panel panes follow the active Side tab", () => {
     location.hash = "";
     page = renderApp();
     await settle();
-    sideSelect().value = "wsl:Ubuntu";
-    sideSelect().dispatchEvent(new Event("change", { bubbles: true }));
+    await pickSide(sideSelect(), "wsl:Ubuntu");
     await settle();
     page.el.querySelector<HTMLElement>(`[data-cwd="${SHARED}"] h3`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     await settle();
@@ -112,8 +112,7 @@ describe("Side panel panes follow the active Side tab", () => {
     await frames();
     await vi.waitFor(() => expect(asks().some((m) => m.type === "tui.attach" && m.sessionId === SIDE)).toBe(true), { timeout: 3000 });
     // Keep the sidebar selector on this Hub: the panels follow the active tab's Side (ADR 0048), not the selector.
-    sideSelect().value = "local";
-    sideSelect().dispatchEvent(new Event("change", { bubbles: true }));
+    await pickSide(sideSelect(), "local");
     await settle();
 
     document.querySelector<HTMLElement>('[data-testid="panel-toggle"]')!.click();

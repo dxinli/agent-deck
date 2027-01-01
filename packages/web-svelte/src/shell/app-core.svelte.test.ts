@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem, SideInfo } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
-import { openSelect, pickItem } from "@/chrome/settings-test-utils.svelte";
+import { openSelect, pickItem, pickSide, sideOptions } from "@/chrome/settings-test-utils.svelte";
 import { reconnect, renderApp, replies, resetFakeDaemon, resize, sent, sessionsChanged, setStatus, settingsChanged, settle, tabIds, tuiState } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
@@ -279,17 +279,19 @@ describe("sidebar Side selector and target isolation (ADR-0048)", () => {
   const sideId = "55555555-2222-3333-4444-555555555555";
   const sideItem: SessionListItem = { ...session, id: sideId, cwd: "/srv/ubuntu", title: "Ubuntu work" };
   const listBySide = (m: { side?: string }) => (m.side === "wsl:Ubuntu" ? { sessions: [sideItem], projects: ["/srv/ubuntu"] } : { sessions: [session], projects: ["/p/demo"] });
-  const select = () => q<HTMLSelectElement>('[data-testid="sidebar-side-select"]')!;
+  const select = () => q<HTMLButtonElement>('[data-testid="sidebar-side-select"]')!;
 
   it("offers Hub and ready Configured Sides only; defaults to local and sends no side for the Hub list", async () => {
     replies["side.list"] = { sides: [localSide, wslSide, offSide, blockedSide] };
     replies["session.list"] = listBySide;
     await mountPage();
-    expect(select().value).toBe("local");
-    expect([...select().options].map((o) => o.value)).toEqual(["local", "wsl:Ubuntu"]);
-    expect([...select().options].map((o) => o.textContent?.trim())).toEqual(["Hub", "WSL: Ubuntu"]);
+    expect(select().textContent?.trim()).toBe("Hub");
     expect(select().getAttribute("title")).toContain("Hub");
     expect(select().getAttribute("title")).toContain("hubbox");
+    expect(await sideOptions(select())).toEqual([
+      ["local", "Hub"],
+      ["wsl:Ubuntu", "WSL: Ubuntu"],
+    ]);
     const last = sent.filter((m) => m.type === "session.list").at(-1)!;
     expect("side" in last).toBe(false);
     expect(q('[data-cwd="/p/demo"]')).not.toBeNull();
@@ -301,8 +303,7 @@ describe("sidebar Side selector and target isolation (ADR-0048)", () => {
     replies["side.list"] = { sides: [localSide, wslSide] };
     replies["session.list"] = listBySide;
     await mountPage();
-    select().value = "wsl:Ubuntu";
-    select().dispatchEvent(new Event("change", { bubbles: true }));
+    await pickSide(select(), "wsl:Ubuntu");
     await settle();
     expect(sent).toContainEqual(expect.objectContaining({ type: "session.list", side: "wsl:Ubuntu" }));
     expect(q('[data-cwd="/srv/ubuntu"]')).not.toBeNull();
@@ -328,8 +329,7 @@ describe("sidebar Side selector and target isolation (ADR-0048)", () => {
     // Switching back to this Hub brings the local list back; the request names no side.
     q('[data-testid="sidebar-search-close"]')!.click();
     await settle();
-    select().value = "local";
-    select().dispatchEvent(new Event("change", { bubbles: true }));
+    await pickSide(select(), "local");
     await settle();
     expect(q('[data-cwd="/p/demo"]')).not.toBeNull();
     expect(q('[data-cwd="/srv/ubuntu"]')).toBeNull();
@@ -345,7 +345,7 @@ describe("sidebar Side selector and target isolation (ADR-0048)", () => {
     localStorage.setItem("agent-deck.sidebarSide", "wsl:Ubuntu");
     await mountPage("#");
     await vi.waitFor(() => expect(q('[data-cwd="/srv/ubuntu"]')).not.toBeNull(), { timeout: 3000 });
-    expect(select().value).toBe("wsl:Ubuntu");
+    expect(select().textContent?.trim()).toBe("WSL: Ubuntu");
     expect(q('[data-cwd="/p/demo"]')).toBeNull();
     expect(sent.some((m) => m.type === "session.list" && m.side === "wsl:Ubuntu")).toBe(true);
     expect(sent.some((m) => m.type === "session.list" && !("side" in m))).toBe(false);
@@ -355,7 +355,8 @@ describe("sidebar Side selector and target isolation (ADR-0048)", () => {
     sessionsChanged({ type: "sessions.changed" });
     await settle();
     await vi.waitFor(() => expect(q('[data-cwd="/p/demo"]')).not.toBeNull(), { timeout: 3000 });
-    expect([...select().options].map((o) => o.value)).toEqual(["local"]);
+    expect(select().textContent?.trim()).toBe("Hub");
+    expect(await sideOptions(select())).toEqual([["local", "Hub"]]);
     expect(q('[data-cwd="/srv/ubuntu"]')).toBeNull();
     expect(localStorage.getItem("agent-deck.sidebarSide")).toBe("local");
     expect(sent.filter((m) => m.type === "session.list").at(-1)).not.toHaveProperty("side");
@@ -368,7 +369,7 @@ describe("sidebar Side selector and target isolation (ADR-0048)", () => {
     await mountPage();
     await settle();
     expect(sent.some((m) => m.type === "session.list" && "side" in m)).toBe(false);
-    expect(select().value).toBe("local");
+    expect(select().textContent?.trim()).toBe("Hub");
     expect(q('[data-cwd="/p/demo"]')).not.toBeNull();
     expect(q('[data-cwd="/srv/ubuntu"]')).toBeNull();
     expect(localStorage.getItem("agent-deck.sidebarSide")).toBe("local");
@@ -415,12 +416,11 @@ describe("Side TUI sessions and per-target new-session drafts (ADR-0048)", () =>
     },
   };
   const listBySide = (m: { side?: string }) => (m.side === "wsl:Ubuntu" ? sideList : localList);
-  const select = () => q<HTMLSelectElement>('[data-testid="sidebar-side-select"]')!;
+  const select = () => q<HTMLButtonElement>('[data-testid="sidebar-side-select"]')!;
   const chip = () => q('[data-testid="project-chip"]')!;
   const options = () => [...document.querySelectorAll<HTMLElement>('[data-testid="project-option"]')].map((x) => x.dataset.project);
   const chooseSide = async (id: string) => {
-    select().value = id;
-    select().dispatchEvent(new Event("change", { bubbles: true }));
+    await pickSide(select(), id);
     await settle();
   };
   const setTitle = async (text: string) => {
@@ -496,7 +496,7 @@ describe("Side TUI sessions and per-target new-session drafts (ADR-0048)", () =>
     await settle(0);
     [...document.querySelectorAll<HTMLElement>('[data-testid="group-menu-new-session"]')].at(-1)!.click();
     await settle();
-    await vi.waitFor(() => expect(select().value).toBe("wsl:Ubuntu"), { timeout: 3000 });
+    await vi.waitFor(() => expect(select().textContent?.trim()).toBe("WSL: Ubuntu"), { timeout: 3000 });
     expect(localStorage.getItem("agent-deck.sidebarSide")).toBe("wsl:Ubuntu");
     expect(sent.some((m) => m.type === "session.list" && m.side === "wsl:Ubuntu")).toBe(true);
     await vi.waitFor(() => expect(chip().textContent).toContain("ubuntu"), { timeout: 3000 });

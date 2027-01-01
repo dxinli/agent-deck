@@ -19,8 +19,9 @@ export async function openProject(page: Page, path: string): Promise<void> {
   const dialog = page.getByTestId("open-project-dialog");
   if (!(await dialog.isVisible())) {
     // The sidebar's "Open project" button; on a phone the sidebar is a drawer to open first.
-    if (await page.getByTestId("open-drawer").isVisible()) await page.getByTestId("open-drawer").click();
-    await page.getByTestId("open-project").click();
+    const open = page.getByTestId("open-project");
+    if (!(await open.isVisible()) && (await page.getByTestId("open-drawer").isVisible())) await page.getByTestId("open-drawer").click();
+    await open.click();
   }
   await expect(dialog).toBeVisible();
   const sep = path.includes("\\") ? "\\" : "/";
@@ -71,17 +72,20 @@ export async function closeSettings(page: Page): Promise<void> {
   await expect(dialog).toBeHidden();
 }
 
-/** Opens the Open project dialog, chooses a Side in the shared Side list (Hub or a ready Configured Side) and picks `path` on it. */
+/** Chooses a Side (Hub or a ready Configured Side) in the sidebar's Side selector. */
+export async function chooseSidebarSide(page: Page, label: string): Promise<void> {
+  const trigger = page.getByTestId("sidebar-side-select");
+  if (!(await trigger.isVisible()) && (await page.getByTestId("open-drawer").isVisible())) await page.getByTestId("open-drawer").click();
+  await expect(trigger).toBeVisible({ timeout: 30_000 });
+  if ((await trigger.textContent())?.trim() === label) return;
+  await trigger.click();
+  await page.getByRole("option", { name: label, exact: true }).click();
+  await expect(trigger).toContainText(label, { timeout: 30_000 });
+}
+
+/** Selects the Side in the sidebar and opens the Open project dialog to pick `path` on it (Open project follows the sidebar Side). */
 export async function openProjectOnSide(page: Page, sideLabel: string, path: string): Promise<void> {
-  const dialog = page.getByTestId("open-project-dialog");
-  if (!(await dialog.isVisible())) {
-    if (await page.getByTestId("open-drawer").isVisible()) await page.getByTestId("open-drawer").click();
-    await page.getByTestId("open-project").click();
-  }
-  await expect(dialog).toBeVisible();
-  const side = page.getByTestId("open-project-side-select");
-  await expect(side).toBeVisible({ timeout: 30_000 });
-  await side.selectOption({ label: sideLabel });
+  await chooseSidebarSide(page, sideLabel);
   await openProject(page, path);
 }
 

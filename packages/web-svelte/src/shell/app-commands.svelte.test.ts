@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem, SideCandidate, SideInfo } from "@agent-deck/protocol";
 import { TEST_CLI_CAPABILITIES, TEST_CLI_FIELDS, TEST_GAP_CAPABILITIES } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
+import { pickSide, sideOptions } from "@/chrome/settings-test-utils.svelte";
 import { press, renderApp, replies, resetFakeDaemon, resize, sent, settle } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
@@ -175,18 +176,25 @@ describe("commands", () => {
     await vi.waitFor(() => expect(document.querySelector('[data-testid="side-candidate-ssh:glean"]')).not.toBeNull(), { timeout: 5000 });
     expect(document.querySelector('[data-testid="side-candidate-ssh:glean"]')!.textContent).toContain("Agent Deck running (1.2.3)");
     expect(sent.filter((m) => m.type === "side.discover")).toHaveLength(1);
-    // Close Settings and open Open project: only the configured Side (from side.list) is part of the normal selector.
+    // Close Settings: the sidebar Side selector only has Hub and the configured Side, never the discovered candidate.
     const close = [...document.querySelectorAll<HTMLElement>('[data-testid="settings-dialog"] button')].find((b) => b.getAttribute("aria-label") === "Close dialog");
     close!.click();
     await settle();
     expect(document.querySelector('[data-testid="settings-dialog"]')).toBeNull();
+    const sideTrigger = document.querySelector<HTMLButtonElement>('[data-testid="sidebar-side-select"]')!;
+    expect(sideTrigger.textContent?.trim()).toBe("Hub");
+    expect(await sideOptions(sideTrigger)).toEqual([
+      ["local", "Hub"],
+      ["ssh:box", "SSH: box"],
+    ]);
+    // Open project has no separate Side chooser and uses the sidebar Side.
     document.querySelector<HTMLElement>('[data-testid="open-project"]')!.click();
     await vi.waitFor(() => expect(document.querySelector('[data-testid="open-project-dialog"]')).not.toBeNull(), { timeout: 10000 });
     await settle();
     const dialogText = document.querySelector('[data-testid="open-project-dialog"]')!.textContent ?? "";
     expect(dialogText).not.toContain("glean");
-    expect(document.querySelector('[data-testid="side-chooser"]')).not.toBeNull();
-    expect(document.querySelector('[data-testid="open-project-side-select"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="side-chooser"]')).toBeNull();
+    expect(document.querySelector('[data-testid="open-project-side-select"]')).toBeNull();
     expect(document.querySelector('[data-testid="manage-sides"]')).toBeNull();
   }, 20_000);
 
@@ -232,7 +240,7 @@ describe("commands", () => {
     expect(sent.some((m) => m.type === "mcp.list")).toBe(false);
   });
 
-  it("normal selectors show Hub and ready Configured Sides only, with no Manage Sides entry; Settings removes a Side through side.list and side.remove", async () => {
+  it("Open project follows the sidebar Side; normal selectors show Hub and ready Configured Sides only; Settings removes a Side through side.list and side.remove", async () => {
     const local: SideInfo = { id: "local", label: "Linux", state: "ready", hostname: "hubbox" };
     const ready: SideInfo = { id: "wsl:Ubuntu", label: "WSL: Ubuntu", state: "ready" };
     const off: SideInfo = { id: "ssh:off", label: "SSH: off", state: "off" };
@@ -251,12 +259,20 @@ describe("commands", () => {
     location.hash = `#${A}`;
     page = renderApp();
     await settle();
+    const sideTrigger = document.querySelector<HTMLButtonElement>('[data-testid="sidebar-side-select"]')!;
+    expect(await sideOptions(sideTrigger)).toEqual([
+      ["local", "Hub"],
+      ["wsl:Ubuntu", "WSL: Ubuntu"],
+    ]);
+    await pickSide(sideTrigger, "wsl:Ubuntu");
+    await settle();
     document.querySelector<HTMLElement>('[data-testid="open-project"]')!.click();
     await vi.waitFor(() => expect(document.querySelector('[data-testid="open-project-dialog"]')).not.toBeNull(), { timeout: 10000 });
     await settle();
-    const select = document.querySelector<HTMLSelectElement>('[data-testid="open-project-side-select"]')!;
-    expect([...select.options].map((o) => o.textContent?.trim())).toEqual(["Hub", "WSL: Ubuntu"]);
+    expect(document.querySelector('[data-testid="side-chooser"]')).toBeNull();
+    expect(document.querySelector('[data-testid="open-project-side-select"]')).toBeNull();
     expect(document.querySelector('[data-testid="manage-sides"]')).toBeNull();
+    await vi.waitFor(() => expect(sent.some((m) => m.type === "fs.list" && m.side === "wsl:Ubuntu")).toBe(true), { timeout: 3000 });
     const text = document.querySelector('[data-testid="open-project-dialog"]')!.textContent ?? "";
     expect(text).not.toContain("SSH: off");
     expect(text).not.toContain("Docker: blocked");

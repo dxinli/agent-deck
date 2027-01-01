@@ -147,7 +147,7 @@ describe("recent projects", () => {
   });
 });
 
-describe("side chooser", () => {
+describe("Side comes from the sidebar", () => {
   const S = (id: string, label: string, state: SideInfo["state"] = "ready", more: Partial<SideInfo> = {}): SideInfo => ({ id, label, state, ...more });
   const winTree: Record<string, string[]> = { "C:\\Users\\me": ["proj"], "C:\\Users\\me\\proj": [] };
   const sideList = vi.fn(async (path?: string, side?: string): Promise<FsEntry[]> => {
@@ -155,81 +155,52 @@ describe("side chooser", () => {
     if (!path) return [{ name: "C:\\Users\\me", path: "C:\\Users\\me", isDir: true }];
     return (winTree[path] ?? []).map((name) => ({ name, path: `${path}\\${name}`, isDir: true }));
   });
-  const chooser = () => q<HTMLSelectElement>("open-project-side-select")!;
-  const options = () => [...chooser().options].map((o) => [o.value, o.textContent!.trim()]);
-  const choose = async (id: string) => {
-    chooser().value = id;
-    chooser().dispatchEvent(new Event("change", { bubbles: true }));
-    await settle();
-  };
   const withSides = (s: SideInfo[], over: Record<string, unknown> = {}) => render({ list: sideList, sides: s, ...over });
 
-  it("offers Hub and ready Configured Sides only; off or blocked Sides are absent; no Manage Sides entry", async () => {
-    await withSides([
-      S("local", "Windows", "ready", { hostname: "hubbox" }),
-      S("wsl:Ubuntu", "WSL: Ubuntu", "ready"),
-      S("wsl:Off", "WSL: Off", "off"),
-      S("docker:dev", "Docker: dev", "ready"),
-      S("ssh:blocked", "SSH: blocked", "ready", { blocked: { reason: "tmux_missing", message: "no tmux" } }),
-    ]);
-    expect(options()).toEqual([
-      ["local", "Hub"],
-      ["wsl:Ubuntu", "WSL: Ubuntu"],
-      ["docker:dev", "Docker: dev"],
-    ]);
-    expect(chooser().value).toBe("local");
-    expect(chooser().title).toBe("Hub · hubbox");
+  it("has no separate Side chooser and browses the Side passed from the sidebar", async () => {
+    const props = await withSides([S("local", "Windows", "ready", { hostname: "hubbox" }), S("wsl:Ubuntu", "WSL: Ubuntu")], { side: "wsl:Ubuntu" });
+    expect(q("side-chooser")).toBeNull();
+    expect(q("open-project-side-select")).toBeNull();
     expect(q("manage-sides")).toBeNull();
     expect(q("side-status")).toBeNull();
     expect(q("side-install")).toBeNull();
-  });
-
-  it("choosing a ready WSL Side browses its folders and picks on that side; only ready Sides are offered", async () => {
-    const props = await withSides([S("local", "Windows"), S("wsl:Ubuntu", "WSL: Ubuntu"), S("wsl:Debian", "WSL: Debian", "off")]);
-    expect(options()).toEqual([
-      ["local", "Hub"],
-      ["wsl:Ubuntu", "WSL: Ubuntu"],
-    ]);
-    expect(input().value).toBe("C:\\Users\\me\\");
-    await choose("wsl:Ubuntu");
-    expect(chooser().value).toBe("wsl:Ubuntu");
     expect(input().value).toBe("/home/u/");
     await click(q("open-folder"));
     expect(props.onPick).toHaveBeenCalledWith("/home/u", "wsl:Ubuntu");
-    expect(localStorage.getItem("agent-deck.side")).toBe("wsl:Ubuntu");
+    expect(localStorage.getItem("agent-deck.side")).toBeNull();
   });
 
-  it("a typed path picks its ready Side: /home goes to WSL, C:\\ back to Hub", async () => {
-    await withSides([S("local", "Windows"), S("wsl:Ubuntu", "WSL: Ubuntu")]);
-    await type("/home/u/");
-    expect(chooser().value).toBe("wsl:Ubuntu");
-    expect(input().value).toBe("/home/u/");
-    await type("C:\\Users");
-    expect(chooser().value).toBe("local");
-  });
-
-  it("a ready Docker Side opens the browser on it; unavailable Sides are absent", async () => {
-    const props = await withSides([S("local", "Linux"), S("docker:a", "Docker: a"), S("docker:b", "Docker: b"), S("docker:off", "Docker: off", "off")]);
-    expect(options()).toEqual([
-      ["local", "Hub"],
-      ["docker:a", "Docker: a"],
-      ["docker:b", "Docker: b"],
-    ]);
-    await choose("docker:a");
-    expect(input().value).toBe("/home/u/");
+  it("defaults to this Hub, browses local roots and sends no side; legacy Open project side storage is left untouched", async () => {
+    const props = await withSides([S("local", "Windows"), S("wsl:Ubuntu", "WSL: Ubuntu")]);
+    localStorage.setItem("agent-deck.side", "ssh:kept");
+    expect(input().value).toBe("C:\\Users\\me\\");
     await click(q("open-folder"));
-    expect(props.onPick).toHaveBeenCalledWith("/home/u", "docker:a");
+    expect(props.onPick).toHaveBeenCalledWith("C:\\Users\\me");
+    expect(localStorage.getItem("agent-deck.side")).toBe("ssh:kept");
   });
 
-  it("recent projects of Sides that are not ready or configured are hidden", async () => {
-    const recents: RecentProject[] = [
+  it("falls back to this Hub when the passed Side is not ready", async () => {
+    const props = await withSides([S("local", "Windows"), S("wsl:Ubuntu", "WSL: Ubuntu", "off")], { side: "wsl:Ubuntu" });
+    expect(input().value).toBe("C:\\Users\\me\\");
+    await click(q("open-folder"));
+    expect(props.onPick).toHaveBeenCalledWith("C:\\Users\\me");
+  });
+
+  it("recent projects are filtered to the passed Side and picked with it", async () => {
+    const recent: RecentProject[] = [
       { cwd: "/wsl/proj", sessionCount: 2, lastActivity: Date.now() },
       { cwd: "/home/u/api", sessionCount: 1, lastActivity: Date.now() - 1000 },
     ];
-    await withSides([S("local", "Linux"), S("wsl:Off", "WSL: Off", "off")], { recent: recents, sideOf: (c: string) => (c.startsWith("/wsl") ? "wsl:Off" : "local") });
-    const text = document.body.textContent ?? "";
-    expect(text).toContain("api");
-    expect(text).not.toContain("/wsl/proj");
+    const props = await withSides([S("local", "Windows"), S("wsl:Ubuntu", "WSL: Ubuntu")], {
+      side: "wsl:Ubuntu",
+      recent,
+      sideOf: (c: string) => (c.startsWith("/wsl") ? "wsl:Ubuntu" : "local"),
+    });
+    const shown = recents().map((r) => r.textContent ?? "");
+    expect(shown.some((t) => t.includes("proj"))).toBe(true);
+    expect(shown.some((t) => t.includes("/home/u/api"))).toBe(false);
+    await click(recents().find((r) => r.textContent?.includes("proj"))!);
+    expect(props.onPick).toHaveBeenCalledWith("/wsl/proj", "wsl:Ubuntu");
   });
 });
 

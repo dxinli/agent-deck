@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
+import { pickSide } from "@/chrome/settings-test-utils.svelte";
 import { renderApp, replies, resetFakeDaemon, sent, settle, tuiState } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
@@ -88,9 +89,8 @@ describe("Remove project", () => {
     await remove();
     expect(removeSent()).toContainEqual({ type: "project.remove", cwd: shared, side: "wsl:Ubuntu" });
 
-    const select = page.el.querySelector<HTMLSelectElement>('[data-testid="sidebar-side-select"]')!;
-    select.value = "local";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
+    const select = page.el.querySelector<HTMLButtonElement>('[data-testid="sidebar-side-select"]')!;
+    await pickSide(select, "local");
     await settle();
     expect(sent.some((m) => m.type === "session.list" && m.side === undefined)).toBe(true);
     await remove();

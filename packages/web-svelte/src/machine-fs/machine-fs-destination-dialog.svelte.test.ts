@@ -3,6 +3,7 @@ import type { FsPathResult, MachineEntry, MachineInfoResult, MachineListResult, 
 import { translate } from "@web/i18n.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import { click, q, render, settle } from "@/git/dialogs-test-utils.svelte";
+import { pickSide, sideOptions } from "@/chrome/settings-test-utils.svelte";
 import MachineFsDestinationDialog from "./machine-fs-destination-dialog.svelte";
 import type { Client } from "./machine-fs.types";
 
@@ -176,17 +177,19 @@ it("3a. Cross-Side copy: choosing a Side loads that Side and confirm sends the e
   );
   const { onDone } = await openDialog({ client, source, initialPath: "/home/tester/dest", sides: bothSides });
 
-  const select = q<HTMLSelectElement>("machine-fs-destination-side")!;
+  const select = q<HTMLButtonElement>("machine-fs-destination-side")!;
   expect(select).not.toBeNull();
-  expect(select.value).toBe("local");
-  expect([...select.options].map((o) => o.value)).toEqual(["local", "ssh:box"]);
+  expect(select.textContent?.trim()).toBe("Hub");
+  expect(await sideOptions(select)).toEqual([
+    ["local", "Hub"],
+    ["ssh:box", "SSH box"],
+  ]);
   // The dialog starts on the source Side only: the other Side has not been contacted.
   expect(calls.every((m) => m.side === "local")).toBe(true);
 
   // Choosing another Side asks it for machine facts, then lists its HOME on that Side.
   const before = calls.length;
-  select.value = "ssh:box";
-  select.dispatchEvent(new Event("change", { bubbles: true }));
+  await pickSide(select, "ssh:box");
   await settle();
   expect(calls.slice(before)).toEqual([
     { type: "machine.info", side: "ssh:box" },
@@ -210,8 +213,7 @@ it("3a. Cross-Side copy: choosing a Side loads that Side and confirm sends the e
 
   // Switching back to the source Side lists the initial folder on it, with no extra machine.info round trip.
   const infos = calls.filter((m) => m.type === "machine.info").length;
-  select.value = "local";
-  select.dispatchEvent(new Event("change", { bubbles: true }));
+  await pickSide(select, "local");
   await settle();
   expect(calls.filter((m) => m.type === "machine.info")).toHaveLength(infos);
   expect(calls.at(-1)).toEqual({ type: "machine.list", side: "local", path: "/home/tester/dest" });
@@ -233,9 +235,8 @@ it("3b. Cross-Side copy: a target Side that cannot be reached shows the error an
   );
   const { onDone } = await openDialog({ client, source, initialPath: "/home/tester/dest", sides: bothSides });
 
-  const select = q<HTMLSelectElement>("machine-fs-destination-side")!;
-  select.value = "ssh:box";
-  select.dispatchEvent(new Event("change", { bubbles: true }));
+  const select = q<HTMLButtonElement>("machine-fs-destination-side")!;
+  await pickSide(select, "ssh:box");
   await settle();
 
   // The localized error is shown in the listing area with Retry, and the confirm button is disabled.
@@ -265,9 +266,8 @@ it("3c. Cross-Side copy: a target folder the target Side refuses shows the error
   );
   await openDialog({ client, source, initialPath: "/home/tester/dest", sides: bothSides });
 
-  const select = q<HTMLSelectElement>("machine-fs-destination-side")!;
-  select.value = "ssh:box";
-  select.dispatchEvent(new Event("change", { bubbles: true }));
+  const select = q<HTMLButtonElement>("machine-fs-destination-side")!;
+  await pickSide(select, "ssh:box");
   await settle();
 
   expect(q("machine-fs-destination-list")!.textContent).toContain(en("app.filesystem.err.path_not_allowed"));
@@ -349,9 +349,8 @@ it("5b. Cross-Side overwrite: delete runs on the target Side, then machine.copy 
   );
   await openDialog({ client, source, initialPath: "/home/tester/dest", sides: bothSides });
 
-  const select = q<HTMLSelectElement>("machine-fs-destination-side")!;
-  select.value = "ssh:box";
-  select.dispatchEvent(new Event("change", { bubbles: true }));
+  const select = q<HTMLButtonElement>("machine-fs-destination-side")!;
+  await pickSide(select, "ssh:box");
   await settle();
   await click(folderRow("projects"));
   expect(dialog().textContent).toContain(en("app.filesystem.targetExists", { name: "a.txt" }));
@@ -444,8 +443,11 @@ it("6. cross-Side targets offer Hub and ready Configured Sides only; no Manage S
   const blocked: SideInfo = { id: "ssh:blocked", label: "SSH blocked", state: "ready", blocked: { reason: "tmux_missing", message: "no tmux" } };
   const off: SideInfo = { id: "wsl:off", label: "WSL off", state: "off" };
   await openDialog({ client, source, initialPath: "/home/tester/dest", sides: [{ id: "local", label: "Linux", state: "ready" }, SSH_BOX, blocked, off] });
-  const select = q<HTMLSelectElement>("machine-fs-destination-side")!;
-  expect([...select.options].map((o) => o.textContent)).toEqual(["Hub", "SSH box"]);
+  const select = q<HTMLButtonElement>("machine-fs-destination-side")!;
+  expect(await sideOptions(select)).toEqual([
+    ["local", "Hub"],
+    ["ssh:box", "SSH box"],
+  ]);
   expect(select.title).toBe("Hub");
   expect(q("machine-fs-destination-manage-sides")).toBeNull();
 });

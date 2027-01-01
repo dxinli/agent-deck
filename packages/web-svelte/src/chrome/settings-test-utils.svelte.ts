@@ -46,3 +46,21 @@ export const pickItem = async (item: HTMLElement) => {
   item.click();
   await settle();
 };
+
+/** Opens a Side Select and picks the option carrying `data-side="value"`. */
+export const pickSide = async (trigger: HTMLElement, value: string) => {
+  await openSelect(trigger);
+  const item = [...document.querySelectorAll<HTMLElement>('[role="option"][data-side]')].find((o) => o.dataset.side === value);
+  if (!item) throw new Error(`no Side option: ${value}`);
+  await pickItem(item);
+};
+
+/** Opens a Side Select, returns its `[data-side]` options as [id, label], then closes it. */
+export const sideOptions = async (trigger: HTMLElement) => {
+  await openSelect(trigger);
+  const rows = [...document.querySelectorAll<HTMLElement>('[role="option"][data-side]')].map((o) => [o.dataset.side!, o.textContent?.trim() ?? ""] as const);
+  const target = document.activeElement instanceof HTMLElement ? document.activeElement : trigger;
+  target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  await settle();
+  return rows;
+};

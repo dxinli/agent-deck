@@ -105,7 +105,7 @@
 | `pi-image-markers.json` | Pi 运行中扩展已声明支持 `[Image #N]` 标记的 CLI Session ID（0600；无 token），Daemon 重启后仍保持图片标记输入而不是回退成长路径 |
 | `side-pack/` | Side 安装用的打包产物 |
 
-浏览器侧：localStorage `agent-deck.*` —— `token`、`theme`、`tabs`（仍只是 `string[]`：Session id 与 `new`）、`split`、`closed-tabs`、`paneTabs`、`bottomTabs`、`sidePanelOpen` / `terminalOpen` 等布局键、`drafts` 索引与 `agent-deck.draft.<key>` prompt 草稿（New session 草稿键本机为 `new`，每个 Side 为 `new:<side>`）、`tab-meta`（每个打开 / 关闭栈 Session tab 的 `{ side?, title? }` 快照，用于离线 / 已移除 Side 的 tab 身份）、`sidebarSide`（侧栏 Side selector 上次选择，默认 `local`）、`side` / `side.<kind>`（Open Project 上次目标）、`editorTabs` / `editorDrafts`、`keybindings`、`guide`、`lastWorkspaceUrl`、`openInSshHost` 等；IndexedDB `agent-deck-cache`（View cache，只缓存 Hub 本机列表，schema 4）；Service Worker `/sw.js`（push + 通知点击：载荷带 `side`，点击打开 `/?side=<side>#<sessionId>` 或给已打开标签页发 `{ type: "open", sessionId, side }`，不缓存页面）。
+浏览器侧：localStorage `agent-deck.*` —— `token`、`theme`、`tabs`（仍只是 `string[]`：Session id 与 `new`）、`split`、`closed-tabs`、`paneTabs`、`bottomTabs`、`sidePanelOpen` / `terminalOpen` 等布局键、`drafts` 索引与 `agent-deck.draft.<key>` prompt 草稿（New session 草稿键本机为 `new`，每个 Side 为 `new:<side>`）、`tab-meta`（每个打开 / 关闭栈 Session tab 的 `{ side?, title? }` 快照，用于离线 / 已移除 Side 的 tab 身份）、`sidebarSide`（侧栏 Side selector 上次选择，默认 `local`；Open Project 跟随它）、`editorTabs` / `editorDrafts`、`keybindings`、`guide`、`lastWorkspaceUrl`、`openInSshHost` 等；IndexedDB `agent-deck-cache`（View cache，只缓存 Hub 本机列表，schema 4）；Service Worker `/sw.js`（push + 通知点击：载荷带 `side`，点击打开 `/?side=<side>#<sessionId>` 或给已打开标签页发 `{ type: "open", sessionId, side }`，不缓存页面）。
 
 ## 设置（settings.json）
 

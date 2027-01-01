@@ -17,7 +17,7 @@ _Avoid_: main daemon, host daemon
 _Avoid_: remote, node, peer Hub, upstream（也不是侧边栏）
 
 **Configured Side**:
-用户在 Settings 中明确安装 / 添加并保存过的 Side。只有 Configured Side 连接就绪时才出现在侧栏 **Side selector**、Open Project、Tool view 等正常界面；离线或依赖缺失（缺 tmux / 没有受支持的 CLI）时只在 Settings 显示状态与 Retry。
+用户在 Settings 中明确安装 / 添加并保存过的 Side。只有 Configured Side 连接就绪时才出现在侧栏 **Side selector**、**Tool view** 页头等正常界面（**Open project** 直接使用侧栏当前选择的 Side）；离线或依赖缺失（缺 tmux / 没有受支持的 CLI）时只在 Settings 显示状态与 Retry。
 _Avoid_: saved side, configured machine, manual side
 
 **Side candidate**:
@@ -297,7 +297,7 @@ _Avoid_: tools tab, tool launcher
 _Avoid_: Filesystem tab, HOME Terminal tab, Databases tab, standalone pane, global page, Tools page
 
 **Side selector**:
-侧栏顶部、**Open project** 与 **Tool view** 页头共用同一个 Side 列表组件：选项为 **本机（Hub）** 与就绪的 **Configured Side**（本机显示为“Hub”，tooltip / 副标题带 hostname）；只展示可选目标，不提供 Manage Sides 入口（管理统一走 Settings › Sides）。侧栏的会话列表与项目列表只显示所选 **本机（Hub）** 或 **Side**，不做跨 Side 合并；默认本机，按浏览器记住上次选择（ADR-0048）。
+侧栏顶部与 **Tool view** 页头共用同一个 Side 列表组件：选项为扁平的 **本机（Hub）** 与就绪的 **Configured Side**（本机显示为“Hub”，只是普通第一项，不单独分组；tooltip / 副标题带 hostname）；只展示可选目标，不提供 Manage Sides 入口（管理统一走 Settings › Sides）。**Open project** 不单独选择 Side，直接使用侧栏当前选择的 Side。侧栏的会话列表与项目列表只显示所选 **本机（Hub）** 或 **Side**，不做跨 Side 合并；默认本机，按浏览器记住上次选择（ADR-0048）。
 _Avoid_: machine switcher, side filter, side picker
 
 **HOME Terminal**:

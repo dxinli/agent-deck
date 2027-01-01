@@ -1,4 +1,4 @@
-// State of the New project and Clone forms (React `useProjectForm`). It lives in the dialog (the URL field is above the Side chooser, the rest below the browser) and starts empty at every open.
+// State of the New project and Clone forms (React `useProjectForm`). It lives in the dialog (the URL field is above the browser, the rest below the browser) and starts empty at every open.
 import { untrack } from "svelte";
 import { repoFolderName } from "@web/repo-name.ts";
 import { t } from "@/lib/runes/i18n.svelte";

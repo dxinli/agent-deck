@@ -1,5 +1,5 @@
 // Pure side helpers (no React, no JSX); sides.tsx re-exports them.
-import { LOCAL_SIDE, type DockerState, type SideInfo } from "@agent-deck/protocol";
+import { LOCAL_SIDE, type SideInfo } from "@agent-deck/protocol";
 import type { Label } from "@agent-deck/protocol";
 import { t } from "./i18n.ts";
 
@@ -7,7 +7,7 @@ import { t } from "./i18n.ts";
 /** `names`: the custom name and icon per side id (GH-515); a custom name replaces both `label` and `short`. */
 /** The local Hub's title in Side lists: concise "Hub"; tooltips add the hostname (ADR-0048: it is not a Side). */
 export const localSideTitle = () => t("side.localHub");
-/** The local Hub and the ready Configured Sides: the only targets of normal selectors (Open Project, Tool view, cross-Side copy). */
+/** The local Hub and the ready Configured Sides: the only targets of normal selectors (Sidebar, Tool view, cross-Side copy). */
 export const usableSides = (sides: SideInfo[] | undefined): SideInfo[] => (sides ?? []).filter((s) => s.id === LOCAL_SIDE || (s.state === "ready" && !s.blocked && !s.missing));
 /** Hostname hint of this Hub (tooltip / subtitle of the local entry); undefined when the daemon did not send it. */
 export const localHostname = (sides: SideInfo[] | undefined) => sides?.find((s) => s.id === LOCAL_SIDE)?.hostname;
@@ -70,12 +70,7 @@ export function sideStatus(side: SideInfo | undefined): SideStatus | undefined {
 /** The side's name in lists: the local Hub is "Hub"; a Side uses the custom name (GH-515), else its own label. */
 export const sideTitle = (s: SideInfo, names: Record<string, Label>) => (s.id === LOCAL_SIDE ? localSideTitle() : ((Object.hasOwn(names, s.id) ? names[s.id]?.name : undefined) ?? s.label));
 
-/** The daemon's own side is Windows: drive-letter paths are local, POSIX paths belong to another side. */
-export const localIsWindows = (sides: SideInfo[]) => sides.find((s) => s.id === LOCAL_SIDE)?.label === "Windows";
-
-export { fromMnt, fromWslUnc } from "@agent-deck/protocol";
-
-/** The sidebar's Side selector (ADR-0048): its own browser key, separate from Open Project's `agent-deck.side`. */
+/** The sidebar's Side selector (ADR-0048): remembered per browser; Open project follows its selection. */
 export const SIDEBAR_SIDE_KEY = "agent-deck.sidebarSide";
 /** The Side remembered by the sidebar selector; `local` (this Hub) by default. */
 export const loadSidebarSide = (): string => {
@@ -94,73 +89,9 @@ export const saveSidebarSide = (id: string) => {
   }
 };
 
-const SIDE_KEY = "agent-deck.side";
-export const loadSide = () => {
-  try {
-    return localStorage.getItem(SIDE_KEY) ?? undefined;
-  } catch {
-    return undefined;
-  }
-};
-export const saveSide = (id: string) => {
-  try {
-    localStorage.setItem(SIDE_KEY, id);
-  } catch {
-    // Storage blocked: the picker starts on Windows next time.
-  }
-};
-
-/** The kinds of side Open project offers: the machine itself, WSL distros, Docker containers. */
+/** The kind of Side id, used for icons: local, WSL, Docker or SSH. */
 export type SideKind = "local" | "wsl" | "docker" | "ssh";
 export const sideKind = (id: string): SideKind => (id.startsWith("wsl:") ? "wsl" : id.startsWith("docker:") ? "docker" : id.startsWith("ssh:") ? "ssh" : "local");
-/** Distro or container name: the label without its `WSL: ` / `Docker: ` prefix. */
-export const sideName = (s: Pick<SideInfo, "label">) => s.label.replace(/^(?:WSL|Docker|SSH): /, "");
-/** `sideName` with the custom name (GH-515) in front. */
-export const sideNameOf = (s: Pick<SideInfo, "id" | "label">, names: Record<string, Label>) => {
-  if (s.id === LOCAL_SIDE) return localSideTitle();
-  return (Object.hasOwn(names, s.id) ? names[s.id]?.name : undefined) ?? sideName(s);
-};
-/** The kinds that have members, in chooser order: local first. */
-export const kindsOf = (sides: SideInfo[], docker?: DockerState, ssh?: boolean): SideKind[] =>
-  (["local", "wsl", "docker", "ssh"] as const).filter((k) => k === "local" || sides.some((s) => sideKind(s.id) === k) || (k === "docker" && !!docker) || (k === "ssh" && !!ssh));
-/** What the Docker tab says when there is no container to list (the engine is not running, or runs nothing). */
-export const DOCKER_HINT: Record<"down" | "empty", string> = {
-  get down() {
-    return t("side.dockerDown");
-  },
-  get empty() {
-    return t("side.dockerEmpty");
-  },
-};
-/**
- * The side a kind opens on: the remembered one when still listed; for WSL else the first ready distro, else the first; for
- * Docker and SSH none (the user picks the container or host: nothing is set up for an unpicked one).
- */
-export function defaultTarget(kind: SideKind, sides: SideInfo[], remembered?: string): SideInfo | undefined {
-  const members = sides.filter((s) => sideKind(s.id) === kind);
-  const mine = members.find((s) => s.id === remembered);
-  if (kind === "local") return members[0];
-  return mine ?? (kind === "wsl" ? (members.find((s) => s.state === "ready") ?? members[0]) : undefined);
-}
-
-const kindKey = (kind: SideKind) => `${SIDE_KEY}.${kind}`;
-/** The last distro or container chosen of a kind. */
-export const loadSideFor = (kind: SideKind) => {
-  try {
-    // First read: the side used before per-kind memory existed.
-    const last = localStorage.getItem(SIDE_KEY);
-    return localStorage.getItem(kindKey(kind)) ?? (last && sideKind(last) === kind ? last : undefined);
-  } catch {
-    return undefined;
-  }
-};
-export const saveSideFor = (kind: SideKind, id: string) => {
-  try {
-    localStorage.setItem(kindKey(kind), id);
-  } catch {
-    // Storage blocked: the kind opens on its default next time.
-  }
-};
 
 /** The Side whose machine Tool views (Filesystem, HOME Terminal) an "open" shows: the active Session's Side (ADR-0048, from the tab's owning Side), else the shown Session's cwd Side, else the new-session project's Side, else the Hub's local Side. */
 export function machineSideOf(o: { shownCwd?: string; shownSide?: string; draftCwd?: string; sideOf: (cwd: string) => string }): string {
