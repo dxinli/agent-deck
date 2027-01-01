@@ -157,7 +157,115 @@ export const defaultMediaDecodeCache = createMediaDecodeCache();
 export const MEDIA_CHUNK = 1 << 20;
 /** Largest file at a commit fs.media serves (read whole from git). */
 export const MEDIA_BLOB_MAX = 32 << 20;
-/** Total bytes of commit blobs one connection keeps for media.read pieces. */
-export const MEDIA_BLOB_CACHE_MAX = 64 << 20;
+/** Total bytes of commit blobs the daemon keeps for media.read pieces (shared by every connection). */
+export const MEDIA_BLOB_CACHE_MAX = 128 << 20;
 /** Longest wait for one piece from a side before the GET is cut. */
 export const MEDIA_PIECE_TIMEOUT_MS = 30_000;
+
+/** Request keys remembered as aliases of a content key: small bounded metadata, never buffers. */
+const BLOB_ALIAS_MAX = 2048;
+
+/** A daemon-wide, content-addressed LRU of checked git blobs; misses merely reread git (no TTL). */
+export type MediaBlobCache = {
+  /** Cached blob by content key (`repo\0blob oid`), moved to most recently used. */
+  get(contentKey: string): Buffer | undefined;
+  set(contentKey: string, buf: Buffer): void;
+  /** Returns the cached blob or runs `load` once for concurrent misses on the same content key. */
+  load(contentKey: string, load: () => Promise<Buffer>): Promise<Buffer>;
+  /** Binds an immutable validated request key (`cwd\0commit\0path`) to its content key. */
+  bind(requestKey: string, contentKey: string): void;
+  bound(requestKey: string): string | undefined;
+  delete(contentKey: string): void;
+  clear(): void;
+  readonly bytes: number;
+  readonly maxBytes: number;
+};
+
+export function createMediaBlobCache(maxBytes: number = MEDIA_BLOB_CACHE_MAX): MediaBlobCache {
+  const cap = typeof maxBytes === "number" && Number.isFinite(maxBytes) && maxBytes >= 0 ? Math.floor(maxBytes) : MEDIA_BLOB_CACHE_MAX;
+  const entries = new Map<string, Buffer>();
+  const aliases = new Map<string, string>();
+  const pending = new Map<string, Promise<Buffer>>();
+  let bytes = 0;
+  let gen = 0;
+  const move = <V>(m: Map<string, V>, k: string, v: V) => {
+    m.delete(k);
+    m.set(k, v);
+  };
+  const cache: MediaBlobCache = {
+    get(contentKey) {
+      const b = entries.get(contentKey);
+      if (b) move(entries, contentKey, b);
+      return b;
+    },
+    set(contentKey, buf) {
+      const prev = entries.get(contentKey);
+      if (prev) {
+        entries.delete(contentKey);
+        bytes -= prev.length;
+      }
+      if (buf.length > MEDIA_BLOB_MAX || buf.length > cap) return;
+      entries.set(contentKey, buf);
+      bytes += buf.length;
+      for (const [k, b] of entries) {
+        if (bytes <= cap) break;
+        entries.delete(k);
+        bytes -= b.length;
+      }
+    },
+    load(contentKey, load) {
+      const hit = cache.get(contentKey);
+      if (hit) return Promise.resolve(hit);
+      const flight = pending.get(contentKey);
+      if (flight) return flight;
+      let source: Promise<Buffer>;
+      try {
+        source = Promise.resolve(load());
+      } catch (err) {
+        source = Promise.reject(err);
+      }
+      const started = gen;
+      const p = source
+        .then((buf) => {
+          if (started === gen) cache.set(contentKey, buf);
+          return buf;
+        })
+        .finally(() => {
+          if (pending.get(contentKey) === p) pending.delete(contentKey);
+        });
+      pending.set(contentKey, p);
+      return p;
+    },
+    bind(requestKey, contentKey) {
+      aliases.delete(requestKey);
+      aliases.set(requestKey, contentKey);
+      while (aliases.size > BLOB_ALIAS_MAX) aliases.delete(aliases.keys().next().value!);
+    },
+    bound(requestKey) {
+      const v = aliases.get(requestKey);
+      if (v !== undefined) move(aliases, requestKey, v);
+      return v;
+    },
+    delete(contentKey) {
+      const prev = entries.get(contentKey);
+      if (prev) {
+        entries.delete(contentKey);
+        bytes -= prev.length;
+      }
+    },
+    clear() {
+      gen++;
+      entries.clear();
+      aliases.clear();
+      pending.clear();
+      bytes = 0;
+    },
+    get bytes() {
+      return bytes;
+    },
+    get maxBytes() {
+      return cap;
+    },
+  };
+  return cache;
+}

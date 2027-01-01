@@ -1,4 +1,5 @@
 // @module-tag user-visible
+import { execFileSync } from "node:child_process";
 import { type AddressInfo } from "node:net";
 import { request as httpRequest } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -14,6 +15,7 @@ import { createPiAdapter } from "../src/cli/pi.ts";
 import type { PiHolderProbe, PiLiveProcess } from "../src/cli/pi-holders.ts";
 import { createProjects } from "../src/projects.ts";
 import { createDaemon } from "../src/server.ts";
+import { setGitRunner, threadRunner, type GitRunOptions } from "../src/git-runner.ts";
 import { createSettings } from "../src/settings.ts";
 import type { TuiListener, TuiManager, TuiSessionRow } from "../src/tui-session/manager.ts";
 
@@ -1104,4 +1106,129 @@ describe("transcript media nonce: locator reads, TTL sweep, disconnect cleanup a
       await s.close();
     }
   });
+});
+
+describe("shared git blob cache across connections", { tags: ["user-visible"] }, () => {
+  const openAt = (p: number) =>
+    new Promise<WebSocket>((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${p}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}tui-server-test-token-abcdefghij`], { origin: `http://127.0.0.1:${p}` });
+      ws.on("open", () => resolve(ws));
+      ws.on("error", reject);
+    });
+  const getMedia = (p: number, path: string) =>
+    new Promise<{ status: number; body: Buffer }>((resolve, reject) => {
+      const req = httpRequest({ host: "127.0.0.1", port: p, path, method: "GET" }, (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (d) => chunks.push(d));
+        res.on("end", () => resolve({ status: res.statusCode!, body: Buffer.concat(chunks) }));
+      });
+      req.on("error", reject);
+      req.end();
+    });
+
+  it("shares content-addressed blobs across connections and keeps them after one connection closes", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "blob-cache-")));
+    const repo = join(root, "repo");
+    mkdirSync(repo);
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@x.test", ...args], { cwd: repo, encoding: "utf8" }).trim();
+    git("init", "-q", "-b", "main");
+    const bytes = Buffer.from(Array.from({ length: 4096 }, (_, i) => (i * 31) % 256));
+    writeFileSync(join(repo, "a.png"), bytes);
+    writeFileSync(join(repo, "b.png"), bytes);
+    git("add", ".");
+    git("commit", "-qm", "one");
+    const hash = git("rev-parse", "HEAD");
+    const daemon = createDaemon({ webRoot, roots: [root, webRoot], token: "tui-server-test-token-abcdefghij", tui: fake().mgr });
+    await new Promise<void>((r) => daemon.listen(0, "127.0.0.1", r));
+    const p = (daemon.address() as AddressInfo).port;
+    let blobReads = 0;
+    setGitRunner(async (o: GitRunOptions) => {
+      if (o.args.includes("cat-file") && o.args.includes("blob")) blobReads++;
+      return threadRunner(o);
+    });
+    const ws1 = await openAt(p);
+    const ws2 = await openAt(p);
+    try {
+      const media = async (ws: WebSocket, path: string) => {
+        const out = await ask(ws, { type: "fs.media", cwd: repo, hash, path });
+        const err = out.find((m) => m.type === "error");
+        if (err) throw new Error(JSON.stringify(err));
+        return (out.find((m) => m.type === "reply") as { result: { url: string; size: number } }).result;
+      };
+      const a1 = await media(ws1, "a.png");
+      expect(a1.size).toBe(bytes.length);
+      expect(blobReads).toBe(0);
+      expect((await getMedia(p, a1.url)).body.equals(bytes)).toBe(true);
+      expect(blobReads).toBe(1);
+      const closed = new Promise<void>((r) => ws1.once("close", () => r()));
+      ws1.close();
+      await closed;
+      const a2 = await media(ws2, "a.png");
+      const gotA2 = await getMedia(p, a2.url);
+      expect(gotA2.status).toBe(200);
+      expect(gotA2.body.equals(bytes)).toBe(true);
+      expect(blobReads).toBe(1);
+      const b = await media(ws2, "b.png");
+      const gotB = await getMedia(p, b.url);
+      expect(gotB.status).toBe(200);
+      expect(gotB.body.equals(bytes)).toBe(true);
+      expect(blobReads).toBe(1);
+    } finally {
+      setGitRunner(undefined);
+      ws1.close();
+      ws2.close();
+      await daemon.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("enforces a configurable daemon-wide cap and rereads evicted blobs from git", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "blob-cap-")));
+    const repo = join(root, "repo");
+    mkdirSync(repo);
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@x.test", ...args], { cwd: repo, encoding: "utf8" }).trim();
+    git("init", "-q", "-b", "main");
+    const a = Buffer.from(Array.from({ length: 4096 }, (_, i) => (i * 17) % 256));
+    const c = Buffer.from(Array.from({ length: 4096 }, (_, i) => (i * 19 + 1) % 256));
+    writeFileSync(join(repo, "a.png"), a);
+    writeFileSync(join(repo, "c.png"), c);
+    git("add", ".");
+    git("commit", "-qm", "one");
+    const hash = git("rev-parse", "HEAD");
+    const daemon = createDaemon({ webRoot, roots: [root, webRoot], token: "tui-server-test-token-abcdefghij", tui: fake().mgr, mediaBlobCacheMaxBytes: 5000 });
+    await new Promise<void>((r) => daemon.listen(0, "127.0.0.1", r));
+    const p = (daemon.address() as AddressInfo).port;
+    let blobReads = 0;
+    setGitRunner(async (o: GitRunOptions) => {
+      if (o.args.includes("cat-file") && o.args.includes("blob")) blobReads++;
+      return threadRunner(o);
+    });
+    const ws1 = await openAt(p);
+    const ws2 = await openAt(p);
+    try {
+      const media = async (ws: WebSocket, path: string, expected: Buffer) => {
+        const out = await ask(ws, { type: "fs.media", cwd: repo, hash, path });
+        const err = out.find((m) => m.type === "error");
+        if (err) throw new Error(JSON.stringify(err));
+        const reply = (out.find((m) => m.type === "reply") as { result: { url: string } }).result;
+        const got = await getMedia(p, reply.url);
+        expect(got.status).toBe(200);
+        expect(got.body.equals(expected)).toBe(true);
+      };
+      await media(ws1, "a.png", a);
+      expect(blobReads).toBe(1);
+      await media(ws2, "c.png", c);
+      expect(blobReads).toBe(2);
+      await media(ws2, "c.png", c);
+      expect(blobReads).toBe(2);
+      await media(ws2, "a.png", a);
+      expect(blobReads).toBe(3);
+    } finally {
+      setGitRunner(undefined);
+      ws1.close();
+      ws2.close();
+      await daemon.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

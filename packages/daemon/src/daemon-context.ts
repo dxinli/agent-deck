@@ -34,7 +34,7 @@ import type { CliName } from "@agent-deck/protocol";
 import type { GhRunner } from "./work-tracker.ts";
 import type { DatabasesEnvironment } from "./databases.ts";
 import type { DatabasesEndpointManager } from "./databases-endpoints.ts";
-import type { MediaDecodeCache, MediaLocator } from "./media.ts";
+import type { MediaBlobCache, MediaDecodeCache, MediaLocator } from "./media.ts";
 
 /** Lifecycle callbacks for daemon.stop / daemon.restart (main.ts owns the shutdown sequence and the process exit). */
 export type DaemonLifecycle = {
@@ -89,6 +89,8 @@ export type DaemonContext = {
   media: Map<string, MediaEntry>;
   /** Shared decoded transcript-media LRU (default 32 MiB; eviction only clears the cache, never a nonce). */
   mediaDecodeCache?: MediaDecodeCache;
+  /** Daemon-wide content-addressed LRU of checked git blobs (shared by every connection). */
+  mediaBlobs: MediaBlobCache;
   fsOps: FsOpsContext;
   replaceUndo: ReturnType<typeof createReplaceUndo>;
   uploads: ReturnType<typeof createUploads>;
