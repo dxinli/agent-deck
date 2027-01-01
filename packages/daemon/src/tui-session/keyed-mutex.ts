@@ -5,18 +5,14 @@
 // - `tui:<sessionId>`  one TUI Session record's lifecycle (create / restart / close / remove)
 // - `cli:<cliSessionId>`  one CLI conversation adopted by an explicit resume/delete-external operation
 //
-// Operations on the same key never overlap; operations on different keys run in parallel (no global lock).
-// `run` queues on a per-key Promise chain; `tryAcquire` answers the existing non-blocking lifecycle `busy` contract.
-// The manager's lifecycle actions use `tryAcquire` on purpose: a concurrent action on the same key must return `busy`
-// immediately (covered by the manager lifecycle tests) instead of waiting; `run` is for callers that need serialization.
-// Entries are deleted when idle, so the coordinator holds no per-session state after an operation settles.
+// Operations on the same key run strictly in Promise-chain order (never overlap); operations on different keys run
+// in parallel (no global lock). Entries are deleted when idle, so the coordinator holds no per-session state after an
+// operation settles.
 export type KeyedMutexKey = `tui:${string}` | `cli:${string}`;
 
 export type KeyedMutex = {
   /** Queues `fn` after every earlier operation on `key`; different keys run concurrently. */
   run<T>(key: KeyedMutexKey, fn: () => Promise<T> | T): Promise<T>;
-  /** Acquires `key` without waiting; undefined when another operation holds or queues it. */
-  tryAcquire(key: KeyedMutexKey): (() => void) | undefined;
   /** True while an operation is holding, running or queued on `key`. */
   isHeld(key: KeyedMutexKey): boolean;
   /** Number of keys currently tracked (0 when idle): leak check seam. */
@@ -89,21 +85,6 @@ export function createKeyedMutex(): KeyedMutex {
         () => undefined,
       );
       return settled;
-    },
-    tryAcquire(key: KeyedMutexKey): (() => void) | undefined {
-      assertKey(key);
-      if (entries.has(key)) return undefined;
-      let unlock!: () => void;
-      const lock = new Promise<void>((resolve) => (unlock = resolve));
-      const entry: Entry = { tail: lock, pending: 1 };
-      entries.set(key, entry);
-      let released = false;
-      return () => {
-        if (released) return;
-        released = true;
-        unlock();
-        settle(key, entry);
-      };
     },
   };
 }

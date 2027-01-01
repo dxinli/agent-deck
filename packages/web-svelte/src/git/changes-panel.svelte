@@ -23,7 +23,7 @@
   import { isLargeStats } from "@web/diff-stats.ts";
   import { badgeOf, fileTree, folderPaths, KIND_COLOR, KIND_KEY, listItems, MODE_KEY, OP_RESULT_IDS, slashed, stableRows, SUB_PARALLEL, SUB_PROBES, treeOrder, type Folder, type Row } from "@web/changes-panel-model.ts";
   import { loadListView, loadListWidth, loadStyle, saveListView, saveListWidth, saveStyle, type DiffStyle } from "@web/changes-panel-prefs.ts";
-  import { DIFF_MODES, loadDiffMode, loadDiffScope, repoRoot, saveDiffMode, saveDiffScope, sessionDiffChoice, type DiffMode, type DiffScope } from "@web/diff-mode.ts";
+  import { DIFF_MODES, loadDiffMode, repoRoot, saveDiffMode, sessionDiffChoice, type DiffMode } from "@web/diff-mode.ts";
   import { fileMention } from "@web/files.ts";
   import { pathKey } from "@web/file-tree-model.ts";
   import { commitable, commitPaths, eachLimited, gitRows, type GitRow } from "@web/git-changes.ts";
@@ -68,7 +68,6 @@
   import RollbackDialog from "./rollback-dialog.svelte";
   import RollbackMenu from "./rollback-dialog-rollback-menu.svelte";
 
-  const SCOPES = ["project", "all"] as const;
   const STYLES = ["unified", "split"] as const;
   type Choice = { mode: DiffMode; ref?: string; refRepo?: string };
   type GitListRow = GitRow & { dirty?: number; dirtyOnly?: boolean; repoRel?: string };
@@ -374,12 +373,6 @@
       selected = undefined;
     });
   });
-  let scope = $state<DiffScope>(loadDiffScope());
-  const chooseScope = (s: DiffScope) => {
-    scope = s;
-    saveDiffScope(s);
-  };
-  const sessionShown: Row[] = [];
   // Rows of the previous result by path: a row that draws the same keeps its object, so a new git.diff or side does not redraw the other rows.
   const prevRows = new Map<string, Row>();
   const gitFull = $derived.by<Row[]>(() => {
@@ -404,8 +397,7 @@
       };
     }));
   });
-  const rows = $derived(gitMode ? gitFull : sessionShown);
-  const outside = 0;
+  const rows = $derived<Row[]>(gitMode ? gitFull : []);
   const total = $derived(rows.reduce((a, r) => ({ added: a.added + (r.stats?.added ?? 0), removed: a.removed + (r.stats?.removed ?? 0) }), { added: 0, removed: 0 }));
   // Commit checkboxes (Uncommitted mode): rows by `path`; rows that left the list drop out, another repository starts empty.
   let checked = $state.raw<Set<string>>(new Set());
@@ -844,23 +836,6 @@
   </Select>
 {/snippet}
 
-{#snippet scopeGroup()}
-  <div class="flex rounded-md bg-secondary p-0.5" role="group" aria-label={t("files.changes.filesShown")}>
-    {#each SCOPES as s (s)}
-      <Button
-        size="sm"
-        variant="ghost"
-        aria-pressed={scope === s}
-        class={cn("h-6 px-2 text-xs max-md:h-11 max-md:px-3 max-md:text-sm", scope === s && "bg-card shadow-xs hover:bg-card")}
-        onclick={() => chooseScope(s)}
-        data-testid={`diff-scope-${s}`}
-      >
-        {s === "project" ? t("files.changes.project") : t("files.changes.all")}
-      </Button>
-    {/each}
-  </div>
-{/snippet}
-
 {#snippet styleToggle()}
   <div class="flex rounded-md bg-secondary p-0.5" role="group" aria-label={t("files.diffView")}>
     {#each STYLES as s (s)}
@@ -883,14 +858,6 @@
 {#snippet counts()}
   {#if rows.length > 0}
     <ChangesSummary count={rows.length} stats={rows.some((r) => r.stats) ? total : undefined} onclick={onSelectChanges} title={onSelectChanges ? t("files.changes.showCurrent") : undefined} />
-  {/if}
-{/snippet}
-
-{#snippet hiddenNote()}
-  {#if outside > 0}
-    <span class="text-muted-foreground text-xs" data-testid="scope-hidden">
-      {t("files.changes.outsideHidden", { count: outside })}
-    </span>
   {/if}
 {/snippet}
 
@@ -919,7 +886,6 @@
           <div class="flex min-h-11 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1.5" data-testid="changes-header">
             {@render modeSelect(false)}
             {@render counts()}
-            {@render hiddenNote()}
             <div class="ml-auto flex min-w-0 flex-1 items-center justify-end gap-1" data-testid="changes-actions">
               <ChangesFilter
                 bind:value={filter}
@@ -957,16 +923,14 @@
             </div>
           </div>
           {#if selectorShown && repos?.list}<div class="flex min-h-11 items-center border-t px-3" data-testid="repo-row">{@render repoSelect()}</div>{/if}
-          {#if rows.length > 0 || !gitMode}
+          {#if rows.length > 0}
             <div class="flex min-h-11 items-center gap-2 border-t px-3">
               {@render counts()}
-              {@render hiddenNote()}
-              <div class="ml-auto flex items-center">{#if !gitMode}{@render scopeGroup()}{/if}</div>
+              <div class="ml-auto flex items-center"></div>
             </div>
           {/if}
         {/if}
         {#if effective === "branch"}<div class="flex min-h-11 items-center border-t px-3" data-testid="branch-row">{@render branchSelect()}</div>{/if}
-        {#if !gitMode && embedded}<div class="flex items-center gap-2 border-t px-3 py-1.5">{@render scopeGroup()}</div>{/if}
       </div>
     {:else}
       <div class="flex min-h-10 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b px-3 py-1">
@@ -1013,8 +977,6 @@
     {#if hasMessage}
       <div class="flex min-h-0 flex-1 flex-col overflow-auto">
         {@render message()}
-        <!-- A scope that hides every file still offers the way back. -->
-        {#if !gitMode && !compact}<div class="mx-auto pb-4">{@render scopeGroup()}</div>{/if}
       </div>
     {:else if compact}
       <!-- OpenCode's mobile review: an accordion of the files, each diff under its row. -->
@@ -1068,12 +1030,6 @@
               {#if listView === "list"}<ListTreeIcon />{:else}<ListIcon />{/if}
             </Button>
           </div>
-          {#if !gitMode}
-            <div class="flex items-center gap-2 px-2 pb-1">
-              {@render scopeGroup()}
-              {@render hiddenNote()}
-            </div>
-          {/if}
           {#if !shown.length}<p class="px-3 py-2 text-muted-foreground">{t("files.changes.noMatch")}</p>{/if}
           <div bind:this={listScroll} class="min-h-0 flex-1 overflow-auto p-1">
             <ChangesRows bind:this={wideRows} scroller={() => listScroll} count={wideItems.length} size={30} keyOf={(i) => (wideItems[i]?.kind === "folder" ? `d:${wideItems[i].folder.path}` : `f:${wideItems[i]?.row.path ?? i}`)} line={wideLine} label={t("files.changes.changedFiles")} />

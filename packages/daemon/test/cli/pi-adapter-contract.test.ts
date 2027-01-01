@@ -863,15 +863,7 @@ describe("Pi context meter (GH-94)", () => {
 
   it("updates memory synchronously and debounces the atomic sidecar write by 500ms, flushing pending updates before returning", async () => {
     const t = contextRoot();
-    const realSetTimeout = globalThis.setTimeout.bind(globalThis);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const waitForFile = async (file: string) => {
-      for (let i = 0; i < 200; i++) {
-        if (existsSync(file)) return;
-        await new Promise<void>((r) => realSetTimeout(r, 5));
-      }
-      throw new Error("context sidecar was not written");
-    };
     try {
       const store = createPiContextStore(t.contextFile);
       const first = piContextUsage({ tokens: 1000, contextWindow: 10000 })!;
@@ -887,7 +879,8 @@ describe("Pi context meter (GH-94)", () => {
       vi.advanceTimersByTime(99);
       expect(existsSync(t.contextFile)).toBe(false);
       vi.advanceTimersByTime(1);
-      await waitForFile(t.contextFile);
+      await store.flush();
+      expect(existsSync(t.contextFile)).toBe(true);
       const doc = JSON.parse(readFileSync(t.contextFile, "utf8")) as { sessions: Record<string, { usage: { totalTokens: number } }> };
       expect(doc.sessions["sess-1"]?.usage.totalTokens).toBe(2500);
       if (process.platform !== "win32") expect(statSync(t.contextFile).mode & 0o777).toBe(0o600);

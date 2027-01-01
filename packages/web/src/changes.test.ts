@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Part, ToolStatus } from "@agent-deck/protocol";
 import { applyEvent, emptySession, type SessionView } from "./store.ts";
 import { baseline, callStats, fileStats, sessionChanges } from "./changes.ts";
+import { fileRows } from "./changes-panel-model.ts";
 
 function view(parts: Part[]): SessionView {
   return parts.reduce((s, part, i) => applyEvent(s, { type: "event", sessionId: "s", seq: i + 1, part }), emptySession());
@@ -201,5 +202,33 @@ describe("sessionChanges incremental", () => {
     }
     expect(after).toBe(before);
     expect(n).toBeLessThan(50);
+  });
+});
+
+describe("fileRows session change rules", () => {
+  const changes = (parts: Part[]) => sessionChanges(view(parts));
+
+  it("never turns an existing empty file (original \"\") into A", () => {
+    const c = changes([call("e1", "Edit", edit("/f", "", "x\n")), result("e1", "ok", "")])[0]!;
+    const [row] = fileRows(c, { content: "x\n" });
+    expect(row).toMatchObject({ kind: "M", stats: { added: 1, removed: 0 } });
+  });
+
+  it("hides a file the session created and deleted again", () => {
+    const c = changes([call("w1", "Write", { file_path: "/tmp", content: "n\n" }), result("w1", "File created successfully at: /tmp", null)])[0]!;
+    expect(fileRows(c, { content: "", deleted: true })).toEqual([]);
+  });
+
+  it("keeps D and drops per-call stats for a deleted file without a known before", () => {
+    const c = changes([call("e1", "Edit", edit("/gone", "x", "y"))])[0]!;
+    const [row] = fileRows(c, { content: "", deleted: true });
+    expect(row).toMatchObject({ kind: "D" });
+    expect(row!.stats).toBeUndefined();
+  });
+
+  it("shows a neutral before and after for zero net change", () => {
+    const c = changes([call("e1", "Edit", edit("/f", "a", "b")), result("e1", "ok", "a\n"), call("e2", "Edit", edit("/f", "b", "a"))])[0]!;
+    const [row] = fileRows(c, { content: "a\n" });
+    expect(row).toMatchObject({ before: "a\n", after: "a\n", stats: { added: 0, removed: 0 } });
   });
 });

@@ -26,7 +26,6 @@ describe("namespaced keys", { tags: ["contract"] }, () => {
 
     const mutex = createKeyedMutex();
     expect(() => mutex.run("session-1" as KeyedMutexKey, () => 1)).toThrow();
-    expect(() => mutex.tryAcquire("cli:" as KeyedMutexKey)).toThrow();
   });
 
   it("keeps tui:<id> and cli:<id> independent even when the raw id strings are equal", async () => {
@@ -119,42 +118,5 @@ describe("per-key serialization", () => {
     await expect(mutex.run(tuiKey("s1"), () => "next")).resolves.toBe("next");
     expect(mutex.isHeld(tuiKey("s1"))).toBe(false);
     expect(mutex.size).toBe(0);
-  });
-});
-
-describe("non-blocking acquire for lifecycle busy answers", () => {
-  it("tryAcquire fails while the key is held, succeeds after release, and release is idempotent", async () => {
-    const mutex = createKeyedMutex();
-    const release = mutex.tryAcquire(tuiKey("s1"));
-    expect(release).toEqual(expect.any(Function));
-    expect(mutex.tryAcquire(tuiKey("s1"))).toBeUndefined();
-    expect(mutex.tryAcquire(cliKey("c1"))).toEqual(expect.any(Function));
-    expect(mutex.isHeld(tuiKey("s1"))).toBe(true);
-    expect(mutex.isHeld(cliKey("c1"))).toBe(true);
-
-    // A queued run waits for the lock; tryAcquire stays busy while it is queued or running.
-    const events: string[] = [];
-    const queued = mutex.run(tuiKey("s1"), () => {
-      events.push("queued");
-      return "done";
-    });
-    expect(mutex.tryAcquire(tuiKey("s1"))).toBeUndefined();
-    release!();
-    release!(); // idempotent: a double release must not unlock the queued operation early or leak state
-    await expect(queued).resolves.toBe("done");
-    expect(events).toEqual(["queued"]);
-    expect(mutex.isHeld(tuiKey("s1"))).toBe(false);
-    const reacquired = mutex.tryAcquire(tuiKey("s1"));
-    expect(reacquired).toEqual(expect.any(Function));
-    expect(mutex.size).toBe(2); // tui:s1 reacquired, cli:c1 still held from above
-    reacquired!();
-  });
-
-  it("tryAcquire is rejected while a run is in flight on the same key but available on another key", () => {
-    const mutex = createKeyedMutex();
-    const pending = mutex.run(tuiKey("busy"), () => deferred().promise);
-    expect(mutex.tryAcquire(tuiKey("busy"))).toBeUndefined();
-    expect(mutex.tryAcquire(tuiKey("other"))).toEqual(expect.any(Function));
-    void pending;
   });
 });

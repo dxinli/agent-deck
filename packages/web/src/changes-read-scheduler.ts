@@ -1,37 +1,20 @@
-// Changes panel read cache and request scheduling (ADR-0053 §2, ADR-0054 W7): schedules `fs.read` for session changed files
-// and `git.fileAt` / `fs.read` / `fs.media` for the before/after sides of git rows, discards stale replies, and buffers
-// disk results until an external frame tick. It only talks to the injected request interface and never subscribes to WS events.
+// Changes panel side-read scheduling (ADR-0053 §2, ADR-0054 W7): schedules `git.fileAt` / `fs.read` / `fs.media` for the
+// before/after sides of the git-diff rows on screen, discards stale replies and dedupes reads per generation. It only
+// talks to the injected request interface and never subscribes to WS events.
 import type { FsMediaResult, FsReadResult } from "@agent-deck/protocol";
 import { fileStats, type Stats } from "./changes.ts";
-import type { Disk, ImagePane, Kind } from "./changes-panel-model.ts";
+import type { ImagePane, Kind } from "./changes-panel-model.ts";
 import type { RequestError } from "./client.ts";
 import { mediaKind, readFailure } from "./files.ts";
 import { gitEol } from "./git-changes.ts";
-import { LatestRequest } from "./latest-request.ts";
+import { finishTiming, markTiming } from "./user-timing.ts";
 
-// Lightweight standard User Timing instrumentation (ADR-0050 §8): stable prefixed names, no serialization or
-// per-call string building, guarded when the Performance API is unavailable and never throwing into the caller.
 const TIMING_SCHEDULE = "agent-deck:changes-read:schedule";
 const TIMING_SCHEDULE_START = "agent-deck:changes-read:schedule-start";
 const TIMING_SCHEDULE_END = "agent-deck:changes-read:schedule-end";
 const TIMING_READ = "agent-deck:changes-read:read";
 const TIMING_READ_START = "agent-deck:changes-read:read-start";
 const TIMING_READ_END = "agent-deck:changes-read:read-end";
-
-const markTiming = (name: string): void => {
-  if (typeof performance === "undefined" || typeof performance.mark !== "function") return;
-  try {
-    performance.mark(name);
-  } catch {}
-};
-
-const finishTiming = (name: string, startMark: string, endMark: string): void => {
-  markTiming(endMark);
-  if (typeof performance === "undefined" || typeof performance.measure !== "function") return;
-  try {
-    performance.measure(name, startMark, endMark);
-  } catch {}
-};
 
 export type ChangesReadRequestMessage =
   | { type: "fs.read"; path: string }
@@ -52,11 +35,8 @@ export type ReadSide = {
 };
 
 export type ChangesReadSnapshot = {
-  disk: Record<string, Disk>;
   sides: Record<string, ReadSide>;
 };
-
-export type SessionFileStamp = { path: string; version: string };
 
 export type SideReadRow = {
   path: string;
@@ -78,107 +58,34 @@ export type SidesSyncInput = {
 export type ChangesReadSchedulerOptions = {
   /** Injected request function (the panel passes its Side-bound client request). */
   request: ChangesReadRequest;
-  /** Timer/scheduler seam for the coalesced disk update tick; defaults to a 0ms setTimeout. */
-  schedule?: (flush: () => void) => void;
-  /** Called whenever the disk or sides snapshot changes. */
+  /** Called whenever the sides snapshot changes. */
   onChange?: (snapshot: ChangesReadSnapshot) => void;
 };
 
 export type ChangesReadScheduler = {
   readonly snapshot: ChangesReadSnapshot;
-  syncSession(files: readonly SessionFileStamp[], opts?: { reloadAll?: number }): void;
-  markStale(path: string): void;
   syncSides(input: SidesSyncInput): void;
   resetRepo(): void;
   reset(): void;
-  tick(): void;
   dispose(): void;
 };
 
 type RequestErrorLike = { code?: string; message?: string };
 export function createChangesReadScheduler(options: ChangesReadSchedulerOptions): ChangesReadScheduler {
-  const schedule = options.schedule ?? ((flush: () => void) => void setTimeout(flush, 0));
-  const latest = new LatestRequest();
-  let disk: Record<string, Disk> = {};
   let sides: Record<string, ReadSide> = {};
-  const readAt = new Map<string, string>();
-  const stale = new Set<string>();
-  let lastReloadAll = 0;
-  let buffer: Record<string, Disk> = {};
-  let flushing = false;
   const asked = new Set<string>();
   let repoEpoch = 0;
   let disposed = false;
 
-  const getSnapshot = (): ChangesReadSnapshot => ({ disk, sides });
+  const getSnapshot = (): ChangesReadSnapshot => ({ sides });
   const notify = () => {
     if (disposed) return;
     options.onChange?.(getSnapshot());
   };
 
-  const tick = () => {
-    flushing = false;
-    if (disposed) {
-      buffer = {};
-      return;
-    }
-    const keys = Object.keys(buffer);
-    if (!keys.length) return;
-    const next = { ...disk, ...buffer };
-    buffer = {};
-    disk = next;
-    notify();
-  };
-
-  const land = (path: string, d: Disk) => {
-    if (disposed) return;
-    buffer[path] = d;
-    if (flushing) return;
-    flushing = true;
-    schedule(tick);
-  };
-
-  const readFile = (path: string) => {
-    const handle = latest.begin(path);
-    markTiming(TIMING_READ_START);
-    void Promise.resolve(options.request({ type: "fs.read", path })).then(
-      (raw) => {
-        if (disposed || !handle.isCurrent()) return;
-        finishTiming(TIMING_READ, TIMING_READ_START, TIMING_READ_END);
-        land(path, { content: (raw as FsReadResult).content });
-      },
-      (e: RequestErrorLike) => {
-        if (disposed || !handle.isCurrent()) return;
-        finishTiming(TIMING_READ, TIMING_READ_START, TIMING_READ_END);
-        if (e.code === "not_found") return land(path, { content: "", deleted: true });
-        const f = readFailure(e as RequestError);
-        land(path, { error: f.text, notice: f.notice });
-      },
-    );
-  };
-
   return {
     get snapshot() {
       return getSnapshot();
-    },
-    syncSession(files, opts) {
-      if (disposed) return;
-      markTiming(TIMING_SCHEDULE_START);
-      const reloadAll = opts?.reloadAll ?? 0;
-      const all = reloadAll !== lastReloadAll;
-      lastReloadAll = reloadAll;
-      const listed = new Set(files.map((f) => f.path));
-      for (const p of [...readAt.keys()]) if (!listed.has(p)) readAt.delete(p);
-      for (const f of files) {
-        if (!all && readAt.get(f.path) === f.version && !stale.has(f.path)) continue;
-        readAt.set(f.path, f.version);
-        stale.delete(f.path);
-        readFile(f.path);
-      }
-      finishTiming(TIMING_SCHEDULE, TIMING_SCHEDULE_START, TIMING_SCHEDULE_END);
-    },
-    markStale(path) {
-      stale.add(path);
     },
     syncSides(input) {
       if (disposed) return;
@@ -247,16 +154,13 @@ export function createChangesReadScheduler(options: ChangesReadSchedulerOptions)
       notify();
     },
     reset() {
-      latest.reset();
-      readAt.clear();
-      stale.clear();
-      buffer = {};
+      repoEpoch += 1;
+      asked.clear();
+      sides = {};
+      notify();
     },
-    tick,
     dispose() {
       disposed = true;
-      buffer = {};
-      latest.reset();
     },
   };
 }

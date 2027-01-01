@@ -1,8 +1,13 @@
 // @module-tag user-visible
-import { describe, expect, it, vi } from "vitest";
+import { createRawSnippet, flushSync, mount, unmount } from "svelte";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Client } from "@/files/terminal-panel.types.ts";
+import { act, settle } from "@/lib/test-root.svelte.ts";
 import { timeline } from "@web/store.ts";
 import { MAX_LOADED_TRANSCRIPT_PARTS_ENV } from "@web/transcript-window.ts";
+import { COMPACTION_EXPANDED_MAX, isExpanded, setExpanded } from "../transcript/timeline.ts";
+import { TOOL_CARD_EXPANDED_MAX, isToolCardExpanded, setToolCardExpanded } from "../transcript/tool-card.svelte.ts";
+import VirtualTimeline from "../transcript/virtual-timeline.svelte";
 import { TuiTranscript } from "./tui-transcript.svelte.ts";
 
 // The TUI transcript store (GH-7 plan §2.6): request/reply pages from tui.transcript, the newest-page merge on
@@ -392,5 +397,158 @@ describe("TuiTranscript", () => {
     expect(calls.at(-1)).toMatchObject({ type: "tui.transcript" });
     expect(calls.at(-1)).not.toHaveProperty("anchor");
     expect(calls.at(-1)).not.toHaveProperty("after");
+  });
+});
+
+describe("VirtualTimeline", () => {
+  type Item = { id: string };
+  const itemKey = (item: Item) => item.id;
+  const renderItem = createRawSnippet((item: () => Item) => ({ render: () => `<div data-testid="row">${item().id}</div>` }));
+
+  let app: Record<string, unknown> | undefined;
+  let target: HTMLElement | undefined;
+  afterEach(() => {
+    if (app) unmount(app);
+    app = undefined;
+    target?.remove();
+    target = undefined;
+    vi.restoreAllMocks();
+    document.body.innerHTML = "";
+  });
+
+  const mountTimeline = (props: Record<string, unknown>) => {
+    target = document.body.appendChild(document.createElement("div"));
+    app = mount(VirtualTimeline, {
+      target,
+      props: {
+        items: Array.from({ length: 30 }, (_, i) => ({ id: `p${i + 1}` })),
+        itemKey,
+        renderItem,
+        ...props,
+      } as never,
+    });
+    flushSync();
+    const log = target.querySelector<HTMLElement>('[role="log"]')!;
+    Object.defineProperty(log, "clientHeight", { configurable: true, value: 200 });
+    Object.defineProperty(log, "scrollHeight", { configurable: true, value: 2400 });
+    return { el: target, log };
+  };
+
+  it("renders the visible window rows and reports the newest item as the viewport anchor while pinned", async () => {
+    const anchor = vi.fn();
+    const { el, log } = mountTimeline({ onViewportAnchor: anchor });
+    await settle();
+    expect(el.querySelectorAll('[data-testid="row"]').length).toBeGreaterThan(0);
+    // Pinned initially: the newest item is the anchor.
+    expect(anchor).toHaveBeenCalledWith("p30");
+    log.scrollTop = 0;
+    log.dispatchEvent(new Event("scroll"));
+    await settle();
+    expect(anchor).toHaveBeenCalledWith("p1");
+  });
+
+  it("reports reach-top and reach-bottom from scroll geometry and active marker by visible position", async () => {
+    const reachTop = vi.fn();
+    const reachBottom = vi.fn();
+    const active = vi.fn();
+    const { log } = mountTimeline({
+      markerKeys: new Set(["p1", "p10", "p20"]),
+      onReachTop: reachTop,
+      onReachBottom: reachBottom,
+      onActiveMarker: active,
+    });
+    await settle();
+    expect(active).toHaveBeenCalledWith("p20");
+    reachTop.mockClear();
+    reachBottom.mockClear();
+    active.mockClear();
+    log.scrollTop = 0;
+    log.dispatchEvent(new Event("scroll"));
+    await settle();
+    expect(reachTop).toHaveBeenCalled();
+    expect(active).toHaveBeenCalledWith("p1");
+    expect(reachBottom).not.toHaveBeenCalled();
+    // Pinned bottom: within BOTTOM_THRESHOLD, the bottom request fires; active marker returns to the newest marker.
+    log.scrollTop = 2400 - 200;
+    log.dispatchEvent(new Event("scroll"));
+    await settle();
+    expect(reachBottom).toHaveBeenCalled();
+    expect(active).toHaveBeenCalledWith("p20");
+  });
+
+  it("shows the sticky bar for the latest sticky item scrolled above the viewport", async () => {
+    const { log } = mountTimeline({ sticky: (item: Item) => ({ label: item.id, content: item.id }) });
+    await settle();
+    log.scrollTop = 420;
+    log.dispatchEvent(new Event("scroll"));
+    await settle();
+    const sticky = document.querySelector<HTMLElement>('[data-testid="sticky-message"]');
+    expect(sticky).not.toBeNull();
+    expect(sticky!.textContent).toContain("p6");
+  });
+
+  it("restores a saved unpinned anchor once and reports bottom-follow state changes", async () => {
+    const states: { anchor?: string; pinned: boolean }[] = [];
+    const { log } = mountTimeline({ restore: { key: "p10", pinned: false }, onScrollStateChange: (s: { anchor?: string; pinned: boolean }) => states.push(s) });
+    await settle();
+    expect(log.scrollTop).toBeGreaterThan(0);
+    expect(states.at(-1)).toMatchObject({ anchor: "p10", pinned: false });
+    log.scrollTop = 2200;
+    log.dispatchEvent(new Event("scroll"));
+    await settle();
+    expect(states.at(-1)).toMatchObject({ pinned: true });
+  });
+
+  it("keeps the visible anchor in place when an oldest prefix is evicted", async () => {
+    const props = $state({
+      items: Array.from({ length: 30 }, (_, i) => ({ id: `p${i + 1}` })),
+      itemKey,
+      renderItem,
+      onViewportAnchor: vi.fn(),
+    });
+    target = document.body.appendChild(document.createElement("div"));
+    app = mount(VirtualTimeline, { target, props: props as never });
+    flushSync();
+    const log = target.querySelector<HTMLElement>('[role="log"]')!;
+    Object.defineProperty(log, "clientHeight", { configurable: true, value: 200 });
+    Object.defineProperty(log, "scrollHeight", { configurable: true, value: 2400 });
+    await settle();
+    log.scrollTop = 800;
+    log.dispatchEvent(new Event("scroll"));
+    await settle();
+    expect(props.onViewportAnchor).toHaveBeenCalledWith("p10");
+    // Oldest five items evicted while the user reads p10 at the viewport top: p10 moves from index 9 to 4,
+    // so scrollTop follows its new start instead of jumping.
+    props.items = props.items.slice(5);
+    flushSync();
+    await settle();
+    expect(log.scrollTop).toBe(400);
+  });
+});
+
+describe("bounded expanded transcript state", () => {
+  it("bounds tool-card expanded ids as an LRU of about 5,000 entries", () => {
+    expect(TOOL_CARD_EXPANDED_MAX).toBe(5000);
+    const prefix = `tool-card-lru-${TOOL_CARD_EXPANDED_MAX}`;
+    for (let i = 0; i < TOOL_CARD_EXPANDED_MAX; i++) setToolCardExpanded(`${prefix}-${i}`, true);
+    expect(isToolCardExpanded(`${prefix}-0`)).toBe(true);
+    setToolCardExpanded(`${prefix}-${TOOL_CARD_EXPANDED_MAX}`, true);
+    expect(isToolCardExpanded(`${prefix}-0`)).toBe(true);
+    expect(isToolCardExpanded(`${prefix}-1`)).toBe(false);
+    expect(isToolCardExpanded(`${prefix}-${TOOL_CARD_EXPANDED_MAX}`)).toBe(true);
+    setToolCardExpanded(`${prefix}-${TOOL_CARD_EXPANDED_MAX}`, false);
+    expect(isToolCardExpanded(`${prefix}-${TOOL_CARD_EXPANDED_MAX}`)).toBe(false);
+  });
+
+  it("bounds opened compaction summary ids as an LRU of about 5,000 entries", () => {
+    expect(COMPACTION_EXPANDED_MAX).toBe(5000);
+    const prefix = `compaction-lru-${COMPACTION_EXPANDED_MAX}`;
+    for (let i = 0; i < COMPACTION_EXPANDED_MAX; i++) setExpanded(`compaction:${prefix}-${i}`, true);
+    expect(isExpanded(`compaction:${prefix}-0`)).toBe(true);
+    setExpanded(`compaction:${prefix}-${COMPACTION_EXPANDED_MAX}`, true);
+    expect(isExpanded(`compaction:${prefix}-0`)).toBe(true);
+    expect(isExpanded(`compaction:${prefix}-1`)).toBe(false);
+    setExpanded(`compaction:${prefix}-${COMPACTION_EXPANDED_MAX}`, false);
+    expect(isExpanded(`compaction:${prefix}-${COMPACTION_EXPANDED_MAX}`)).toBe(false);
   });
 });

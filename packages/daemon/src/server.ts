@@ -1809,7 +1809,7 @@ interface ConnStat {
   ponged: boolean;
   /** Ticks in a row without a pong. */
   silent: number;
-  /** Consecutive ticks with no pong, no upstream message and no lower bufferedAmount (ADR 0053 / ticket 236). */
+  /** Consecutive ticks with no pong, no upstream message and no lower bufferedAmount (ADR 0053). */
   idleTicks: number;
   /** `recvMsgs` and `bufferedAmount` at the previous tick. */
   recvAtTick: number;

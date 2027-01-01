@@ -215,8 +215,17 @@ function fakeClient(running: { id: string; title: string; cwd?: string; side?: s
 }
 
 const flush = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
-/** Past the shell terminal's 50 ms resize throttle window. */
-const resizeWindow = () => act(async () => void (await new Promise((r) => setTimeout(r, 60))));
+/** Resizes inside a fake-timer window and advances past the shell terminal's 50 ms resize throttle. */
+const resizeWindow = async (t: (typeof xterm.all)[number], cols: number, rows: number) => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await t.resize!({ cols, rows });
+    await vi.advanceTimersByTimeAsync(50);
+    await settle();
+  } finally {
+    vi.useRealTimers();
+  }
+};
 /** One animation frame: the shared TerminalView coalesces fit.fit() into rAF. */
 const frame = () => act(async () => void (await new Promise<void>((r) => requestAnimationFrame(() => r()))));
 const tabs = () => [...el.querySelectorAll("[data-testid=terminal-tab]")].map((t) => t.textContent);
@@ -236,8 +245,7 @@ it("opens Terminal 1 in the project when none runs and an open is requested (ens
   expect(xterm.all[0]!.written).toEqual(["$ "]);
   await xterm.all[0]!.data!("ls\r"); await settle();
   expect(client.sent()).toContainEqual({ type: "terminal.input", terminalId: "t1", data: "ls\r" });
-  await xterm.all[0]!.resize!({ cols: 100, rows: 30 }); await settle();
-  await resizeWindow();
+  await resizeWindow(xterm.all[0]!, 100, 30);
   expect(client.sent()).toContainEqual({ type: "terminal.resize", terminalId: "t1", cols: 100, rows: 30 });
 });
 
@@ -488,9 +496,7 @@ it("a Side shell terminal sends its Side on every request, streams only that Sid
   await xterm.all[0]!.data!("ls\r");
   await settle();
   expect(client.sent()).toContainEqual({ type: "terminal.input", terminalId: "s1", data: "ls\r", side: "wsl:Ubuntu" });
-  await xterm.all[0]!.resize!({ cols: 100, rows: 30 });
-  await settle();
-  await resizeWindow();
+  await resizeWindow(xterm.all[0]!, 100, 30);
   expect(client.sent()).toContainEqual({ type: "terminal.resize", terminalId: "s1", cols: 100, rows: 30, side: "wsl:Ubuntu" });
   (el.querySelector("[data-testid=terminal-new]") as HTMLButtonElement).click();
   await settle();

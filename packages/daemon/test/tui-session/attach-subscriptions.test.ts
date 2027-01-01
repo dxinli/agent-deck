@@ -138,7 +138,7 @@ describe("held byte window ledger", () => {
     expect(held.addOutput("y", 1)).toBe(true);
     expect(held.bytes).toBe(max);
     expect(held.overflowed).toBe(false);
-    // One more byte exceeds the budget: the frame is refused and the window latches overflow (ticket 226 suspends + resets).
+    // One more byte exceeds the budget: the frame is refused and the window latches overflow (the manager suspends and resets).
     expect(held.addOutput("z", 1)).toBe(false);
     expect(held.overflowed).toBe(true);
     expect(held.addOutput("w", 1)).toBe(false);

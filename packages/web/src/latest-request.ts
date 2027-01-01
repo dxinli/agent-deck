@@ -1,26 +1,10 @@
 // Per-key latest-request guard: only the newest request for a key may write its result or error back.
 // Each `begin(key)` bumps that key's sequence and aborts the previous local AbortSignal; older handles become stale.
 
-// Lightweight standard User Timing instrumentation (ADR-0050 §8): stable prefixed names, no serialization or
-// per-call string building, guarded when the Performance API is unavailable and never throwing into the caller.
+import { finishTiming, markTiming } from "./user-timing.ts";
 const TIMING_BEGIN = "agent-deck:latest-request:begin";
 const TIMING_BEGIN_START = "agent-deck:latest-request:begin-start";
 const TIMING_BEGIN_END = "agent-deck:latest-request:begin-end";
-
-const markTiming = (name: string): void => {
-  if (typeof performance === "undefined" || typeof performance.mark !== "function") return;
-  try {
-    performance.mark(name);
-  } catch {}
-};
-
-const finishTiming = (name: string, startMark: string, endMark: string): void => {
-  markTiming(endMark);
-  if (typeof performance === "undefined" || typeof performance.measure !== "function") return;
-  try {
-    performance.measure(name, startMark, endMark);
-  } catch {}
-};
 
 export type LatestRequestHandle = {
   /** The monotonic sequence of this request within its key. */

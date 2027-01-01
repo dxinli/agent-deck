@@ -21,7 +21,7 @@
    - **纯模块边界**：抽出的逻辑放进不依赖 DOM / Svelte runes（`$state`/`$effect`）的纯 TS 文件，通过参数/接口注入 `request`、`send`、时钟、`setTimeout`/调度器与必要的终端适配器；组件/`.svelte.ts` slice 只保留 `$state` 壳、DOM/xterm 生命周期和渲染。
    - **DOM 与 testid 不变**：组件接线改造保持渲染 DOM 结构与 `data-testid`/可访问角色等用户可见选择器不变（`docs/testing.md` 测试断言方式得以保留）。表中给出的目标模块文件名即目标命名；**数量、职责边界与放置目录固定**，实施中不得再拆分派生更多未登记模块。
 
-2. **登记制：本轮唯一允许新建或抽取的代码模块清单（共 13 项，另含 1 个测量辅助脚本与 3 个原地重构既有脚本）。**
+2. **登记制：本轮唯一允许新建或抽取的代码模块清单（共 15 项，另含 1 个测量辅助脚本与 3 个原地重构既有脚本）。**
    下表**之外**的任何新建纯模块/拆分子组件都不在本轮授权范围内。
 
    **A. Web 纯模块（放 `packages/web/src/`，纯 TS，无 DOM/rune 依赖）**
@@ -36,6 +36,7 @@
    | W6 | `packages/web/src/transcript-window.ts` | 新建纯模块 | Transcript `Part[]` 纯数据操作：引用保持的 `merge`、游标分页状态、默认 5,000 parts（可配）的远端页淘汰与回拉游标计算、已淘汰边界去重判定（不含 `$state`） | ADR-0052 第 3 条（来源 `tui-transcript.svelte.ts` 纯数据部分，该文件留 `$state.raw` 壳调用它） | 新建对应 `.test.ts`（`user-visible`/`contract`） |
    | W7 | `packages/web/src/changes-read-scheduler.ts` | 新建纯模块 | Changes 的 diff/文件内容读取请求编排与磁盘/before-after 读取缓存调度（注入 `request` 与时钟，输出请求计划/缓存快照；接收外部传入的合帧 tick，不直接订阅 WS 全局单例） | 第 3 条（来源 `changes-panel.svelte:199-269,608-651` 的手写 `disk`/`sides`/`readAt`/`readSeq`/`asked` 缓存与请求链） | 新建对应 `.test.ts`（`user-visible`） |
    | W8 | `packages/web/src/work-list-controller.ts` | 新建纯模块 | `work.list` SWR 拉取与失效协调（`loadedKey`/`revalidatedKey`/在飞单飞去重/陈旧响应丢弃纯逻辑，`work.list` 数据变化只产出“需要同步的 watch paths”供组件交给 W5，**本模块不直接发 `fs.watch`**） | 第 3 条（来源 `work-panel.svelte:195-269,298-325` 的 SWR 缓存与请求协调） | 新建对应 `.test.ts`（`user-visible`） |
+   | W9 | `packages/web/src/user-timing.ts` | 新建纯模块（实施中按登记制补登记） | 共享的受保护标准 User Timing 辅助（`markTiming` / `finishTiming`：标准 `performance.mark`/`performance.measure`，性能 API 不可用时静默降级且永不向调用方抛错），供 W1/W4/W5/W6/W7/W8 复用，消除六份重复的 ~20 行 User Timing 代码 | 第 8 条（ADR-0050 §8）；实施中评审发现六个已登记纯模块复制同一段 User Timing 辅助，按登记制先补登记再抽取 | 新建对应 `.test.ts`（`contract`） |
 
    **B. Daemon 纯模块（放 `packages/daemon/src/` 下对应位置；既有模块原地重构不另立平行文件）**
 
@@ -57,7 +58,9 @@
    | `packages/e2e/perf/reconnect-burst.ts` | 原地重写为 TUI-only | 替换已删除 SDK 调用与旧 IndexedDB 断言，复用其 TCP 限速/断连代理、CDP `Profiler`、强 GC 驻留测量、字节分类与非零退出码框架，覆盖旅程 b/c/d/e（ADR-0050 第 8 条） |
    | `packages/e2e/perf/synthetic-workload.mjs` | **唯一允许在该目录新建的辅助脚本** | 固定种子生成 50 MB / 5,000-Part JSONL、2,000 变更文件合成 git 仓库与合成 Hook Event 序列，供上面脚本共享 import |
 
-   **测试放置与 `npm test` 隔离注意**：Vitest 会收集 `packages/*/src/**/*.test.ts` 与 `packages/*/test/**` 下符合配置的测试文件并要求 keep-group tag（`docs/testing.md`）。因此 W1–W8、D1–D6 的单测放在各包已被 Vitest project 覆盖的目录中并带正确 keep-tag；而 `packages/e2e/perf/` 下的合成数据/fixture 自检**不写成会被 `npm test` 收集的重型 `.test.ts`**（避免 `npm test` 依赖 tmux/浏览器/大 fixture 生成）——fixture 确定性（同种子两次生成哈希一致、文件大小达标）由 `test:perf` 运行前的轻量自检步骤（或 `synthetic-workload` 的纯函数自检入口）验证。新增纯模块测试**只测公开输入输出**，tag 规则按 ADR-0050 第 10 条。
+   **登记表补充说明**：W9 是实施过程中评审发现 W1/W4/W5/W6/W7/W8 六个已登记纯模块重复同一段 User Timing 辅助代码后，按本 ADR 登记制先补登记再抽取的共享纯模块；不改变既有 W1–W8 的职责与文件名，ADR 状态仍保持 `draft`。
+
+   **测试放置与 `npm test` 隔离注意**：Vitest 会收集 `packages/*/src/**/*.test.ts` 与 `packages/*/test/**` 下符合配置的测试文件并要求 keep-group tag（`docs/testing.md`）。因此 W1–W9、D1–D6 的单测放在各包已被 Vitest project 覆盖的目录中并带正确 keep-tag；而 `packages/e2e/perf/` 下的合成数据/fixture 自检**不写成会被 `npm test` 收集的重型 `.test.ts`**（避免 `npm test` 依赖 tmux/浏览器/大 fixture 生成）——fixture 确定性（同种子两次生成哈希一致、文件大小达标）由 `test:perf` 运行前的轻量自检步骤（或 `synthetic-workload` 的纯函数自检入口）验证。新增纯模块测试**只测公开输入输出**，tag 规则按 ADR-0050 第 10 条。
 
 3. **允许抽取的非纯模块（组件侧纯逻辑委托，不新建控制器文件）与原地修改清单。**
    - **`changes-panel.svelte` 与 `work-panel.svelte`**（对应表中 W7、W8）：组件改为调用 W7/W8 的纯协调器并渲染其快照，删除组件内被替代的手写缓存 Map 与重复 `seq` 计数器；列表/树视图切换、过滤输入、弹窗开关、CommitBox、diff 渲染等 UI 状态仍留在组件内，**不拆分子组件、不改 DOM/testid**。
@@ -108,7 +111,7 @@
 ## 后果
 
 - **正面**：把“代码结构优化”约束为**可枚举、可评审、可用 diff 验证**的有限集合——审查者只需对照第 2 条登记表就能判断某个新文件该不该出现；抽出的 13 个模块全部直接对应已立项热点，都有明确输入输出与纯函数单测，后续维护者改状态机/竞态逻辑不再需要 mount 整棵组件或启动 tmux；恒空 plumbing 清理消除了读代码时的误导性分支，同时不碰公共导出类型和无关 `wire.ts` 内容，控制全量测试重跑与合并冲突面。
-- **成本与约束**：登记表制度要求实施者在 PR 描述里说明每个新文件对应表中的哪一行（W1–W8 / D1–D6 / C 类脚本）；如果实施中发现某个热点确实还需要一个未登记的小纯模块，**必须先更新本 ADR 登记表再写代码**（不能先斩后奏），这是刻意保留的流程摩擦，用来防止结构范围自然膨胀。
+- **成本与约束**：登记表制度要求实施者在 PR 描述里说明每个新文件对应表中的哪一行（W1–W9 / D1–D6 / C 类脚本）；如果实施中发现某个热点确实还需要一个未登记的小纯模块，**必须先更新本 ADR 登记表再写代码**（不能先斩后奏），这是刻意保留的流程摩擦，用来防止结构范围自然膨胀。
 - **不改现状文档语义**：本 ADR 及配套 ADR 落地前均保持 `draft`；`docs/architecture/*` 对 `manager.ts`、`sides.ts` 等现有模块结构的描述在代码实施前保持原样，不为规划中的新模块提前改写现状文档。
 
 ## 证据

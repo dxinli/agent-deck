@@ -50,7 +50,22 @@ const writeRecordedIndex = (codexHome: string) => {
 const closers: (() => void)[] = [];
 afterEach(() => {
   for (const f of closers.splice(0)) f();
+  vi.useRealTimers();
 });
+
+const settleAsync = async () => {
+  for (let i = 0; i < 12; i++) await Promise.resolve();
+};
+/** Advance fake timers in transcript-poll steps until the condition holds (bounded; no real sleeps). */
+const tickUntil = async (cond: () => boolean, steps = 60, stepMs = 15) => {
+  for (let i = 0; i < steps; i++) {
+    if (cond()) return;
+    await vi.advanceTimersByTimeAsync(stepMs);
+    await settleAsync();
+  }
+  expect(cond()).toBe(true);
+};
+const useCodexFakeTimers = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
 
 const setup = (o: {
   codexBin?: string;
@@ -235,16 +250,19 @@ describe("Codex Session lifecycle and discovery", () => {
   });
 
   it("does not adopt rollouts that existed before create or subagent child rollouts", async () => {
+    useCodexFakeTimers();
     const s = setup();
     s.writeRollout(ID, { mtime: Date.now() - 2_000 });
     const created = await s.manager.create({ cwd: s.cwd, name: "snapshot" });
     const session = createdSession(created);
     s.writeRollout(CHILD, { child: true, mtime: Date.now() });
-    await new Promise((r) => setTimeout(r, 80));
+    await vi.advanceTimersByTimeAsync(75);
+    await settleAsync();
     expect(s.manager.list().find((r) => r.id === session.id)?.cliSessionId).toBe(session.cliSessionId);
   });
 
   it("stops late discovery after the session cwd is deleted", { tags: ["regression"] }, async () => {
+    useCodexFakeTimers();
     const s = setup();
     const session = createdSession(await s.manager.create({ cwd: s.cwd, name: "gone-cwd" }));
     const id = session.id;
@@ -257,22 +275,25 @@ describe("Codex Session lifecycle and discovery", () => {
     s.writeRollout(ID, { cwd: s.cwd, mtime: Date.now(), prompt: "same path" });
     s.writeLock(ID2);
     s.writeRollout(ID2, { cwd: s.cwdB, mtime: Date.now(), prompt: "elsewhere" });
-    await new Promise((r) => setTimeout(r, 100));
+    await vi.advanceTimersByTimeAsync(90);
+    await settleAsync();
     expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(initial);
     expect(s.broadcasts.some((m) => m.type === "transcript.changed" && m.sessionId === id)).toBe(false);
   });
 
   it("never adopts a subagent lock as the conversation, and heals a stored subagent id back to its parent thread", async () => {
+    useCodexFakeTimers();
     const s = setup();
     const session = createdSession(await s.manager.create({ cwd: s.cwd, name: "subagents" }));
     const id = session.id;
     s.writeLock(ID);
     s.writeRollout(ID, { mtime: Date.now() - 2_000, prompt: "main" });
-    await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(ID));
+    await tickUntil(() => s.manager.list().find((r) => r.id === id)?.cliSessionId === ID);
     // A subagent spawns inside the same Codex process: its lock and child rollout must not become this session's id.
     s.writeLock(CHILD);
     s.writeRollout(CHILD, { child: true, parent: ID, mtime: Date.now() });
-    await new Promise((r) => setTimeout(r, 80));
+    await vi.advanceTimersByTimeAsync(75);
+    await settleAsync();
     expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(ID);
 
     // A record already pointing at a subagent thread follows its parent main thread back on the next poll.
@@ -286,7 +307,7 @@ describe("Codex Session lifecycle and discovery", () => {
       { mode: 0o600 },
     );
     await healed.manager.start();
-    await vi.waitFor(() => expect(healed.manager.list().find((r) => r.id === REC)?.cliSessionId).toBe(ID), { timeout: 2_000 });
+    await tickUntil(() => healed.manager.list().find((r) => r.id === REC)?.cliSessionId === ID, 80);
   });
 
   it("attaches (PTY replay/input/resize), streams Live Output, renames, closes and restarts with `codex --no-daemon resume -C`, then deletes", async () => {
@@ -312,7 +333,7 @@ describe("Codex Session lifecycle and discovery", () => {
     await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(ID));
     const closed = await s.manager.closeSession(id);
     expect(closed).toMatchObject({ session: { id, state: "exited", cli: "codex" } });
-    await new Promise((r) => setTimeout(r, 20));
+    await settleAsync();
     expect(s.manager.list().find((r) => r.id === id)?.state).toBe("exited");
 
     const restarted = await s.manager.restart(id);
@@ -383,6 +404,7 @@ describe("Codex Session lifecycle and discovery", () => {
   });
 
   it("re-baselines late discovery on reconcile so an earlier rollout in the folder is not adopted as the current one", { tags: ["regression"] }, async () => {
+    useCodexFakeTimers();
     const s = setup({ tmuxSessions: [tmuxNameOf(REC)] });
     writeFileSync(
       join(s.dir, "tui-sessions.json"),
@@ -394,7 +416,8 @@ describe("Codex Session lifecycle and discovery", () => {
     s.writeRollout(ID2, { mtime: Date.now() - 10_000, prompt: "earlier conversation" });
     s.writeRollout(ID, { mtime: Date.now(), prompt: "current conversation" });
     await s.manager.start();
-    await new Promise((r) => setTimeout(r, 80));
+    await vi.advanceTimersByTimeAsync(75);
+    await settleAsync();
     expect(s.manager.list().find((r) => r.id === REC)).toMatchObject({ cliSessionId: ID, state: "idle" });
   });
 });
@@ -438,6 +461,7 @@ describe("Codex hooks through the manager (GH-52)", () => {
   });
 
   it("maps Codex hook payloads to Session State, Activity and the read-only Permission Card, and clears the card on PostToolUse/Stop/Interrupt", async () => {
+    useCodexFakeTimers();
     const s = setup();
     const session = createdSession(await s.manager.create({ cwd: s.cwd, name: "state" }));
     const id = session.id;
@@ -453,7 +477,13 @@ describe("Codex hooks through the manager (GH-52)", () => {
     expect(s.manager.hook(id, token, s.codexPayload("UserPromptSubmit", { session_id: ID, prompt: "hello" }))).toBe("ok");
     expect(state()).toBe("running");
     s.manager.hook(id, token, s.codexPayload("PreToolUse", { session_id: ID, tool_name: "Bash", tool_input: { command: "echo hi" } }));
-    await new Promise((r) => setTimeout(r, 110));
+    const hasActivity = (activity: string) => s.broadcasts.some((m) => m.type === "tui.state" && m.sessionId === id && (m as { activity?: string }).activity === activity);
+    expect(hasActivity("Bash: echo hi")).toBe(false);
+    await vi.advanceTimersByTimeAsync(99);
+    await settleAsync();
+    expect(hasActivity("Bash: echo hi")).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await settleAsync();
     expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, state: "running", activity: "Bash: echo hi" }));
 
     // PermissionRequest opens one display-only card and needs_input; no tool_use_id on Codex.
@@ -495,7 +525,12 @@ describe("Codex hooks through the manager (GH-52)", () => {
     s.manager.hook(id, token, s.codexPayload("SubagentStart", { session_id: ID, turn_id: "turn-3" }));
     expect(state()).toBe("running");
     s.manager.hook(id, token, s.codexPayload("PreCompact", { session_id: ID, turn_id: "turn-3", trigger: "manual" }));
-    await new Promise((r) => setTimeout(r, 110));
+    expect(hasActivity("compacting")).toBe(false);
+    await vi.advanceTimersByTimeAsync(99);
+    await settleAsync();
+    expect(hasActivity("compacting")).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await settleAsync();
     expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, activity: "compacting" }));
     s.manager.hook(id, token, s.codexPayload("PostCompact", { session_id: ID, turn_id: "turn-3", trigger: "manual" }));
 
@@ -555,48 +590,52 @@ describe("Codex hooks through the manager (GH-52)", () => {
   });
 
   it("discovers a /new rollout from recorded fixtures, never reverting to the old thread across polls", async () => {
+    useCodexFakeTimers();
     const s = setup();
     const session = createdSession(await s.manager.create({ cwd: s.cwd, name: basename(s.cwd) }));
     const id = session.id;
     writeRecordedIndex(s.codexHome);
     const old = recordedRollout(s.codexHome, s.cwd, "old", Date.now() - 5_000);
     s.writeLock(old.id);
-    await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(old.id));
-    await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === id)?.title).toBe("first"));
+    await tickUntil(() => s.manager.list().find((r) => r.id === id)?.cliSessionId === old.id);
+    await tickUntil(() => s.manager.list().find((r) => r.id === id)?.title === "first");
     expect(await s.manager.transcript(id)).toMatchObject({ transcriptId: old.id, title: "first" });
 
     s.broadcasts.length = 0;
     const next = recordedRollout(s.codexHome, s.cwd, "new", Date.now());
     s.writeLock(next.id);
-    await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(next.id));
+    await tickUntil(() => s.manager.list().find((r) => r.id === id)?.cliSessionId === next.id);
     expect(s.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: id });
     // The old rollout stays on disk and is still outside the launch snapshot; later polls must not adopt it back.
-    await new Promise((r) => setTimeout(r, 80));
+    await vi.advanceTimersByTimeAsync(75);
+    await settleAsync();
     expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(next.id);
-    await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === id)?.title).toBe("second"));
+    await tickUntil(() => s.manager.list().find((r) => r.id === id)?.title === "second");
     const page = await s.manager.transcript(id);
     expect(page).toMatchObject({ transcriptId: next.id, title: "second" });
     expect(((page as { parts: { type: string; text?: string }[] }).parts).filter((p) => p.type === "user_text").map((p) => p.text)).toEqual(["second"]);
   });
 
   it("keeps a discovered /new lock thread, resets its title, and refetches the transcript when its rollout appears", async () => {
+    useCodexFakeTimers();
     const s = setup();
     const session = createdSession(await s.manager.create({ cwd: s.cwd, name: basename(s.cwd) }));
     const id = session.id;
     writeRecordedIndex(s.codexHome);
     const old = recordedRollout(s.codexHome, s.cwd, "old", Date.now() - 5_000);
     s.writeLock(old.id);
-    await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(old.id));
-    await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === id)?.title).toBe("first"));
+    await tickUntil(() => s.manager.list().find((r) => r.id === id)?.cliSessionId === old.id);
+    await tickUntil(() => s.manager.list().find((r) => r.id === id)?.title === "first");
 
     // /new creates only the new lock until the first prompt: the old title must not stick.
     s.broadcasts.length = 0;
     s.writeLock(NEW_THREAD_NEW);
-    await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(NEW_THREAD_NEW));
+    await tickUntil(() => s.manager.list().find((r) => r.id === id)?.cliSessionId === NEW_THREAD_NEW);
     expect(s.manager.list().find((r) => r.id === id)?.title).toBe(basename(s.cwd));
     expect(s.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: id });
     expect(await s.manager.transcript(id)).toEqual({ parts: [], transcriptId: NEW_THREAD_NEW });
-    await new Promise((r) => setTimeout(r, 60));
+    await vi.advanceTimersByTimeAsync(60);
+    await settleAsync();
     expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(NEW_THREAD_NEW);
     // Codex closes the old thread ~60 s after /new: its stale SessionEnd (old thread id) must not close this record.
     const token = s.hookTokenOf(id);
@@ -606,8 +645,8 @@ describe("Codex hooks through the manager (GH-52)", () => {
     // First prompt: the new rollout appears; the panel gets a refetch trigger and then the new title.
     s.broadcasts.length = 0;
     const next = recordedRollout(s.codexHome, s.cwd, "new", Date.now());
-    await vi.waitFor(() => expect(s.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: id }), { timeout: 1_500 });
-    await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === id)?.title).toBe("second"));
+    await tickUntil(() => s.broadcasts.some((m) => m.type === "transcript.changed" && m.sessionId === id), 120);
+    await tickUntil(() => s.manager.list().find((r) => r.id === id)?.title === "second");
     const page = await s.manager.transcript(id);
     expect(page).toMatchObject({ transcriptId: next.id, title: "second" });
     expect(((page as { parts: { type: string; text?: string }[] }).parts).filter((p) => p.type === "user_text").map((p) => p.text)).toEqual(["second"]);
@@ -653,17 +692,19 @@ describe("Codex hooks through the manager (GH-52)", () => {
   });
 
   it("keeps a trusted idle Codex pane healthy until the first prompt, then degrades without the SessionStart hook", async () => {
+    useCodexFakeTimers();
     const s = setup({ hookHealthMs: 25 });
     const snake = (event: string) => event.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
     const trust = CODEX_HOOK_EVENTS.map((event) => `[hooks.state."${join(s.codexHome, "hooks.json")}:${snake(event)}:0:0"]\ntrusted_hash = "sha256:test"`).join("\n");
     writeFileSync(join(s.codexHome, "config.toml"), `${trust}\n`);
     const session = createdSession(await s.manager.create({ cwd: s.cwd, name: "trusted" }));
     // No hook yet, but also no prompt: the pane sits idle at its input line, so no degraded frame.
-    await new Promise((r) => setTimeout(r, 80));
+    await vi.advanceTimersByTimeAsync(90);
+    await settleAsync();
     expect(s.broadcasts.some((m) => m.type === "tui.state" && m.sessionId === session.id && (m as { hooks?: string }).hooks === "degraded")).toBe(false);
     // The first prompt writes the rollout; with no SessionStart hook the channel now degrades, without a trust flag.
     s.writeRollout(ID, { mtime: Date.now() });
-    await vi.waitFor(() => expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: session.id, hooks: "degraded" })), { timeout: 1_000 });
+    await tickUntil(() => s.broadcasts.some((m) => m.type === "tui.state" && m.sessionId === session.id && (m as { hooks?: string }).hooks === "degraded"), 40);
     const degraded = s.broadcasts.find((m) => m.type === "tui.state" && m.sessionId === session.id && m.hooks === "degraded") as Record<string, unknown>;
     expect(degraded).not.toHaveProperty("hookTrust");
   });
@@ -688,6 +729,7 @@ describe("Codex hooks through the manager (GH-52)", () => {
   });
 
   it("reconcile sweeps orphan Codex markers and re-applies the hooks for restored records", async () => {
+    useCodexFakeTimers();
     const s = setup({ tmuxSessions: [tmuxNameOf(REC)], hookHealthMs: 25 });
     const token = "a".repeat(64);
     writeFileSync(
@@ -704,7 +746,8 @@ describe("Codex hooks through the manager (GH-52)", () => {
     expect(JSON.parse(readFileSync(s.markerPath(REC), "utf8"))).toEqual({ url: `http://127.0.0.1:4401/api/hooks/${REC}/${token}` });
     expect(existsSync(s.hooksJsonPath)).toBe(true);
     // A restored running session does not degrade while idle.
-    await new Promise((r) => setTimeout(r, 80));
+    await vi.advanceTimersByTimeAsync(90);
+    await settleAsync();
     expect(s.broadcasts.some((m) => m.type === "tui.state" && (m as { hooks?: string }).hooks === "degraded")).toBe(false);
   });
 
@@ -765,27 +808,30 @@ describe("Codex read-only transcript and titles (GH-53)", () => {
   });
 
   it("re-reads the title only when the transcript or index fingerprint changes", async () => {
+    useCodexFakeTimers();
     const s = setup();
     const created = await s.manager.create({ cwd: s.cwd, name: basename(s.cwd) });
     const session = createdSession(created);
     const cliId = session.cliSessionId!;
     writeRolloutAt(s.codexHome, "00-00-01", cliId, rolloutLines(cliId, s.cwd, "Codex prompt"));
-    await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === session.id)?.title).toBe("Codex prompt"));
+    await tickUntil(() => s.manager.list().find((r) => r.id === session.id)?.title === "Codex prompt");
     const reader = s.codex.transcript.reader!;
     const titleSpy = vi.spyOn(reader, "title");
-    await new Promise((r) => setTimeout(r, 80));
+    await vi.advanceTimersByTimeAsync(45);
+    await settleAsync();
     expect(titleSpy).not.toHaveBeenCalled();
 
     const index = join(s.codexHome, "session_index.jsonl");
     writeFileSync(index, JSON.stringify({ id: cliId, thread_name: "Indexed title" }) + "\n");
-    await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === session.id)?.title).toBe("Indexed title"));
+    await tickUntil(() => s.manager.list().find((r) => r.id === session.id)?.title === "Indexed title");
     expect(titleSpy).toHaveBeenCalledTimes(1);
     titleSpy.mockClear();
-    await new Promise((r) => setTimeout(r, 80));
+    await vi.advanceTimersByTimeAsync(45);
+    await settleAsync();
     expect(titleSpy).not.toHaveBeenCalled();
 
     writeFileSync(index, JSON.stringify({ id: cliId, thread_name: "Indexed title renamed" }) + "\n");
-    await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === session.id)?.title).toBe("Indexed title renamed"));
+    await tickUntil(() => s.manager.list().find((r) => r.id === session.id)?.title === "Indexed title renamed");
     expect(titleSpy).toHaveBeenCalledTimes(1);
   });
 

@@ -659,7 +659,7 @@ function serializedSideEvent(id: string, rawM: string, msg: ServerMessage): stri
   return data;
 }
 
-/** Unflushed bytes allowed on a Side pipe direction before large data frames wait for drain (ADR 0053 / ticket 236). */
+/** Unflushed bytes allowed on a Side pipe direction before large data frames wait for drain (ADR 0053). */
 export const SIDE_PIPE_MAX_BUFFERED_BYTES = 16 * 1024 * 1024;
 /** Hard cap of small control frames queued while a Side pipe is backpressured. */
 export const SIDE_CONTROL_QUEUE_MAX = 1000;
@@ -691,7 +691,7 @@ function sideFrameKind(frame: object, line: string): PipeFrameKind {
 }
 
 /**
- * A bounded line writer for one direction of a Side pipe (ADR 0052/0053, ticket 236). It never lets the Node stream
+ * A bounded line writer for one direction of a Side pipe (ADR 0052 / ADR 0053). It never lets the Node stream
  * buffer or its own pending queues grow without bound: data frames wait for `drain`/capacity, small control frames
  * keep priority with their own hard cap, and a pipe that stops draining for `noDrainMs` fails through `onFail`.
  */

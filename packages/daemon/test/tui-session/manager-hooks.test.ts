@@ -951,15 +951,20 @@ describe("delete", () => {
     expect(s.broadcasts).toContainEqual({ type: "sessions.changed", deleted: id });
   });
 
-  it("a lifecycle action during an in-flight restart is busy; the restart finishes, then delete removes it (GH-17)", async () => {
+  it("a lifecycle action during an in-flight restart queues and runs after it (GH-17)", async () => {
     const ID = "11111111-2222-3333-4444-555555555555";
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     let restarting = false;
+    let newSessionEntered!: () => void;
+    const entered = new Promise<void>((r) => (newSessionEntered = r));
     const run: TmuxRunner = async (argv) => {
       if (argv[1] === "-V") return { status: 0, stdout: "tmux 3.4\n", stderr: "" };
-      // new-session of the restart stalls until the delete is asked.
-      if (argv.includes("new-session") && restarting) await gate;
+      // new-session of the restart stalls until the queued delete is asked.
+      if (argv.includes("new-session") && restarting) {
+        newSessionEntered();
+        await gate;
+      }
       return { status: 0, stdout: "", stderr: "" };
     };
     const s = setup({ run });
@@ -968,17 +973,20 @@ describe("delete", () => {
     await s.mgr.start();
     restarting = true;
     const restart = s.mgr.restart(ID);
-    await vi.waitFor(() => expect(restarting).toBe(true));
-    // Give the restart time to reach its await on new-session.
-    await new Promise((r) => setTimeout(r, 20));
-    // The one in-flight marker serializes every lifecycle action on the record.
-    expect(await s.mgr.delete(ID)).toMatchObject({ code: "busy" });
+    await entered;
+    let deleteSettled = false;
+    const deleting = s.mgr.delete(ID);
+    deleting.then(() => (deleteSettled = true));
+    await Promise.resolve();
+    await Promise.resolve();
+    // The same-key delete waits behind the restart instead of racing it.
+    expect(deleteSettled).toBe(false);
     release();
     const outcome = await restart;
     expect(outcome).toMatchObject({ session: { id: ID, state: "idle" } });
     expect(s.mgr.list().map((r) => r.id)).toEqual([ID]);
-    // Once the marker clears the delete goes through: no restart path can resurrect the record.
-    expect(await s.mgr.delete(ID)).toBeUndefined();
+    // The queued delete then removes the restarted record: no restart path can resurrect it.
+    expect(await deleting).toBeUndefined();
     expect(s.mgr.list()).toEqual([]);
     expect(s.registry()).toEqual([]);
     expect(existsSync(join(s.dir, "tui", `${ID}.fifo`))).toBe(false);
