@@ -36,6 +36,7 @@
   import OpenAppSection from "./open-app-settings.svelte";
   import RemoteOpenSection from "./remote-open-settings.svelte";
   import PerformanceSection from "./perf-settings.svelte";
+  import ProviderApplySection from "./provider-apply-settings.svelte";
   import AdvancedBlock from "./settings-advanced.svelte";
   import AddonsSection from "./settings-dialog-addons-section.svelte";
   import AppearanceSection from "./settings-dialog-appearance-section.svelte";
@@ -419,6 +420,7 @@
         {@render daemonSection(SECTIONS.commitMessage, projectInstruction)}
         {@render daemonSection(SECTIONS.pullRequest)}
         {@render daemonSection(SECTIONS.history)}
+        <ProviderApplySection {request} />
         {#if !isAndroidBrowser()}
           {#if !onDaemonMachine()}
             <RemoteOpenSection />

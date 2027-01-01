@@ -121,6 +121,33 @@ describe("Settings dialog", () => {
     expect(document.activeElement).toBe(q("settings-group-help"));
   });
 
+  it("Files & Git shows the Provider section with Claude file selection and runs preview/apply through the dialog", async () => {
+    const preview = {
+      cli: "claude",
+      summary: { cli: "claude", files: ["settings.json"], fields: 1, items: [{ key: "env.ANTHROPIC_BASE_URL", value: "https://proxy.example/v1" }] },
+      diff: [{ path: "env.ANTHROPIC_BASE_URL", change: "add", after: "https://proxy.example/v1" }],
+      changed: true,
+    };
+    const { q, pick, calls } = await render({
+      reply: (m: Request) => (m.type === "provider.preview" ? preview : m.type === "provider.apply" ? { cli: "claude", changed: true, backups: ["settings.json.x.bak"] } : undefined),
+    });
+    pick("files");
+    expect(q("settings-provider")).not.toBeNull();
+    const input = q("settings-provider-claude-file") as HTMLInputElement;
+    const text = JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://proxy.example/v1" } });
+    Object.defineProperty(input, "files", { value: [new File([text], "settings.json", { type: "application/json" })], configurable: true });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => expect(calls.some((c) => c.type === "provider.preview")).toBe(true));
+    await vi.waitFor(() => expect(q("settings-provider-claude-diff")).not.toBeNull());
+    flushSync();
+    expect(calls.find((c) => c.type === "provider.preview")).toEqual({ type: "provider.preview", input: { cli: "claude", settings: text } });
+    expect((q("settings-provider-claude-apply") as HTMLButtonElement).disabled).toBe(false);
+    q("settings-provider-claude-apply")!.click();
+    await vi.waitFor(() => expect(calls.some((c) => c.type === "provider.apply")).toBe(true));
+    await vi.waitFor(() => expect(q("settings-provider-claude-result")).not.toBeNull());
+    expect(calls.find((c) => c.type === "provider.apply")).toEqual({ type: "provider.apply", input: { cli: "claude", settings: text } });
+  });
+
   it("a switch saves its own patch; a refused save shows the daemon's error in a banner", async () => {
     const { q, pick, calls, props } = await render();
     pick("general");

@@ -47,6 +47,7 @@ import { createPlugins } from "./plugins.ts";
 import { createCodexConfig, runCodexCli } from "./codex-config.ts";
 import { createPiConfig } from "./pi-config.ts";
 import { createPiAdapter } from "./cli/pi.ts";
+import { piAgentDir as piAgentDirOf } from "./pi-bin.ts";
 import { testCodexKey } from "./codex-test.ts";
 import { addonAssetHeaders, addonHeaders, createAddons } from "./addons.ts";
 import { VISUALIZE_HEADERS, VISUALIZE_SHELL } from "./visualize.ts";
@@ -257,6 +258,7 @@ export function createDaemon(opts: {
   const uploads = createUploads({ dir: opts.uploadDir });
   const claudeDir = opts.claudeDir ?? (process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"));
   const codexHome = opts.codexHome ?? (process.env.CODEX_HOME?.trim() || join(homedir(), ".codex"));
+  const piDir = opts.piAgentDir ?? piAgentDirOf(process.env);
   const projectsDir = opts.projectsDir ?? join(claudeDir, "projects");
   // Obsolete two-kind era files are removed at startup (ADR-0011): stale state must not linger.
   const dataDir = opts.privateDir ?? configDir();
@@ -386,7 +388,7 @@ export function createDaemon(opts: {
   } else
     addCli(
       createPiAdapter({
-        ...(opts.piAgentDir && { agentDir: opts.piAgentDir }),
+        agentDir: piDir,
         ...(opts.piSessionDir && { sessionDir: opts.piSessionDir }),
         ...(opts.piBin && { piBin: () => opts.piBin! }),
         contextFile: join(dataDir, "pi-context.json"),
@@ -473,7 +475,7 @@ export function createDaemon(opts: {
   const piConfig =
     opts.piConfig ??
     createPiConfig({
-      ...(opts.piAgentDir && { agentDir: opts.piAgentDir }),
+      agentDir: piDir,
       ...(opts.piRunner && { runner: opts.piRunner }),
       ...(opts.piLogin && { login: opts.piLogin }),
       onChanged: (kind, cwd) => {
@@ -1314,6 +1316,8 @@ export function createDaemon(opts: {
     roots,
     missingInRoots,
     claudeDir,
+    codexHome,
+    piAgentDir: piDir,
     git: { allowed, inside, topOf: gitTopOf, markStale: (cwd) => (markRepoStale(cwd), dropRepoCaches()) },
     statusOf,
     reposOf,

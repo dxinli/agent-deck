@@ -41,6 +41,15 @@ Databases 不新增设置段：Data endpoint 映射是 Hub 本地运行态，存
 - 切换不自动重启 Session：新开 / Restart 才生效。
 - commit message 生成的一次性 Claude 调用也读取 user 级设置（`--setting-sources user`），因此外部 provider 的 base URL、token 与模型映射直接生效；`--safe-mode` 继续跳过 hooks、插件与自定义命令。
 
+## Provider apply（ADR-0049）
+
+- **入口与两阶段**：`Settings › Files & Git › Provider` 按 CLI 分块；用户在浏览器文件选择器里选浏览器侧机器上的 CLI live 配置文件，浏览器读取文本后经现有已认证的浏览器↔Hub WebSocket 发送 `provider.preview`（预览不写盘），用户确认后再发送 `provider.apply`。Apply 会重新校验上传内容，不信任客户端状态。三个 CLI 分块相互独立，未选中的 CLI 不改。
+- **文件与合并**：Claude 选 `settings.json`，只取 `env` 对象作为 Provider profile；Apply 整块替换 Hub `<claudeDir>/settings.json` 的 `env` 并保留其它顶层字段，空 `env` 对象可清空 Hub 的 `env`。Codex（`config.toml` + 可选 model catalog）与 Pi（`models.json` + 可选 `settings.json`）的协议输入形状已预留，分别按 ADR-0049 的 provider 顶层键 / `[model_providers.<id>]` / `[agents]` 合并与 `providers` / 三字段合并实现（对应切片接入）。
+- **目标与解析**：目标路径只由 Hub Daemon 自己解析：`<claudeDir>` 遵守 `CLAUDE_CONFIG_DIR` 或 `~/.claude`，Codex 遵守 `CODEX_HOME` 或 `~/.codex`，Pi 遵守 `PI_CODING_AGENT_DIR` 或 `~/.pi/agent`；不接受浏览器传入的路径，只允许固定文件名。第一版只写 Hub 主机，不写任何 Side。
+- **预览与拒绝**：预览返回解析摘要与字段级 diff；token / API key 等凭据值在摘要与 diff 中脱敏为 `***`。上传文件无法解析、缺 `env` 或 `env` 不是对象、结构错误、超过请求体大小上限，或 Hub 目标配置本身无法解析时拒绝并显示错误，目标配置保持不变；Hub 不做猜测式补齐。
+- **安全写入**：已有目标在内容有变化时先在同一目录生成时间戳备份（`<file>.<UTC 时间戳>.bak`，权限 `0600`），再写同目录临时文件（`0600`）+ 原子 `rename`；目标不存在时创建（`0600`）；失败时保留原文件并清理临时文件与本次备份；内容无变化（幂等）时不写盘、不产生备份。
+- **边界**：凭据只在上传内容与最终 CLI 配置文件中，不进入 agent-deck settings / `secrets.json` / DB / 日志 / 错误消息，不出现在命令行参数或 shell history；Remote browser 可以触发这个窄动作（与 `settings.set` 的认证边界一致），但不会开放任意 home `fs.*` 读写。不自动重启运行中的 Session，新开或 Restart 的 Session 才读取新配置；**External provider** 检测与账号让位规则（ADR-0043）不变，Pi 仍不参与 External provider 判定（ADR-0014 C5 例外仅限本动作的 `models.json` 与 settings 三字段）。不读取 CC Switch 的 SQLite 数据库；provider 的编辑与存储仍归外部工具，agent-deck 不新增 settings 段或 provider 存储。
+
 ## Commit message
 
 - `git.commitMessageFormat`（全局）与单项目 `commitMessage.format`：`off`（默认，任意非空消息）或 `conventional`（Conventional Commits：`<type>(<scope>): <summary>` 或 `<type>: <summary>`，scope 可选，summary 允许中英文，不强制 72 字符；跳过 `Merge ...` 合并提交；允许类型：`feat`、`fix`、`docs`、`refactor`、`chore`、`test`、`style`、`perf`、`build`、`ci`、`revert`）。
@@ -68,6 +77,7 @@ TUI-only 化之后删掉的段留在 `packages/daemon/src/settings.ts` 的 `REMO
 - 旧布局键在加载时清理或忽略：`agent-deck.layout`、`agent-deck.terminalDock`、`agent-deck.dockedSessions`、`agent-deck.pinned-tabs`、`agent-deck.tabGrouping`、`agent-deck.tabCompact`、`agent-deck.tab-groups-collapsed*`、`agent-deck.standalone-active`；旧 `agent-deck.sidePanelHidden` 迁移到 `agent-deck.sidePanelOpen` 后移除。`agent-deck.tabs`、`agent-deck.closed-tabs`、`agent-deck.split` 中的旧 Pane / addon / item / standalone / Databases 记录会被过滤或降级；旧 `#plan:` / `#file:` / `#artifact:` hash 退到 owner Session，旧 `#databases` / `#filesystem` / `#home-terminal` / `#file:@...` hash 回到 workspace，不出现坏 tab 或空 panel。`agent-deck.paneTabs` 中的旧 Pane id（`changes` / `graph` / `plan` / `tickets` / `artifacts`）当缓存直接忽略、不做迁移，回退到 `files`；旧 `pane.changes`、`pane.graph`、`pane.plan`、`pane.tickets`、`pane.artifacts` 命令已删除，不设别名。
 - Tool view 单一路由（`/tools`）及其 Terminal dock / Databases 面板的开合与尺寸按浏览器记忆（`agent-deck.toolTerminalOpen`、`agent-deck.toolTerminalHeight`、`agent-deck.toolDatabasesOpen`、`agent-deck.toolDatabasesWidth`），不属于工作台布局存储；同一时刻只显示一个目标（本机或 Side），页面级 Side selector 作用于 Filesystem、HOME Terminal 与 Databases（Machine 来源）；Databases 只列 Machine 区、不列 Projects（ADR-0047），Project 类来源在工作台 Project Databases Pane。选项为本机（Hub）+ 就绪 Configured Side（分组区分，本机带 hostname 提示，并提供“管理 Side…”入口）；选 Side 时 Databases 向该 Side 请求 `databases.list` 并显示其 Machine 来源（Data endpoint 仍由 Hub 分配与中继），选本机时保持 Hub 本机行为；各 Side 的 HOME Terminal shell 与编辑器标签按 Side 保留。旧 Tool view 路径（`/tools/filesystem`、`/tools/home-terminal`、`/tools/databases`）重定向到 `/tools` 并触发对应区域。
 - `IndexedDB`：`agent-deck-cache`（View cache）。
+- Provider apply 的所选文件与上传内容只存在于设置组件的临时状态，不写入任何浏览器存储（`localStorage` / `IndexedDB`）。
 - Remote browser 的 Open in app：`agent-deck.openInSshHost` 保存本设备 SSH config 里的 Host alias（`Settings › Files & Git › Open in app on this device`），只用于本机 VS Code / Cursor / OpenIDEA 的 Remote-SSH；不写 Daemon settings。
 - Databases 面板的 Open in DBX / Copy DSN 在浏览器所在设备直接跳 `dbx://` 或写剪贴板，不写 Daemon settings，也不持久化数据库密码。
 

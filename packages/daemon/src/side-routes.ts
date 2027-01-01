@@ -54,6 +54,9 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "settings.get": NAMED,
   "settings.set": HUB,
   "settings.project": HUB,
+  // Provider apply (ADR-0049): only the Hub's own CLI user-level config is written; never forwarded to a Side.
+  "provider.preview": HUB,
+  "provider.apply": HUB,
   "jira.token": HUB,
   "claude.account.add": HUB,
   "claude.account.remove": HUB,
