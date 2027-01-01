@@ -2,7 +2,7 @@
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { checkReplacement, createReplaceUndo, ReplaceError, replaceInFiles, replaceLine, replaceRunner, safeRel, splitLines, undoReplace } from "../src/replace.ts";
 
 const dirs: string[] = [];
@@ -12,6 +12,7 @@ const tmp = () => {
   return d;
 };
 afterEach(() => {
+  vi.useRealTimers();
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 const put = (d: string, rel: string, body: string | Buffer) => {
@@ -334,5 +335,28 @@ describe("createReplaceUndo", () => {
     t = 1000;
     expect(u.take(e, "/")).toBeUndefined();
     expect(u.take(c, "/")).toBeUndefined();
+  });
+  it("prunes expired records every 5 minutes without a put or take, and clears its timer on close", () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    let t = 0;
+    let nowCalls = 0;
+    const u = createReplaceUndo({}, () => (nowCalls++, t));
+    const keep = u.put("/", f(1))!;
+    const callsAfterPut = nowCalls;
+    vi.advanceTimersByTime(5 * 60_000);
+    expect(nowCalls).toBeGreaterThan(callsAfterPut);
+    expect(u.take(keep, "/")).toBeDefined();
+
+    const old = u.put("/", f(1))!;
+    const callsBeforeExpiry = nowCalls;
+    t = 3_600_001;
+    vi.advanceTimersByTime(60 * 60_000);
+    expect(nowCalls).toBeGreaterThan(callsBeforeExpiry);
+    const callsBeforeTake = nowCalls;
+    expect(u.take(old, "/")).toBeUndefined();
+    expect(nowCalls).toBe(callsBeforeTake);
+    expect(vi.getTimerCount()).toBe(1);
+    u.close();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

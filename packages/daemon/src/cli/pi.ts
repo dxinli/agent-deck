@@ -174,8 +174,11 @@ const sessionIdFromPayload = (payload: unknown): string | undefined => {
   return typeof id === "string" && id ? id : undefined;
 };
 
+/** The Pi adapter, plus the graceful-shutdown flush of its daemon-owned context sidecar. */
+export type PiAdapter = CliAdapter & { flush(): Promise<void> };
+
 /** Builds the Pi CLI adapter. */
-export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
+export function createPiAdapter(o: PiAdapterOptions = {}): PiAdapter {
   const env = process.env;
   const agentDir = o.agentDir ?? piAgentDir(env);
   const sessionDir = sessionDirOf(agentDir, env, o.sessionDir);
@@ -724,5 +727,6 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
       }
       return { input: `${shellQuote(path as string)} ` };
     },
+    flush: () => contextStore.flush(),
   };
 }

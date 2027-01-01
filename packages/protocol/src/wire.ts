@@ -310,7 +310,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "media.read"; path?: string; nonce?: string; cwd?: string; hash?: string; offset: number; length: number; exact?: true; sessionId?: string }
   /** Bytes of a preview file (the page or a supporting file `key`) of a nonce this connection got from artifact.preview; `length` at most 1 MiB, 0 for only size and mtime. Hub to side only: from a browser, `bad_request`. The side checks the file with the rules of /artifact on every piece. Reply MediaReadResult; errors `unknown_nonce`, `not_found`. */
   | { type: "preview.read"; nonce: string; key: string; offset: number; length: number }
-  /** Overwrites an existing file. Fails with `conflict` when `baseMtime` is given and the disk version differs. */
+  /** Overwrites an existing file. Fails with `conflict` when `baseMtime` is given and the disk version differs, and `too_large` when the content is larger than 32 MiB. */
   | { type: "fs.write"; path: string; content: string; baseMtime?: number }
   /** Local history of a file (`path` must be inside the roots, else `path_not_allowed`). Reply HistoryListResult, newest first. */
   | { type: "history.list"; path: string }

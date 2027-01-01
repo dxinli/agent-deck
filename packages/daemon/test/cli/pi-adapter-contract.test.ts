@@ -1,13 +1,19 @@
 // @module-tag contract
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync, type Dirent } from "node:fs";
+import { request as httpRequest } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { MAX_UPLOAD_BYTES, type ServerMessage } from "@agent-deck/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { createPiAdapter, meetsPiBaseline, piStartCommand } from "../../src/cli/pi.ts";
+import { piContextUsage } from "../../src/cli/pi-hooks.ts";
+import { createPiContextStore } from "../../src/pi-context-store.ts";
 import { PI_HOLDER_SESSION_ENV, PI_HOLDER_TUI_SESSION_ENV, type PiHolderProbe, type PiLiveProcess } from "../../src/cli/pi-holders.ts";
 import type { CliVersionRun } from "../../src/cli/adapter.ts";
-import { createTuiManager } from "../../src/tui-session/manager.ts";
+import { createTuiManager, type TuiManager } from "../../src/tui-session/manager.ts";
+import { createProjects } from "../../src/projects.ts";
+import { createDaemon } from "../../src/server.ts";
 import type { TmuxRunner } from "../../src/tui-session/tmux.ts";
 import { runCliAdapterContract, type CliContractFixture, type CliContractSetup } from "./adapter-contract.ts";
 
@@ -800,6 +806,100 @@ const piAdapter = (o: { agentDir: string; contextFile?: string; listModelsRun?: 
   });
 
 describe("Pi context meter (GH-94)", () => {
+  it("flushes a pending Pi context sidecar write before graceful daemon stop returns", async () => {
+    const t = contextRoot();
+    const webRoot = join(t.root, "web");
+    mkdirSync(webRoot);
+    const adapter = piAdapter({ agentDir: t.agentDir, contextFile: t.contextFile });
+    const tui = {
+      list: () => [],
+      hook: (_sessionId: string, _token: string, payload: unknown) => (adapter.hooks.parse(payload), "ok"),
+      start: async () => {},
+      ready: Promise.resolve(),
+      hooksReady: () => {},
+      sessionCwd: () => undefined,
+      conversationIds: () => new Set(),
+      dismissedConversationIds: () => new Set(),
+      detachAll: () => {},
+      close: () => {},
+    } as unknown as TuiManager;
+    const daemon = createDaemon({
+      webRoot,
+      roots: [t.root],
+      token: "pi-shutdown-test-token-abcdefghij",
+      cliAdapters: [adapter],
+      tui,
+      projects: createProjects(),
+      claudeDir: join(t.root, "claude"),
+      codexHome: join(t.root, "codex"),
+      piAgentDir: t.agentDir,
+      privateDir: join(t.root, "private"),
+      historyDir: join(t.root, "history"),
+      uploadDir: join(t.root, "uploads"),
+    });
+    await new Promise<void>((resolve) => daemon.listen(0, "127.0.0.1", resolve));
+    try {
+      const port = (daemon.address() as AddressInfo).port;
+      await new Promise<void>((resolve, reject) => {
+        const req = httpRequest({ host: "127.0.0.1", port, path: "/api/hooks/faad1111-2222-3333-4444-555555555555/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", method: "POST" }, (res) => {
+          res.resume();
+          res.on("end", () => resolve());
+        });
+        req.on("error", reject);
+        req.end(JSON.stringify({ type: "agent_settled", aborted: false, sessionId: "sess-shutdown", cwd: t.root, contextUsage: { tokens: 4200, contextWindow: 10000 } }));
+      });
+      expect(existsSync(t.contextFile)).toBe(false);
+      await daemon.stopAll();
+      expect(existsSync(t.contextFile)).toBe(true);
+      const doc = JSON.parse(readFileSync(t.contextFile, "utf8")) as { sessions: Record<string, { usage: { totalTokens: number } }> };
+      expect(doc.sessions["sess-shutdown"]?.usage.totalTokens).toBe(4200);
+    } finally {
+      await daemon.close();
+      rmSync(t.root, { recursive: true, force: true });
+    }
+  });
+
+  it("updates memory synchronously and debounces the atomic sidecar write by 500ms, flushing pending updates before returning", async () => {
+    const t = contextRoot();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const waitForFile = async (file: string) => {
+      for (let i = 0; i < 200; i++) {
+        if (existsSync(file)) return;
+        await new Promise((r) => setImmediate(r));
+      }
+      throw new Error("context sidecar was not written");
+    };
+    try {
+      const store = createPiContextStore(t.contextFile);
+      const first = piContextUsage({ tokens: 1000, contextWindow: 10000 })!;
+      const second = piContextUsage({ tokens: 2500, contextWindow: 10000 })!;
+      const third = piContextUsage({ tokens: 3000, contextWindow: 10000 })!;
+      store.set("sess-1", first);
+      expect(store.get("sess-1")).toEqual(first);
+      expect(existsSync(t.contextFile)).toBe(false);
+      vi.advanceTimersByTime(400);
+      store.set("sess-1", second);
+      vi.advanceTimersByTime(400);
+      expect(existsSync(t.contextFile)).toBe(false);
+      vi.advanceTimersByTime(99);
+      expect(existsSync(t.contextFile)).toBe(false);
+      vi.advanceTimersByTime(1);
+      await waitForFile(t.contextFile);
+      const doc = JSON.parse(readFileSync(t.contextFile, "utf8")) as { sessions: Record<string, { usage: { totalTokens: number } }> };
+      expect(doc.sessions["sess-1"]?.usage.totalTokens).toBe(2500);
+      if (process.platform !== "win32") expect(statSync(t.contextFile).mode & 0o777).toBe(0o600);
+
+      store.set("sess-2", third);
+      await store.flush();
+      const flushed = JSON.parse(readFileSync(t.contextFile, "utf8")) as { sessions: Record<string, { usage: { totalTokens: number } }> };
+      expect(flushed.sessions["sess-2"]?.usage.totalTokens).toBe(3000);
+      if (process.platform !== "win32") expect(statSync(t.contextFile).mode & 0o777).toBe(0o600);
+    } finally {
+      vi.useRealTimers();
+      rmSync(t.root, { recursive: true, force: true });
+    }
+  });
+
   it("resolves built-in model context windows through --offline --list-models, caches them, and uses an isolated agent dir", async () => {
     const t = contextRoot();
     try {
@@ -889,6 +989,8 @@ describe("Pi context meter (GH-94)", () => {
         });
       const first = make();
       expect(first.hooks.parse({ type: "agent_settled", aborted: false, sessionId: id, cwd: t.root, contextUsage: { tokens: 5500, contextWindow: 10000 } })).toMatchObject({ kind: "Stop" });
+      expect(existsSync(t.contextFile)).toBe(false);
+      await first.flush();
       expect(existsSync(t.contextFile)).toBe(true);
       expect(readFileSync(t.contextFile, "utf8")).toContain(id);
 
@@ -917,6 +1019,7 @@ describe("Pi context meter (GH-94)", () => {
       const ref = { file, id, cwd: t.root };
       adapter.hooks.parse({ type: "agent_settled", aborted: false, sessionId: id, cwd: t.root, contextUsage: { tokens: 5000, contextWindow: 10000 } });
       expect((await adapter.transcript.reader!.context!(ref))?.totalTokens).toBe(5000);
+      await adapter.flush();
 
       // Intermediate mid-turn estimates (the old message_end context_usage payload) never overwrite the settled cache.
       adapter.hooks.parse({ type: "context_usage", sessionId: id, cwd: t.root, tokens: 100, contextWindow: 10000 });
@@ -928,6 +1031,7 @@ describe("Pi context meter (GH-94)", () => {
       // A settled session_compact event updates both memory and sidecar.
       adapter.hooks.parse({ type: "session_compact", sessionId: id, cwd: t.root, contextUsage: { tokens: 7000, contextWindow: 10000 } });
       expect((await adapter.transcript.reader!.context!(ref))?.totalTokens).toBe(7000);
+      await adapter.flush();
       const restarted = piAdapter({ agentDir: t.agentDir, contextFile: t.contextFile });
       expect((await restarted.transcript.reader!.context!(ref))?.totalTokens).toBe(7000);
     } finally {
@@ -950,6 +1054,7 @@ describe("Pi context meter (GH-94)", () => {
       expect(await adapter.transcript.reader!.context!(ref)).toBeUndefined();
       adapter.hooks.parse({ type: "session_start", reason: "resume", sessionId: id, cwd: t.root, contextUsage: { tokens: 500, contextWindow: 1000 } });
       expect((await adapter.transcript.reader!.context!(ref))?.totalTokens).toBe(500);
+      await adapter.flush();
       expect(() => JSON.parse(readFileSync(t.contextFile, "utf8"))).not.toThrow();
     } finally {
       rmSync(t.root, { recursive: true, force: true });

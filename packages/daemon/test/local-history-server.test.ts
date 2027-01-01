@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -8,6 +8,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import type { ServerMessage } from "@agent-deck/protocol";
 import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@agent-deck/protocol";
+import { FS_WRITE_MAX_BYTES } from "../src/area-files.ts";
 import { createDaemon } from "../src/server.ts";
 
 const token = "t0ken-for-tests_abcdefghijklmnopqrstuvwxyz0";
@@ -37,8 +38,12 @@ describe("local history over the wire", () => {
   it("fs.write stores the replaced content; list, read, rename, create, delete work; restore snapshots first", async () => {
     const file = join(root, "a.txt");
     writeFileSync(file, "one");
+    if (process.platform !== "win32") chmodSync(file, 0o640);
+    const inoBefore = statSync(file).ino;
     const c = await client();
-    await c.request({ type: "fs.write", path: file, content: "two" });
+    expect(await c.request({ type: "fs.write", path: file, content: "two" })).toMatchObject({ type: "reply", result: { mtime: expect.any(Number) } });
+    expect(statSync(file).ino).toBe(inoBefore);
+    if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o640);
     const l = (await c.request({ type: "history.list", path: file })).result.entries;
     expect(l).toMatchObject([{ reason: "save", size: 3 }]);
     expect((await c.request({ type: "history.read", path: file, id: l[0].id })).result.content).toBe("one");
@@ -59,6 +64,30 @@ describe("local history over the wire", () => {
     expect(await c.request({ type: "history.read", path: file, id: named.id })).toMatchObject({ code: "not_found" });
     expect(await c.request({ type: "history.restore", path: file, id: l[0].id, baseMtime: 1 })).toMatchObject({ code: "conflict" });
     c.ws.close();
+  });
+
+  it("fs.write accepts exactly 32 MiB and rejects 32 MiB + 1 with too_large without touching the original file or history", async () => {
+    const dir = join(root, "write-limit");
+    mkdirSync(dir);
+    const file = join(dir, "big.txt");
+    writeFileSync(file, "original");
+    const c = await client();
+    try {
+      const exact = "a".repeat(FS_WRITE_MAX_BYTES);
+      const ok = await c.request({ type: "fs.write", path: file, content: exact });
+      expect(ok).toMatchObject({ type: "reply", result: { mtime: expect.any(Number) } });
+      expect(statSync(file).size).toBe(FS_WRITE_MAX_BYTES);
+      expect(readFileSync(file, "utf8") === exact).toBe(true);
+      const historyBefore = (await c.request({ type: "history.list", path: file })).result.entries.length;
+      const tooBig = "b".repeat(FS_WRITE_MAX_BYTES + 1);
+      const rejected = await c.request({ type: "fs.write", path: file, content: tooBig });
+      expect(rejected).toMatchObject({ type: "error", code: "too_large" });
+      expect(statSync(file).size).toBe(FS_WRITE_MAX_BYTES);
+      expect(readFileSync(file, "utf8") === exact).toBe(true);
+      expect((await c.request({ type: "history.list", path: file })).result.entries.length).toBe(historyBefore);
+    } finally {
+      c.ws.close();
+    }
   });
 
   it("fs.rename with replace over a text file snapshots it with reason paste", async () => {

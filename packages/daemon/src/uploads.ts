@@ -2,7 +2,7 @@
 import { DRAFT_TOKEN } from "@agent-deck/protocol";
 import { randomUUID } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
-import { lstat, readdir, rm, unlink } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, win32 } from "node:path";
 import { configDir } from "./token.ts";
@@ -12,6 +12,18 @@ export const SESSION_DIR = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 export const DRAFT_TTL_MS = 24 * 3600_000;
 export const ORPHAN_AGE_MS = 24 * 3600_000;
 export const MAX_DRAFTS = 1000;
+
+/** Exact decoded byte count of a standard base64 string, computed from its length before allocating a Buffer. */
+export function decodedBase64Bytes(data: string): number {
+  const len = data.length;
+  if (len === 0) return 0;
+  const padding = len >= 2 && data.endsWith("==") ? 2 : len >= 1 && data.endsWith("=") ? 1 : 0;
+  const bytes = Math.floor((len * 3) / 4) - padding;
+  return bytes > 0 ? bytes : 0;
+}
+
+/** A safe file name inside the upload folder: no path climbing, no leading dots. */
+const uploadFileName = (name: string) => basename(name).replace(/^\.+/, "") || "file";
 
 /** Default parent: %LOCALAPPDATA%\agent-deck\uploads on Windows (configDir()/uploads without it), configDir()/uploads elsewhere. */
 export function defaultUploadsDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, config: string = configDir(env, platform)): string {
@@ -34,6 +46,23 @@ export function createUploads(o: { dir?: string; now?: () => number; uid?: numbe
   const open = (dir: string) => {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     verify(dir);
+    return dir;
+  };
+  /** Async mirror of verify (same no-symlink, owner and 0700 checks) for the upload write path. */
+  const verifyAsync = async (path: string) => {
+    const st = await lstat(path);
+    if (!st.isDirectory() || st.isSymbolicLink()) throw new Error(`not a plain directory: ${path}`);
+    if (uid !== undefined && st.uid !== uid) throw new Error(`not owned by this user: ${path}`);
+    await chmod(path, 0o700);
+  };
+  const dirForAsync = async (id: string) => {
+    const dir = check(id);
+    try {
+      await mkdir(dir, { mode: 0o700 });
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    }
+    await verifyAsync(dir);
     return dir;
   };
   const parent = (() => {
@@ -70,8 +99,15 @@ export function createUploads(o: { dir?: string; now?: () => number; uid?: numbe
     store(id: string, name: string, data: Buffer): string {
       const dir = this.dirFor(id);
       // basename: the name must not climb out of the upload folder.
-      const file = join(mkdtempSync(join(dir, "u-")), basename(name).replace(/^\.+/, "") || "file");
+      const file = join(mkdtempSync(join(dir, "u-")), uploadFileName(name));
       writeFileSync(file, data, { mode: 0o600 });
+      return file;
+    },
+    /** Async store with the same path and permission checks as `store` (fs.upload keeps the event loop free). */
+    async storeAsync(id: string, name: string, data: Buffer): Promise<string> {
+      const dir = await dirForAsync(id);
+      const file = join(await mkdtemp(join(dir, "u-")), uploadFileName(name));
+      await writeFile(file, data, { mode: 0o600 });
       return file;
     },
     /** The id behind a draft token, made on first use. Synchronous: concurrent uploads of one attach share the id. */

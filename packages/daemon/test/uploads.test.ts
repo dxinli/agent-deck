@@ -1,11 +1,15 @@
 // @module-tag user-visible
 // @module-tag regression
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
-import { describe, expect, it } from "vitest";
+import WebSocket from "ws";
+import { MAX_UPLOAD_BYTES, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@agent-deck/protocol";
+import { describe, expect, it, vi } from "vitest";
+import { createDaemon } from "../src/server.ts";
 import { configDir } from "../src/token.ts";
-import { createUploads, defaultUploadsDir } from "../src/uploads.ts";
+import { createUploads, decodedBase64Bytes, defaultUploadsDir } from "../src/uploads.ts";
 
 const posix = process.platform !== "win32";
 const tmp = () => mkdtempSync(join(tmpdir(), "uploads-test-"));
@@ -50,6 +54,35 @@ describe("uploads", () => {
     for (const id of ["../x", ID_A.toUpperCase(), "", "..", `${ID_A}/..`]) expect(() => up.dirFor(id)).toThrow();
     expect(() => up.store("../x", "a", Buffer.alloc(0))).toThrow();
     expect(existsSync(join(dir, "..", "x"))).toBe(false);
+  });
+
+  it("decodedBase64Bytes matches the decoded length of valid base64 from its encoded length alone", () => {
+    for (const n of [0, 1, 2, 3, 4, 5, 100]) {
+      const buf = Buffer.alloc(n, n % 251);
+      const b64 = buf.toString("base64");
+      expect(decodedBase64Bytes(b64)).toBe(buf.length);
+      expect(decodedBase64Bytes(b64.replace(/=+$/, ""))).toBe(buf.length);
+    }
+    expect(decodedBase64Bytes("")).toBe(0);
+  });
+
+  it("storeAsync writes with the same path and permission checks as store", async () => {
+    const dir = join(tmp(), "p");
+    const up = createUploads({ dir });
+    const file = await up.storeAsync(ID_A, "../notes.txt", Buffer.from("hello"));
+    expect(file).toMatch(new RegExp(`notes\.txt$`));
+    expect(file.includes(`${ID_A}`)).toBe(true);
+    expect(readFileSync(file, "utf8")).toBe("hello");
+    await expect(up.storeAsync("../x", "a", Buffer.from("x"))).rejects.toThrow();
+    if (posix) {
+      expect(lstatSync(join(dir, ID_A)).mode & 0o777).toBe(0o700);
+      expect(lstatSync(file).mode & 0o777).toBe(0o600);
+      const target = join(tmp(), "target");
+      mkdirSync(target);
+      symlinkSync(target, join(dir, ID_B));
+      await expect(up.storeAsync(ID_B, "a", Buffer.from("x"))).rejects.toThrow();
+      expect(existsSync(join(target, "a"))).toBe(false);
+    }
   });
 
   it("store keeps the name under u-XXXXXX in the session folder", () => {
@@ -189,6 +222,74 @@ describe("uploads", () => {
     const t = new Date(Date.now() - 48 * 3600_000);
     for (const p of [f, join(f, ".."), join(f, "..", "..")]) utimesSync(p, t, t);
     expect(await up.sweep((i) => up.hasDraftId(i))).toEqual([]);
+  });
+});
+
+describe("fs.upload over the wire", () => {
+  it("stores a legal upload asynchronously and rejects over 20 MiB from the base64 length without decoding it", async () => {
+    const root = tmp();
+    const uploadDir = join(root, "uploads");
+    const token = "uploads-test-token-abcdefghijklmnop";
+    const daemon = createDaemon({
+      webRoot: root,
+      roots: [root],
+      token,
+      uploadDir,
+      uploadSweepMs: 0,
+      privateDir: join(root, "private"),
+      historyDir: join(root, "history"),
+      claudeDir: join(root, "claude"),
+      codexHome: join(root, "codex"),
+      piAgentDir: join(root, "pi"),
+    });
+    await new Promise<void>((resolve) => daemon.listen(0, "127.0.0.1", resolve));
+    const port = (daemon.address() as AddressInfo).port;
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}${token}`], { origin: `http://127.0.0.1:${port}` });
+    await new Promise<void>((resolve, reject) => {
+      ws.once("open", () => resolve());
+      ws.once("error", reject);
+    });
+    const request = (msg: object) =>
+      new Promise<any>((resolve) => {
+        const reqId = Math.random().toString(36).slice(2);
+        const on = (data: WebSocket.RawData) => {
+          const m = JSON.parse(String(data)) as { reqId?: string; type?: string };
+          if (m.reqId !== reqId || (m.type !== "reply" && m.type !== "error")) return;
+          ws.off("message", on);
+          resolve(m);
+        };
+        ws.on("message", on);
+        ws.send(JSON.stringify({ ...msg, reqId }));
+      });
+    try {
+      const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+      const uploaded = await request({ type: "fs.upload", draft: "b".repeat(64), name: "shot.png", data: png.toString("base64") });
+      expect(uploaded).toMatchObject({ type: "reply" });
+      const file = uploaded.result.path as string;
+      expect(readFileSync(file)).toEqual(png);
+      expect(file.startsWith(uploadDir)).toBe(true);
+      if (posix) expect(lstatSync(file).mode & 0o777).toBe(0o600);
+
+      const huge = "A".repeat(Math.ceil(((MAX_UPLOAD_BYTES + 1) * 4) / 3));
+      const calls: unknown[][] = [];
+      const original = Buffer.from;
+      const spy = vi.spyOn(Buffer, "from").mockImplementation(((...args: unknown[]) => {
+        calls.push(args);
+        return (original as (...a: unknown[]) => Buffer)(...args);
+      }) as unknown as typeof Buffer.from);
+      try {
+        const rejected = await request({ type: "fs.upload", draft: "c".repeat(64), name: "huge.bin", data: huge });
+        expect(rejected).toMatchObject({ type: "error", code: "too_large" });
+        expect(calls.some((a) => a[1] === "base64")).toBe(false);
+      } finally {
+        spy.mockRestore();
+      }
+    } finally {
+      ws.close();
+      await daemon.stopAll();
+      daemon.close();
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 
