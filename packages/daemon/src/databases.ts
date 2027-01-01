@@ -136,8 +136,9 @@ export async function defaultProbe(host: string, port: number, opts: DatabasePro
       socket.once("error", () => {});
       socket.once("close", () => {});
     };
-    // PostgreSQL: SSLRequest (length 8, code 80877103) -> single 'S' or 'N'.
-    attempt("postgres", (s) => s.write(Buffer.from([0, 0, 0, 8, 0x04, 0xd2, 0x16, 0x2f])), (_s, b) => (b.length >= 1 && (b[0] === 0x53 || b[0] === 0x4e) ? "postgres" : undefined));
+    // PostgreSQL: SSLRequest (length 8, code 80877103) -> exactly one byte 'S' or 'N'.
+    // A longer reply (e.g. an SSH banner starting with 'S') is not PostgreSQL.
+    attempt("postgres", (s) => s.write(Buffer.from([0, 0, 0, 8, 0x04, 0xd2, 0x16, 0x2f])), (_s, b) => (b.length === 1 && (b[0] === 0x53 || b[0] === 0x4e) ? "postgres" : undefined));
     // MySQL / MariaDB: unsolicited server greeting (header seq 0, protocol version 10).
     attempt("mysql", () => {}, (_s, b) => (b.length >= 5 && b[3] === 0 && b[4] === 0x0a ? "mysql" : undefined));
     // Redis: inline PING -> +PONG.
@@ -491,6 +492,16 @@ function loopbackTarget(host: string, port: number): { host: string; port: numbe
   return { host: host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host, port };
 }
 
+/** Host listeners on a port a running Docker container already publishes are the same service (also across ::1 / 127.0.0.1 wildcard mappings). */
+function isDockerPublished(docker: DockerScanDetail[], source: DatabaseSource): boolean {
+  const isLoopback = (host: string) => host === "127.0.0.1" || host === "::1";
+  return docker.some(
+    (item) =>
+      item.kind === source.kind &&
+      item.published.some((p) => p.port === source.port && (p.host === source.host || (isLoopback(p.host) && isLoopback(source.host)))),
+  );
+}
+
 /** The actual target of a source right now: live Docker published port or host listener; undefined when unavailable. */
 export async function resolveSourceTarget(
   env: Pick<DatabasesEnvironment, "hostProbe" | "probe" | "dockerExec">,
@@ -558,7 +569,8 @@ async function scanMachineDetailed(env: Pick<DatabasesEnvironment, "hostProbe" |
   ]);
   found.sort((a, b) => a.kind.localeCompare(b.kind) || a.port - b.port);
   const dSources = docker.sources.map((item) => item.source);
-  const sources = dedupe([...dSources, ...found]);
+  const hostSources = found.filter((source) => !isDockerPublished(docker.sources, source));
+  const sources = dedupe([...dSources, ...hostSources]);
   return { state: { status: "ok", platform: result.platform, sources, docker: docker.docker }, sources, docker: docker.sources };
 }
 

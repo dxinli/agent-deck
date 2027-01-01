@@ -975,6 +975,38 @@ describe("databases.list", () => {
     await d.close();
   });
 
+  it("avoids duplicate host entries when Docker publishes on IPv6 loopback and the host probe sees ::1", async () => {
+    const docker = fakeDocker([
+      {
+        name: "mariadb",
+        image: "mariadb:11",
+        ports: { "3306/tcp": [{ HostIp: "0.0.0.0", HostPort: "3306" }, { HostIp: "::", HostPort: "3306" }] },
+        env: ["MARIADB_ROOT_PASSWORD=secret"],
+      },
+    ]);
+    const d = daemon({
+      hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [{ host: "::1", port: 3306 }] }),
+      probe: async () => "mysql",
+      dockerExec: docker.exec,
+    });
+    const req = await client(d);
+    const reply = await req({ type: "databases.list" });
+    if (reply.type !== "reply") throw new Error("expected a reply");
+    expect((reply.result as DatabasesListResult).machine.sources).toEqual([
+      expect.objectContaining({
+        key: "docker:mariadb",
+        kind: "mysql",
+        status: "reachable",
+        host: "127.0.0.1",
+        port: 3306,
+        address: "127.0.0.1:3306",
+        hasPassword: true,
+        credentialSource: "MARIADB_ROOT_PASSWORD",
+      }),
+    ]);
+    await d.close();
+  });
+
   it("uses the documented env prefixes to identify a container and its password", async () => {
     for (const [env, kind] of [
       [["POSTGRES_HOST_AUTH_METHOD=scram-sha-256"], "postgres"],
@@ -1050,7 +1082,7 @@ describe("databases.list", () => {
     await d.close();
   });
 
-  it("identifies PostgreSQL, MySQL, Redis, MongoDB and RabbitMQ listeners by protocol handshake and omits non-databases", async () => {
+  it("identifies PostgreSQL, MySQL, Redis, MongoDB and RabbitMQ listeners by protocol handshake and omits non-databases including SSH", async () => {
     const servers: Server[] = [];
     const listen = async (onConnect: (socket: Socket) => void) => {
       const server = createServer((socket) => {
@@ -1092,8 +1124,9 @@ describe("databases.list", () => {
     });
     const rabbit = await listen((socket) => socket.write(Buffer.from([0x41, 0x4d, 0x51, 0x50, 0x00, 0x00, 0x09, 0x01])));
     const http = await listen((socket) => socket.once("data", () => socket.end("HTTP/1.1 400 Bad Request\r\n\r\n")));
+    const ssh = await listen((socket) => socket.write("SSH-2.0-OpenSSH_9.6\r\n"));
     const silent = await listen(() => {});
-    const ports = [pg, mysql, redis, mongo, rabbit, http, silent];
+    const ports = [pg, mysql, redis, mongo, rabbit, http, silent, ssh];
     const d = daemon({ hostProbe: async () => ({ status: "supported", platform: "linux", listeners: ports.map((port) => ({ host: "127.0.0.1", port })) }) });
     const req = await client(d);
     const reply = await req({ type: "databases.list" });
@@ -1102,6 +1135,7 @@ describe("databases.list", () => {
     const result = reply.result as { machine: { status: string; sources: { key: string; kind: string; status: string; host: string; port: number; address: string }[] }; projects: { status: string; sources: unknown[] } };
     expect(result.machine.status).toBe("ok");
     expect(result.machine.sources.map((s) => s.kind).sort()).toEqual(["mongodb", "mysql", "postgres", "rabbitmq", "redis"]);
+    expect(result.machine.sources.some((s) => s.port === ssh)).toBe(false);
     for (const [kind, port] of [["postgres", pg], ["mysql", mysql], ["redis", redis], ["mongodb", mongo], ["rabbitmq", rabbit]] as const) {
       expect(result.machine.sources).toContainEqual({ key: `host:${kind}:${port}`, kind, status: "reachable", host: "127.0.0.1", port, address: `127.0.0.1:${port}` });
     }

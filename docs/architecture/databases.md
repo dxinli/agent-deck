@@ -13,13 +13,14 @@
 
 ### Machine（Hub 本机）
 
-- **宿主服务**：扫描 Linux 监听端口，对有界候选做协议握手确认；只列 TCP 可达服务。
-  - PostgreSQL：发 `SSLRequest`，看回 `S`/`N`。
+- **宿主服务**：扫描 Linux `/proc/net/tcp{,6}` 监听端口（不查进程、不找安装路径），对有界候选做协议握手确认；只列 TCP 可达服务。
+  - PostgreSQL：发 `SSLRequest`，只接受恰好单字节 `S`/`N`（避免把以 `S` 开头的 SSH banner 等误判为 PostgreSQL）。
   - MySQL/MariaDB：看 server greeting。
   - Redis：发 `PING`，看 `+PONG`。
   - MongoDB：发 `hello`/`isMaster`。
   - RabbitMQ：看 `AMQP` 头。
   - 单次超时 300–500ms，并发有上限；只开 Unix socket 的库不列。
+  - 运行中的 Docker 容器已发布到宿主机的 loopback 端口不再重复列为宿主服务（宿主探测把 IPv6 通配映射为 `::1`、Docker 使用 `127.0.0.1` 时也按同一服务处理）。
   - 不自动读系统配置里的密码，凭据由用户在 DBX 填；只有恰好一个 Project 配置按同 kind + 同 port 匹配时才提示可从该配置取凭据，多个匹配不猜。
 - **Docker**：`docker ps` / `docker inspect` 读取容器、compose labels、环境变量和端口映射。
   - 只读 `docker ps --filter status=running` 列出的运行中容器；单个容器 inspect 失败只记 warning，不中断整个 Machine 扫描。
