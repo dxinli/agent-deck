@@ -555,3 +555,109 @@ describe("tui.image through the area for Codex", () => {
     expect(await call("tui.image", { sessionId: id, n: 2 })).toMatchObject([{ type: "error", code: "not_found" }]);
   });
 });
+
+/** A fake tmux runner whose capture-pane answers are held until the test releases each snapshot gate. */
+const gatedAreaSnapshots = () => {
+  const gates: { argv: string[]; release: () => void }[] = [];
+  let gated = false;
+  const run: TmuxRunner = async (argv) => {
+    if (argv.includes("capture-pane")) {
+      if (gated) await new Promise<void>((resolve) => gates.push({ argv, release: resolve }));
+      return { status: 0, stdout: "", stderr: "" };
+    }
+    const template = argv[argv.length - 1] ?? "";
+    if (template.includes("#{cursor_x}")) return { status: 0, stdout: "0 0 1 0 0\n", stderr: "" };
+    if (template.includes("#{pane_width}")) return { status: 0, stdout: "120 36\n", stderr: "" };
+    if (argv.includes("display-message")) return { status: 0, stdout: "120 36 0  /tmp\n", stderr: "" };
+    if (argv[1] === "-V") return { status: 0, stdout: "tmux 3.4\n", stderr: "" };
+    return { status: 0, stdout: "", stderr: "" };
+  };
+  const gate = async (n: number) => {
+    while (gates.length < n) await Promise.resolve();
+    return gates[n - 1]!;
+  };
+  return { run, gates, arm: () => void (gated = true), gate };
+};
+
+describe("concurrent tui.attach through one connection", () => {
+  const startAttach = (area: ReturnType<typeof setup>["area"], sessionId: string, reqId: string) => {
+    const replies: ServerMessage[] = [];
+    const r: Respond = {
+      reply: (result) => void replies.push({ type: "reply", reqId, result }),
+      fail: (code, message) => void replies.push({ type: "error", reqId, code, message }),
+    };
+    const done = Promise.resolve((area.handlers["tui.attach"] as (m: never, r: Respond) => unknown)({ type: "tui.attach", reqId, sessionId } as never, r)).then(() => replies);
+    return { done, replies };
+  };
+
+  it("A→B sends one live stream and never doubles terminal.output", { tags: ["regression"] }, async () => {
+    const g = gatedAreaSnapshots();
+    const { tui, area, sent } = setup(g.run);
+    const created = await tui.create({ cwd: REAL, name: "demo" });
+    const sessionId = (created as { session: { id: string } }).session.id;
+    g.arm();
+    sent.length = 0;
+    const a = startAttach(area, sessionId, "1");
+    await g.gate(1);
+    const b = startAttach(area, sessionId, "2");
+    await g.gate(2);
+    // The newer snapshot resolves first; the older one wakes stale afterwards.
+    g.gates[1]!.release();
+    expect(await b.done).toEqual([]);
+    g.gates[0]!.release();
+    expect(await a.done).toEqual([]);
+    const results = sent.filter((m) => m.type === "tui.attach.result");
+    expect(results).toHaveLength(2);
+    for (const result of results) expect(result).toMatchObject({ type: "tui.attach.result", sessionId, terminalId: `tui:${sessionId}`, scrollback: expect.any(String), cols: 120, rows: 36 });
+    sent.length = 0;
+    tui.onFifoChunk(sessionId, Buffer.from("live\n"));
+    expect(sent).toEqual([{ type: "terminal.output", terminalId: `tui:${sessionId}`, data: Buffer.from("live\n").toString("base64") }]);
+  });
+
+  it("tui.detach during a pending attach stops the stream before and after it wakes", { tags: ["regression"] }, async () => {
+    const g = gatedAreaSnapshots();
+    const { tui, call, area, sent } = setup(g.run);
+    const created = await tui.create({ cwd: REAL, name: "demo" });
+    const sessionId = (created as { session: { id: string } }).session.id;
+    g.arm();
+    const a = startAttach(area, sessionId, "a1");
+    await g.gate(1);
+    await call("tui.detach", { sessionId });
+    sent.length = 0;
+    g.gates[0]!.release();
+    expect(await a.done).toContainEqual(expect.objectContaining({ type: "error", code: "session_not_found" }));
+    tui.onFifoChunk(sessionId, Buffer.from("late\n"));
+    expect(sent.filter((m) => m.type === "terminal.output")).toEqual([]);
+  });
+
+  it("connection close during a pending attach leaves no listener streaming to the closed socket", { tags: ["regression"] }, async () => {
+    const g = gatedAreaSnapshots();
+    const { tui, area, sent } = setup(g.run);
+    const created = await tui.create({ cwd: REAL, name: "demo" });
+    const sessionId = (created as { session: { id: string } }).session.id;
+    g.arm();
+    const a = startAttach(area, sessionId, "a1");
+    await g.gate(1);
+    area.close?.();
+    sent.length = 0;
+    g.gates[0]!.release();
+    expect(await a.done).toContainEqual(expect.objectContaining({ type: "error", code: "session_not_found" }));
+    tui.onFifoChunk(sessionId, Buffer.from("late\n"));
+    expect(sent.filter((m) => m.type === "terminal.output")).toEqual([]);
+    expect(sent.filter((m) => m.type === "tui.attach.result")).toEqual([]);
+  });
+
+  it("connection close detaches a live TUI terminal", async () => {
+    const { tui, call, area, sent } = setup(recording().run);
+    const created = await tui.create({ cwd: REAL, name: "demo" });
+    const sessionId = (created as { session: { id: string } }).session.id;
+    await call("tui.attach", { sessionId });
+    sent.length = 0;
+    tui.onFifoChunk(sessionId, Buffer.from("before\n"));
+    expect(sent.filter((m) => m.type === "terminal.output")).toHaveLength(1);
+    area.close?.();
+    sent.length = 0;
+    tui.onFifoChunk(sessionId, Buffer.from("after\n"));
+    expect(sent.filter((m) => m.type === "terminal.output")).toEqual([]);
+  });
+});

@@ -31,6 +31,29 @@ const recording = (stdout = "") => {
   return { calls, run };
 };
 
+/** A fake tmux runner whose capture-pane answers are held until the test releases each snapshot gate. */
+const gatedSnapshots = () => {
+  const gates: { argv: string[]; release: () => void }[] = [];
+  let gated = false;
+  const run: TmuxRunner = async (argv) => {
+    if (argv.includes("capture-pane")) {
+      if (gated) await new Promise<void>((resolve) => gates.push({ argv, release: resolve }));
+      return { status: 0, stdout: "", stderr: "" };
+    }
+    const template = argv[argv.length - 1] ?? "";
+    if (template.includes("#{cursor_x}")) return { status: 0, stdout: "0 0 1 0 0\n", stderr: "" };
+    if (template.includes("#{pane_width}")) return { status: 0, stdout: "120 36\n", stderr: "" };
+    if (argv.includes("display-message")) return { status: 0, stdout: "120 36 0  /tmp\n", stderr: "" };
+    if (argv[1] === "-V") return { status: 0, stdout: "tmux 3.4\n", stderr: "" };
+    return { status: 0, stdout: "", stderr: "" };
+  };
+  const gate = async (n: number) => {
+    while (gates.length < n) await Promise.resolve();
+    return gates[n - 1]!;
+  };
+  return { run, gates, arm: () => void (gated = true), gate };
+};
+
 const REAL = mkdtempSync(join(tmpdir(), "tui-real-"));
 const setup = (o: ClaudeTestManagerOptions = {}) => {
   const dir = mkdtempSync(join(tmpdir(), "tui-mgr-"));
@@ -854,5 +877,141 @@ describe("empty terminal rows disappear", { tags: ["regression"] }, () => {
     await new Promise((r) => setTimeout(r, 100));
     expect(mgr.list().map((r) => r.id)).toEqual([id]);
     expect(broadcasts.some((m) => m.type === "sessions.changed" && "deleted" in m)).toBe(false);
+  });
+});
+
+describe("concurrent attach atomic subscription replacement", () => {
+  const createdId = async (mgr: ReturnType<typeof setup>["mgr"]) => {
+    const created = await mgr.create({ cwd: REAL, name: "demo" });
+    return (created as { session: { id: string } }).session.id;
+  };
+  const b64 = (s: string) => Buffer.from(s).toString("base64");
+
+  it("A→B: only the latest attach stays live and output is never doubled", { tags: ["regression"] }, async () => {
+    const g = gatedSnapshots();
+    const { mgr, broadcasts } = setup({ run: g.run });
+    const id = await createdId(mgr);
+    g.arm();
+    const owner = {};
+    const first: string[] = [];
+    const second: string[] = [];
+    const a = mgr.attach(id, owner, { onOutput: (d) => first.push(d) });
+    await g.gate(1);
+    mgr.onFifoChunk(id, Buffer.from("held-a\n"));
+    const b = mgr.attach(id, owner, { onOutput: (d) => second.push(d) });
+    await g.gate(2);
+    g.gates[1]!.release();
+    const attachedB = await b;
+    expect(attachedB).toMatchObject({ scrollback: expect.any(String), cols: 120, rows: 36, flush: expect.any(Function) });
+    if (!("code" in attachedB)) attachedB.flush();
+    mgr.onFifoChunk(id, Buffer.from("live-1\n"));
+    expect(first).toEqual([]);
+    expect(second).toEqual([b64("live-1\n")]);
+    g.gates[0]!.release();
+    const attachedA = await a;
+    // The superseded attach still answers its protocol shape, but its listener is gone and its flush is a no-op.
+    expect(attachedA).toMatchObject({ scrollback: expect.any(String), cols: 120, rows: 36, flush: expect.any(Function) });
+    if (!("code" in attachedA)) attachedA.flush();
+    mgr.onFifoChunk(id, Buffer.from("live-2\n"));
+    expect(first).toEqual([]);
+    expect(second).toEqual([b64("live-1\n"), b64("live-2\n")]);
+    broadcasts.length = 0;
+    mgr.detach(id, owner);
+    mgr.onFifoChunk(id, Buffer.from("after-detach\n"));
+    expect(second).toHaveLength(2);
+    expect(first).toEqual([]);
+    expect(broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, attached: false }));
+  });
+
+  it("A→B→C: stale attaches waking after the latest commit never overwrite it", { tags: ["regression"] }, async () => {
+    const g = gatedSnapshots();
+    const { mgr } = setup({ run: g.run });
+    const id = await createdId(mgr);
+    g.arm();
+    const owner = {};
+    const seen = { a: [] as string[], b: [] as string[], c: [] as string[] };
+    const a = mgr.attach(id, owner, { onOutput: (d) => seen.a.push(d) });
+    await g.gate(1);
+    const b = mgr.attach(id, owner, { onOutput: (d) => seen.b.push(d) });
+    await g.gate(2);
+    const c = mgr.attach(id, owner, { onOutput: (d) => seen.c.push(d) });
+    await g.gate(3);
+    // The newest snapshot resolves first and becomes live; the older snapshots then wake up stale.
+    g.gates[2]!.release();
+    const attachedC = await c;
+    if (!("code" in attachedC)) attachedC.flush();
+    mgr.onFifoChunk(id, Buffer.from("live-1\n"));
+    g.gates[1]!.release();
+    const attachedB = await b;
+    if (!("code" in attachedB)) attachedB.flush();
+    g.gates[0]!.release();
+    const attachedA = await a;
+    if (!("code" in attachedA)) attachedA.flush();
+    mgr.onFifoChunk(id, Buffer.from("live-2\n"));
+    expect(seen).toEqual({ a: [], b: [], c: [b64("live-1\n"), b64("live-2\n")] });
+    mgr.detach(id, owner);
+    mgr.onFifoChunk(id, Buffer.from("never\n"));
+    expect(seen).toEqual({ a: [], b: [], c: [b64("live-1\n"), b64("live-2\n")] });
+  });
+
+  it("attach×detach during a pending snapshot: the waking attach cannot re-subscribe", { tags: ["regression"] }, async () => {
+    const g = gatedSnapshots();
+    const { mgr, broadcasts } = setup({ run: g.run });
+    const id = await createdId(mgr);
+    g.arm();
+    const owner = {};
+    const frames: string[] = [];
+    const a = mgr.attach(id, owner, { onOutput: (d) => frames.push(d) });
+    await g.gate(1);
+    broadcasts.length = 0;
+    mgr.detach(id, owner);
+    expect(broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, attached: false }));
+    g.gates[0]!.release();
+    const res = await a;
+    expect(res).toMatchObject({ code: "session_not_found" });
+    if (!("code" in res)) res.flush();
+    mgr.onFifoChunk(id, Buffer.from("after-detach\n"));
+    expect(frames).toEqual([]);
+    // A fresh attach after the cancelled one still works normally.
+    const d = mgr.attach(id, owner, { onOutput: (d) => frames.push(d) });
+    await g.gate(2);
+    g.gates[1]!.release();
+    const attachedD = await d;
+    if (!("code" in attachedD)) attachedD.flush();
+    mgr.onFifoChunk(id, Buffer.from("fresh\n"));
+    expect(frames).toEqual([b64("fresh\n")]);
+  });
+
+  it("attach×closeSession during a pending snapshot leaves the session exited with no listener", async () => {
+    const g = gatedSnapshots();
+    const { mgr, broadcasts } = setup({ run: g.run });
+    const id = await createdId(mgr);
+    g.arm();
+    const owner = {};
+    const frames: string[] = [];
+    const a = mgr.attach(id, owner, { onOutput: (d) => frames.push(d) });
+    await g.gate(1);
+    broadcasts.length = 0;
+    expect(await mgr.closeSession(id)).toMatchObject({ session: { id, state: "exited" } });
+    g.gates[0]!.release();
+    expect(await a).toMatchObject({ code: "session_not_found" });
+    mgr.onFifoChunk(id, Buffer.from("after-close\n"));
+    expect(frames).toEqual([]);
+    expect(broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, state: "exited", attached: false }));
+  });
+
+  it("attach×manager.close during a pending snapshot leaves no listener", async () => {
+    const g = gatedSnapshots();
+    const { mgr } = setup({ run: g.run });
+    const id = await createdId(mgr);
+    g.arm();
+    const owner = {};
+    const frames: string[] = [];
+    const a = mgr.attach(id, owner, { onOutput: (d) => frames.push(d) });
+    await g.gate(1);
+    mgr.close();
+    g.gates[0]!.release();
+    expect(await a).toMatchObject({ code: "session_not_found" });
+    expect(frames).toEqual([]);
   });
 });
