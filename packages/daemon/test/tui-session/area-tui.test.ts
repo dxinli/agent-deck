@@ -29,14 +29,18 @@ const hasBinary = (v: unknown, seen = new Set<unknown>()): boolean => {
 };
 
 /** A Codex adapter whose binary/preflight seams never touch a real codex (C11). */
-const codexAdapter = (codexHome: string, imageBases: string[] = []) =>
-  createCodexAdapter({
+const codexAdapter = (codexHome: string, imageBases: string[] = []) => {
+  let clock = 0;
+  return createCodexAdapter({
     codexHome,
     imageBases,
     codexBin: () => process.execPath,
     versionRun: async () => ({ status: 0, stdout: "codex-cli 0.179.0\n", stderr: "" }),
     featuresRun: async () => ({ status: 0, stdout: "hooks stable true\n", stderr: "" }),
+    // Tests write their rollout right after create; advance past the locate negative-cache window.
+    now: () => (clock += 10_000),
   });
+};
 
 const recording = (stdout = "") => {
   const calls: string[][] = [];

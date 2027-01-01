@@ -138,6 +138,8 @@ export type TuiRecord = {
   discoverSnapshot?: unknown;
   /** M2: the transcript stamp at the last change broadcast. */
   transcriptStamp?: string;
+  /** The last joint title fingerprint (transcript stamp + adapter title-source stamp) a title read ran for. */
+  titleFingerprint?: string;
   /** A transcript appeared or changed since this runtime started (the CLI has had a prompt/turn). */
   transcriptActivity?: boolean;
   /** M2: the last transcript.changed broadcast (rate limit). */
@@ -555,6 +557,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       if (tx.ownsPath(r.transcriptPath, r.cwd, r.cliSessionId)) return r.transcriptPath;
       r.transcriptPath = undefined;
       r.transcriptStamp = undefined;
+      r.titleFingerprint = undefined;
     }
     return tx.file(r.cwd, r.cliSessionId);
   };
@@ -738,6 +741,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     rec.cwd = cwd;
     rec.transcriptPath = undefined;
     rec.transcriptStamp = undefined;
+    rec.titleFingerprint = undefined;
     return true;
   };
 
@@ -759,6 +763,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     rec.cliSessionId = cliSessionId;
     rec.transcriptPath = undefined;
     rec.transcriptStamp = undefined;
+    rec.titleFingerprint = undefined;
     refreshDiscoverSnapshot(rec);
     const hadAdoptedTitle = !rec.userTitle && (rec.titleAdopted || rec.name !== defaultName(rec.cwd));
     rec.titleAdopted = false;
@@ -877,19 +882,31 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         broadcast({ type: "transcript.changed", sessionId: r.sessionId });
       }
     }
-    // A title may only come from this record's OWN transcript, never from a stale/other conversation's file. It is
-    // attempted even when the stamp did not change: a hookless /clear drift clears the stamp and the first prompt may
-    // already be in the new file (the reader's stamp cache makes the repeat cheap).
+    // A title may only come from this record's OWN transcript, never from a stale/other conversation's file. The
+    // joint fingerprint (transcript stamp + the adapter's external title-source stamp, e.g. Codex session_index
+    // mtime/size) skips repeated title reads while both are unchanged; resets clear the fingerprint so a /clear or
+    // /new drift still re-derives its title from the new file.
     const a = adapterOf(r.cli);
     const reader = a.transcript.reader;
     const conversationId = r.cliSessionId;
     if (reader && a.transcript.ownsPath(file, r.cwd, conversationId)) {
+      const ref = { file, id: conversationId, cwd: r.cwd };
+      let titleStamp = "";
       try {
-        const title = await reader.title({ file, id: conversationId, cwd: r.cwd });
-        // A /clear or /new may switch the conversation while the title read is in flight: the old thread's title must
-        // never land on the new thread.
-        if (r.cliSessionId === conversationId) adoptTitle(r, title);
+        titleStamp = reader.titleStamp?.(ref) ?? "";
       } catch {}
+      const joint = `${stamp}\0${titleStamp}`;
+      if (r.titleFingerprint !== joint) {
+        r.titleFingerprint = joint;
+        try {
+          const title = await reader.title(ref);
+          // A /clear or /new may switch the conversation while the title read is in flight: the old thread's title must
+          // never land on the new thread.
+          if (r.cliSessionId === conversationId && r.titleFingerprint === joint) adoptTitle(r, title);
+        } catch {
+          if (r.titleFingerprint === joint) r.titleFingerprint = undefined;
+        }
+      }
     }
   };
   /** An accepted hook schedules a check 250 ms later (the transcript is written just after the event). */
@@ -925,6 +942,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     if (found.transcriptPath && a.transcript.ownsPath(found.transcriptPath, rec.cwd, found.cliSessionId)) {
       rec.transcriptPath = resolve(found.transcriptPath);
       rec.transcriptStamp = undefined;
+      rec.titleFingerprint = undefined;
     }
   };
 
@@ -950,6 +968,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   /** A fresh runtime starts with the current stamp as its baseline: only writes from now on are "changed". */
   const baselineTranscript = (r: TuiRecord) => {
     r.transcriptStamp = undefined;
+    r.titleFingerprint = undefined;
     const file = r.transcriptPath ?? adapterOf(r.cli).transcript.file(r.cwd, r.cliSessionId);
     if (!file) return;
     try {
@@ -2546,6 +2565,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
           rec.titleAdopted = false;
           rec.transcriptPath = undefined;
           rec.transcriptStamp = undefined;
+          rec.titleFingerprint = undefined;
           if (hadAdoptedTitle) rec.name = defaultName(rec.cwd);
         }
         commit();
