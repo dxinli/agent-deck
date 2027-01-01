@@ -863,11 +863,12 @@ describe("Pi context meter (GH-94)", () => {
 
   it("updates memory synchronously and debounces the atomic sidecar write by 500ms, flushing pending updates before returning", async () => {
     const t = contextRoot();
+    const realSetTimeout = globalThis.setTimeout.bind(globalThis);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const waitForFile = async (file: string) => {
       for (let i = 0; i < 200; i++) {
         if (existsSync(file)) return;
-        await new Promise((r) => setImmediate(r));
+        await new Promise<void>((r) => realSetTimeout(r, 5));
       }
       throw new Error("context sidecar was not written");
     };
