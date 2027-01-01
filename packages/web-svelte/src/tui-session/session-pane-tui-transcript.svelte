@@ -45,7 +45,7 @@
   MediaContext.set((partId, index) =>
     client
       .request<TuiTranscriptMediaResult>({ type: "tui.transcriptMedia", sessionId, partId, index, ...(cwd !== undefined && { cwd }) })
-      .then((r) => r.url),
+      .then((r) => ({ url: r.url, bytes: r.size })),
   );
   // Load on mount and on every transcript.changed; a tick after the first merges (the user may have scrolled up).
   let loadedKey = "";

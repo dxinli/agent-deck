@@ -23,6 +23,7 @@ import type { CliAdapter, CliHookInstallation, CliHookState, CliResumeTarget, Cl
 import { hookIdleAtPrompt, hookTurnActive } from "../tui-hooks/state.ts";
 import { attachModeOf, outwardStateOf, phaseFromPersistedState, transitionLifecycle, type LifecyclePhase } from "./lifecycle.ts";
 import { tuiLog, tuiWarn } from "../tui-log.ts";
+import type { MediaLocator } from "../media.ts";
 
 /** One manager failure as the wire sees it (dispatch answers it via r.fail). */
 export type TuiManagerFailure = { code: string; message: string };
@@ -196,8 +197,12 @@ export type TuiManager = {
   /** The newest context window usage of one Session's conversation from the adapter reader's cache; fails `session_not_found`
    *  for an unknown record (and an external row without `cwd`); empty when the CLI reports no usage. */
   context(sessionId: string, cwd?: string): Promise<TuiContextResult | TuiManagerFailure>;
-  /** One transcript image a page omitted (partId + payload index); errors: `session_not_found`, `bad_request`, `not_found`. */
-  transcriptMedia(sessionId: string, partId: string, index: number, cwd?: string): Promise<{ mime: string; base64: string } | TuiManagerFailure>;
+  /** One transcript image a page omitted (partId + payload index); errors: `session_not_found`, `bad_request`, `not_found`.
+   *  `locator` names the read-only JSONL source for on-demand media reads after issuance. */
+  transcriptMedia(sessionId: string, partId: string, index: number, cwd?: string): Promise<{ mime: string; base64: string; locator?: MediaLocator } | TuiManagerFailure>;
+  /** Re-reads one transcript media payload from a locator issued earlier (`transcriptMedia`); read-only, undefined when the
+   *  transcript file or part is gone (CLI rotation/delete). */
+  transcriptMediaAt?(locator: MediaLocator): Promise<{ mime: string; base64: string } | undefined>;
   /** The pasted image file of a record's Claude Session (`[Image #N]`): `<base>/<slug>/<cliSessionId>/images/<N>.<ext>`,
    *  its canonical path and its images folder. Errors: `session_not_found`, `bad_request` (n), `not_found`. */
   image(sessionId: string, n: number, occurrence?: number): { path: string; root: string } | TuiManagerFailure;
@@ -2693,9 +2698,10 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
 
   /** One image of a transcript part that `transcriptOf` left out (`omittedImage` / `omitMedia`): the full payload from the
    *  transcript file. An external TUI row answers for its `cwd` like `transcriptOf`; nothing is written (C5). */
-  const transcriptMediaOf = async (sessionId: string, partId: string, index: number, cwd?: string): Promise<{ mime: string; base64: string } | TuiManagerFailure> => {
+  const transcriptMediaOf = async (sessionId: string, partId: string, index: number, cwd?: string): Promise<{ mime: string; base64: string; locator?: MediaLocator } | TuiManagerFailure> => {
     if (typeof partId !== "string" || !partId || partId.length > 200) return { code: "bad_request", message: "partId must be a non-empty string" };
     if (!Number.isInteger(index) || index < 0 || index > 1_000_000) return { code: "bad_request", message: "index must be a non-negative integer" };
+    const miss = { code: "not_found", message: `no image ${partId}#${index} for TUI session ${sessionId}` };
     const rec = record(sessionId);
     if (!rec) {
       if (dismissed.has(sessionId)) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
@@ -2703,20 +2709,37 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       const ext = externalRowOf(sessionId, cwd);
       if (ext && "noReader" in ext) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
       const hit = ext?.hit;
-      if (!hit) return { code: "not_found", message: `no image ${partId}#${index} for TUI session ${sessionId}` };
+      if (!hit) return miss;
       const found = await hit.reader.media({ file: hit.file, id: sessionId, cwd }, partId, index);
-      return found ?? { code: "not_found", message: `no image ${partId}#${index} for TUI session ${sessionId}` };
+      if (!found) return miss;
+      return { ...found, locator: { file: hit.file, cli: hit.a.id, transcriptId: sessionId, cwd, partId, index } };
     }
     const a = adapterOf(rec.cli);
     const reader = a.transcript.reader;
-    if (!reader) return { code: "not_found", message: `no image ${partId}#${index} for TUI session ${sessionId}` };
+    if (!reader) return miss;
     const file = resolveTranscriptPath(rec);
-    if (!file) return { code: "not_found", message: `no image ${partId}#${index} for TUI session ${sessionId}` };
+    if (!file) return miss;
     try {
       const found = await reader.media({ file, id: rec.cliSessionId, cwd: rec.cwd }, partId, index);
-      return found ?? { code: "not_found", message: `no image ${partId}#${index} for TUI session ${sessionId}` };
+      if (!found) return miss;
+      return { ...found, locator: { file, cli: rec.cli, transcriptId: rec.cliSessionId, cwd: rec.cwd, partId, index } };
     } catch {
-      return { code: "not_found", message: `no image ${partId}#${index} for TUI session ${sessionId}` };
+      return miss;
+    }
+  };
+
+  /** Re-reads one transcript media payload from its stored read-only locator (no record lookup needed: the JSONL path plus
+   *  part/media key is the source; a rotated/missing file simply yields undefined). */
+  const transcriptMediaAt = async (locator: MediaLocator): Promise<{ mime: string; base64: string } | undefined> => {
+    if (!locator || typeof locator !== "object") return undefined;
+    const { file, cli, transcriptId, cwd, partId, index } = locator;
+    if (typeof file !== "string" || !file || typeof cli !== "string" || typeof transcriptId !== "string" || typeof cwd !== "string" || typeof partId !== "string" || !partId || typeof index !== "number" || !Number.isInteger(index) || index < 0) return undefined;
+    const reader = adapters.get(cli as CliName)?.transcript.reader;
+    if (!reader) return undefined;
+    try {
+      return (await reader.media({ file, id: transcriptId, cwd }, partId, index)) ?? undefined;
+    } catch {
+      return undefined;
     }
   };
 
@@ -2897,6 +2920,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     prompts: promptsOf,
     context: contextOf,
     transcriptMedia: transcriptMediaOf,
+    transcriptMediaAt,
     image: imageOf,
     attachImage,
     hooksReady,
