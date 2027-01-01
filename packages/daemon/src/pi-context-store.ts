@@ -1,7 +1,8 @@
 // Daemon-owned sidecar of settled Pi context usage (GH-94; C5): keyed by CLI Session ID so an idle Pi Session keeps
 // its last settled context meter after a daemon restart. It lives in the daemon's config/state dir, never in Pi's
 // agent/session dir; the load tolerates a missing or corrupt file, and writes are atomic and bounded.
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { chmod, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { ContextUsage } from "@agent-deck/protocol";
 import { piContextUsage } from "./cli/pi-hooks.ts";
@@ -9,6 +10,8 @@ import { isObj } from "./pi-util.ts";
 
 const MAX_ENTRIES = 200;
 const MAX_ID_LEN = 200;
+/** Debounce window of the daemon-owned sidecar write (the hook hot path only updates memory). */
+const WRITE_DEBOUNCE_MS = 500;
 
 type StoredEntry = { usage: ContextUsage; updatedAt: number };
 
@@ -26,8 +29,10 @@ const normalizeUsage = (raw: unknown): ContextUsage | undefined => {
 export type PiContextStore = {
   /** The last settled usage of a CLI Session ID, or undefined. */
   get(sessionId: string): ContextUsage | undefined;
-  /** Records a settled usage in memory and atomically persists it; failures are swallowed (memory stays updated). */
+  /** Records a settled usage in memory and schedules a debounced atomic write; failures are swallowed (memory stays updated). */
   set(sessionId: string, usage: ContextUsage): void;
+  /** Forces any pending debounced snapshot to disk and resolves when it is persisted (graceful shutdown). */
+  flush(): Promise<void>;
 };
 
 export function createPiContextStore(file: string | undefined, o: { now?: () => number; maxEntries?: number } = {}): PiContextStore {
@@ -60,23 +65,53 @@ export function createPiContextStore(file: string | undefined, o: { now?: () => 
     prune();
   };
 
-  const save = () => {
+  let timer: NodeJS.Timeout | undefined;
+  let dirty = false;
+  let tail: Promise<void> = Promise.resolve();
+
+  const clearTimer = () => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  };
+
+  const writeSnapshot = async () => {
     if (!file) return;
-    prune();
     const tmp = `${file}.${process.pid}.tmp`;
     try {
-      mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+      prune();
+      await mkdir(dirname(file), { recursive: true, mode: 0o700 });
       const doc = { version: 1, sessions: Object.fromEntries([...entries].map(([id, e]) => [id, { usage: e.usage, updatedAt: e.updatedAt }])) };
-      writeFileSync(tmp, JSON.stringify(doc), { mode: 0o600 });
+      await writeFile(tmp, JSON.stringify(doc), { mode: 0o600 });
       try {
-        chmodSync(tmp, 0o600);
+        await chmod(tmp, 0o600);
       } catch {}
-      renameSync(tmp, file);
+      await rename(tmp, file);
     } catch {
       try {
-        rmSync(tmp, { force: true });
+        await rm(tmp, { force: true });
       } catch {}
     }
+  };
+
+  /** Serialized writes: an older snapshot never renames after a newer one. */
+  const enqueueWrite = (): Promise<void> => {
+    dirty = false;
+    const run = tail.then(writeSnapshot);
+    tail = run.then(() => undefined, () => undefined);
+    return run;
+  };
+
+  const schedule = () => {
+    if (!file) return;
+    dirty = true;
+    clearTimer();
+    timer = setTimeout(() => {
+      timer = undefined;
+      void enqueueWrite();
+    }, WRITE_DEBOUNCE_MS);
+    timer.unref?.();
   };
 
   load();
@@ -89,7 +124,16 @@ export function createPiContextStore(file: string | undefined, o: { now?: () => 
       if (!normalized) return;
       entries.delete(sessionId);
       entries.set(sessionId, { usage: normalized, updatedAt: now() });
-      save();
+      prune();
+      schedule();
+    },
+    flush: async () => {
+      for (;;) {
+        clearTimer();
+        if (dirty) await enqueueWrite();
+        else await tail;
+        if (!dirty) break;
+      }
     },
   };
 }

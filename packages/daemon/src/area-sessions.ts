@@ -11,7 +11,7 @@ import { searchTranscripts } from "./content-search.ts";
 import { MEDIA_CHUNK, MEDIA_TTL_MS } from "./media.ts";
 import { redact } from "./plugins.ts";
 import { trim } from "./projects.ts";
-import { SESSION_DIR } from "./uploads.ts";
+import { SESSION_DIR, decodedBase64Bytes } from "./uploads.ts";
 
 export type SessionsAreaContext = Pick<
   DaemonContext,
@@ -63,10 +63,12 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
       owner = uploads.ownerOfDraft(msg.draft);
       if (!owner) return typeof msg.draft === "string" && uploads.draftClaimed(msg.draft) ? r.fail("draft_claimed", "draft already used; use a new draft or the sessionId") : r.fail("bad_upload", "draft must be 64 hex characters");
     } else return r.fail("bad_upload", "sessionId or draft required; reload the page");
+    // Estimate the decoded size from the base64 length before allocating/decoding: an oversized upload fails fast.
+    if (decodedBase64Bytes(msg.data) > MAX_UPLOAD_BYTES) return r.fail("too_large", `larger than ${MAX_UPLOAD_BYTES} bytes: ${msg.name}`);
     const buf = Buffer.from(msg.data, "base64");
     if (buf.length > MAX_UPLOAD_BYTES) return r.fail("too_large", `larger than ${MAX_UPLOAD_BYTES} bytes: ${msg.name}`);
     try {
-      const path = uploads.store(owner, msg.name, buf);
+      const path = await uploads.storeAsync(owner, msg.name, buf);
       return r.reply({ path });
     } catch (err) {
       return r.fail("fs_error", String(err));

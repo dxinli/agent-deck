@@ -403,6 +403,15 @@ export function createDaemon(opts: {
       }),
     );
   if (!clis.length) throw new Error("createDaemon needs at least one CLI adapter");
+  /** Graceful shutdown: flush daemon-owned adapter sidecars (Pi context usage) before returning. */
+  const flushAdapters = async () => {
+    await Promise.all(
+      clis.map((a) => {
+        const flush = (a as CliAdapter & { flush?: () => Promise<void> }).flush;
+        return typeof flush === "function" ? Promise.resolve(flush.call(a)).catch(() => {}) : undefined;
+      }),
+    );
+  };
   /** The adapter for a CLI id (a row's `cli`); an absent/unknown id resolves to the registry's first adapter. */
   const cliFor = (id: CliName | undefined): CliAdapter => clis.find((a) => a.id === id) ?? clis[0]!;
   const adapterFor = (id: CliName | undefined): CliAdapter => cliFor(id);
@@ -1616,7 +1625,7 @@ export function createDaemon(opts: {
   let endpointStop: Promise<void> | undefined;
   const stopEndpoints = () => (endpointStop ??= databaseEndpoints.stopAll());
   void databaseEndpoints.rebuildSaved().catch((e: unknown) => console.error("databases: rebuilding Data endpoints failed:", e));
-  http.on("close", () => (workflowService?.stop(), void stopEndpoints().catch(() => {}), clearInterval(sleepTimer), addons?.close(), opts.keepAwake?.close(), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), tui.close(), mediaBlobs.clear()));
+  http.on("close", () => (workflowService?.stop(), void stopEndpoints().catch(() => {}), clearInterval(sleepTimer), addons?.close(), opts.keepAwake?.close(), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), tui.close(), replaceUndo.close(), void flushAdapters(), mediaBlobs.clear()));
   return Object.assign(http, {
     accept,
     /** The actual target of a Discovered source on this daemon (Side database relay, ADR-0048): resolved per connection. */
@@ -1632,6 +1641,8 @@ export function createDaemon(opts: {
       await stopEndpoints().catch((e) => console.error("databases: stopping Data endpoints failed:", e));
       await terminals.closeIn(() => true);
       tui.close();
+      replaceUndo.close();
+      await flushAdapters();
     },
     /** Closes every open connection (browser and attached Hub) without touching terminals or TUI sessions. */
     closeClients: () => {

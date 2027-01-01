@@ -156,20 +156,33 @@ export function splitLines(text: string): { body: string; end: string }[] {
 const joinLines = (lines: { body: string; end: string }[]) => lines.map((l) => l.body + l.end).join("");
 
 type UndoFile = { rel: string; file: string; before: Buffer; afterHash: string; lines: number };
-/** The last few applied replaces, for one undo each: bounded by count, total bytes and age. */
+/** The undo record store shared across connections; wrappers without their own timer may omit close. */
+export type ReplaceUndo = {
+  put(cwd: string, files: UndoFile[]): string | undefined;
+  take(id: string, cwd: string): { files: UndoFile[] } | undefined;
+  close?(): void;
+};
+/** Expired undo records are pruned on this cadence (records also prune on put/take). */
+const UNDO_PRUNE_MS = 5 * 60_000;
+
 export function createReplaceUndo(limits: Partial<ReplaceLimits> = {}, now: () => number = Date.now) {
   const lim = { ...REPLACE_LIMITS, ...limits };
   const records = new Map<string, { cwd: string; files: UndoFile[]; bytes: number; at: number }>();
   let n = 0;
   const prune = () => {
+    if (!records.size) return;
     for (const [id, r] of records) if (now() - r.at > lim.undoMs) records.delete(id);
-    let total = [...records.values()].reduce((s, r) => s + r.bytes, 0);
+    if (!records.size) return;
+    let total = 0;
+    for (const r of records.values()) total += r.bytes;
     for (const [id, r] of records) {
       if (records.size <= lim.undoRecords && total <= lim.undoBytes) break;
       records.delete(id);
       total -= r.bytes;
     }
   };
+  const timer = setInterval(prune, UNDO_PRUNE_MS);
+  timer.unref?.();
   return {
     /** The undo id, or undefined when the originals are over the byte limit. */
     put(cwd: string, files: UndoFile[]): string | undefined {
@@ -188,9 +201,12 @@ export function createReplaceUndo(limits: Partial<ReplaceLimits> = {}, now: () =
       records.delete(id);
       return r;
     },
+    /** Stops the periodic prune timer (daemon shutdown/tests). */
+    close(): void {
+      clearInterval(timer);
+    },
   };
 }
-export type ReplaceUndo = ReturnType<typeof createReplaceUndo>;
 
 type Opts = {
   /** The canonical path when `p` is inside the roots, else undefined. */
