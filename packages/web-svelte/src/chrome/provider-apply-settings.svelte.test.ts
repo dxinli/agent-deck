@@ -99,14 +99,39 @@ async function chooseFile(text: string, name = "settings.json") {
   await settle();
 }
 
+async function dropFile(id: string, text: string, name: string, type = "application/json") {
+  const picker = q(`${id}-picker`)!;
+  const file = new File([text], name, { type });
+  const event = new Event("drop", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "dataTransfer", { value: { files: [file] } });
+  picker.dispatchEvent(event);
+  await settle();
+}
+
 describe("Provider apply settings section", () => {
-  it("shows the Provider section with a Claude settings.json file input and a disabled Apply", () => {
+  it("shows the Provider section with a Claude settings file input and a disabled Apply", () => {
     setup();
     expect(q("settings-provider")).not.toBeNull();
     expect(q("settings-provider-claude")).not.toBeNull();
     expect(q("settings-provider-claude-file")).not.toBeNull();
+    expect(q("settings-provider-claude-file-picker")!.textContent).toContain("No file selected");
     expect(q<HTMLButtonElement>("settings-provider-claude-apply")!.disabled).toBe(true);
     expect(q("settings-provider-claude-preview")).toBeNull();
+  });
+
+  it("accepts a dropped file, shows its name and clears the selection with Remove", async () => {
+    const { request } = setup();
+    const text = JSON.stringify({ env: { A: "1" } });
+    await dropFile("settings-provider-claude-file", text, "settings.json");
+    await vi.waitFor(() => expect(q("settings-provider-claude-preview")).not.toBeNull());
+    expect(q("settings-provider-claude-filename")!.textContent).toBe("settings.json");
+    expect(request).toHaveBeenCalledWith({ type: "provider.preview", input: { cli: "claude", settings: text } });
+    q("settings-provider-claude-filename-clear")!.click();
+    await settle();
+    expect(q("settings-provider-claude-filename")).toBeNull();
+    expect(q("settings-provider-claude-preview")).toBeNull();
+    expect(q("settings-provider-claude-file-picker")!.textContent).toContain("No file selected");
+    expect(q<HTMLButtonElement>("settings-provider-claude-apply")!.disabled).toBe(true);
   });
 
   it("picks a settings.json, sends the preview request and renders the summary and redacted diff", async () => {
@@ -197,12 +222,13 @@ describe("Provider apply settings section", () => {
 });
 
 describe("Provider apply settings section: Codex", () => {
-  it("shows a Codex block with config.toml and optional catalog inputs and a disabled Apply", () => {
+  it("shows a Codex block with config.toml and optional Model catalog inputs and a disabled Apply", () => {
     setup();
     const codex = q("settings-provider-codex")!;
     expect(codex).not.toBeNull();
     expect(codex.textContent).toContain("config.toml");
-    expect(codex.textContent).toContain("cc-switch-model-catalog.json");
+    expect(codex.textContent).toContain("Model catalog");
+    expect(codex.textContent).not.toContain("cc-switch");
     expect(q("settings-provider-codex-config")).not.toBeNull();
     expect(q("settings-provider-codex-catalog")).not.toBeNull();
     expect(q<HTMLButtonElement>("settings-provider-codex-apply")!.disabled).toBe(true);
@@ -258,6 +284,18 @@ describe("Provider apply settings section: Codex", () => {
     await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
     expect(request.mock.calls[0]![0]).toEqual({ type: "provider.preview", input: { cli: "codex", config: CODEX_CONFIG, catalog: CODEX_CATALOG } });
     await vi.waitFor(() => expect(q("settings-provider-codex-preview")).not.toBeNull());
+  });
+
+  it("re-previews without the catalog after removing it", async () => {
+    const { request } = setup();
+    await chooseCodexConfig(CODEX_CONFIG);
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    await chooseCodexCatalog(CODEX_CATALOG);
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    q("settings-provider-codex-catalog-filename-clear")!.click();
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(3));
+    expect(request.mock.calls[2]![0]).toEqual({ type: "provider.preview", input: { cli: "codex", config: CODEX_CONFIG } });
+    expect(q("settings-provider-codex-catalog-filename")).toBeNull();
   });
 
   it("shows the daemon's Codex validation error and keeps Apply disabled", async () => {
