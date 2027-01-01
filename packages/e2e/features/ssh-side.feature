@@ -1,6 +1,6 @@
 # GH-546. A real sshd in a throwaway Debian container (support/ssh-host.ts, needs docker, ssh, ssh-keygen, ssh-keyscan, network for apt) and a
 # run-local ssh config (AGENT_DECK_SSH_CONFIG=<run>/ssh/config): the owner's ~/.ssh is never read or written. Settings › Sides › Add Side is the
-# only entry to handshake / check / install / start a Side (ADR-0048); Open project only picks ready Configured Sides. The container has a small CLI
+# only entry to handshake / check / install / start a Side (ADR-0048); Open project follows the Side selected in the sidebar. The container has a small CLI
 # stub (side.check --version + a TUI lifecycle marker/echo), not a real Claude login. Skips itself on Windows.
 Feature: Open a project on an SSH host
 

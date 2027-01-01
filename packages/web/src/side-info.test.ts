@@ -2,20 +2,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import type { SideInfo } from "@agent-deck/protocol";
-import { defaultTarget, fromMnt, fromWslUnc, kindsOf, loadSidebarSide, localHostname, localIsWindows, machineSideOf, SIDEBAR_SIDE_KEY, saveSidebarSide, sideKind, sideLookup, sideName, sideNameOf, sideStatus, sideTitle, usableSides } from "./side-info.ts";
-
-it("reads a WSL path written the Windows way as its distro's POSIX path", () => {
-  expect(fromWslUnc("\\\\wsl.localhost\\Ubuntu\\home\\me")).toEqual({ side: "wsl:Ubuntu", path: "/home/me" });
-  expect(fromWslUnc("\\\\wsl$\\Debian")).toEqual({ side: "wsl:Debian", path: "/" });
-  expect(fromWslUnc("C:\\Users")).toBeUndefined();
-});
-
-it("maps a /mnt drive folder to its Windows path", () => {
-  expect(fromMnt("/mnt/c/Users/me/proj")).toBe("C:\\Users\\me\\proj");
-  expect(fromMnt("/mnt/d")).toBe("D:\\");
-  expect(fromMnt("/mnt/data/x")).toBeUndefined();
-  expect(fromMnt("/home/me")).toBeUndefined();
-});
+import { loadSidebarSide, localHostname, machineSideOf, SIDEBAR_SIDE_KEY, saveSidebarSide, sideKind, sideLookup, sideStatus, sideTitle, usableSides } from "./side-info.ts";
 
 it("labels cwds only when there is more than one side", () => {
   const sides = [{ id: "local", label: "Windows", state: "ready" as const }, { id: "wsl:Ubuntu", label: "WSL: Ubuntu", state: "ready" as const }];
@@ -39,29 +26,12 @@ it("short badges: Docker or the container name, WSL counted on its own, local by
   expect([two.badge("/b")?.short, two.badge("/c")?.short, two.badge("/a")?.short]).toEqual(["dev", "api", "WSL"]);
   const linux = [{ id: "local", label: "Linux", state: "ready" as const }, dev];
   expect(sideLookup(linux, cwds).badge("/home/me")?.short).toBe("Hub");
-  expect([localIsWindows([local, wsl]), localIsWindows(linux)]).toEqual([true, false]);
 });
 
 const S = (id: string, label: string, state: SideInfo["state"] = "ready"): SideInfo => ({ id, label, state });
 
-it("splits sides into kinds and names them without the prefix", () => {
-  expect(["local", "wsl:Ubuntu", "docker:cui-node"].map(sideKind)).toEqual(["local", "wsl", "docker"]);
-  expect([sideName(S("docker:cui-node", "Docker: cui-node")), sideName(S("wsl:Ubuntu", "WSL: Ubuntu")), sideName(S("local", "Windows"))]).toEqual(["cui-node", "Ubuntu", "Windows"]);
-  const local = S("local", "Linux");
-  expect(kindsOf([local])).toEqual(["local"]);
-  expect(kindsOf([local], "down")).toEqual(["local", "docker"]);
-  expect(kindsOf([local, S("docker:a", "Docker: a"), S("docker:b", "Docker: b")])).toEqual(["local", "docker"]);
-  expect(kindsOf([local, S("docker:a", "Docker: a"), S("wsl:U", "WSL: U")])).toEqual(["local", "wsl", "docker"]);
-});
-
-it("picks the side a kind opens on: remembered, else a ready distro; never an unpicked container", () => {
-  const sides = [S("local", "Windows"), S("wsl:A", "WSL: A", "off"), S("wsl:B", "WSL: B"), S("docker:x", "Docker: x"), S("docker:y", "Docker: y", "off")];
-  expect(defaultTarget("wsl", sides, "wsl:A")?.id).toBe("wsl:A");
-  expect(defaultTarget("wsl", sides, "wsl:gone")?.id).toBe("wsl:B");
-  expect(defaultTarget("wsl", [S("local", "Windows"), S("wsl:A", "WSL: A", "off")])?.id).toBe("wsl:A");
-  expect(defaultTarget("docker", sides)).toBeUndefined();
-  expect(defaultTarget("docker", sides, "docker:y")?.id).toBe("docker:y");
-  expect(defaultTarget("docker", sides, "docker:gone")).toBeUndefined();
+it("derives the Side kind from its id", () => {
+  expect(["local", "wsl:Ubuntu", "docker:cui-node", "ssh:box"].map(sideKind)).toEqual(["local", "wsl", "docker", "ssh"]);
 });
 
 describe("sideStatus", () => {
@@ -92,25 +62,16 @@ describe("sideStatus", () => {
   });
 });
 
-it("SSH sides: kind, name, chip order, short badge (alias when several), opens on none until picked", () => {
-  expect(sideKind("ssh:box")).toBe("ssh");
-  expect(sideName(S("ssh:box", "SSH: box"))).toBe("box");
+it("SSH sides get the ssh kind and an alias short badge when several exist", () => {
   const local = S("local", "Linux");
-  expect(kindsOf([local, S("ssh:a", "SSH: a"), S("docker:d", "Docker: d"), S("wsl:U", "WSL: U")])).toEqual(["local", "wsl", "docker", "ssh"]);
-  expect(kindsOf([local], "ok")).toEqual(["local", "docker"]);
-  expect(kindsOf([local], undefined, true)).toEqual(["local", "ssh"]);
-  expect(kindsOf([local])).toEqual(["local"]);
   const sides = [local, S("ssh:a", "SSH: a", "off"), S("ssh:b", "SSH: b", "off")];
-  expect(defaultTarget("ssh", sides)).toBeUndefined();
-  expect(defaultTarget("ssh", sides, "ssh:b")?.id).toBe("ssh:b");
   const cwds = { "/a": "ssh:a" };
+  expect(sideKind("ssh:box")).toBe("ssh");
   expect(sideLookup([local, S("ssh:a", "SSH: a")], cwds).badge("/a")?.short).toBe("SSH");
   expect(sideLookup(sides, cwds).badge("/a")?.short).toBe("a");
   // GH-515: a custom name and icon apply to an SSH Side like any other.
   const l = sideLookup([local, S("ssh:a", "SSH: a")], cwds, { "ssh:a": { name: "Lab", icon: "🧪" } });
   expect(l.badge("/a")).toEqual({ label: "Lab", short: "Lab", icon: "🧪" });
-  expect(sideNameOf(S("ssh:a", "SSH: a"), { "ssh:a": { name: "Lab" } })).toBe("Lab");
-  expect(sideNameOf(S("ssh:a", "SSH: a"), {})).toBe("a");
 });
 
 it("a custom side name replaces label and short, the icon is returned, the Windows short form stays without a name (GH-515)", () => {
@@ -123,8 +84,6 @@ it("a custom side name replaces label and short, the icon is returned, the Windo
   expect(sideLookup(sides, cwds).badge("C:\\p")).toEqual({ label: "Hub", short: "Hub" });
   expect(sideTitle(sides[1]!, { "wsl:Ubuntu": { name: "Dev box" } })).toBe("Dev box");
   expect(sideTitle(sides[1]!, {})).toBe("WSL: Ubuntu");
-  expect(sideNameOf(sides[1]!, { "wsl:Ubuntu": { name: "Dev box" } })).toBe("Dev box");
-  expect(sideNameOf(sides[1]!, { "wsl:Ubuntu": { icon: "🐧" } })).toBe("Ubuntu");
 });
 
 describe("sideStatus", () => {
@@ -198,7 +157,7 @@ describe("machine Side resolution (ADR 0015)", () => {
 });
 
 describe("sidebar Side selector storage (ADR-0048)", () => {
-  it("defaults to this Hub, remembers the choice under its own key and never touches Open Project's side key", () => {
+  it("defaults to this Hub, remembers the choice under its own key and leaves the legacy Open project key untouched", () => {
     localStorage.clear();
     localStorage.setItem("agent-deck.side", "ssh:kept");
     expect(loadSidebarSide()).toBe("local");

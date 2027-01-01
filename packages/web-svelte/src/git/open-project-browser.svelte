@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The folder browser. `initial`: start value instead of the only root. `onTyped`: true when it took the typed value (another side's path).
+  // The folder browser: browse folders inside the allowlisted roots with type-ahead.
   import { onMount, untrack, type Snippet } from "svelte";
   import FolderIcon from "@lucide/svelte/icons/folder";
   import SearchIcon from "@lucide/svelte/icons/search";
@@ -24,12 +24,8 @@
     onPick: (cwd: string) => Promise<unknown>;
     onPickRecent?: (cwd: string) => Promise<unknown>;
     recent?: RecentProject[];
-    initial?: string;
-    onTyped?: (value: string) => boolean;
-    /** Shown above the footer for the typed value. */
-    hint?: Snippet<[string]>;
   };
-  let { input = $bindable(null), list, onPick, onPickRecent, recent = [], initial, onTyped, hint, footer, locked }: Props = $props();
+  let { input = $bindable(null), list, onPick, onPickRecent, recent = [], footer, locked }: Props = $props();
 
   /** Recent projects shown while nothing is typed; a typed name shows every match. */
   const RECENT_SHOWN = 5;
@@ -38,7 +34,7 @@
   type Row = { path: string; recent?: RecentProject; entry?: FsEntry };
 
   let roots = $state<FsEntry[]>();
-  let value = $state(untrack(() => initial ?? ""));
+  let value = $state("");
   let entries = $state<FsEntry[]>([]);
   // Undefined: follows the typing: nothing highlighted (Enter opens the listed folder itself), or the best matching folder.
   let picked = $state<number>();
@@ -68,8 +64,7 @@
       (r) => {
         roots = r;
         // One root: start inside it, so no absolute path needs typing.
-        if (initial) (toEnd = true), input?.focus();
-        else if (r.length === 1) (toEnd = true), (value = withSep(r[0]!.path));
+        if (r.length === 1) (toEnd = true), (value = withSep(r[0]!.path));
       },
       (e: Error) => (error = e.message),
     );
@@ -97,7 +92,6 @@
   // Typing a filter highlights the best matching folder, never a recent project.
   const selected = $derived(picked ?? (prefix ? rows.findIndex((r) => r.entry) : -1));
   const edit = (v: string) => {
-    if (onTyped?.(v)) return;
     value = v;
     picked = undefined;
     error = undefined;
@@ -230,7 +224,6 @@
   </ul>
   {#if roots && !rows.length}<p class="m-auto py-6 text-muted-foreground text-sm">{t("sidebar.op.noFolder", { prefix })}</p>{/if}
 </div>
-{@render hint?.(value)}
 {#if footer}
   {@render footer(dir)}
 {/if}

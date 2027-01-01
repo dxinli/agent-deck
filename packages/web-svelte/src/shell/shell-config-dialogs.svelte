@@ -56,6 +56,7 @@
     onPick: act.openProject,
     recent: app.conn.recentProjects,
     sides: app.conn.sides,
+    side: app.conn.sidebarSide,
     sideOf: app.conn.sideOf.sideOf,
   }}
 />

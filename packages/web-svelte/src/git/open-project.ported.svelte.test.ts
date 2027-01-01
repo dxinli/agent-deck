@@ -97,7 +97,7 @@ it("recent-row path and meta text use the muted token (4.5:1), not the icon-only
   for (const s of text) expect(s.className).toContain("text-muted-foreground");
 });
 
-describe("side chooser", () => {
+describe("Side comes from the sidebar", () => {
   const S = (id: string, label: string, state: SideInfo["state"] = "ready", more: Partial<SideInfo> = {}): SideInfo => ({ id, label, state, ...more });
   const winTree: Record<string, string[]> = { "C:\\Users\\me": ["proj"], "C:\\Users\\me\\proj": [] };
   const sideList = vi.fn(async (path?: string, side?: string): Promise<FsEntry[]> => {
@@ -105,7 +105,7 @@ describe("side chooser", () => {
     if (!path) return [{ name: "C:\\Users\\me", path: "C:\\Users\\me", isDir: true }];
     return (winTree[path] ?? []).map((name) => ({ name, path: `${path}\\${name}`, isDir: true }));
   });
-  const sideOf = (c: string) => (c.startsWith("/") ? "wsl:Ubuntu" : "local");
+  const sideOf = (c: string) => (c.startsWith("/wsl") ? "wsl:Ubuntu" : "local");
   async function renderSides(s: SideInfo[], over: Record<string, unknown> = {}) {
     localStorage.clear();
     const onPick = vi.fn(async (_cwd: string, _side?: string) => {});
@@ -117,84 +117,40 @@ describe("side chooser", () => {
       root!.render(OpenProjectDialog, { open: true, onOpenChange: () => {}, list: sideList, onPick, sides: s, recent: [], sideOf, ...over }),
     );
     const input = () => document.querySelector<HTMLInputElement>('[data-testid="folder-input"]');
-    const select = () => document.querySelector<HTMLSelectElement>('[data-testid="open-project-side-select"]')!;
-    const options = () => [...select().options].map((o) => [o.value, collapse(o.textContent)]);
-    const choose = (id: string) =>
-      act(async () => {
-        select().value = id;
-        select().dispatchEvent(new Event("change", { bubbles: true }));
-      });
-    const type = (v: string) =>
-      act(async () => {
-        const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
-        set.call(input(), v);
-        input()!.dispatchEvent(new Event("input", { bubbles: true }));
-      });
     const click = (el: HTMLElement) => act(async () => el.click());
-    return { input, select, options, choose, type, click, onPick };
+    return { input, click, onPick };
   }
 
-  it("offers Hub and ready Configured Sides only; off, missing or blocked Sides are absent; no Manage Sides entry", async () => {
-    const { select, options } = await renderSides([
-      S("local", "Windows", "ready", { hostname: "hubbox" }),
-      S("wsl:Ubuntu", "WSL: Ubuntu"),
-      S("wsl:Off", "WSL: Off", "off"),
-      { ...S("docker:dev", "Docker: dev", "off"), missing: true },
-      S("ssh:blocked", "SSH: blocked", "ready", { blocked: { reason: "cli_missing", message: "no CLI" } }),
-    ]);
-    expect(options()).toEqual([
-      ["local", "Hub"],
-      ["wsl:Ubuntu", "WSL: Ubuntu"],
-    ]);
-    expect(select().value).toBe("local");
-    expect(select().title).toBe("Hub · hubbox");
-    expect(document.querySelector('[data-testid="side-status"]')).toBeNull();
-    expect(document.querySelector('[data-testid="manage-sides"]')).toBeNull();
-  });
-
-  it("choosing a ready WSL Side browses its folders and picks on that side; a remembered Side that is gone falls back to Hub", async () => {
-    const first = await renderSides([S("local", "Windows"), S("wsl:Ubuntu", "WSL: Ubuntu"), S("wsl:Debian", "WSL: Debian", "off")]);
-    expect(first.options()).toEqual([
-      ["local", "Hub"],
-      ["wsl:Ubuntu", "WSL: Ubuntu"],
-    ]);
-    expect(first.input()!.value).toBe("C:\\Users\\me\\");
-    await first.choose("wsl:Ubuntu");
+  it("has no separate Side chooser and browses the Side passed from the sidebar", async () => {
+    const first = await renderSides([S("local", "Windows", "ready", { hostname: "hubbox" }), S("wsl:Ubuntu", "WSL: Ubuntu")], { side: "wsl:Ubuntu" });
     expect(first.input()!.value).toBe("/home/u/");
+    expect(document.querySelector('[data-testid="side-chooser"]')).toBeNull();
+    expect(document.querySelector('[data-testid="open-project-side-select"]')).toBeNull();
+    expect(document.querySelector('[data-testid="manage-sides"]')).toBeNull();
     await first.click(document.querySelector<HTMLElement>('[data-testid="open-folder"]')!);
     expect(first.onPick).toHaveBeenCalledWith("/home/u", "wsl:Ubuntu");
-    expect(localStorage.getItem("agent-deck.side")).toBe("wsl:Ubuntu");
-    root?.unmount();
-    localStorage.setItem("agent-deck.side", "wsl:Gone");
-    const second = await renderSides([S("local", "Linux"), S("wsl:Off", "WSL: Off", "off")]);
-    expect(second.select().value).toBe("local");
-    expect(second.options()).toEqual([["local", "Hub"]]);
+    expect(localStorage.getItem("agent-deck.side")).toBeNull();
   });
 
-  it("typed paths switch between ready Sides and Hub; a ready Docker Side opens the browser on it", async () => {
-    const { input, select, type } = await renderSides([S("local", "Windows"), S("wsl:Ubuntu", "WSL: Ubuntu")]);
-    await type("/home/u/");
-    expect(select().value).toBe("wsl:Ubuntu");
-    expect(input()!.value).toBe("/home/u/");
-    await type("C:\\Users");
-    expect(select().value).toBe("local");
+  it("the Hub default browses local roots; a Side prop that is not ready falls back to Hub", async () => {
+    const first = await renderSides([S("local", "Windows"), S("wsl:Ubuntu", "WSL: Ubuntu")]);
+    expect(first.input()!.value).toBe("C:\\Users\\me\\");
+    await first.click(document.querySelector<HTMLElement>('[data-testid="open-folder"]')!);
+    expect(first.onPick).toHaveBeenCalledWith("C:\\Users\\me");
     root?.unmount();
-    const d = await renderSides([S("local", "Linux"), S("docker:a", "Docker: a"), S("docker:b", "Docker: b")]);
-    await d.choose("docker:a");
-    expect(d.input()!.value).toBe("/home/u/");
-    await d.click(document.querySelector<HTMLElement>('[data-testid="open-folder"]')!);
-    expect(d.onPick).toHaveBeenCalledWith("/home/u", "docker:a");
+    const second = await renderSides([S("local", "Windows"), S("wsl:Off", "WSL: Off", "off")], { side: "wsl:Off" });
+    expect(second.input()!.value).toBe("C:\\Users\\me\\");
   });
 
-  it("recent projects of Sides that are not available are hidden", async () => {
+  it("recent projects are filtered to the passed Side", async () => {
     const recent: RecentProject[] = [
       { cwd: "/wsl/proj", sessionCount: 2, lastActivity: Date.now() },
       { cwd: "/home/u/api", sessionCount: 1, lastActivity: Date.now() - 1000 },
     ];
-    const { input } = await renderSides([S("local", "Linux"), S("wsl:Off", "WSL: Off", "off")], { recent, sideOf: (c: string) => (c.startsWith("/wsl") ? "wsl:Off" : "local") });
+    const { input } = await renderSides([S("local", "Linux"), S("wsl:Ubuntu", "WSL: Ubuntu")], { side: "wsl:Ubuntu", recent });
     const text = document.body.textContent ?? "";
-    expect(text).toContain("api");
-    expect(text).not.toContain("/wsl/proj");
+    expect(text).toContain("/wsl/proj");
+    expect(text).not.toContain("/home/u/api");
     expect(input()).not.toBeNull();
   });
 });

@@ -1,18 +1,15 @@
 <script lang="ts">
   // "Open project" dialog (OpenCode dialog-select-directory): browse folders inside the allowlisted roots with type-ahead.
   // Click a folder to list its subfolders, Enter or "Open" picks it; the daemon remembers it as a project.
-  // WSL distros and Docker containers: a kind row (machine, WSL, Docker) with a distro or container dropdown above the browser picks
-  // whose folders it lists (VS Code's "Connect to WSL", then the folder); Docker lists the containers first.
+  // The target Side is the one selected in the sidebar (ADR-0048): the dialog has no separate Side chooser.
   import XIcon from "@lucide/svelte/icons/x";
   import { LOCAL_SIDE, type FsEntry, type SideInfo, type RecentProject } from "@agent-deck/protocol";
   import { usableSides } from "@web/side-info.ts";
   import { trapTab } from "@web/focus-trap.ts";
   import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
   import { t } from "@/lib/runes/i18n.svelte";
-  import Browser from "./open-project-browser.svelte";
   import SidePicker from "./open-project-side-picker.svelte";
   import UrlField from "./open-project-url-field.svelte";
-  import ProjectFormView from "./open-project-project-form.svelte";
   import { ProjectFormState } from "./open-project-form.svelte.ts";
   import type { ProjectMode, CloneProgress } from "./open-project.types.ts";
 
@@ -33,16 +30,18 @@
     sideOf?: (cwd: string) => string;
     /** Projects that are not added but have sessions, newest first: offered above the folders (OpenCode's "Recent projects"). */
     recent?: RecentProject[];
+    /** Side selected in the sidebar; Open project has no separate Side selector. */
+    side?: string;
     /** Gets the focus when the dialog closes after a pick, when it exists; a cancel gives it back to the opener. */
     finalFocus?: HTMLElement | null /* bindable: ref -> $bindable element */;
   }
 
-  let { open, onOpenChange, list, onPick, recent, finalFocus = $bindable(), sides: listed, sideOf = () => LOCAL_SIDE, mode = "open", onCreate, onClone, onCancelClone }: Props = $props();
+  let { open, onOpenChange, list, onPick, recent, finalFocus = $bindable(), sides: listed, side: requested = LOCAL_SIDE, sideOf = () => LOCAL_SIDE, mode = "open", onCreate, onClone, onCancelClone }: Props = $props();
 
-  // Normal Open project only offers this Hub and ready Configured Sides (ADR-0048); everything else lives in Settings.
+  // Open project follows the sidebar's Side (this Hub or a ready Configured Side); no separate Side list here.
   const sides = $derived(usableSides(listed));
-  const usable = $derived(new Set(sides.map((s) => s.id)));
-  const shownRecent = $derived((recent ?? []).filter((r) => usable.has(sideOf(r.cwd))));
+  const side = $derived(requested === LOCAL_SIDE || sides.some((s) => s.id === requested) ? requested : LOCAL_SIDE);
+  const shownRecent = $derived((recent ?? []).filter((r) => sideOf(r.cwd) === side));
   let input = $state<HTMLInputElement | null>(null);
   // Set when a pick starts: the parent closes the dialog before onPick resolves.
   let picked = false;
@@ -65,10 +64,6 @@
   const initialFocus = () => (mode === "clone" ? form.urlRef : mode === "new" ? (form.nameRef ?? input ?? true) : input);
 </script>
 
-{#snippet projectFooter(dir: string | undefined)}
-  <ProjectFormView {mode} {form} parent={dir} />
-{/snippet}
-
 <!-- A running clone ends by its own result or Cancel: Esc and a click outside do not close the dialog. -->
 <Dialog bind:open={() => open, (o) => (o || !form.running) && onOpenChange(o)}>
   <DialogContent
@@ -89,10 +84,6 @@
       {/if}
     </div>
     {#if mode === "clone"}<UrlField {form} />{/if}
-    {#if listed}
-      <SidePicker bind:input {list} onPick={pick} recent={shownRecent} {mode} {form} {sides} {sideOf} />
-    {:else}
-      <Browser bind:input {list} onPick={pick} recent={mode === "open" ? recent : []} footer={mode === "open" ? undefined : projectFooter} locked={form.running} />
-    {/if}
+    <SidePicker bind:input {list} onPick={pick} recent={shownRecent} {mode} {form} sides={listed} {side} />
   </DialogContent>
 </Dialog>

@@ -16,7 +16,7 @@ When("I add the SSH Side {string} in Settings", async ({ page, daemon }, alias: 
 });
 
 When("I open the SSH Side project folder", async ({ page }) => {
-  // Settings › Sides is the only place to add / check / install a Side (ADR-0048); Open project only picks ready Configured Sides.
+  // Settings › Sides is the only place to add / check / install a Side (ADR-0048); the sidebar selector picks the Side Open project uses.
   await closeSettings(page);
   await openProjectOnSide(page, "SSH: e2e-ok", REMOTE_PROJECT);
 });

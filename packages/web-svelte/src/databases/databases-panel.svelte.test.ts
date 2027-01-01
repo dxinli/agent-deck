@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount as mountComponent, unmount } from "svelte";
 import { clearDrafts } from "@web/drafts.ts";
+import { pickSide } from "@/chrome/settings-test-utils.svelte";
 import { press, renderApp, replies, resetFakeDaemon, screen, sent, settle, tabIds } from "../shell/app-test-utils.svelte.ts";
 import DatabasesPanel from "./databases-panel.svelte";
 import type { Client } from "./databases.types.ts";
@@ -460,9 +461,8 @@ describe("unified Tool view Databases right panel", () => {
     expect.soft(q('[data-testid="databases-source"]')?.textContent, "Hub source shown").toContain("127.0.0.1:5432");
     expect.soft(lists.length, "scanned once").toBe(1);
 
-    const select = q<HTMLSelectElement>('[data-testid="tool-view-side-select"]')!;
-    select.value = "wsl:Ubuntu";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
+    const select = q<HTMLButtonElement>('[data-testid="tool-view-side-select"]')!;
+    await pickSide(select, "wsl:Ubuntu");
     await settle();
     await vi.waitFor(() => expect(q('[data-testid="tool-view-side"][data-side="wsl:Ubuntu"]')?.classList.contains("hidden")).toBe(false), { timeout: 3000 });
     await vi.waitFor(() => expect(q('[data-testid="databases-source"]')?.textContent).toContain("127.0.0.1:5433"), { timeout: 3000 });
@@ -481,8 +481,7 @@ describe("unified Tool view Databases right panel", () => {
     await vi.waitFor(() => expect(sent.some((m) => m.type === "databases.forget")).toBe(true), { timeout: 3000 });
     expect.soft(sent.filter((m) => m.type === "databases.forget").at(-1), "forget carries the selected Side").toMatchObject({ side: "wsl:Ubuntu", sourceKey: sideSource.key });
 
-    select.value = "local";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await pickSide(select, "local");
     await settle();
     await vi.waitFor(() => expect(q('[data-testid="databases-source"]')?.textContent).toContain("127.0.0.1:5432"), { timeout: 3000 });
     expect.soft(dbListCalls().at(-1), "back to Hub sends no side field").not.toHaveProperty("side");

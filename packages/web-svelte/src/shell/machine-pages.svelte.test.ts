@@ -4,6 +4,7 @@ import type { MachineEntry, MachineInfoResult, SessionListItem, SideInfo } from 
 import { translate } from "@web/i18n.ts";
 import { clearDrafts } from "@web/drafts.ts";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
+import { pickSide, sideOptions } from "@/chrome/settings-test-utils.svelte";
 import { press, renderApp, replies, resetFakeDaemon, screen, sent, sessionsChanged, settle, tabIds, toast } from "./app-test-utils.svelte.ts";
 
 vi.mock("@xterm/xterm", async () => (await import("./app-shell-test-mocks.ts")).xtermModule());
@@ -57,7 +58,7 @@ const row = (id: string) => doc(`[data-id="${id}"]`);
 const toolView = () => q('[data-testid="tool-view"]');
 const visibleSide = () => page.el.querySelector<HTMLElement>('[data-testid="tool-view-side"]:not(.hidden)');
 const visibleMachineFs = () => visibleSide()?.querySelector<HTMLElement>('[data-testid="machine-fs"]') ?? null;
-const sideSelect = () => q<HTMLSelectElement>('[data-testid="tool-view-side-select"]');
+const sideSelect = () => q<HTMLButtonElement>('[data-testid="tool-view-side-select"]');
 const terminalToggle = () => q<HTMLButtonElement>('[data-testid="tool-view-terminal-toggle"]');
 const terminalDock = () => q<HTMLElement>('[data-testid="tool-view-terminal-dock"]');
 const visibleTerminalDock = () => {
@@ -86,9 +87,7 @@ const click = async (el: Element) => {
   await settle();
 };
 const chooseSide = async (id: string) => {
-  const select = sideSelect()!;
-  select.value = id;
-  select.dispatchEvent(new Event("change", { bubbles: true }));
+  await pickSide(sideSelect()!, id);
   await settle();
 };
 const typeInto = async (el: HTMLInputElement, value: string) => {
@@ -237,7 +236,7 @@ describe("header and drawer entries", () => {
     await vi.waitFor(() => expect(visibleMachineFs()).not.toBeNull(), { timeout: 3000 });
     expect.soft(location.pathname, "unified Tool view route").toBe("/tools");
     expect.soft(location.search, "Side from the shown Session").toBe(`?side=${encodeURIComponent(WSL)}`);
-    expect.soft(sideSelect()?.value, "selector shows the Session Side").toBe(WSL);
+    expect.soft(sideSelect()?.textContent?.trim(), "selector shows the Session Side").toBe("WSL: Ubuntu");
     expect.soft(visibleMachineFs()?.dataset.side, "Filesystem on that Side").toBe(WSL);
     // The Terminal dock follows the same page-level Side and default Side logic.
     await click(terminalToggle()!);
@@ -304,9 +303,9 @@ describe("unified Tool view page", () => {
     expect.soft(q('[data-testid="tool-view-close"]'), "Close button").not.toBeNull();
     expect.soft(q('[data-testid="tool-view-title"]')?.textContent, "Tool view title").toBe("Tools");
     expect.soft(sideSelect(), "Side selector shown even with only this machine").not.toBeNull();
-    expect.soft(sideSelect()?.value, "selected Side label").toBe("local");
+    expect.soft(sideSelect()?.textContent?.trim(), "selected Side label").toBe("Hub");
     expect.soft(sideSelect()?.getAttribute("title"), "local hostname hint").toContain("hubbox");
-    expect.soft([...sideSelect()!.querySelectorAll("option")].map((o) => [o.value, o.textContent]), "local Side list option").toEqual([["local", "Hub"]]);
+    expect.soft(await sideOptions(sideSelect()!), "local Side list option").toEqual([["local", "Hub"]]);
     expect.soft(view.querySelectorAll('[data-testid="tool-view-side-select"], [data-testid="tool-view-side-label"]'), "one page-level Side selector").toHaveLength(1);
     expect.soft(
       view.querySelectorAll('[data-testid="machine-fs-side-select"], [data-testid="machine-fs-side"], [data-testid="home-terminal-side-select"], [data-testid="home-terminal-side"]'),
@@ -514,9 +513,9 @@ describe("one Side at a time, switching preserves each Side's state", () => {
     await vi.waitFor(() => expect(visibleMachineFs()).not.toBeNull(), { timeout: 3000 });
     const select = sideSelect()!;
     expect.soft(select, "Side selector shown for two Sides").not.toBeNull();
-    expect.soft([...select.querySelectorAll("option")].map((o) => [o.value, o.disabled]), "Side options").toEqual([
-      ["local", false],
-      [WSL, false],
+    expect.soft(await sideOptions(select), "Side options").toEqual([
+      ["local", "Hub"],
+      [WSL, "WSL: Ubuntu"],
     ]);
 
     // Browse into /home/u/proj on the local Side and open its file in the in-page editor.
@@ -559,7 +558,7 @@ describe("one Side at a time, switching preserves each Side's state", () => {
     await settle();
     await vi.waitFor(() => expect(visibleMachineFs()).not.toBeNull(), { timeout: 3000 });
     expect.soft(visibleMachineFs()?.dataset.side, "refresh restores Side from query").toBe(WSL);
-    expect.soft(sideSelect()?.value, "selector reflects the query Side").toBe(WSL);
+    expect.soft(sideSelect()?.textContent?.trim(), "selector reflects the query Side").toBe("WSL: Ubuntu");
   });
 
   it("switching Side clears the previous path and Databases project target from the query", async () => {
@@ -609,11 +608,10 @@ describe("one Side at a time, switching preserves each Side's state", () => {
     await chooseSide(WSL);
     await vi.waitFor(() => expect(visibleMachineFs()?.dataset.side).toBe(WSL), { timeout: 3000 });
     expect.soft(visibleMachineFs()?.dataset.side, "WSL selected").toBe(WSL);
-    expect.soft([...sideSelect()!.querySelectorAll("option")].map((o) => [o.value, o.textContent]), "shared Side list options").toEqual([
+    expect.soft(await sideOptions(sideSelect()!), "shared Side list options").toEqual([
       ["local", "Hub"],
       [WSL, "WSL: Ubuntu"],
     ]);
-    expect.soft(sideSelect()!.querySelectorAll("optgroup"), "flat Side list, no optgroups").toHaveLength(0);
 
     // Offline: only this machine stays in the normal selector and the view falls back to it (Settings keeps Retry).
     replies["session.list"] = { sessions: [], projects: [] };
@@ -623,8 +621,8 @@ describe("one Side at a time, switching preserves each Side's state", () => {
     await vi.waitFor(() => expect(location.search).toBe("?side=local"), { timeout: 3000 });
     expect.soft(visibleMachineFs()?.dataset.side, "offline Side falls back to local").toBe("local");
     expect.soft(sideSelect(), "selector stays with only this machine").not.toBeNull();
-    expect.soft(sideSelect()?.value, "falls back to local").toBe("local");
-    expect.soft([...sideSelect()!.querySelectorAll("option")].map((o) => o.value), "only local remains").toEqual(["local"]);
+    expect.soft(sideSelect()?.textContent?.trim(), "falls back to local").toBe("Hub");
+    expect.soft((await sideOptions(sideSelect()!)).map(([id]) => id), "only local remains").toEqual(["local"]);
 
     // Blocked: also stays out of the normal selector and view.
     replies["side.list"] = { sides: [localSide(), { ...side(WSL, "WSL: Ubuntu"), blocked: { reason: "tmux_missing", message: "no tmux" } }] };

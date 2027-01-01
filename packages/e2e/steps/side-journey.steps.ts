@@ -2,7 +2,7 @@
 // Shared flows live in support/flow.ts; the shared Settings row / project side steps live in ssh-side.steps.ts.
 import { expect } from "@playwright/test";
 import { REMOTE_PROJECT } from "../support/ssh-host.ts";
-import { ensureSshSide, openAddSidePanel, openProjectOnSide, prepareTuiSession } from "../support/flow.ts";
+import { chooseSidebarSide, ensureSshSide, openAddSidePanel, openProjectOnSide, prepareTuiSession } from "../support/flow.ts";
 import { cssStr } from "../support/css.ts";
 import { Given, Then, When } from "./fixtures.ts";
 
@@ -51,18 +51,19 @@ Then("the Add Side panel shows the blocked reason for {string}", async ({ page }
 });
 
 Then("the sidebar Side selector offers {string} and {string}", async ({ page }, one: string, two: string) => {
-  const select = page.getByTestId("sidebar-side-select");
-  await expect(select).toBeVisible({ timeout: 60_000 });
-  await expect(select.locator("option")).toHaveText([one, two]);
+  const trigger = page.getByTestId("sidebar-side-select");
+  await expect(trigger).toBeVisible({ timeout: 60_000 });
+  await trigger.click();
+  await expect(page.getByRole("option")).toHaveText([one, two]);
+  await page.keyboard.press("Escape");
 });
 
 Then("the sidebar Side selector is set to {string}", async ({ page }, label: string) => {
-  const select = page.getByTestId("sidebar-side-select");
-  await expect.poll(async () => (await select.locator("option:checked").textContent())?.trim(), { timeout: 30_000 }).toBe(label);
+  await expect(page.getByTestId("sidebar-side-select")).toContainText(label, { timeout: 30_000 });
 });
 
 When("I switch the sidebar Side selector to {string}", async ({ page }, label: string) => {
-  await page.getByTestId("sidebar-side-select").selectOption({ label });
+  await chooseSidebarSide(page, label);
 });
 
 Then("the sidebar shows the SSH project {string}", async ({ page }, cwd: string) => {

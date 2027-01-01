@@ -98,8 +98,8 @@ describe("in-app notifications", () => {
     open.click();
     await settle();
     await settle();
-    const select = document.querySelector<HTMLSelectElement>('[data-testid="sidebar-side-select"]')!;
-    await vi.waitFor(() => expect(select.value).toBe("wsl:Ubuntu"), { timeout: 3000 });
+    const select = document.querySelector<HTMLButtonElement>('[data-testid="sidebar-side-select"]')!;
+    await vi.waitFor(() => expect(select.textContent?.trim()).toBe("WSL: Ubuntu"), { timeout: 3000 });
     expect(location.hash).toBe(`#${SIDE}`);
     expect(sent).toContainEqual(expect.objectContaining({ type: "session.list", side: "wsl:Ubuntu" }));
   });
