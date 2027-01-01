@@ -543,6 +543,35 @@ describe("sides", () => {
     expect(s.sessionSide.get("a")).toBeUndefined();
   });
 
+  it("session.list: claims its rows with bounded concurrency (8) while preserving row order", async () => {
+    const rows = Array.from({ length: 20 }, (_, i) => ({ id: `par-${i}`, cwd: "/y", lastActivity: i }));
+    const s = createSides({ targets: [wslSide("Ubuntu")], posixLocal: true, discoverMs: 0, discover: async () => [], spawn: () => scriptedSide((m) => (m.type === "session.list" ? { sessions: rows, projects: ["/y"], recentProjects: [] } : {})) });
+    await s.refresh();
+    await s.start("wsl:Ubuntu");
+    const sent: ServerMessage[] = [];
+    let active = 0;
+    let maxActive = 0;
+    const router = createRouter({
+      sides: s,
+      send: (m) => sent.push(m),
+      local: async () => {},
+      localCall: async (m) => ({ type: "reply", reqId: m.reqId, result: {} }),
+      isLocalSession: async () => {
+        active++;
+        maxActive = Math.max(maxActive, active);
+        await new Promise((r) => setTimeout(r, 2));
+        active--;
+        return false;
+      },
+    });
+    await router.handle({ type: "session.list", side: "wsl:Ubuntu", reqId: "r" } as never);
+    const reply = sent.find((m) => m.type === "reply") as any;
+    expect(reply.result.sessions.map((x: { id: string }) => x.id)).toEqual(rows.map((r) => r.id));
+    expect(maxActive).toBeGreaterThan(1);
+    expect(maxActive).toBeLessThanOrEqual(8);
+    expect(s.sessionSide.get("par-19")).toBe("wsl:Ubuntu");
+  });
+
   it("session.list is isolated per target: local keeps its order and no Side is queried; side returns only that Side", async () => {
     const frames: Record<string, { type: string; side?: string }[]> = { "wsl:Ubuntu": [], "wsl:Debian": [] };
     const spawn = (id: string) =>
