@@ -9,6 +9,7 @@ import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { CliName, PromptIndexCursor, ServerMessage, SessionListItem, TuiContextResult, TuiTranscriptPromptsResult, TuiTranscriptResult, WorkflowRunMeta } from "@agent-deck/protocol";
 import { TUI_PROMPT_RULE, TUI_TRANSCRIPT_PARTS_MAX, isValidTuiPrompt, tuiTerminalId, workflowSessionInfo } from "@agent-deck/protocol";
 import { createTuiRuntime, type TuiRuntime } from "./runtime.ts";
+import { createAttachSubscriptions } from "./attach-subscriptions.ts";
 import type { IPty } from "node-pty";
 import { createTmuxAdapter, tmuxMissingMessage, type TmuxAdapter, type TmuxAdapterOptions } from "./tmux.ts";
 import { ensureFifo, fifoPath, makeFifo, type FifoSource } from "./fifo.ts";
@@ -261,6 +262,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   const now = o.now ?? Date.now;
   const dismissed = createDismissedConversations({ file: join(o.stateDir, "dismissed-conversations.json"), now: o.now });
   const records = new Map<string, TuiRecord>();
+  /** Per-(owner, sessionId) attach claims, stale decisions and bounded held windows (ADR-0051 §4, ADR-0054 D3). */
+  const attachSubs = createAttachSubscriptions<{ detach: () => void }>();
   for (const a of adapters.values()) {
     a.setTuiConversationLookup?.(({ tuiSessionId, pid }) => {
       if (tuiSessionId) return records.get(tuiSessionId)?.cliSessionId;
@@ -1156,6 +1159,21 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     rec.hookExitTimer = rec.hookHealthTimer = rec.transcriptTimer = rec.cardTimer = rec.promptRetryTimer = undefined;
   };
 
+  /** Detaches every live listener of a record and cancels all its attach claims (pending holders included). */
+  const clearListeners = (rec: TuiRecord) => {
+    const detached = new Set<() => void>();
+    for (const l of rec.listeners.values()) {
+      if (!l.detach) continue;
+      detached.add(l.detach);
+      l.detach();
+    }
+    rec.listeners.clear();
+    for (const sub of attachSubs.cancelAllForSession(rec.sessionId)) {
+      const d = sub.resource?.detach;
+      if (d && !detached.has(d)) d();
+    }
+  };
+
   /** Drops the runtime of a record (listeners are told nothing extra: the state frame follows) and stops its poll. */
   const dropRuntime = (rec: TuiRecord) => {
     clearTimers(rec);
@@ -1163,8 +1181,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     rec.ready = undefined;
     // An exitPending grace ends when its runtime goes away: the phase is now fully exited.
     if (rec.phase === "exitPending") rec.phase = transitionLifecycle(rec.phase, { type: "finalizeExit" });
-    for (const l of rec.listeners.values()) l.detach?.();
-    rec.listeners.clear();
+    clearListeners(rec);
     rec.runtime?.close();
     rec.runtime = undefined;
   };
@@ -1433,8 +1450,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     clearTimers(rec);
     const runtime = rec.runtime;
     rec.runtime = undefined;
-    for (const l of rec.listeners.values()) l.detach?.();
-    rec.listeners.clear();
+    clearListeners(rec);
     runtime?.close();
     commit();
     // A SessionEnd already announced the exit; only the poll/hookless path broadcasts it.
@@ -1537,69 +1553,143 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         flush: () => {},
       };
     }
-    // Subscribe before reading the pane: output that arrives while tmux answers the snapshot is held in `held` and
-    // released by flush() after the caller sends the snapshot, so no frame is lost and the snapshot is never torn.
+    // Live attach: register a pending placeholder and add its holding listener in one synchronous critical section,
+    // superseding any earlier claim for this owner+session. Output that arrives while tmux answers the snapshot is held
+    // in the bounded held window and released by flush() after the caller sends the snapshot (never torn, never twice).
+    const { claim, previous } = attachSubs.begin(owner, sessionId, runtime);
     let holding = true;
-    const held: ({ kind: "output"; data: string } | { kind: "resize"; cols: number; rows: number })[] = [];
-    const onOutput = (data: string) => (holding ? held.push({ kind: "output", data }) : l.onOutput(data));
-    const onResize = (cols: number, rows: number) => (holding ? held.push({ kind: "resize", cols, rows }) : l.onResize?.(cols, rows));
-    const previous = rec.listeners.get(owner);
-    const attached = runtime.attach(onOutput, l.backlog, onResize);
-    previous?.detach?.();
-    let snapshot: Awaited<ReturnType<typeof screenSnapshot>>;
-    try {
-      snapshot = await screenSnapshot(rec);
-    } catch {
-      snapshot = undefined;
-    }
-    // The runtime may have exited or been restarted while tmux answered: never register onto a gone one.
-    const live = record(sessionId);
-    if (!live || live.runtime !== runtime) {
-      attached.detach();
-      return { code: "session_not_found", message: `no TUI session ${sessionId}` };
-    }
-    // A SessionEnd may have moved the record into exitPending while the snapshot was captured: finish as a snapshot-only
-    // attach (no persistent listener) so the row stays consistent with its live stream.
-    if (attachModeOf(live.phase) !== "live") {
-      attached.detach();
-      if (attachModeOf(live.phase) !== "snapshot") return { code: "session_not_found", message: `no TUI session ${sessionId}` };
-      return {
-        scrollback: snapshot?.scrollback ?? attached.scrollback,
-        cols: snapshot?.cols ?? attached.cols,
-        rows: snapshot?.rows ?? attached.rows,
-        flush: () => {},
-      };
-    }
-    live.listeners.set(owner, { ...l, detach: attached.detach });
-    broadcast(stateFrame(live, true));
-    tuiLog("attach", { session: sessionId, state: stateOf(live), listeners: live.listeners.size });
-    return {
-      scrollback: snapshot?.scrollback ?? attached.scrollback,
-      cols: snapshot?.cols ?? attached.cols,
-      rows: snapshot?.rows ?? attached.rows,
-      flush: () => {
-        holding = false;
-        for (const item of held.splice(0)) {
-          if (item.kind === "output") l.onOutput(item.data);
-          else l.onResize?.(item.cols, item.rows);
-        }
-      },
+    const held = claim.held;
+    const onOutput = (data: string) => {
+      if (holding) held.addOutput(data);
+      else l.onOutput(data);
     };
+    const onResize = (cols: number, rows: number) => {
+      if (holding) held.addResize(cols, rows);
+      else l.onResize?.(cols, rows);
+    };
+    let attached: ReturnType<TuiRuntime["attach"]> | undefined;
+    let proxy: TuiListener | undefined;
+    let committed = false;
+    // Detaches only this claim's runtime listener and removes only this claim's placeholder from the table.
+    const cleanupOwn = () => {
+      holding = false;
+      attached?.detach();
+      attached = undefined;
+      attachSubs.release(claim);
+      const currentRecord = record(sessionId);
+      if (currentRecord && proxy && currentRecord.listeners.get(owner) === proxy) {
+        currentRecord.listeners.delete(owner);
+        tuiLog("detach", { session: sessionId, state: stateOf(currentRecord), listeners: currentRecord.listeners.size });
+        if (!currentRecord.listeners.size) broadcast(stateFrame(currentRecord, false));
+      }
+    };
+    try {
+      // The atomic replace begins here: add the new runtime listener, bind its resource, remove the previous claim's
+      // runtime listener and its subscription table entry in one synchronous section (no await in between). The new
+      // claim's table entry is installed in the commit section below.
+      const previousListener = rec.listeners.get(owner);
+      let handle: ReturnType<TuiRuntime["attach"]>;
+      try {
+        handle = runtime.attach(onOutput, l.backlog, onResize);
+        attached = handle;
+        attachSubs.bind(claim, { detach: handle.detach });
+        proxy = { ...l, onOutput, onResize, detach: handle.detach };
+        if (previousListener) {
+          if (previousListener.detach && previousListener.detach !== previous?.resource?.detach) previousListener.detach();
+          rec.listeners.delete(owner);
+        }
+        previous?.resource?.detach?.();
+      } catch (e) {
+        // The new listener could not be installed: clean only this claim's resources and the invalidated previous one.
+        previous?.resource?.detach?.();
+        if (previousListener && rec.listeners.get(owner) === previousListener) rec.listeners.delete(owner);
+        attachSubs.release(claim);
+        held.clear();
+        throw e;
+      }
+      let snapshot: Awaited<ReturnType<typeof screenSnapshot>>;
+      try {
+        snapshot = await screenSnapshot(rec);
+      } catch {
+        snapshot = undefined;
+      }
+      // The snapshot await ended: everything below is synchronous (the atomic commit section).
+      const live = record(sessionId);
+      if (!attachSubs.isCurrent(claim)) {
+        // A newer attach began while this snapshot was read: wake stale, self-detach (finally), never write the table.
+        // When superseded (a newer claim is current) answer the normal result shape; the client drops stale replies by
+        // its own attachSeq guard. When cancelled (detach/close), report the session is no longer attached.
+        if (attachSubs.current(owner, sessionId) !== undefined && live && live.runtime === runtime && attachModeOf(live.phase) === "live") {
+          return {
+            scrollback: snapshot?.scrollback ?? handle.scrollback,
+            cols: snapshot?.cols ?? handle.cols,
+            rows: snapshot?.rows ?? handle.rows,
+            flush: () => {},
+          };
+        }
+        return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+      }
+      // The runtime may have exited or been restarted while tmux answered: never register onto a gone one.
+      if (!live || live.runtime !== runtime) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+      // A SessionEnd may have moved the record into exitPending while the snapshot was captured: finish as a snapshot-only
+      // attach (no persistent listener) so the row stays consistent with its live stream.
+      if (attachModeOf(live.phase) !== "live") {
+        if (attachModeOf(live.phase) !== "snapshot") return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+        return {
+          scrollback: snapshot?.scrollback ?? handle.scrollback,
+          cols: snapshot?.cols ?? handle.cols,
+          rows: snapshot?.rows ?? handle.rows,
+          flush: () => {},
+        };
+      }
+      // Promote the pending claim and broadcast inside the same synchronous commit; exceptions above leave
+      // `committed` false so finally cleans only this claim.
+      if (attachSubs.commit(claim).kind !== "commit") return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+      live.listeners.set(owner, proxy!);
+      broadcast(stateFrame(live, true));
+      tuiLog("attach", { session: sessionId, state: stateOf(live), listeners: live.listeners.size });
+      committed = true;
+      return {
+        scrollback: snapshot?.scrollback ?? handle.scrollback,
+        cols: snapshot?.cols ?? handle.cols,
+        rows: snapshot?.rows ?? handle.rows,
+        flush: () => {
+          if (!attachSubs.isCurrent(claim)) {
+            holding = false;
+            held.clear();
+            return;
+          }
+          holding = false;
+          for (const item of held.drain()) {
+            if (item.kind === "output") l.onOutput(item.data);
+            else l.onResize?.(item.cols, item.rows);
+          }
+        },
+      };
+    } finally {
+      if (!committed) cleanupOwn();
+    }
   };
 
   const detach = (sessionId: string, owner: object) => {
     const rec = record(sessionId);
+    const cancelled = attachSubs.cancel(owner, sessionId);
+    cancelled?.resource?.detach?.();
     const l = rec?.listeners.get(owner);
     if (rec && l) {
-      l.detach?.();
+      if (l.detach && l.detach !== cancelled?.resource?.detach) l.detach();
       rec.listeners.delete(owner);
       tuiLog("detach", { session: sessionId, state: stateOf(rec), listeners: rec.listeners.size });
+      if (!rec.listeners.size) broadcast(stateFrame(rec, false));
+    } else if (rec && cancelled) {
+      // A pending claim cancelled before commit: its runtime listener is detached; mirror that in the state frame.
       if (!rec.listeners.size) broadcast(stateFrame(rec, false));
     }
   };
 
   const detachAll = (owner: object) => {
     for (const [id] of records) detach(id, owner);
+    for (const sub of attachSubs.cancelAllForOwner(owner)) sub.resource?.detach?.();
   };
 
   const terminal = (id: string) => {
@@ -2575,8 +2665,10 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     if (closed) return;
     for (const rec of records.values()) {
       clearTimers(rec);
+      clearListeners(rec);
       rec.runtime?.close();
     }
+    for (const sub of attachSubs.clear()) sub.resource?.detach?.();
     clearInterval(drift);
     drift = undefined;
     clearInterval(transcriptPoll);
