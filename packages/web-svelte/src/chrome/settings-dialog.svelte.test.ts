@@ -148,6 +148,42 @@ describe("Settings dialog", () => {
     expect(calls.find((c) => c.type === "provider.apply")).toEqual({ type: "provider.apply", input: { cli: "claude", settings: text } });
   });
 
+  it("Files & Git Provider section includes Codex and runs a Codex preview/apply through the dialog", async () => {
+    const preview = {
+      cli: "codex",
+      summary: { cli: "codex", files: ["config.toml", "cc-switch-model-catalog.json"], fields: 2, items: [{ key: "model_provider", value: "deepseek" }, { key: "catalog", value: "cc-switch-model-catalog.json" }] },
+      diff: [{ path: "model_provider", change: "add", after: "deepseek" }, { path: "catalog.cc-switch-model-catalog.json", change: "add" }],
+      changed: true,
+    };
+    const applied = { cli: "codex", changed: true, backups: ["config.toml.x.bak"] };
+    const { q, pick, calls } = await render({
+      reply: (m: Request) => (m.type === "provider.preview" ? preview : m.type === "provider.apply" ? applied : undefined),
+    });
+    pick("files");
+    expect(q("settings-provider-codex")).not.toBeNull();
+    const config = 'model_provider = "deepseek"\n[model_providers.deepseek]\nbase_url = "https://api.deepseek.example/v1"\n';
+    const catalog = '{"models":[]}';
+    const configInput = q("settings-provider-codex-config") as HTMLInputElement;
+    Object.defineProperty(configInput, "files", { value: [new File([config], "config.toml", { type: "text/plain" })], configurable: true });
+    configInput.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => expect(calls.some((c) => c.type === "provider.preview")).toBe(true));
+    await vi.waitFor(() => expect(q("settings-provider-codex-diff")).not.toBeNull());
+    flushSync();
+    expect(calls.find((c) => c.type === "provider.preview")).toEqual({ type: "provider.preview", input: { cli: "codex", config } });
+
+    const catalogInput = q("settings-provider-codex-catalog") as HTMLInputElement;
+    Object.defineProperty(catalogInput, "files", { value: [new File([catalog], "cc-switch-model-catalog.json", { type: "application/json" })], configurable: true });
+    catalogInput.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => expect(calls.filter((c) => c.type === "provider.preview")).toHaveLength(2));
+    await vi.waitFor(() => expect((q("settings-provider-codex-apply") as HTMLButtonElement).disabled).toBe(false));
+    flushSync();
+    expect(calls.filter((c) => c.type === "provider.preview")[1]).toEqual({ type: "provider.preview", input: { cli: "codex", config, catalog } });
+    q("settings-provider-codex-apply")!.click();
+    await vi.waitFor(() => expect(calls.some((c) => c.type === "provider.apply")).toBe(true));
+    await vi.waitFor(() => expect(q("settings-provider-codex-result")).not.toBeNull());
+    expect(calls.find((c) => c.type === "provider.apply")).toEqual({ type: "provider.apply", input: { cli: "codex", config, catalog } });
+  });
+
   it("a switch saves its own patch; a refused save shows the daemon's error in a banner", async () => {
     const { q, pick, calls, props } = await render();
     pick("general");
