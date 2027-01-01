@@ -18,23 +18,28 @@ export class IndexedSink implements Sink {
     this.offset = offset;
   }
   add(part: Part): void {
-    this.window.add(part);
+    this.window.add(part, this.offset);
     this.prompts.add(part, this.offset);
   }
 }
 
 /** Retained tail window: a few newest pages, not the whole history (a 43 MB transcript converts to ~40 MB of parts). */
 export const WINDOW_MAX_PARTS = 2000;
+/** Soft retained-byte target: the trim stops shrinking at `minParts` while under the hard cap. */
 export const WINDOW_MAX_BYTES = 2 * 1024 * 1024;
+/** Hard per-entry retained-byte cap: evicts even below `minParts` when exceeded (16 MiB default, configurable). */
+export const WINDOW_HARD_MAX_BYTES = 16 * 1024 * 1024;
 const WINDOW_MIN_PARTS = TUI_TRANSCRIPT_PARTS_MAX;
 /** Dead head slots compacted once this many accumulate (keeps array growth bounded without shifting per add). */
 const COMPACT_AT = 128;
+/** Bounded memory of recently evicted ids: re-reading an evicted page cannot append its old parts back. */
+const EVICTED_IDS_MAX = 4096;
 
-/** Rough retained size of a value (string lengths, shallow object overhead); bounds a window without stringifying. */
+/** Retained byte size of a value (UTF-8 string bytes plus shallow object overhead); bounds a window without stringifying. */
 export function valueBytes(v: unknown, depth = 0): number {
-  if (typeof v === "string") return v.length;
+  if (typeof v === "string") return Buffer.byteLength(v, "utf8");
   if (typeof v === "number" || typeof v === "boolean") return 8;
-  if (!v || typeof v !== "object" || depth > 4) return 0;
+  if (!v || typeof v !== "object" || depth > 8) return 0;
   let n = 0;
   if (Array.isArray(v)) {
     for (const x of v) n += valueBytes(x, depth + 1);
@@ -44,25 +49,9 @@ export function valueBytes(v: unknown, depth = 0): number {
   return n;
 }
 
-/** Rough retained size of one part (text/base64/payload lengths); only used to bound a cached window. */
+/** Retained byte size of one part (all string/payload fields, including base64 and nested tool payloads). */
 export function partBytes(part: Part): number {
-  switch (part.type) {
-    case "user_text":
-      return part.text.length + part.images.reduce((n, s) => n + s.length, 0) + 64;
-    case "assistant_text":
-    case "thinking":
-      return part.text.length + 64;
-    case "tool_result":
-      return 128 + valueBytes(part.output);
-    case "tool_call":
-      return 192 + valueBytes(part.input);
-    case "bash":
-      return 128 + part.command.length + part.stdout.length + part.stderr.length;
-    case "raw":
-      return 128 + valueBytes(part.message);
-    default:
-      return 256;
-  }
+  return 64 + valueBytes(part, 0);
 }
 
 /**
@@ -73,17 +62,24 @@ export function partBytes(part: Part): number {
 export class PartWindow {
   private items: (Part | undefined)[] = [];
   private sizes: number[] = [];
+  private offsets: (number | undefined)[] = [];
   private head = 0;
   private index = new Map<string, number>();
   private seen = new Set<string>();
-  private bytes = 0;
+  private readonly evictedIds = new Set<string>();
+  /** Current retained byte accounting (see `partBytes`). */
+  bytes = 0;
   /** Number of older parts (first emitted before the window) no longer held. */
   dropped = 0;
+  /** Highest source offset evicted so far (when the reader supplied one); older re-read rows are ignored. */
+  private evictedThrough: number | undefined;
+  private evictedAtBoundary = new Set<string>();
 
   constructor(
     private readonly maxParts = WINDOW_MAX_PARTS,
     private readonly maxBytes = WINDOW_MAX_BYTES,
     private readonly minParts = WINDOW_MIN_PARTS,
+    private readonly hardMaxBytes = WINDOW_HARD_MAX_BYTES,
   ) {}
 
   /** Retained parts held (the cached tail). */
@@ -91,50 +87,77 @@ export class PartWindow {
     return this.items.length - this.head;
   }
 
-  add(part: Part) {
+  /** `offset` is the source row's byte offset (when streaming a file); it lets evicted pages be told apart from new rows. */
+  add(part: Part, offset?: number) {
     const at = this.index.get(part.id);
     if (at !== undefined) {
       const size = partBytes(part);
       this.bytes += size - this.sizes[at]!;
       this.items[at] = part;
       this.sizes[at] = size;
+      if (offset !== undefined) this.offsets[at] = offset;
       this.trim();
       return;
     }
     // An update to a part already evicted from the window stays outside it (dedupe keeps the first position).
-    if (this.seen.has(part.id)) return;
-    this.seen.add(part.id);
+    if (this.seen.has(part.id) || this.evictedIds.has(part.id)) return;
+    if (offset !== undefined && this.evictedThrough !== undefined) {
+      if (offset < this.evictedThrough) return;
+      if (offset === this.evictedThrough && this.evictedAtBoundary.has(part.id)) return;
+    }
     const size = partBytes(part);
+    this.seen.add(part.id);
     this.index.set(part.id, this.items.length);
     this.items.push(part);
     this.sizes.push(size);
+    this.offsets.push(offset);
     this.bytes += size;
     this.trim();
   }
 
+  private evictOne() {
+    const at = this.head++;
+    const part = this.items[at]!;
+    const offset = this.offsets[at];
+    this.index.delete(part.id);
+    this.seen.delete(part.id);
+    this.evictedIds.add(part.id);
+    while (this.evictedIds.size > EVICTED_IDS_MAX) this.evictedIds.delete(this.evictedIds.values().next().value!);
+    this.bytes -= this.sizes[at]!;
+    this.items[at] = undefined; // release the evicted part
+    this.sizes[at] = 0;
+    this.offsets[at] = undefined;
+    this.dropped++;
+    if (offset !== undefined) {
+      if (this.evictedThrough === undefined || offset > this.evictedThrough) {
+        this.evictedThrough = offset;
+        this.evictedAtBoundary = new Set([part.id]);
+      } else if (offset === this.evictedThrough) {
+        this.evictedAtBoundary.add(part.id);
+      }
+    }
+  }
+
   private trim() {
-    while (this.length > this.maxParts || (this.bytes > this.maxBytes && this.length > this.minParts)) {
-      if (this.length <= this.minParts) break;
-      let drop = Math.max(0, this.length - this.maxParts);
-      if (this.bytes > this.maxBytes) drop = Math.max(drop, Math.ceil(this.length * 0.25));
+    while (this.length > this.maxParts) this.evictOne();
+    // The soft byte target shrinks in 25% batches but never below the soft `minParts` target.
+    while (this.bytes > this.maxBytes && this.length > this.minParts) {
+      let drop = Math.max(1, Math.ceil(this.length * 0.25));
       drop = Math.min(drop, this.length - this.minParts);
       if (drop <= 0) break;
-      for (let k = 0; k < drop; k++) {
-        const at = this.head++;
-        this.index.delete(this.items[at]!.id);
-        this.bytes -= this.sizes[at]!;
-        this.items[at] = undefined; // release the evicted part
-      }
-      this.dropped += drop;
-      this.compact();
+      for (let k = 0; k < drop; k++) this.evictOne();
     }
+    // The hard byte cap wins even below `minParts` (a huge part can empty the retained window).
+    while (this.bytes > this.hardMaxBytes && this.length > 0) this.evictOne();
+    this.compact();
   }
 
   /** Squeezes the dead prefix out once enough of it accumulated (array length stays bounded). */
   private compact() {
     if (this.head === 0 || (this.head < COMPACT_AT && this.head * 2 < this.items.length)) return;
-    this.items = this.items.slice(this.head) as Part[];
+    this.items = this.items.slice(this.head) as (Part | undefined)[];
     this.sizes = this.sizes.slice(this.head);
+    this.offsets = this.offsets.slice(this.head);
     this.head = 0;
     this.index.clear();
     for (let i = 0; i < this.items.length; i++) this.index.set(this.items[i]!.id, i);
@@ -275,7 +298,9 @@ export function windowPage(w: PartWindow, before: string | undefined, limit: num
   let end: number;
   if (before === undefined) {
     const parts = w.tail(limit);
-    if (!parts.length) return { parts };
+    if (!parts.length) return w.dropped > 0 ? undefined : { parts };
+    // A byte-capped window can hold fewer than a full page: rebuild from the file instead of returning a short page.
+    if (parts.length < limit && w.dropped > 0) return undefined;
     const older = w.length > parts.length || w.dropped > 0 ? parts[0]!.id : undefined;
     return { parts, ...(older !== undefined && { older }) };
   }

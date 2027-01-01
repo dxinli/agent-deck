@@ -23,6 +23,13 @@
   import { createRowStepper, createTouchScroll } from "@web/terminal-touch.ts";
   import { terminalTheme } from "@web/themes.ts";
   import { isSoftwareWebgl } from "@web/webgl.ts";
+  import {
+    createTerminalSessionController,
+    sharedTerminalTicker,
+    type TerminalSessionController,
+    type TerminalSessionEffect,
+    type TerminalSessionInputs,
+  } from "@web/terminal-session-controller.ts";
   import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
   import { t } from "@/lib/runes/i18n.svelte";
   import { colorTheme, dark } from "@/lib/runes/theme.svelte";
@@ -49,8 +56,12 @@
     enabled?: boolean;
     focusShell: { current: boolean };
     focusTick: number;
-    /** Bumped to attach again without a reconnect (the TUI Session restarted: a new runtime behind the same xterm). */
+    /** Bumped to attach again without a reconnect (shell terminal panel retry / Side re-ready). */
     reattachTick?: number;
+    /** TUI Session `tuiState.attached`: the controller re-attaches once on its true → false fallback edge. */
+    attached?: boolean;
+    /** TUI Session `tuiState.state`: `exited` disables attaching and an exited → live restart re-attaches once. */
+    sessionState?: string;
     /** Bumped on every socket open: attach again even when `status` is still "connected" (a reconnect that never flipped it). */
     connectionEpoch?: number;
     focusedOnly?: boolean;
@@ -87,13 +98,17 @@
      *  viewable image URL (undefined: no preview); absent: plain text. */
     imageSrc?: (n: number, occurrence?: number) => Promise<string | undefined>;
   }
-  let { status, title, cwd, active, visible, enabled = true, focusShell, focusTick, reattachTick, connectionEpoch, focusedOnly = false, mirrorOutput = false, onSend, viewKey, attach, subscribeOutput, subscribeGeometry, replay, input, resize, detach, controller = $bindable(undefined), explicitKeyboard = false, ctrlLatched = false, onCtrlConsumed, shiftEnterNewline = false, imageSrc }: Props = $props();
+  let { status, title, cwd, active, visible, enabled = true, focusShell, focusTick, reattachTick, connectionEpoch, attached, sessionState, focusedOnly = false, mirrorOutput = false, onSend, viewKey, attach, subscribeOutput, subscribeGeometry, replay, input, resize, detach, controller = $bindable(undefined), explicitKeyboard = false, ctrlLatched = false, onCtrlConsumed, shiftEnterNewline = false, imageSrc }: Props = $props();
   // A pane that is on screen but not focused still renders its terminal; it just never drives input/size (C4).
   const shown = $derived(visible ?? active);
 
   let box = $state.raw<HTMLDivElement>();
   let wrap = $state.raw<HTMLDivElement>();
-  let term = $state.raw<{ t: Terminal; show: () => void; setGrid: (cols: number, rows: number) => void; replay: (data: string | Uint8Array | undefined) => void }>();
+  let term = $state.raw<{ t: Terminal; show: () => void; setGrid: (cols: number, rows: number) => void }>();
+  // The pure attach/replay controller and its effect runner live for one xterm instance (created inside the xterm
+  // effect below). Non-reactive: `term` changing is what wakes the sync effect after a new xterm is ready.
+  let attachController: TerminalSessionController | undefined;
+  let applyAttachEffects: ((effects: TerminalSessionEffect[]) => void) | undefined;
   const isDark = dark();
   const theme = colorTheme();
   // Selection (GH-710): `selSeq` restarts the floating menu's delay on every change, `hasSel` mirrors xterm's, `tick` makes the menu read its anchor again after a scroll.
@@ -414,8 +429,8 @@
       let syncingGeometry = false;
       // A snapshot/scrollback replay is historical output: xterm must not answer the terminal queries or apply the OSC 52
       // clipboard copies captured in it (they would be written into the live PTY / clipboard as stale side effects).
+      // The controller owns the replay sequence; `replaying` only gates xterm's auto-replies/clipboard while its write parses.
       let replaying = false;
-      let replaySeq = 0;
       // xterm's automatic replies (queries, focus reports, window reports) are `wasUserInput = false`; keys, paste and
       // mouse reports are true. In a mirrored pane those auto replies are wrong input (tmux already answers its pane);
       // during a replay they are stale (a shell's xterm is the real terminal only for the live output that follows).
@@ -428,25 +443,6 @@
           originalTriggerDataEvent.call(coreService, data, wasUserInput);
         };
       }
-      const replaySnapshot = (data: string | Uint8Array | undefined) => {
-        const seq = ++replaySeq;
-        replaying = true;
-        tm.reset();
-        if (!data) {
-          if (seq === replaySeq) replaying = false;
-          return;
-        }
-        const done = () => {
-          if (!disposed && seq === replaySeq) replaying = false;
-        };
-        try {
-          // The callback runs right after xterm parses this chunk, before any live frame queued behind it.
-          tm.write(data, done);
-        } catch (err) {
-          done();
-          throw err;
-        }
-      };
       const applyGeometry = (cols: number, rows: number) => {
         if (disposed || !Number.isInteger(cols) || !Number.isInteger(rows) || cols < 2 || rows < 1 || cols > 1000 || rows > 1000) return;
         if (tm.cols === cols && tm.rows === rows) return;
@@ -475,7 +471,6 @@
       };
       const activityEvents = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
       for (const ev of activityEvents) el.addEventListener(ev, resumeIfPaused, { capture: true, passive: true });
-      const watchdog = window.setInterval(() => document.hasFocus() && resumeIfPaused(), 500);
       // Phone keyboard: xterm's hidden textarea is what opens the soft keyboard. A pane with the on-screen keyboard
       // key never lets a touch (or the mount/tab-switch auto focus) focus it: only the key bar's keyboard key does.
       // The guard wraps the textarea's focus() because xterm's own mousedown handler and public focus() both call it.
@@ -519,15 +514,78 @@
         wasHidden = false;
         if (opened) void enableWebgl();
       };
-      const onWindowFocus = () => repaint();
-      const onVisibilityChange = () => document.visibilityState === "visible" && repaint();
-      // A page restored from the back/forward cache can come back with a stale (paused or blank) xterm renderer.
-      const onPageShow = () => repaint();
-      window.addEventListener("focus", onWindowFocus);
-      document.addEventListener("visibilitychange", onVisibilityChange);
-      window.addEventListener("pageshow", onPageShow);
+      // Thin adapter over the pure attach/replay controller: phases, monotonic attach/replay sequences and late-result
+      // dropping live in the controller; this closure executes its descriptive effects with xterm and the wire props.
+      const attachCtl = createTerminalSessionController();
+      const runAttachEffects = (effects: TerminalSessionEffect[]) => {
+        for (const effect of effects) {
+          switch (effect.type) {
+            case "attach": {
+              if (disposed) break;
+              const seq = effect.seq;
+              void attach().then(
+                ({ scrollback, cols, rows }) => {
+                  if (disposed) return;
+                  const data = scrollback ? replay(scrollback) : undefined;
+                  runAttachEffects(attachCtl.send({ type: "attachResult", seq, snapshot: { data, cols, rows } }));
+                },
+                () => {
+                  if (disposed) return;
+                  runAttachEffects(attachCtl.send({ type: "attachFailed", seq }));
+                },
+              );
+              break;
+            }
+            case "resetTerminal": {
+              if (disposed) break;
+              replaying = true;
+              tm.reset();
+              break;
+            }
+            case "writeSnapshot": {
+              if (disposed) break;
+              const { snapshot, replaySeq } = effect;
+              // The snapshot is laid out at the pane's own geometry with autowrap off: size the grid to it before writing,
+              // or a wider/taller pane (or a hidden tab still at the default 80x24) is clipped. Only then fit the view to
+              // its box: if that differs, the resize makes the pane repaint; if it matches, the snapshot is already whole.
+              if (snapshot.cols !== undefined && snapshot.rows !== undefined) applyGeometry(snapshot.cols, snapshot.rows);
+              if (snapshot.data !== undefined) {
+                // The callback runs right after xterm parses this chunk, before any live frame queued behind it.
+                tm.write(snapshot.data, () => {
+                  if (disposed) return;
+                  runAttachEffects(attachCtl.send({ type: "snapshotWritten", replaySeq }));
+                });
+              } else {
+                runAttachEffects(attachCtl.send({ type: "snapshotWritten", replaySeq }));
+              }
+              show();
+              // The daemon's size may be another browser's: send this view's.
+              // A focusedOnly pane (the TUI) sends its size only while active: the focused tab is the single size source (C4).
+              if (tm.element && !(focusedOnly && !active)) resize(tm.cols, tm.rows);
+              break;
+            }
+            case "replayComplete": {
+              if (disposed) break;
+              replaying = false;
+              break;
+            }
+            case "detach": {
+              detach();
+              break;
+            }
+          }
+        }
+      };
+      attachController = attachCtl;
+      applyAttachEffects = runAttachEffects;
+      // Shared singleton watchdog/focus ticker across every mounted terminal (hidden boxes are skipped).
+      const offTicker = sharedTerminalTicker().subscribe({
+        visible: () => boxVisible() && document.visibilityState !== "hidden",
+        onTick: resumeIfPaused,
+        onWake: repaint,
+      });
       const offGeometry = subscribeGeometry?.((cols, rows) => applyGeometry(cols, rows));
-      term = { t: tm, show, setGrid: applyGeometry, replay: replaySnapshot };
+      term = { t: tm, show, setGrid: applyGeometry };
       // The key bar's selection/keyboard access, live for this xterm (a reconnect replaces the terminal and this with it).
       controller = {
         hasSelection: () => tm.hasSelection(),
@@ -818,7 +876,6 @@
       ro.observe(el);
       return () => {
         disposed = true;
-        replaySeq++;
         replaying = false;
         if (coreService && originalTriggerDataEvent) coreService.triggerDataEvent = originalTriggerDataEvent;
         ro.disconnect();
@@ -832,10 +889,7 @@
         touchHost.removeEventListener("click", onCompatMouse, true);
         offGeometry?.();
         for (const ev of activityEvents) el.removeEventListener(ev, resumeIfPaused, { capture: true });
-        clearInterval(watchdog);
-        window.removeEventListener("focus", onWindowFocus);
-        document.removeEventListener("visibilitychange", onVisibilityChange);
-        window.removeEventListener("pageshow", onPageShow);
+        offTicker();
         off();
         renderSub?.dispose();
         osc52?.dispose();
@@ -848,7 +902,10 @@
         hoveredImage = undefined;
         thumb = undefined;
         imageUrls.clear();
-        detach();
+        // The controller turns dispose into one detach effect; a disposed controller ignores late attach/replay replies.
+        runAttachEffects(attachCtl.send({ type: "dispose" }));
+        if (attachController === attachCtl) attachController = undefined;
+        if (applyAttachEffects === runAttachEffects) applyAttachEffects = undefined;
         tm.dispose();
         term = undefined;
         controller = undefined;
@@ -856,36 +913,17 @@
     });
   });
 
-  // Attach on mount and after every reconnect: the reply precedes the live output on the socket.
-  // A new xterm (or a status change) attaches again while an older reply is pending: only the newest reply replays, an older one would write after the reset and double the output.
-  let attachSeq = 0;
+  // Thin adapter for the pure attach/replay controller: one sync per reactive update, so a state flip that changes
+  // several signals together (exited→live plus a socket epoch bump) is one transition and at most one attach request.
   $effect(() => {
-    const s = status;
-    const v0 = term;
-    reattachTick; // a restart replaces the runtime behind this view: attach again, no reconnect needed
-    connectionEpoch; // a reconnect whose socket opened while status was still "connected" attaches on the new socket
-    // An exited TUI Session attaches nothing (A5). Untracked: the enabled flip on its own must not attach; the restart's
-    // reattachTick is the one re-attach path (the existing view stays mounted while exited).
-    if (s !== "connected" || !v0 || !untrack(() => enabled)) return;
-    const seq = ++attachSeq;
-    untrack(() =>
-      attach().then(
-        ({ scrollback, cols, rows }) => {
-          const v = term;
-          if (!v || seq !== attachSeq) return;
-          // The snapshot is laid out at the pane's own geometry with autowrap off: size the grid to it before writing,
-          // or a wider/taller pane (or a hidden tab still at the default 80x24) is clipped. Only then fit the view to
-          // its box: if that differs, the resize makes the pane repaint; if it matches, the snapshot is already whole.
-          if (cols !== undefined && rows !== undefined) v.setGrid(cols, rows);
-          v.replay(scrollback ? replay(scrollback) : undefined);
-          v.show();
-          // The daemon's size may be another browser's: send this view's.
-          // A focusedOnly pane (the TUI) sends its size only while active: the focused tab is the single size source (C4).
-          if (v.t.element && !(focusedOnly && !active)) resize(v.t.cols, v.t.rows);
-        },
-        () => {}, // gone (terminal.exit) or disconnected (attached again on reconnect)
-      ),
-    );
+    const v = term;
+    const ctl = attachController;
+    const apply = applyAttachEffects;
+    if (!v || !ctl || !apply) return;
+    const inputs: Partial<TerminalSessionInputs> = { status, connectionEpoch, enabled, sessionState, attached, reattachTick };
+    untrack(() => {
+      apply(ctl.send({ type: "sync", inputs }));
+    });
   });
 
   $effect(() => {

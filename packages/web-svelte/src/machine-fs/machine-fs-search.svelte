@@ -15,15 +15,17 @@
   import {
     canConfirmReplace,
     cancelReplacePreview,
+    clearReplaceUndoError,
     completeReplaceApply,
     completeReplacePreview,
     confirmReplace,
     createReplaceState,
     failReplace,
+    failReplaceUndo,
     startReplacePreview,
     updateReplaceDraft,
   } from "@web/machine-fs-model.ts";
-  import type { ReplaceDraft, ReplaceState } from "@web/machine-fs-model.ts";
+  import type { ReplaceDraft, ReplaceFailure, ReplaceState } from "@web/machine-fs-model.ts";
   import FileIcon from "@/components/app/file-icon.svelte";
   import { Button } from "@/components/ui/button";
   import { t } from "@/lib/runes/i18n.svelte";
@@ -64,8 +66,6 @@
   let rerun = $state(0);
 
   let repl = $state.raw<ReplaceState>(untrack(() => createReplaceState({ cwd, query: "", replace: "", regex: false, files: [] })));
-  let replaceBusy = $state(false);
-  let replaceError = $state.raw<Failed | undefined>(undefined);
   let summary = $state.raw<{ key: string; res: FsReplaceResult; undone?: boolean } | undefined>(undefined);
   let undoBusy = $state(false);
 
@@ -87,6 +87,13 @@
   });
   const unsavedMatches = $derived((res?.files ?? []).filter((file) => isUnsaved?.(file.path)));
   const unsavedNote = $derived(unsavedMatches.length ? t("app.find.skipped", { count: unsavedMatches.length }) + " (" + t("app.find.skip.unsaved") + ")" : "");
+  const replaceInFlight = $derived(repl.phase === "previewing" || repl.phase === "applying");
+
+  /** Dispatch the model's explicit draft event for the current inputs/selection. The model owns key/phase validation. */
+  function syncDraft(next: ReplaceDraft = draft) {
+    const updated = updateReplaceDraft(repl, next);
+    if (updated !== repl) repl = updated;
+  }
 
   let seq = 0;
 
@@ -119,6 +126,7 @@
             if (my !== seq) return;
             grep = { key, res: r };
             searchError = undefined;
+            syncDraft();
           })
           .catch((e: RequestError) => {
             if (my !== seq) return;
@@ -138,16 +146,12 @@
     seq += 1;
   });
 
-  // Keep the replace state machine's draft in step with the query, replacement, regex flag and current selection.
+  // Directory and unsaved-file filter props change the draft outside input events: dispatch the model's explicit
+  // draft event so the model's key/phase rules decide whether an in-flight preview is invalidated.
   $effect(() => {
-    const d = draft;
-    untrack(() => {
-      const next = updateReplaceDraft(repl, d);
-      if (next !== repl) {
-        repl = next;
-        replaceError = undefined;
-      }
-    });
+    void cwd;
+    void isUnsaved;
+    untrack(() => syncDraft());
   });
 
   const errorText = (failed: Failed | undefined) => (failed ? ft(failed.info.key, { ...failed.info.vars, message: failed.message }) : "");
@@ -176,8 +180,19 @@
   };
 
   const searchErrorText = $derived(errorText(searchError));
-  const replaceErrorText = $derived(errorText(replaceError));
-  const replaceMessage = $derived(replaceErrorText || (repl.phase === "error" && repl.error ? issueText(repl.error) : ""));
+  const replaceFailure = (e: unknown): ReplaceFailure => {
+    const err = e as { code?: string; message?: string } | undefined;
+    return {
+      ...(typeof err?.code === "string" ? { code: err.code } : {}),
+      message: typeof err?.message === "string" ? err.message : String(e),
+    };
+  };
+  const replaceFailureText = (failure: ReplaceFailure | undefined) => {
+    if (!failure) return "";
+    if (typeof failure === "string") return issueText(failure);
+    return errorText({ info: errorInfo({ code: failure.code, message: failure.message }), message: failure.message });
+  };
+  const replaceMessage = $derived(replaceFailureText(repl.phase === "error" ? repl.error : repl.undoError));
 
   const status = $derived(
     query.trim()
@@ -227,11 +242,9 @@
       !!res &&
       draft.files.length > 0 &&
       !searchLoading &&
-      !replaceBusy &&
-      repl.phase !== "previewing" &&
-      repl.phase !== "applying",
+      !replaceInFlight,
   );
-  const canConfirm = $derived(canConfirmReplace(repl, info) && !replaceBusy);
+  const canConfirm = $derived(canConfirmReplace(repl, info));
 
   const shownEntry = $derived(summary && summary.key === inputKey ? summary : undefined);
   const shownSummary = $derived(shownEntry?.res);
@@ -250,78 +263,64 @@
   const openMatch = (filePath: string, line: number) => onOpen(joinPath(cwd, filePath), line);
 
   function runPreview() {
-    if (replaceBusy) return;
+    if (replaceInFlight) return;
     summary = undefined;
-    replaceError = undefined;
     const tr = startReplacePreview(updateReplaceDraft(repl, draft), info);
     repl = tr.state;
     if (!tr.effect) return;
     const key = tr.effect.key;
-    replaceBusy = true;
     void client
       .request<FsReplaceResult>({ ...tr.effect.request, side })
       .then((r) => {
-        if (repl.key !== key || repl.phase !== "previewing") return;
         repl = completeReplacePreview(repl, key, r, info);
       })
       .catch((e: RequestError) => {
-        if (repl.key !== key) return;
-        repl = failReplace(repl, e.message, key);
-        replaceError = { info: errorInfo(e), message: e.message };
-      })
-      .finally(() => {
-        replaceBusy = false;
+        repl = failReplace(repl, replaceFailure(e), key);
       });
   }
 
   function runConfirm() {
-    if (replaceBusy) return;
+    if (replaceInFlight) return;
     const appliedKey = inputKey;
     summary = undefined;
-    replaceError = undefined;
     const tr = confirmReplace(updateReplaceDraft(repl, draft), info);
     repl = tr.state;
     if (!tr.effect) return;
     const key = tr.effect.key;
-    replaceBusy = true;
     void client
       .request<FsReplaceResult>({ ...tr.effect.request, side })
       .then((r) => {
-        if (repl.key !== key) return;
-        repl = updateReplaceDraft(completeReplaceApply(repl, key, r), draft);
+        const completed = completeReplaceApply(repl, key, r);
+        if (completed === repl) return;
+        repl = updateReplaceDraft(completed, draft);
         summary = { key: appliedKey, res: r };
         onApplied();
         rerun += 1;
       })
       .catch((e: RequestError) => {
-        if (repl.key !== key) return;
-        repl = failReplace(repl, e.message, key);
-        replaceError = { info: errorInfo(e), message: e.message };
-      })
-      .finally(() => {
-        replaceBusy = false;
+        repl = failReplace(repl, replaceFailure(e), key);
       });
   }
 
   function cancelPreview() {
     repl = cancelReplacePreview(repl);
-    replaceError = undefined;
   }
 
-  const canUndo = $derived(!!shownEntry?.res.undoId && !shownEntry.undone && !replaceBusy && !undoBusy);
+  const canUndo = $derived(!!shownEntry?.res.undoId && !shownEntry.undone && !replaceInFlight && !undoBusy);
 
   async function runUndo() {
     const s = shownEntry?.res;
     if (!s?.undoId || undoBusy) return;
     undoBusy = true;
-    replaceError = undefined;
+    const key = repl.key;
+    repl = clearReplaceUndoError(repl);
     try {
       const r = await client.request<FsReplaceResult>({ type: "machine.replaceUndo", side, cwd, id: s.undoId });
       summary = { key: inputKey, res: r, undone: true };
       onApplied();
       rerun += 1;
     } catch (e) {
-      replaceError = { info: errorInfo(e), message: (e as Error).message };
+      repl = failReplaceUndo(repl, replaceFailure(e), key);
     } finally {
       undoBusy = false;
     }
@@ -338,7 +337,10 @@
       aria-label={t("app.find.regex")}
       title={t("app.find.regex")}
       class={toggle}
-      onclick={() => (regex = !regex)}
+      onclick={() => {
+        regex = !regex;
+        syncDraft();
+      }}
       data-testid="machine-fs-search-regex"
     >
       <RegexIcon class="size-4" />
@@ -358,7 +360,10 @@
         spellcheck={false}
         class="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
         value={query}
-        oninput={(e) => (query = e.currentTarget.value)}
+        oninput={(e) => {
+          query = e.currentTarget.value;
+          syncDraft();
+        }}
         onkeydown={onInputKeydown}
         data-testid="machine-fs-search-input"
       />
@@ -371,7 +376,10 @@
         spellcheck={false}
         class="h-8 min-w-0 flex-1 rounded-md bg-secondary/60 px-2 text-sm outline-none placeholder:text-muted-foreground focus:bg-secondary"
         value={replace}
-        oninput={(e) => (replace = e.currentTarget.value)}
+        oninput={(e) => {
+          replace = e.currentTarget.value;
+          syncDraft();
+        }}
         onkeydown={onInputKeydown}
         data-testid="machine-fs-replace-input"
       />

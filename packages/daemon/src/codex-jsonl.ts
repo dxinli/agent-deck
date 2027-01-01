@@ -25,6 +25,8 @@ export type RolloutStreamOptions = {
   maxDecompressedBytes?: number;
   /** Override the single-line cap (tests). */
   maxLineBytes?: number;
+  /** Preserve valid over-cap JSON lines as bounded skeletons instead of skipping (default true unless a small test cap is passed). */
+  salvageOversized?: boolean;
 };
 
 /** Extra compressed input read past the decompressed cap: zstd frames/blocks carry a little overhead at ratio ~1. */
@@ -153,7 +155,11 @@ export async function streamRolloutJsonl(
   opts: RolloutStreamOptions = {},
 ): Promise<StreamStats> {
   if (!isCompressedRollout(file)) {
-    return streamJsonl(file, opts.start ?? 0, onRow, opts.sliceMs === undefined ? {} : { sliceMs: opts.sliceMs });
+    return streamJsonl(file, opts.start ?? 0, onRow, {
+      ...(opts.sliceMs === undefined ? {} : { sliceMs: opts.sliceMs }),
+      maxLineBytes: opts.maxLineBytes ?? MAX_DECOMPRESSED_LINE_BYTES,
+      salvageOversized: opts.salvageOversized ?? opts.maxLineBytes === undefined,
+    });
   }
   const make = zlib.createZstdDecompress;
   if (typeof make !== "function") throw new Error("zstd decompression is not available in this Node.js runtime");
@@ -167,7 +173,13 @@ export async function streamRolloutJsonl(
   } catch {
     // The read below reports the missing/unreadable file as an error.
   }
-  const source = createJsonlLineSource({ start: 0, maxLineBytes: maxLine, sliceMs, onRow });
+  const source = createJsonlLineSource({
+    start: 0,
+    maxLineBytes: maxLine,
+    sliceMs,
+    salvageOversized: opts.salvageOversized ?? opts.maxLineBytes === undefined,
+    onRow,
+  });
   let capped = false;
   // A Codex rollout appends, so a `.jsonl.zst` holds concatenated frames. Node 22's zstd streams (and its one-shot call)
   // stop after the first frame, so each frame is cut out of the compressed bytes and goes through its own stream.
@@ -218,5 +230,15 @@ export async function streamRolloutJsonl(
   let trailing = false;
   if (!capped && !source.stopped) trailing = source.finish().trailingRow;
   const stopped = capped || source.stopped;
-  return { committed: source.committed, end: source.end, size: st.size, mtimeMs: st.mtimeMs, ino: Number(st.ino ?? 0), trailingRow: trailing && !stopped, stopped };
+  return {
+    committed: source.committed,
+    end: source.end,
+    size: st.size,
+    mtimeMs: st.mtimeMs,
+    ino: Number(st.ino ?? 0),
+    trailingRow: trailing && !stopped,
+    stopped,
+    oversizedLines: source.oversizedLines,
+    droppedOversized: source.droppedOversized,
+  };
 }

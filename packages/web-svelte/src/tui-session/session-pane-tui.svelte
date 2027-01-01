@@ -106,39 +106,8 @@
       },
     );
   });
-  /** The attach sequence the view runs: bumped when an exited session comes back so the same xterm resets and replays it. */
-  let reattachTick = $state(0);
-  let wasExited = $state(false);
-  // Another tab (or this one) restarted the session: any live state after exited means a new runtime, so attach again.
-  // The daemon's restart frame is `idle` (a fresh runtime sits at the CLI's prompt), never `running`: waiting for a
-  // running turn left the restarted pane blank until the first prompt.
-  $effect(() => {
-    if (tuiState?.state === "exited") wasExited = true;
-    else if (wasExited && tuiState !== undefined) {
-      wasExited = false;
-      reattachTick++;
-    }
-  });
-  // Fallback for the listener count: a pane that was attached and sees the daemon report `attached: false` while
-  // the connection is up (our attach was dropped without a visible status flip) attaches once again. Only the
-  // true -> false edge triggers; a persistent `attached: false` does not loop.
-  let sawAttached = $state(false);
-  $effect(() => {
-    const st = tuiState;
-    if (st?.state === "exited") {
-      sawAttached = false;
-      return;
-    }
-    if (st?.attached === true) {
-      sawAttached = true;
-      return;
-    }
-    if (st?.attached === false && sawAttached && status === "connected" && running) {
-      sawAttached = false;
-      reattachTick++;
-    }
-  });
-
+  // Attach/replay lifecycle (reconnect, exited→live restart, attached true→false fallback) is owned by TerminalView's
+  // pure session controller: this pane only hands it the semantic signals (`enabled`, `sessionState`, `attached`).
   const attach = () =>
     client.request<TuiAttachResult>({ type: "tui.attach", sessionId: s.id }).then(
       (r) => ((error = undefined), r),
@@ -325,7 +294,8 @@
         enabled={running}
         focusShell={{ current: true }}
         focusTick={0}
-        {reattachTick}
+        attached={tuiState?.attached}
+        sessionState={tuiState?.state}
         focusedOnly={true}
         mirrorOutput={true}
         attach={attach}

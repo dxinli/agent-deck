@@ -278,6 +278,59 @@ describe("hook-driven state", () => {
     expect(s.mgr.list()[0]!.state).toBe("idle");
   });
 
+  it("SessionEnd shows the row exited immediately while the 5 s grace still serves a snapshot-shaped attach", async () => {
+    const s = setup();
+    const { id, token } = await created(s);
+    const cli = String(s.row()["cliSessionId"]);
+    writeTranscript(s.dir, cli, [userText("u1", "KEEP ME")]);
+    s.broadcasts.length = 0;
+    expect(s.mgr.hook(id, token, payload("SessionEnd", { session_id: cli, reason: "other" }))).toBe("ok");
+    expect(s.mgr.list().find((r) => r.id === id)!.state).toBe("exited");
+    expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, state: "exited" }));
+    // During the exit grace window an attach still gets the session's screen/geometry shape (never session_not_found).
+    const attached = await s.mgr.attach(id, {}, { onOutput: () => {} });
+    expect(attached).toMatchObject({ scrollback: expect.any(String), cols: 120, rows: 36, flush: expect.any(Function) });
+    if (!("code" in attached)) attached.flush();
+  });
+
+  it("SessionEnd's exit grace attach does not subscribe to the live stream", { tags: ["regression"] }, async () => {
+    const s = setup();
+    const { id, token } = await created(s);
+    const cli = String(s.row()["cliSessionId"]);
+    writeTranscript(s.dir, cli, [userText("u1", "KEEP ME")]);
+    expect(s.mgr.hook(id, token, payload("SessionEnd", { session_id: cli, reason: "other" }))).toBe("ok");
+    expect(s.mgr.list().find((r) => r.id === id)!.state).toBe("exited");
+    const frames: string[] = [];
+    const attached = await s.mgr.attach(id, {}, { onOutput: (d) => frames.push(d) });
+    expect(attached).toMatchObject({ scrollback: expect.any(String), cols: 120, rows: 36, flush: expect.any(Function) });
+    if (!("code" in attached)) attached.flush();
+    // The list says exited: a new attach must not become a live subscriber that streams future output.
+    s.mgr.onFifoChunk(id, Buffer.from("late-output"));
+    expect(frames).toEqual([]);
+  });
+
+  it("SubagentStop during a parent turn does not look idle or deliver a prompt (prompt gate and idle settlement agree)", { tags: ["regression"] }, async () => {
+    const writes: string[] = [];
+    const s = setup({
+      hookBase: () => BASE,
+      writeMaster: (_fd, chunk) => (writes.push(chunk.toString("utf8")), chunk.length),
+    });
+    const createdSession = await s.mgr.create({ cwd: REAL, name: basename(REAL) });
+    const id = (createdSession as { session: { id: string } }).session.id;
+    const token = String(s.row()["hookToken"]);
+    expect(s.mgr.hook(id, token, payload("SessionStart", { source: "startup" }))).toBe("ok");
+    expect(s.mgr.hook(id, token, payload("UserPromptSubmit"))).toBe("ok");
+    expect(s.mgr.hook(id, token, payload("SubagentStop"))).toBe("ok");
+    expect(s.mgr.list().find((r) => r.id === id)!.state).toBe("running");
+    expect(s.mgr.sendPrompt(id, "next")).toMatchObject({ code: "session_not_idle" });
+    expect(writes).toEqual([]);
+    // Once the parent turn actually ends, the session is idle and a prompt is accepted again.
+    expect(s.mgr.hook(id, token, payload("Stop"))).toBe("ok");
+    expect(s.mgr.list().find((r) => r.id === id)!.state).toBe("idle");
+    expect(s.mgr.sendPrompt(id, "next")).toBeUndefined();
+    expect(writes).toEqual(["next\r"]);
+  });
+
   it("/clear does not exit: SessionStart source=clear adopts the new id, resets the title and signals the transcript", async () => {
     const s = setup();
     const { id, token } = await created(s);
