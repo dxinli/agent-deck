@@ -5,6 +5,7 @@ import { flushSync } from "svelte";
 import type { SessionListItem, SideInfo } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
+import { clearMediaCache, loadMedia } from "@web/media.ts";
 import { openSelect, pickItem, pickSide, sideOptions } from "@/chrome/settings-test-utils.svelte";
 import { reconnect, renderApp, replies, resetFakeDaemon, resize, sent, sessionsChanged, setStatus, settingsChanged, settle, tabIds, tuiState } from "./app-test-utils.svelte.ts";
 import { createApp } from "./app.svelte.ts";
@@ -132,6 +133,18 @@ describe("connect and open", () => {
     expect(q('[data-testid="connection-status"]')?.getAttribute("data-status")).toBe("unauthorized");
     expect(q('[data-testid="tab-strip"]')).toBeNull();
     expect(q('[data-testid="session-area"]')).toBeNull();
+  });
+
+  it("Unauthorized clears the cached media URLs", async () => {
+    clearMediaCache();
+    await loadMedia(async () => "/media/old/0.png", "cred", 0);
+    await mountPage();
+    setStatus("unauthorized");
+    await settle(100);
+    const loader = vi.fn(async () => "/media/new/0.png");
+    expect(await loadMedia(loader, "cred", 0)).toBe("/media/new/0.png");
+    expect(loader).toHaveBeenCalledTimes(1);
+    clearMediaCache();
   });
 
   it("a project removed by another client closes its open session tabs here", async () => {

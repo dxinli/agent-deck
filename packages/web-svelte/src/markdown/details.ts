@@ -15,3 +15,22 @@ export function hasUnclosedDetails(text: string): boolean {
 
 /** `components` entries of MessageResponse (React DETAILS_COMPONENTS): the card reads its `<summary>` itself. */
 export const DETAILS_COMPONENTS: Record<string, Component<NodeProps>> = { details: Details as Component<NodeProps> };
+
+/** Bounded LRU of `<details>` open states keyed by session + part + block (+ node path), so a card scrolled out of
+ *  the virtual window and back keeps the user's open/closed choice without growing without bound. */
+export const DETAILS_OPEN_MAX = 1000;
+const detailsOpen = new Map<string, boolean>();
+
+export function readDetailsOpen(key: string): boolean | undefined {
+  if (!detailsOpen.has(key)) return undefined;
+  const value = detailsOpen.get(key)!;
+  detailsOpen.delete(key);
+  detailsOpen.set(key, value);
+  return value;
+}
+
+export function writeDetailsOpen(key: string, open: boolean): void {
+  detailsOpen.delete(key);
+  detailsOpen.set(key, open);
+  while (detailsOpen.size > DETAILS_OPEN_MAX) detailsOpen.delete(detailsOpen.keys().next().value!);
+}

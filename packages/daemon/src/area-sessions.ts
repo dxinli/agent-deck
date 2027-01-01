@@ -11,7 +11,7 @@ import { searchTranscripts } from "./content-search.ts";
 import { MEDIA_CHUNK, MEDIA_TTL_MS } from "./media.ts";
 import { redact } from "./plugins.ts";
 import { trim } from "./projects.ts";
-import { SESSION_DIR } from "./uploads.ts";
+import { SESSION_DIR, decodedBase64Bytes } from "./uploads.ts";
 
 export type SessionsAreaContext = Pick<
   DaemonContext,
@@ -63,10 +63,12 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
       owner = uploads.ownerOfDraft(msg.draft);
       if (!owner) return typeof msg.draft === "string" && uploads.draftClaimed(msg.draft) ? r.fail("draft_claimed", "draft already used; use a new draft or the sessionId") : r.fail("bad_upload", "draft must be 64 hex characters");
     } else return r.fail("bad_upload", "sessionId or draft required; reload the page");
+    // Estimate the decoded size from the base64 length before allocating/decoding: an oversized upload fails fast.
+    if (decodedBase64Bytes(msg.data) > MAX_UPLOAD_BYTES) return r.fail("too_large", `larger than ${MAX_UPLOAD_BYTES} bytes: ${msg.name}`);
     const buf = Buffer.from(msg.data, "base64");
     if (buf.length > MAX_UPLOAD_BYTES) return r.fail("too_large", `larger than ${MAX_UPLOAD_BYTES} bytes: ${msg.name}`);
     try {
-      const path = uploads.store(owner, msg.name, buf);
+      const path = await uploads.storeAsync(owner, msg.name, buf);
       return r.reply({ path });
     } catch (err) {
       return r.fail("fs_error", String(err));
@@ -101,8 +103,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     const piece = (n: unknown) => Number.isSafeInteger(n) && (n as number) >= 0;
     if (typeof msg.nonce !== "string" || typeof msg.key !== "string" || msg.key.length > 1000 || !piece(msg.offset) || !piece(msg.length) || msg.length > MEDIA_CHUNK) return r.fail("bad_request", `nonce and key must be strings, offset and length integers, length at most ${MEDIA_CHUNK}`);
     const e = media.get(msg.nonce);
-    if (!e || e.ws !== conn.ws || e.src.kind !== "page" || Date.now() - e.used >= MEDIA_TTL_MS) return r.fail("unknown_nonce", "no such preview");
-    e.used = Date.now();
+    if (!e || e.ws !== conn.ws || e.src.kind !== "page" || Date.now() - e.createdAt >= MEDIA_TTL_MS) return r.fail("unknown_nonce", "no such preview");
     const x = readArtifactPiece(e.src, msg.key, msg.offset, msg.length);
     return "code" in x ? r.fail(x.code, x.message) : r.reply(x);
   };

@@ -21,6 +21,26 @@ describe("DecModeTracker", () => {
     t.feed(Buffer.from("\x1b[?1004h你好\x1b[?1004l"));
     expect(t.enabled()).toEqual([]);
   });
+
+  it("caps an unfinished escape sequence at 64 KiB, discards it, and keeps parsing normal CSI", () => {
+    const t = new DecModeTracker();
+    t.feed("\x1b[?1049h");
+    expect(t.enabled()).toEqual([1049]);
+    t.feed("\x1b[?" + "1".repeat(70 * 1024));
+    expect((t as unknown as { pending: { length: number } }).pending.length).toBeLessThanOrEqual(64 * 1024);
+    t.feed("1".repeat(1000));
+    expect((t as unknown as { pending: { length: number } }).pending.length).toBeLessThanOrEqual(64 * 1024);
+    // The discarded fragment does not swallow the next normal sequence.
+    t.feed("\x1b[?2004h\x1b[?1049l");
+    expect(t.enabled()).toEqual([2004]);
+    // A split CSI within the cap still parses.
+    t.feed("\x1b[?100");
+    t.feed("0h");
+    expect(t.enabled()).toEqual([1000, 2004]);
+    // A huge unterminated fragment followed by a normal sequence in the same chunk recovers.
+    t.feed("\x1b[?" + "0".repeat(70 * 1024) + "\x1b[?1006h");
+    expect(t.enabled()).toEqual([1000, 1006, 2004]);
+  });
 });
 
 describe("renderScreenSnapshot", () => {

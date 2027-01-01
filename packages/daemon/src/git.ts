@@ -1,7 +1,8 @@
 // Git branch and diff size of a session cwd, for the status bar (`git.status`).
-import { constants, appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync } from "node:fs";
+import { constants, appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, type Dirent } from "node:fs";
 import { lstat, mkdir, open, readdir, readFile, realpath, stat, unlink } from "node:fs/promises";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { mapLimit } from "./map-limit.ts";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { BRANCH_MAX, branchFolder, checkoutFolder, GIT_LOG_MAX_LIMIT, worktreeNameError, type BranchRow, type WorktreeBranchesResult, wslHostPath, wslPathOf, type GitCommit, type GitCommitDetail, type GitBlame, type GitDiff, type GitOperation, type GitOperationKind, type GitRepo, type GitReposResult, type Settings, type GitFileChange, type GitLog, type GitStatus, type Worktree, type WorktreeRemoveResult, type WorktreeStatusResult, isRemoteOf, pullRequestOf, remoteRepoOf, type PullRequestBranchesResult } from "@agent-deck/protocol";
@@ -265,38 +266,98 @@ const statOf = async (p: string) => {
   }
 };
 const MAX_STAMP_DIRS = 5000;
+/** Filesystem calls of one refs stamp walk that may be in flight at once. */
+const STAMP_WALK_LIMIT = 16;
 let uncached = 0;
+
+async function computeRefsStamp(dirs: { own: string; common: string }): Promise<string> {
+  const [head, packed, reftable] = await Promise.all([
+    statOf(join(dirs.own, "HEAD")),
+    statOf(join(dirs.common, "packed-refs")),
+    statOf(join(dirs.common, "reftable", "tables.list")),
+  ]);
+  const parts = [head, packed, reftable];
+  let worktrees: string[] = [];
+  try {
+    worktrees = (await readdir(join(dirs.common, "worktrees"))).sort();
+  } catch {
+    // No linked worktree.
+  }
+  if (worktrees.length) {
+    parts.push(...(await mapLimit(worktrees, STAMP_WALK_LIMIT, async (n) => `${n}:${await statOf(join(dirs.common, "worktrees", n, "HEAD"))}:${await statOf(join(dirs.common, "worktrees", n, "locked"))}`)));
+  }
+  const refsRoot = join(dirs.common, "refs");
+  let count = 0;
+  let capped = false;
+  let frontier = [""];
+  while (frontier.length && !capped) {
+    const rows = await mapLimit(frontier, STAMP_WALK_LIMIT, async (rel): Promise<{ part: string; children: string[] } | undefined> => {
+      let entries: Dirent[];
+      try {
+        entries = await readdir(join(refsRoot, rel), { withFileTypes: true });
+      } catch {
+        return undefined;
+      }
+      if (++count > MAX_STAMP_DIRS) {
+        capped = true;
+        return undefined;
+      }
+      const part = `${rel}:${await statOf(join(refsRoot, rel))}`;
+      const children = entries.filter((e) => e.isDirectory()).map((e) => (rel ? `${rel}/${e.name}` : e.name));
+      return { part, children };
+    });
+    const next: string[] = [];
+    for (const row of rows) {
+      if (!row) continue;
+      parts.push(row.part);
+      next.push(...row.children);
+    }
+    frontier = next;
+  }
+  if (capped) return `*${++uncached}`;
+  return parts.join("|");
+}
+
+/** One event-loop turn's shared refs stamp results (git.status and git.log started in the same tick share one walk). */
+type StampScope = { cache: Map<string, Promise<string>>; active: number };
+let stampScope: StampScope = { cache: new Map(), active: 0 };
+let stampScopeScheduled = false;
+function beginStampTurn(): StampScope {
+  if (!stampScopeScheduled) {
+    stampScopeScheduled = true;
+    const handle = setImmediate(() => {
+      stampScopeScheduled = false;
+      stampScope = { cache: new Map(), active: 0 };
+    });
+    handle.unref?.();
+  }
+  stampScope.active++;
+  return stampScope;
+}
+function endStampTurn(scope: StampScope) {
+  if (--scope.active === 0) scope.cache.clear();
+}
+async function refsStampFor(cwd: string, scope?: StampScope): Promise<string> {
+  const top = (await gitTopOf(cwd)) ?? cwd;
+  const dirs = await gitDirsOfAsync(top);
+  if (!dirs) return "-";
+  if (!scope) return computeRefsStamp(dirs);
+  const key = `${dirs.own}\0${dirs.common}`;
+  const hit = scope.cache.get(key);
+  if (hit) return hit;
+  const p = computeRefsStamp(dirs);
+  scope.cache.set(key, p);
+  p.catch(() => {
+    if (scope.cache.get(key) === p) scope.cache.delete(key);
+  });
+  return p;
+}
 /**
  * Opaque stamp of the repository's refs, from file stats only (no process): HEAD, packed-refs, reftable list, worktree HEADs
  * and every folder under refs/. A loose ref update is a lock-file rename in its folder, so the folder mtime changes; a
  * working-tree edit does not change it. "-" without a readable `.git`; "*<n>" (never equal) past 5000 folders.
  */
-export async function refsStamp(cwd: string): Promise<string> {
-  const top = (await gitTopOf(cwd)) ?? cwd;
-  const dirs = await gitDirsOfAsync(top);
-  if (!dirs) return "-";
-  const parts = [await statOf(join(dirs.own, "HEAD")), await statOf(join(dirs.common, "packed-refs")), await statOf(join(dirs.common, "reftable", "tables.list"))];
-  try {
-    for (const n of (await readdir(join(dirs.common, "worktrees"))).sort()) parts.push(`${n}:${await statOf(join(dirs.common, "worktrees", n, "HEAD"))}:${await statOf(join(dirs.common, "worktrees", n, "locked"))}`);
-  } catch {
-    // No linked worktree.
-  }
-  let count = 0;
-  const walk = async (rel: string): Promise<boolean> => {
-    let entries;
-    try {
-      entries = await readdir(join(dirs.common, "refs", rel), { withFileTypes: true });
-    } catch {
-      return true;
-    }
-    if (++count > MAX_STAMP_DIRS) return false;
-    parts.push(`${rel}:${await statOf(join(dirs.common, "refs", rel))}`);
-    for (const e of entries) if (e.isDirectory() && !(await walk(rel ? `${rel}/${e.name}` : e.name))) return false;
-    return true;
-  };
-  if (!(await walk(""))) return `*${++uncached}`;
-  return parts.join("|");
-}
+export const refsStamp = (cwd: string): Promise<string> => refsStampFor(cwd);
 /** `refsStamp` of the repository `cwd` belongs to, null outside a work tree; file stats only, no git process (`git.refs`). */
 export async function gitRefs(cwd: string, allowed: (p: string) => boolean): Promise<string | null> {
   return (await gitTopOf(cwd)) && !(await gitEscapes(cwd, allowed)) ? refsStamp(cwd) : null;
@@ -350,6 +411,7 @@ const lastStatus = new Map<string, GitStatus>();
 
 /** null outside a git work tree. Lines added/removed: staged and unstaged changes of tracked files against HEAD (the empty tree before the first commit). */
 export function gitStatus(cwd: string, o: { allowed: (p: string) => boolean; ignoreSubmodules?: boolean }): Promise<GitStatus | null> {
+  const scope = beginStampTurn();
   return pinScope(async () => {
     // No work tree found (topIn null): git itself answers "not a repository", as before. A refusal is null.
     const ok = await topIn(cwd, o.allowed).then(() => true, () => false);
@@ -357,13 +419,13 @@ export function gitStatus(cwd: string, o: { allowed: (p: string) => boolean; ign
       lastStatus.delete(cwd);
       return null;
     }
-    return statusRead(cwd, o);
-  });
+    return statusRead(cwd, o, scope);
+  }).finally(() => endStampTurn(scope));
 }
-async function statusRead(cwd: string, o: { ignoreSubmodules?: boolean }): Promise<GitStatus | null> {
+async function statusRead(cwd: string, o: { ignoreSubmodules?: boolean }, scope: StampScope): Promise<GitStatus | null> {
   if (graphActive) {
     const last = lastStatus.get(cwd);
-    if (last) return { ...last, refs: await refsStamp(cwd) };
+    if (last) return { ...last, refs: await refsStampFor(cwd, scope) };
     await graphIdle();
   }
   let branch: string;
@@ -384,7 +446,7 @@ async function statusRead(cwd: string, o: { ignoreSubmodules?: boolean }): Promi
     added += c?.added ?? 0;
     removed += c?.removed ?? 0;
   }
-  const s = { branch, added, removed, files: files.length, refs: await refsStamp(cwd) };
+  const s = { branch, added, removed, files: files.length, refs: await refsStampFor(cwd, scope) };
   lastStatus.set(cwd, s);
   return s;
 }
@@ -1403,54 +1465,59 @@ export async function gitLog(cwd: string, o: GitLogOptions): Promise<GitLog | nu
   const author = filterText(o.author, "author");
   const text = filterText(o.text, "text");
   const file = o.path === undefined ? undefined : repoPath(o.path);
-  const top = await topIn(cwd, o.allowed);
-  if (!top) return null;
-  return graphTask(async () => {
-    // Taken before any git call: a ref that moves meanwhile gives a stamp older than the data, never newer.
-    const stamp = await refsStamp(top);
-    const head = await headRef(top);
-    const first = (log: GitLog, branches: string[]): GitLog => (skip === 0 ? { ...log, branches, refs: stamp, ...optional("head", head) } : log);
-    const branches = skip === 0 && !file ? branchList(top, o.fresh ? undefined : stamp) : undefined;
-    // A rejection of the branch list would be unhandled while the ref is checked.
-    branches?.catch(() => {});
-    let ref: string | undefined;
-    if (file) ref = "HEAD";
-    else if (o.ref !== undefined) ref = o.ref === "HEAD" ? o.ref : await checkBranchRef(top, o.ref, await branches);
-    const format = "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s";
-    const parse = (out: string) => out.split("\0").filter(Boolean).map((r) => commitOf(r.split("\x1f")));
-    // A hash-like filter shows that one commit when it names one; else it filters by message text.
-    if (text && /^[0-9a-f]{4,64}$/i.test(text)) {
-      try {
-        const one = parse(await g(top, ["log", "--decorate=full", "-z", format, "-1", "--no-walk", "--end-of-options", `${text}^{commit}`, "--"]));
-        if (one.length === 1) return first({ commits: one, more: false }, branches ? await branches : []);
-      } catch {
-        // Not a commit: filter by text.
-      }
-    }
-    const args = ["log", "--topo-order", "--decorate=full", "-z", format, `--skip=${skip}`, `--max-count=${limit + 1}`];
-    if (author || text) args.push("--fixed-strings", "--regexp-ignore-case");
-    if (author) args.push(`--author=${author}`);
-    if (text) args.push(`--grep=${text}`);
-    if (file) args.push("--follow");
-    args.push(...(ref ? ["--end-of-options", ref] : ["--exclude=refs/stash", "--all"]), "--", ...(file ? [file] : []));
-    const key = `${top}\0${args.join("\0")}`;
-    let out: string;
-    const hit = !o.fresh && cacheable(stamp) ? logCache.get(key) : undefined;
-    if (hit && hit.stamp === stamp) out = hit.out;
-    else {
-      try {
-        out = await g(top, args);
-      } catch (e) {
-        if (e instanceof WorktreeError && NO_COMMITS.test(e.message)) {
-          if (ref === "HEAD" || /does not have any commits/.test(e.message)) return first({ commits: [], more: false }, ref === "HEAD" ? await branches! : []);
+  const scope = beginStampTurn();
+  try {
+    const top = await topIn(cwd, o.allowed);
+    if (!top) return null;
+    return await graphTask(async () => {
+      // Taken before any git call: a ref that moves meanwhile gives a stamp older than the data, never newer.
+      const stamp = await refsStampFor(top, scope);
+      const head = await headRef(top);
+      const first = (log: GitLog, branches: string[]): GitLog => (skip === 0 ? { ...log, branches, refs: stamp, ...optional("head", head) } : log);
+      const branches = skip === 0 && !file ? branchList(top, o.fresh ? undefined : stamp) : undefined;
+      // A rejection of the branch list would be unhandled while the ref is checked.
+      branches?.catch(() => {});
+      let ref: string | undefined;
+      if (file) ref = "HEAD";
+      else if (o.ref !== undefined) ref = o.ref === "HEAD" ? o.ref : await checkBranchRef(top, o.ref, await branches);
+      const format = "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s";
+      const parse = (out: string) => out.split("\0").filter(Boolean).map((r) => commitOf(r.split("\x1f")));
+      // A hash-like filter shows that one commit when it names one; else it filters by message text.
+      if (text && /^[0-9a-f]{4,64}$/i.test(text)) {
+        try {
+          const one = parse(await g(top, ["log", "--decorate=full", "-z", format, "-1", "--no-walk", "--end-of-options", `${text}^{commit}`, "--"]));
+          if (one.length === 1) return first({ commits: one, more: false }, branches ? await branches : []);
+        } catch {
+          // Not a commit: filter by text.
         }
-        throw e;
       }
-      if (cacheable(stamp)) logCache.set(key, { stamp, out });
-    }
-    const all = parse(out);
-    return first({ commits: all.slice(0, limit), more: all.length > limit }, branches ? await branches : []);
-  });
+      const args = ["log", "--topo-order", "--decorate=full", "-z", format, `--skip=${skip}`, `--max-count=${limit + 1}`];
+      if (author || text) args.push("--fixed-strings", "--regexp-ignore-case");
+      if (author) args.push(`--author=${author}`);
+      if (text) args.push(`--grep=${text}`);
+      if (file) args.push("--follow");
+      args.push(...(ref ? ["--end-of-options", ref] : ["--exclude=refs/stash", "--all"]), "--", ...(file ? [file] : []));
+      const key = `${top}\0${args.join("\0")}`;
+      let out: string;
+      const hit = !o.fresh && cacheable(stamp) ? logCache.get(key) : undefined;
+      if (hit && hit.stamp === stamp) out = hit.out;
+      else {
+        try {
+          out = await g(top, args);
+        } catch (e) {
+          if (e instanceof WorktreeError && NO_COMMITS.test(e.message)) {
+            if (ref === "HEAD" || /does not have any commits/.test(e.message)) return first({ commits: [], more: false }, ref === "HEAD" ? await branches! : []);
+          }
+          throw e;
+        }
+        if (cacheable(stamp)) logCache.set(key, { stamp, out });
+      }
+      const all = parse(out);
+      return first({ commits: all.slice(0, limit), more: all.length > limit }, branches ? await branches : []);
+    });
+  } finally {
+    endStampTurn(scope);
+  }
 }
 const optional = <K extends string, V>(k: K, v: V | undefined) => (v === undefined ? {} : ({ [k]: v } as Record<K, V>));
 
@@ -1534,8 +1601,8 @@ async function isGitlink(top: string, hash: string, p: string): Promise<boolean>
   return (await g(top, ["ls-tree", "-z", "--full-tree", "--end-of-options", hash, "--", p]).catch(() => "")).startsWith("160000 ");
 }
 
-/** A blob at a commit, checked (hash, path, repository inside `allowed`, exists, is a blob, at most `max`) but not read: its size comes from `git cat-file -s`. */
-export type BlobRef = { top: string; obj: string; size: number; max: number };
+/** A blob at a commit, checked (hash, path, repository inside `allowed`, exists, is a blob, at most `max`) but not read: its oid comes from `git rev-parse` and its size from `git cat-file -s`. */
+export type BlobRef = { top: string; obj: string; oid: string; size: number; max: number };
 export async function gitBlobRef(cwd: string, hash: string, path: string, allowed: (p: string) => boolean, max: number): Promise<BlobRef> {
   if (!isHash(hash)) throw bad("Invalid commit hash");
   const p = repoPath(path);
@@ -1552,7 +1619,8 @@ export async function gitBlobRef(cwd: string, hash: string, path: string, allowe
   }
   const size = Number(await g(top, ["cat-file", "-s", obj]));
   if (size > max) throw new WorktreeError("too_large", `larger than ${max} bytes: ${p}`, size);
-  return { top, obj, size, max };
+  const oid = await g(top, ["rev-parse", "--verify", "--quiet", obj]).catch(() => obj);
+  return { top, obj, oid, size, max };
 }
 /** The bytes of a checked blob. */
 export async function gitBlobRead(ref: BlobRef): Promise<Buffer> {
@@ -1687,7 +1755,11 @@ async function untrackedLines(top: string, path: string): Promise<number | undef
       const t = b.subarray(0, bytesRead);
       if (t.subarray(0, 8000).includes(0)) return undefined;
       let n = 0;
-      for (const c of t) if (c === 10) n++;
+      let pos = 0;
+      for (let at = t.indexOf(10, pos); at !== -1; at = t.indexOf(10, pos)) {
+        n++;
+        pos = at + 1;
+      }
       return t.length > 0 && t[t.length - 1] !== 10 ? n + 1 : n;
     } finally {
       await fh.close();
@@ -1795,11 +1867,15 @@ export async function gitDiff(cwd: string, o: GitDiffOptions): Promise<GitDiff |
   const room = Math.max(0, MAX_COMMIT_FILES - files.length);
   const cut = files.length + untracked.length > MAX_COMMIT_FILES;
   const kept = untracked.slice(0, room);
-  // Line counts in small batches, off the event loop (up to 1000 files of 1 MiB).
-  for (let i = 0; i < kept.length; i += 16) {
-    const batch = kept.slice(i, i + 16);
-    const counts = await Promise.all(batch.map((path, j) => (i + j < MAX_UNTRACKED_STATS ? untrackedLines(top, path) : undefined)));
-    batch.forEach((path, j) => files.push({ status: "A", path, untracked: true, ...(counts[j] !== undefined && { added: counts[j], removed: 0 }) }));
+  // Line counts in small batches of 16 I/O reads, yielding to the event loop after every 100 files (up to 1000 files of 1 MiB).
+  for (let start = 0; start < kept.length; start += 100) {
+    const end = Math.min(start + 100, kept.length);
+    for (let i = start; i < end; i += 16) {
+      const batch = kept.slice(i, Math.min(i + 16, end));
+      const counts = await Promise.all(batch.map((path, j) => (i + j < MAX_UNTRACKED_STATS ? untrackedLines(top, path) : undefined)));
+      batch.forEach((path, j) => files.push({ status: "A", path, untracked: true, ...(counts[j] !== undefined && { added: counts[j], removed: 0 }) }));
+    }
+    if (end < kept.length) await new Promise<void>((r) => setImmediate(r));
   }
   files.sort(byPath);
   const operation = operationFrom(paths, unmerged);

@@ -1,6 +1,6 @@
 // HOME Terminal (ADR 0015) frame fan-out: shell/app-connection.svelte.ts hands `dispatchMachineTerminal` to connect(), so
-// every machine.terminal.output / exit / geometry frame reaches every mounted HOME Terminal page across reconnects and
-// shared browsers. Pages also listen through client.onMachineTerminal(); a frame object delivered by both paths is deduped there.
+// every machine.terminal.output / exit / geometry frame reaches any bus subscriber across reconnects and shared browsers.
+// Mounted HOME Terminal pages subscribe once via client.onMachineTerminal(); the bus is kept for optional fan-out callers.
 import type { MachineTerminalMessage } from "@web/client.ts";
 
 export type MachineTerminalListener = (m: MachineTerminalMessage) => void;

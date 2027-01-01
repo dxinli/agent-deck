@@ -183,6 +183,24 @@ it("a manual retry from a live screen re-attaches once through the same path", (
   expect(c.send({ type: "retry" })).toEqual([{ type: "attach", seq: 3 }]);
 });
 
+it("a reset event on a live screen re-attaches once through the same snapshot replay path and drops stale replies", () => {
+  const c = live();
+  expect(c.send({ type: "reset" })).toEqual([{ type: "attach", seq: 2 }]);
+  expect(c.state.phase).toBe("attaching");
+  // The old live frame's reply (or any stale result) cannot be applied after the reset triggered a new attach.
+  expect(c.send({ type: "attachResult", seq: 1, snapshot: { data: "old" } })).toEqual([]);
+  expect(c.send({ type: "attachResult", seq: 2, snapshot: { data: "fresh", cols: 80, rows: 24 } })).toEqual([
+    { type: "resetTerminal", replaySeq: 2 },
+    { type: "writeSnapshot", replaySeq: 2, snapshot: { data: "fresh", cols: 80, rows: 24 } },
+  ]);
+  expect(c.send({ type: "snapshotWritten", replaySeq: 2 })).toEqual([{ type: "replayComplete", replaySeq: 2 }]);
+  expect(c.state.phase).toBe("live");
+  // An exited session does not attach on reset.
+  c.send({ type: "sessionState", state: "exited" });
+  expect(c.send({ type: "reset" })).toEqual([]);
+  expect(c.state.phase).toBe("idle");
+});
+
 it("an attached true → false fallback edge re-attaches once and does not loop", () => {
   const c = live();
   expect(c.send({ type: "attached", attached: false })).toEqual([{ type: "attach", seq: 2 }]);

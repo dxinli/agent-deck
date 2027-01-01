@@ -7,7 +7,7 @@
   import { LOCAL_SIDE, type CliName, type TerminalCreateResult, type TerminalInfo, type TerminalListResult } from "@agent-deck/protocol";
   import type { ConnectionStatus } from "@web/client.ts";
   import { withKey } from "@web/shortcuts.ts";
-  import { inputParts, storage, terminalOwnerKey } from "@web/terminal-panel-model.ts";
+  import { sendInputParts, storage, terminalOwnerKey } from "@web/terminal-panel-model.ts";
   import IconButton from "@/chrome/tabs-bar-icon-button.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import { keymap } from "@/lib/runes/keymap.svelte";
@@ -224,7 +224,7 @@
     if (!r || !l) return;
     untrack(() => {
       if (!id) return createFirst(true);
-      for (const part of inputParts(`${r.command}\r`)) client.request({ type: "terminal.input", terminalId: id, data: part, ...wireSide }).catch((e: Error) => e.message !== "disconnected" && (error = e.message));
+      void sendInputParts(`${r.command}\r`, (part) => client.request({ type: "terminal.input", terminalId: id, data: part, ...wireSide })).catch((e: Error) => e.message !== "disconnected" && (error = e.message));
       onRunStarted?.();
     });
   });

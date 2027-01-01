@@ -2,6 +2,7 @@
 import { LOCAL_SIDE, type CliCapabilities, type CliName, type ListResult, type PermissionCard, type SessionInfo, type SessionListItem, type SettingsResult, type SideInfo, type SideListResult, type UpdateCheckResult, type FsMediaResult, type RecentProject, type Worktree } from "@agent-deck/protocol";
 import { clearDrafts } from "@web/drafts.ts";
 import { clearSaved } from "@web/editor-persist.ts";
+import { clearMediaCache } from "@web/media.ts";
 import { hashId, without } from "@web/app-shell.ts";
 import { connect, type ConnectionStatus, type RequestError } from "@web/client.ts";
 import { applyListReply, sameListValue } from "@web/list-delta.ts";
@@ -250,6 +251,7 @@ export function createConn(app: App): ConnSlice {
       listVersion = listRows = undefined;
       app.cache.destroy();
       clearDrafts();
+      clearMediaCache();
       app.panels.editors.forget();
       clearSaved();
     },

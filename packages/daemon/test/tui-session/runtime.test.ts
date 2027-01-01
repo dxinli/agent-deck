@@ -2,7 +2,7 @@
 import { Buffer } from "node:buffer";
 import type { IPty } from "node-pty";
 import { describe, expect, it, vi } from "vitest";
-import { createTuiRuntime, type TuiRuntimeOptions } from "../../src/tui-session/runtime.ts";
+import { createTuiRuntime, RESIZE_TRAILING_MS, type TuiRuntimeOptions } from "../../src/tui-session/runtime.ts";
 import { TuiRingBuffer } from "../../src/tui-session/ring-buffer.ts";
 import type { FifoSource } from "../../src/tui-session/fifo.ts";
 
@@ -36,6 +36,9 @@ const fakePty = () => {
 };
 
 type Listener = { onOutput: (data: string) => void; backlog?: () => number };
+
+/** Lets pending promise continuations (the async liveness probes and repairs) run. */
+const tick = () => new Promise((r) => setTimeout(r, 0));
 
 /** A runtime over fakes: one fake Attach PTY and a FIFO source the test drives directly. */
 const setup = (o: Partial<TuiRuntimeOptions> = {}) => {
@@ -151,44 +154,150 @@ describe("the Attach PTY of a TUI Session (fake PTY, fake FIFO)", () => {
     expect(rt.write("k")).toBe("unknown_terminal");
   });
 
-  it("resize reaches the Attach PTY only while it is open", () => {
-    const { rt, pty } = setup();
+  it("coalesces resize in a 50 ms trailing window and applies/broadcasts only the latest size", () => {
+    const { rt, pty, timers } = setup();
+    const sizes: string[] = [];
+    const { detach } = rt.attach(() => {}, () => 0, (c, r) => sizes.push(`${c}x${r}`));
+    const before = pty.resizes.length;
     rt.resize(100, 40);
-    expect(pty.resizes).toContainEqual({ cols: 100, rows: 40 });
+    rt.resize(110, 42);
+    rt.resize(120, 44);
+    const pending = timers.filter((t) => t.ms === RESIZE_TRAILING_MS);
+    expect(pending).toHaveLength(1);
+    // Nothing reaches the Attach PTY until the window ends.
+    expect(pty.resizes).toHaveLength(before);
+    expect(sizes).toEqual([]);
+    pending[0]!.fn();
+    expect(pty.resizes.slice(before)).toEqual([{ cols: 120, rows: 44 }]);
+    expect(sizes).toEqual(["120x44"]);
+    detach();
   });
 
-  it("one Attach PTY respawn keeps the session; a second failure exits", async () => {
-    const states: string[] = [];
+  it("a pending trailing resize is cancelled by close and ignored after the runtime exited", () => {
+    const { rt, pty, timers } = setup();
+    rt.resize(100, 40);
+    const pending = timers.filter((t) => t.ms === RESIZE_TRAILING_MS);
+    expect(pending).toHaveLength(1);
+    const before = pty.resizes.length;
+    rt.close();
+    pending[0]!.fn();
+    expect(pty.resizes).toHaveLength(before);
+  });
+
+  it("one Attach PTY respawn keeps the session; retry exhaustion with tmux alive degrades and re-attach rebuilds", { tags: ["regression"] }, async () => {
     let spawns = 0;
     let pty = fakePty();
-    const rt = createTuiRuntime({
-      sessionId: "s2",
-      tmuxName: "adeck_s2",
-      attachArgv: ["tmux", "attach-session", "-t", "adeck_s2"],
-      cwd: "/repo",
-      fifoPath: "/state/tui/s2.fifo",
-      spawnPty: vi.fn(() => ((spawns++, pty = fakePty())) as never),
+    const { rt, source, states } = setup({
+      spawnPty: vi.fn(() => ((spawns++, (pty = fakePty())))) as never,
       hasSession: async () => true,
-      onState: (s) => states.push(s),
     });
-    rt.start();
+    const seen: string[] = [];
+    rt.attach((d) => seen.push(d), () => 0);
+    expect(spawns).toBe(1);
     pty.exitCbs.forEach((cb) => cb(0));
-    await new Promise((r) => setTimeout(r, 0)); // the respawn awaits hasSession
+    await tick(); // the respawn awaits hasSession
     expect(spawns).toBe(2); // the runtime respawns instead of dying with it: tmux still holds the session
-    // A second unexpected exit (tmux gone now): the session is marked exited.
+    expect(states).toEqual([]);
+    // A second unexpected exit exhausts the one-shot respawn: tmux still alive -> degraded, never exited, listeners kept.
     pty.exitCbs.forEach((cb) => cb(1));
-    expect(states).toContain("exited");
+    await tick();
+    expect(spawns).toBe(2);
+    expect(states).toEqual([]);
+    source.feed!(Buffer.from("while degraded\n"));
+    expect(seen).toEqual([Buffer.from("while degraded\n").toString("base64")]);
+    seen.length = 0;
+    // A client re-attach rebuilds the Attach PTY and output keeps flowing.
+    const again = rt.attach(() => {}, () => 0);
+    again.detach();
+    await tick();
+    expect(spawns).toBe(3);
+    source.feed!(Buffer.from("after rebuild\n"));
+    expect(seen).toEqual([Buffer.from("after rebuild\n").toString("base64")]);
   });
 
-  it("a slow listener drops its chunks while the session keeps serving the others", () => {
-    const { rt } = setup();
-    const slowCalls: string[] = [];
+  it("Attach PTY retry exhaustion enters exited only when tmux/pane is confirmed gone", async () => {
+    let alive = true;
+    let spawns = 0;
+    let pty = fakePty();
+    const { states } = setup({
+      spawnPty: vi.fn(() => ((spawns++, (pty = fakePty())))) as never,
+      hasSession: async () => alive,
+    });
+    expect(spawns).toBe(1);
+    pty.exitCbs.forEach((cb) => cb(0));
+    await tick();
+    expect(spawns).toBe(2);
+    expect(states).toEqual([]);
+    alive = false;
+    pty.exitCbs.forEach((cb) => cb(1));
+    await tick();
+    expect(states).toEqual(["exited"]);
+  });
+
+  it("a slow listener is paused with one reset frame while ring and modes keep updating; re-attach resumes in order", { tags: ["regression"] }, () => {
+    const ring = new TuiRingBuffer(1024);
+    const { rt } = setup({ ring });
     const fastCalls: string[] = [];
+    const slowCalls: string[] = [];
+    let resetCalls = 0;
+    let backlog = 0;
     rt.attach((d) => fastCalls.push(d), () => 0);
-    rt.attach((d) => slowCalls.push(d), () => 8 * 1024 * 1024);
-    for (let i = 0; i < 10; i++) rt.onFifoChunk(Buffer.from(`burst${i}\n`));
-    expect(fastCalls.length).toBeGreaterThan(0);
+    rt.attach(
+      (d) => slowCalls.push(d),
+      () => backlog,
+      undefined,
+      () => resetCalls++,
+    );
+    rt.onFifoChunk(Buffer.from("one\n"));
+    expect(slowCalls).toEqual([Buffer.from("one\n").toString("base64")]);
+    // Crossing the default 4 MiB bufferedAmount threshold pauses this listener and sends one reset frame.
+    backlog = 4 * 1024 * 1024 + 1;
+    rt.onFifoChunk(Buffer.from("\x1b[?2004hburst\n"));
+    expect(resetCalls).toBe(1);
+    expect(slowCalls).toHaveLength(1);
+    expect(fastCalls.at(-1)).toBe(Buffer.from("\x1b[?2004hburst\n").toString("base64"));
+    // While paused the listener gets zero frames and no reset storms; the ring and mode tracker still update.
+    rt.onFifoChunk(Buffer.from("more\n"));
+    rt.onFifoChunk(Buffer.from("more2\n"));
+    expect(slowCalls).toHaveLength(1);
+    expect(resetCalls).toBe(1);
+    expect(rt.modes()).toEqual([2004]);
+    // Re-attach creates a fresh listener: the snapshot contains the paused-time bytes and live frames resume in order.
+    backlog = 0;
+    const resumed: string[] = [];
+    const attached = rt.attach(
+      (d) => resumed.push(d),
+      () => 0,
+      undefined,
+      () => {
+        throw new Error("a drained re-attach must not reset");
+      },
+    );
+    expect(attached.scrollback).toBe(Buffer.from("one\n\x1b[?2004hburst\nmore\nmore2\n").toString("base64"));
+    rt.onFifoChunk(Buffer.from("resumed\n"));
+    expect(resumed).toEqual([Buffer.from("resumed\n").toString("base64")]);
+    expect(slowCalls).toHaveLength(1);
+  });
+
+  it("configures the listener backlog threshold and reset callback per runtime", () => {
+    let clock = 0;
+    const { rt } = setup({ listenerBacklogBytes: 16, resetMinIntervalMs: 1000, now: () => clock });
+    const slowCalls: string[] = [];
+    const resets: number[] = [];
+    rt.attach(
+      (d) => slowCalls.push(d),
+      () => 17,
+      undefined,
+      () => resets.push(clock),
+    );
+    rt.onFifoChunk(Buffer.from("a"));
+    clock = 500;
+    rt.onFifoChunk(Buffer.from("b"));
     expect(slowCalls).toEqual([]);
+    expect(resets).toEqual([0]);
+    clock = 1500;
+    rt.onFifoChunk(Buffer.from("c"));
+    expect(resets).toEqual([0]);
   });
 
   it("close kills the Attach PTY and stops the reader; tmux is not touched (and no respawn after the close)", () => {
@@ -212,30 +321,65 @@ describe("the Attach PTY of a TUI Session (fake PTY, fake FIFO)", () => {
     expect(spawns).toBe(1);
   });
 
-  it("a lost FIFO reconnects once; a second loss exits (A6)", async () => {
+  it("a lost FIFO reconnects once; retry exhaustion with tmux alive degrades and re-attach rebuilds", { tags: ["regression"] }, async () => {
     let repairs = 0;
-    const { rt, source, states } = setup({ repairFifo: async () => void repairs++ });
+    const { rt, source, states } = setup({ hasSession: async () => true, repairFifo: async () => void repairs++ });
     expect(repairs).toBe(0);
+    const seen: string[] = [];
+    const { detach } = rt.attach((d) => seen.push(d), () => 0);
     source.end!("eof");
-    await new Promise((r) => setTimeout(r, 0)); // the repair is async
+    await tick(); // the repair is async
     expect(repairs).toBe(1);
     // The reader was re-opened: a live chunk after the reconnect still reaches an attached listener.
-    const seen: string[] = [];
-    rt.attach((d) => seen.push(d));
     source.feed!(Buffer.from("after reconnect\n"));
     expect(seen).toEqual([Buffer.from("after reconnect\n").toString("base64")]);
-    // The second loss is final: no second repair, the session is exited.
+    seen.length = 0;
+    // The second loss exhausts the one-shot repair: tmux still alive -> degraded, never exited, listeners kept.
     source.end!("eof");
-    await new Promise((r) => setTimeout(r, 0));
+    await tick();
     expect(repairs).toBe(1);
-    expect(states).toContain("exited");
+    expect(states).toEqual([]);
+    rt.onFifoChunk(Buffer.from("while degraded\n"));
+    expect(seen).toEqual([Buffer.from("while degraded\n").toString("base64")]);
+    seen.length = 0;
+    // A client re-attach re-runs the repair and re-opens the reader; output keeps flowing.
+    const again = rt.attach(() => {}, () => 0);
+    again.detach();
+    await tick();
+    expect(repairs).toBe(2);
+    source.feed!(Buffer.from("recovered\n"));
+    expect(seen).toEqual([Buffer.from("recovered\n").toString("base64")]);
+    detach();
   });
 
-  it("a failed FIFO repair exits instead of streaming blind", async () => {
-    const { source, states } = setup({ repairFifo: async () => Promise.reject(new Error("tmux gone")) });
+  it("a second FIFO loss enters exited once tmux/pane is confirmed gone", async () => {
+    let alive = true;
+    const { source, states } = setup({ hasSession: async () => alive, repairFifo: async () => {} });
     source.end!("eof");
-    await new Promise((r) => setTimeout(r, 0));
-    expect(states).toContain("exited");
+    await tick();
+    expect(states).toEqual([]);
+    alive = false;
+    source.end!("eof");
+    await tick();
+    expect(states).toEqual(["exited"]);
+  });
+
+  it("a failed FIFO repair with tmux alive degrades instead of exiting and keeps the listener", { tags: ["regression"] }, async () => {
+    const { rt, source, states } = setup({ hasSession: async () => true, repairFifo: async () => Promise.reject(new Error("tmux busy")) });
+    const seen: string[] = [];
+    rt.attach((d) => seen.push(d));
+    source.end!("eof");
+    await tick();
+    expect(states).toEqual([]);
+    rt.onFifoChunk(Buffer.from("still streaming\n"));
+    expect(seen).toEqual([Buffer.from("still streaming\n").toString("base64")]);
+  });
+
+  it("a failed FIFO repair enters exited when tmux confirms the pane is gone", async () => {
+    const { source, states } = setup({ hasSession: async () => false, repairFifo: async () => Promise.reject(new Error("tmux gone")) });
+    source.end!("eof");
+    await tick();
+    expect(states).toEqual(["exited"]);
   });
 
   it("the capture backfill lands in the ring before the first attach's snapshot", () => {
