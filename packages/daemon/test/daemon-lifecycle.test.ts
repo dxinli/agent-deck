@@ -307,3 +307,66 @@ describe("daemon lifecycle in a real daemon process", () => {
     }
   });
 });
+
+describe("WebSocket keepalive pinger", () => {
+  const pingerDaemon = (pingMs: number) => {
+    const http = createDaemon({
+      webRoot: root,
+      roots: [root],
+      token,
+      privateDir: mkdtempSync(join(tmpdir(), "cu-life-ping-")),
+      lifecycle: { stop: vi.fn(), restart: vi.fn(), managedBySystemd: false, launcher: false, attached: false } as never,
+      tui: fakeTui([]),
+      pingMs,
+    });
+    const { conn, sent } = fakeConn();
+    http.accept(conn as unknown as Conn);
+    return { http, conn, sent };
+  };
+
+  it("keeps a connection whose bufferedAmount is slowly draining, and drops a dead one only after two silent ticks", async () => {
+    vi.useFakeTimers();
+    const d = pingerDaemon(1000);
+    try {
+      // Tick 1 only records the baseline (initial ponged state counts as alive); slow drain is not terminated.
+      d.conn.bufferedAmount = 10_000;
+      await vi.advanceTimersByTimeAsync(1000);
+      for (const b of [8000, 6000, 4000, 2000]) {
+        d.conn.bufferedAmount = b;
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(d.conn.readyState, `buffered ${b}`).toBe(1);
+      }
+      // A fresh dead connection with constant backlog survives the first silent tick, then is terminated after the second.
+      const dead = pingerDaemon(1000);
+      dead.conn.bufferedAmount = 500;
+      await vi.advanceTimersByTimeAsync(1000); // baseline tick
+      await vi.advanceTimersByTimeAsync(1000); // first silent tick
+      expect(dead.conn.readyState).toBe(1);
+      await vi.advanceTimersByTimeAsync(1000); // second consecutive silent tick
+      expect(dead.conn.readyState).toBe(3);
+      dead.http.close();
+    } finally {
+      d.http.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("counts an upstream message in the period as liveness and still terminates after two consecutive silent ticks", async () => {
+    vi.useFakeTimers();
+    const d = pingerDaemon(1000);
+    try {
+      d.conn.bufferedAmount = 500;
+      await vi.advanceTimersByTimeAsync(1000); // baseline tick
+      d.conn.emit("message", Buffer.from(JSON.stringify({ type: "ping", reqId: "m1" })));
+      await vi.advanceTimersByTimeAsync(1000); // message in the period: kept
+      expect(d.conn.readyState).toBe(1);
+      await vi.advanceTimersByTimeAsync(1000); // one silent tick after the message
+      expect(d.conn.readyState).toBe(1);
+      await vi.advanceTimersByTimeAsync(1000); // second consecutive silent tick
+      expect(d.conn.readyState).toBe(3);
+    } finally {
+      d.http.close();
+      vi.useRealTimers();
+    }
+  });
+});

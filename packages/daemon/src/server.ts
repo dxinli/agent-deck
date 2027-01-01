@@ -1337,15 +1337,20 @@ export function createDaemon(opts: {
           st.silent++;
           const received = st.recvMsgs - st.recvAtTick;
           const draining = buffered < st.bufAtTick;
+          st.idleTicks = !received && !draining ? st.idleTicks + 1 : 0;
           const cap = st.silent >= PING_MAX_SILENT_TICKS;
-          if (cap || (!received && !draining)) {
-            const why = cap ? `no pong for ${st.silent} ticks (${st.silent * secs}s)` : `no pong in ${secs}s`;
+          if (cap || st.idleTicks >= 2) {
+            const why = cap ? `no pong for ${st.silent} ticks (${st.silent * secs}s)` : `no pong for ${st.idleTicks} ticks (${st.idleTicks * secs}s), no upstream messages and backlog is not draining`;
             console.warn(`${new Date().toISOString()} ws: ${why}, dropped (${connections.size - 1} left); open ${Math.round((Date.now() - st.openedAt) / 1000)}s, ${statText(st, `buffered ${mbText(buffered)} (prev tick ${mbText(st.bufAtTick)})`)}`);
             drop(ws);
             continue;
           }
-          console.warn(`${new Date().toISOString()} ws: no pong in ${secs}s, kept: ${received ? `${received} msgs received` : `draining ${mbText(st.bufAtTick)} -> ${mbText(buffered)}`}`);
-        } else st.silent = 0;
+          const kept = received ? `${received} msgs received` : draining ? `draining ${mbText(st.bufAtTick)} -> ${mbText(buffered)}` : `silent ${st.idleTicks}/${2} ticks`;
+          console.warn(`${new Date().toISOString()} ws: no pong in ${secs}s, kept: ${kept}`);
+        } else {
+          st.silent = 0;
+          st.idleTicks = 0;
+        }
         st.ponged = false;
         st.recvAtTick = st.recvMsgs;
         st.bufAtTick = buffered;
@@ -1532,7 +1537,7 @@ export function createDaemon(opts: {
     sleepWatch?.check();
     connections.add(ws);
     const openedAt = Date.now();
-    const stat: ConnStat = { openedAt, sentMsgs: 0, sentBytes: 0, recvMsgs: 0, lastRecvAt: undefined, ua: String(req?.headers["user-agent"] ?? "-").slice(0, 160), ponged: true, silent: 0, recvAtTick: 0, bufAtTick: 0 };
+    const stat: ConnStat = { openedAt, sentMsgs: 0, sentBytes: 0, recvMsgs: 0, lastRecvAt: undefined, ua: String(req?.headers["user-agent"] ?? "-").slice(0, 160), ponged: true, silent: 0, idleTicks: 0, recvAtTick: 0, bufAtTick: 0 };
     connStats.set(ws, stat);
     ws.on("pong", () => (stat.ponged = true));
     ws.on("message", () => (stat.recvMsgs++, (stat.lastRecvAt = Date.now())));
@@ -1690,6 +1695,7 @@ export function createDaemon(opts: {
         sides: opts.sides,
         machineTrust,
         send: (m) => send(ws, m),
+        sendSerialized: (data) => sendData(ws, data, data.length),
         local: (msg) => local(msg, (m) => send(ws, m)),
         localCall: (msg) =>
           new Promise<ServerMessage>((resolve) =>
@@ -1803,6 +1809,8 @@ interface ConnStat {
   ponged: boolean;
   /** Ticks in a row without a pong. */
   silent: number;
+  /** Consecutive ticks with no pong, no upstream message and no lower bufferedAmount (ADR 0053 / ticket 236). */
+  idleTicks: number;
   /** `recvMsgs` and `bufferedAmount` at the previous tick. */
   recvAtTick: number;
   bufAtTick: number;
