@@ -1533,6 +1533,37 @@ describe("fs.watch single-source lifecycle", () => {
     expect(watchCalls(c).at(-1)).toEqual({ type: "fs.watch", side: "wsl:Ubuntu", paths: [] });
     host.remove();
   });
+
+  it("resets and re-syncs watches on reconnect, including cwd and Side changes made while disconnected", async () => {
+    const c = fake();
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    const render = async (p: { cwd?: string; side?: string; status?: "connected" | "reconnecting" }) =>
+      act(() => root.render(WorkPanel, { client: c.client, cwd: p.cwd ?? "/p", side: p.side, status: p.status ?? "connected", visible: true }));
+    await render({});
+    await vi.waitFor(() => expect(watchCalls(c).length).toBeGreaterThan(0));
+    const initial = watchCalls(c).at(-1)!;
+    expect(initial).toMatchObject({ side: "local", paths: expect.arrayContaining(["/p", "/p/.scratch/login/spec.md"]) });
+
+    const before = watchCalls(c).length;
+    await render({ status: "reconnecting" });
+    await settle();
+    expect(watchCalls(c)).toHaveLength(before);
+    await render({ status: "connected" });
+    await vi.waitFor(() => expect(watchCalls(c).length).toBeGreaterThan(before));
+    expect(watchCalls(c).at(-1)).toMatchObject({ side: "local", paths: initial.paths });
+
+    // Changing cwd/Side while disconnected publishes only the new target after reconnecting.
+    await render({ status: "reconnecting" });
+    await render({ status: "reconnecting", cwd: "/q", side: "wsl:Ubuntu" });
+    await render({ status: "connected", cwd: "/q", side: "wsl:Ubuntu" });
+    await vi.waitFor(() => expect(watchCalls(c).some((m) => m.side === "wsl:Ubuntu" && (m.paths as string[]).includes("/q"))).toBe(true));
+    expect(watchCalls(c).at(-1)).toMatchObject({ side: "wsl:Ubuntu", paths: expect.arrayContaining(["/q"]) });
+    await act(() => root.render(null));
+    await settle();
+    expect(watchCalls(c).at(-1)).toEqual({ type: "fs.watch", side: "wsl:Ubuntu", paths: [] });
+    host.remove();
+  });
 });
 
 

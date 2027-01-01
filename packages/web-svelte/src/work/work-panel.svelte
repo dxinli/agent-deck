@@ -34,7 +34,7 @@
     type SessionInfo,
   } from "@agent-deck/protocol";
   import { sessionArtifacts } from "@web/artifacts.ts";
-  import type { RequestError } from "@web/client.ts";
+  import type { ConnectionStatus, RequestError } from "@web/client.ts";
   import type { SessionView } from "@web/store.ts";
   import { fsWatchRegistryFor, WATCH_PRIORITY } from "@web/fs-watch-registry.ts";
   import type { WorkGraphNode } from "@web/work-graph.ts";
@@ -52,7 +52,7 @@
   import WorkTicketDialog from "./work-ticket-dialog.svelte";
   import { isScratchPath, ticketBadge, trackerText, workErrorText, workSpecKey } from "./work-display.ts";
 
-  let { client: rawClient, cwd, side = LOCAL_SIDE, sessionView, visible = true, onOpenSession }: { client: Client; cwd: string; side?: string; sessionView?: SessionView; visible?: boolean; onOpenSession?: (sessionId: string, session?: SessionInfo) => void } = $props();
+  let { client: rawClient, cwd, side = LOCAL_SIDE, sessionView, visible = true, status = "connected", onOpenSession }: { client: Client; cwd: string; side?: string; sessionView?: SessionView; visible?: boolean; status?: ConnectionStatus; onOpenSession?: (sessionId: string, session?: SessionInfo) => void } = $props();
   /** Every Work request names its Side explicitly (ADR 0048); the Hub-local pane keeps the plain client. */
   const client = $derived(withSide(rawClient, side));
   /** Workflow actions run on the Hub only (ADR-0046); a Side Work pane keeps reading Specs / Tickets / Artifacts. */
@@ -298,21 +298,45 @@
     void [result, runs, visible, cwd, client];
     return controller?.watchPaths() ?? [];
   });
-  const workWatchKey = `work:${++workWatchSeq}`;
+  // The visible/focused Spec, Ticket or Artifact file gets the middle priority tier over other .scratch paths.
+  const focusedWatchPath = $derived.by(() => {
+    if (activeSelection?.kind === "scratch") return activeSelection.path;
+    if (activeSpec?.source === "scratch") return activeSpec.path;
+    if (activeTicket?.source === "scratch") return activeTicket.path;
+    return undefined;
+  });
+  const watchSeq = ++workWatchSeq;
+  const workWatchKey = `work:${watchSeq}`;
+  const workVisibleWatchKey = `work-visible:${watchSeq}`;
   let subscribedRegistry: ReturnType<typeof fsWatchRegistryFor> | undefined;
   $effect(() => {
     const reg = registry;
-    if (subscribedRegistry && subscribedRegistry !== reg) subscribedRegistry.unsubscribe(workWatchKey);
+    const connStatus = status;
+    if (subscribedRegistry && subscribedRegistry !== reg) {
+      subscribedRegistry.unsubscribe(workWatchKey);
+      subscribedRegistry.unsubscribe(workVisibleWatchKey);
+    }
     subscribedRegistry = reg;
+    if (connStatus !== "connected") {
+      // Forget what was sent: the next connected run re-arms this pane and the editor watches after reconnect.
+      reg.reset();
+      return;
+    }
     if (!visible || !watchPaths.length) {
       reg.unsubscribe(workWatchKey);
+      reg.unsubscribe(workVisibleWatchKey);
       return;
     }
     reg.subscribe(workWatchKey, { side, paths: watchPaths, priority: WATCH_PRIORITY.scratch });
+    if (focusedWatchPath) reg.subscribe(workVisibleWatchKey, { side, paths: [focusedWatchPath], priority: WATCH_PRIORITY.visible });
+    else reg.unsubscribe(workVisibleWatchKey);
+    // Re-arms subscriptions after reconnect / cwd / Side changes; unchanged unions send nothing.
+    reg.sync();
   });
   $effect(() => {
     return () => {
       subscribedRegistry?.unsubscribe(workWatchKey);
+      subscribedRegistry?.unsubscribe(workVisibleWatchKey);
       subscribedRegistry = undefined;
     };
   });

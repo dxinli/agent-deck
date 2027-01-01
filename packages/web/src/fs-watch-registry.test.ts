@@ -94,6 +94,19 @@ describe("fs-watch registry", () => {
     expect(last).not.toContain("/p/.scratch/file-1999.md");
   });
 
+  it("keeps editor > visible/focused file > active scratch priority order under the cap", () => {
+    const paths = selectWatchPaths(
+      [
+        { paths: ["/p/scratch.md"], priority: WATCH_PRIORITY.scratch },
+        { paths: ["/p/selected.diff"], priority: WATCH_PRIORITY.visible },
+        { paths: ["/p/open.ts"], priority: WATCH_PRIORITY.editor },
+      ],
+      2,
+    );
+    expect(paths).toEqual(["/p/open.ts", "/p/selected.diff"]);
+    expect(selectWatchPaths([{ paths: ["/p/x"], priority: WATCH_PRIORITY.scratch }, { paths: ["/p/x"], priority: WATCH_PRIORITY.visible }], 1)).toEqual(["/p/x"]);
+  });
+
   it("selectWatchPaths dedupes by path, keeps max priority per path and is deterministic", () => {
     const paths = selectWatchPaths(
       [

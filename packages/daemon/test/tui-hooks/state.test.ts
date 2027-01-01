@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { CLI_HOOK_EVENT_KINDS, type CliHookEventKind } from "../../src/cli/adapter.ts";
 import type { TuiHookEvent } from "../../src/tui-hooks/events.ts";
-import { expireCard, initialHookState, reduce, type HookLiveState } from "../../src/tui-hooks/state.ts";
+import { expireCard, hookIdleAtPrompt, hookIdleFallback, hookSettleIdle, hookTurnRunning, initialHookState, reduce, type HookLiveState } from "../../src/tui-hooks/state.ts";
 
 // The hook→state reducer (GH-7 plan §2.3): pure, idempotent, out-of-order safe. It derives the runtime base state
 // (`running` / `needs_input` / `idle`) plus one display-only permission card; `attached` is never part of it. It does
@@ -256,6 +256,34 @@ const expectInvariant = (s: HookLiveState) => {
   expect(s.card === undefined || s.live === "needs_input", `card requires needs_input: ${JSON.stringify({ live: s.live, turn: s.turn, card: !!s.card })}`).toBe(true);
   expect(s.live === "idle", `idle iff no turn and no card: ${JSON.stringify({ live: s.live, turn: s.turn, card: !!s.card })}`).toBe(!s.turn && s.card === undefined);
 };
+
+describe("derived idle settlement predicates", () => {
+  it("classifies running/idle turns from the shared live/turn/card predicate and settles idle consistently", () => {
+    const idle = initialHookState();
+    expect(hookIdleAtPrompt(idle)).toBe(true);
+    expect(hookTurnRunning(idle)).toBe(false);
+    expect(hookIdleFallback(idle)).toBe(false);
+
+    const running = run(idle, ev("UserPromptSubmit", { promptId: "p7" })).next;
+    expect(hookIdleAtPrompt(running)).toBe(false);
+    expect(hookTurnRunning(running)).toBe(true);
+    expect(hookIdleFallback(running)).toBe(false);
+    const settled = hookSettleIdle(running, true);
+    expect(settled).toMatchObject({ live: "idle", turn: false, activity: undefined, stoppedPromptId: "p7" });
+    expect(hookIdleAtPrompt(settled)).toBe(true);
+
+    const card = run(idle, ev("PermissionRequest", { toolName: "Bash", summary: "Bash: x" })).next;
+    expect(hookIdleAtPrompt(card)).toBe(false);
+    expect(hookTurnRunning(card)).toBe(false);
+    expect(hookIdleFallback(card)).toBe(false);
+
+    const fallback: HookLiveState = { live: "running", turn: false, activity: "started" };
+    expect(hookIdleFallback(fallback)).toBe(true);
+    expect(hookTurnRunning(fallback)).toBe(false);
+    expect(hookSettleIdle(fallback)).toMatchObject({ live: "idle", turn: false, activity: undefined });
+    expect(hookSettleIdle(fallback).stoppedPromptId).toBeUndefined();
+  });
+});
 
 describe("live/turn/card invariant", { tags: ["regression"] }, () => {
   it("holds after every pair of Hook Events (a subagent stop cannot make an active turn look idle)", () => {

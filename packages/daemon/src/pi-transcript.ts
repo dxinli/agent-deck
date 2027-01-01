@@ -448,12 +448,20 @@ export type PiTranscriptReaderOptions = {
   windowHardMaxBytes?: number;
 };
 
+/** Sliding window of the incremental linear state: keeps residency independent of the file's total row count. */
+const PI_LINEAR_WINDOW = 4096;
+
+/** Evicts the oldest parent links once the linear window is exceeded (older branch checks rebuild from disk). */
+function pruneLinearParents(parents: Map<string, string | undefined>): void {
+  while (parents.size > PI_LINEAR_WINDOW) parents.delete(parents.keys().next().value!);
+}
+
 type LinearEntry = {
   /** Converter of the branch `ids` (its sink is the entry window). */
   converter: PiConverter;
-  /** The branch ids the converter has consumed (the root-to-leaf chain); an append only reuses it while it grows. */
+  /** The retained branch ids the converter has consumed (root-to-leaf chain inside the window); an append only reuses it while it grows. */
   ids: Set<string>;
-  /** Parent links and the last id seen (the next append extends them). */
+  /** Retained parent links within the window and the last id seen (the next append extends them). */
   parents: Map<string, string | undefined>;
   lastId?: string;
   /** Byte offset just after the last newline-terminated row consumed. */
@@ -614,7 +622,9 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
         const offset = trailing ? stats.end : stats.committed;
         try {
           const fingerprint = offset > 0 ? await fingerprintAt(fh, offset) : Buffer.alloc(0);
-          linear = { converter, ids, parents, ...(lastId !== undefined && { lastId }), offset, ino: stats.ino, fingerprint, canAppend: !trailing };
+          // Only the retained window lives on the cached entry; the full branch ids served the conversion above.
+          pruneLinearParents(parents);
+          linear = { converter, ids: chainIds(parents, lastId, undefined), parents, ...(lastId !== undefined && { lastId }), offset, ino: stats.ino, fingerprint, canAppend: !trailing };
         } catch {}
       }
       return {
@@ -677,9 +687,11 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
       } catch {
         return false;
       }
-      for (const [id, parent] of added) state.parents.set(id, parent);
-      const ids = chainIds(state.parents, lastId, undefined);
-      // Only an append that keeps the whole cached branch reuses its converter/window (a branch switch rebuilds).
+      // Verify branch growth against the cached branch window without mutating the entry on a rebuild path.
+      const merged = new Map(state.parents);
+      for (const [id, parent] of added) merged.set(id, parent);
+      const ids = chainIds(merged, lastId, undefined);
+      // Only an append that keeps the whole cached branch window reuses its converter/window (a branch switch rebuilds).
       let grows = ids.size >= state.ids.size;
       if (grows) {
         for (const id of state.ids) {
@@ -689,10 +701,9 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
           }
         }
       }
-      if (!grows) {
-        for (const [id] of added) state.parents.delete(id);
-        return false;
-      }
+      if (!grows) return false;
+      for (const [id, parent] of added) state.parents.set(id, parent);
+      pruneLinearParents(state.parents);
       // Pass 2: convert the just-appended rows on the branch (cached ids were converted before).
       try {
         await streamJsonl(
@@ -711,7 +722,7 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
         state.canAppend = false;
         return false;
       }
-      state.ids = ids;
+      state.ids = chainIds(state.parents, lastId, undefined);
       state.lastId = lastId;
       if (state.converter.promptTitle !== undefined) entry.promptTitle = state.converter.promptTitle;
       else delete entry.promptTitle;
