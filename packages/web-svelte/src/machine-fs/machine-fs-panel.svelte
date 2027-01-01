@@ -131,8 +131,12 @@
   let dragging = $state.raw<{ side: string; item: ClipItem } | undefined>();
   let uploads = $state.raw<{ done: number; total: number; name: string }>();
   let fileInput = $state<HTMLInputElement>();
-  let listSeq = 0;
+  let refreshing = $state.raw(false);
+  let infoSeq = 0;
+  let rightSeq = 0;
+  let parentSeq = 0;
   let refreshGen = 0;
+  let dirty = false;
 
   const errorText = (failed: { info: ErrorInfo; message: string } | undefined) => (failed ? ft(failed.info.key, { ...failed.info.vars, message: failed.message }) : "");
   const failureText = $derived(errorText(failure));
@@ -191,14 +195,18 @@
   };
 
   const refreshState = async (opts: { keepLocation?: boolean } = {}) => {
-    const seq = ++listSeq;
+    const keep = !!opts.keepLocation && phase === "ready" && info !== undefined;
+    const run = ++infoSeq;
     const gen = ++refreshGen;
-    phase = "loading";
-    settled = false;
+    if (!keep) {
+      phase = "loading";
+      settled = false;
+    }
     failure = undefined;
+    refreshing = keep;
     try {
       const next = await client.request<MachineInfoResult>({ type: "machine.info", side });
-      if (seq !== listSeq) return;
+      if (run !== infoSeq) return;
       info = next;
       if (next.reason === "windows_unsupported") {
         phase = "unavailable";
@@ -206,26 +214,29 @@
         return;
       }
       const top = await client.request<MachineListResult>({ type: "machine.list", side, path: null });
-      if (seq !== listSeq) return;
+      if (run !== infoSeq) return;
       topPath = top.path;
       topEntries = top.entries;
       mounts = [...new Set([...mounts, ...mountsOf(top.entries)])];
-      const keep = opts.keepLocation && loc !== null ? loc : undefined;
-      const start = keep ?? initialLocation(next, top.path);
+      const keepLoc = opts.keepLocation && loc !== null ? loc : undefined;
+      const start = keepLoc ?? initialLocation(next, top.path);
       recent = loadRecent(side);
       phase = "ready";
-      await go(start, { keep: !!keep });
+      await go(start, { keep: !!keepLoc, silent: keep });
       if (gen === refreshGen) settled = true;
     } catch (e) {
-      if (seq !== listSeq) return;
+      if (run !== infoSeq) return;
       const err = e as RequestError;
       failure = { info: errorInfo(err), message: err.message };
       phase = "unavailable";
+    } finally {
+      if (run === infoSeq) refreshing = false;
     }
   };
 
   /** The left column shows the parent level of the right list: Roots list, a top-level listing already loaded, or another folder to fetch. */
   const resetParent = (target: Location | undefined) => {
+    parentSeq += 1;
     parentLoading = false;
     parentFailure = undefined;
     if (target === undefined) parentEntries = [];
@@ -233,26 +244,29 @@
     else parentEntries = [];
   };
 
-  const loadParent = async (dir: string, my: number) => {
-    parentLoading = true;
+  const loadParent = async (dir: string, opts: { silent?: boolean } = {}) => {
+    const my = ++parentSeq;
+    if (!opts.silent) parentLoading = true;
+    else parentLoading = false;
     parentFailure = undefined;
     try {
       const r = await client.request<MachineListResult>({ type: "machine.list", side, path: dir });
-      if (my !== listSeq) return;
+      if (my !== parentSeq) return;
       parentEntries = r.entries;
       mounts = [...new Set([...mounts, ...mountsOf(r.entries)])];
     } catch (e) {
-      if (my !== listSeq) return;
+      if (my !== parentSeq) return;
       parentEntries = [];
       const err = e as RequestError;
       parentFailure = { info: errorInfo(err), message: err.message };
     } finally {
-      if (my === listSeq) parentLoading = false;
+      if (my === parentSeq) parentLoading = false;
     }
   };
 
-  const go = async (next: Location, opts: { keep?: boolean } = {}) => {
-    const my = ++listSeq;
+  const go = async (next: Location, opts: { keep?: boolean; silent?: boolean } = {}) => {
+    const my = ++rightSeq;
+    const silent = !!opts.silent;
     loc = next;
     if (next !== null) {
       recent = pushRecent(recent, next);
@@ -275,25 +289,34 @@
       resetParent(target);
       return;
     }
-    entriesLoading = true;
-    entriesFailure = undefined;
+    if (!silent) {
+      entriesLoading = true;
+      entriesFailure = undefined;
+    }
     try {
       const right = client.request<MachineListResult>({ type: "machine.list", side, path: next });
       if (target === undefined || target === null || (topPath !== null && target === topPath)) resetParent(target);
-      else void loadParent(target, my);
+      else void loadParent(target, { silent });
       const r = await right;
-      if (my !== listSeq) return;
+      if (my !== rightSeq) return;
       entries = r.entries;
       entriesReadOnly = !!r.readOnly;
+      entriesFailure = undefined;
       mounts = [...new Set([...mounts, ...mountsOf(r.entries)])];
     } catch (e) {
-      if (my !== listSeq) return;
+      if (my !== rightSeq) return;
       entries = [];
       const err = e as RequestError;
       entriesFailure = { info: errorInfo(err), message: err.message };
     } finally {
-      if (my === listSeq) entriesLoading = false;
+      if (my === rightSeq) entriesLoading = false;
     }
+  };
+
+  const retryParent = () => {
+    const target = info ? parentLocation(loc, info) : undefined;
+    if (typeof target === "string") void loadParent(target);
+    else void go(loc);
   };
 
   const reload = () => {
@@ -356,11 +379,17 @@
   $effect(() => {
     const s = side;
     untrack(() => {
+      infoSeq += 1;
+      rightSeq += 1;
+      parentSeq += 1;
       info = undefined;
       loc = null;
       topPath = null;
       topEntries = [];
       entries = [];
+      entriesLoading = false;
+      entriesFailure = undefined;
+      entriesReadOnly = undefined;
       parentEntries = [];
       parentLoading = false;
       parentFailure = undefined;
@@ -369,25 +398,41 @@
       actionError = undefined;
       notice = undefined;
       recent = [];
+      refreshing = false;
+      dirty = false;
       void refreshState();
       void s;
     });
   });
 
   // A new connection can change the browser's trust class: re-validate the retained path (never a silent rewrite).
+  // A hidden Side only records the invalidation; it catches up with one silent refresh when it becomes active again.
   const connectionEpoch = $derived(machineTerminalConnectionEpoch());
   $effect(() => {
     const e = connectionEpoch;
     untrack(() => {
-      if (e > 0 && phase === "ready") void refreshState({ keepLocation: true });
+      if (e <= 0) return;
+      if (!active) {
+        dirty = true;
+        return;
+      }
+      if (phase === "ready") void refreshState({ keepLocation: true });
     });
   });
 
-  // Becoming the visible page re-checks the policy (trust can be lost or restored while another tab was shown).
+  // Becoming the visible page catches up any invalidation that happened while hidden and re-checks the policy (trust
+  // can be lost or restored while another tab was shown) with one silent refresh.
   $effect(() => {
     const on = active;
     untrack(() => {
-      if (on && phase === "ready") void refreshState({ keepLocation: true });
+      if (!on) {
+        dirty = true;
+        return;
+      }
+      if (dirty && phase === "ready") {
+        dirty = false;
+        void refreshState({ keepLocation: true });
+      }
     });
   });
 
@@ -683,7 +728,7 @@
       >
         <ArrowUpIcon />
       </Button>
-      <Button size="icon-sm" variant="ghost" title={ft("app.filesystem.refresh")} aria-label={ft("app.filesystem.refresh")} onclick={reload} class="max-md:size-11 pointer-coarse:size-11" data-testid="machine-fs-refresh">
+      <Button size="icon-sm" variant="ghost" title={ft("app.filesystem.refresh")} aria-label={ft("app.filesystem.refresh")} aria-busy={refreshing} onclick={reload} class="max-md:size-11 pointer-coarse:size-11" data-testid="machine-fs-refresh">
         <RotateCwIcon />
       </Button>
       <Button
@@ -786,7 +831,7 @@
             hasParent={hasParentColumn}
             onNavigate={(p) => navigate(p)}
             onOpen={openEntry}
-            onRetry={() => void go(loc)}
+            onRetry={retryParent}
           />
         </div>
       </div>
