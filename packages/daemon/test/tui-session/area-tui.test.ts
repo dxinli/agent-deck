@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ServerMessage } from "@agent-deck/protocol";
@@ -19,6 +19,14 @@ import { withClaudeCli, type ClaudeTestManagerOptions } from "../cli/helpers.ts"
 /** An existing folder the fake allowlist admits (statSync of a real path). */
 const REAL = mkdtempSync(join(tmpdir(), "tui-area-"));
 const PNG_BYTES = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+const hasBinary = (v: unknown, seen = new Set<unknown>()): boolean => {
+  if (v === null || typeof v !== "object") return false;
+  if (Buffer.isBuffer(v) || v instanceof Uint8Array) return true;
+  if (seen.has(v)) return false;
+  seen.add(v);
+  if (Array.isArray(v)) return v.some((x) => hasBinary(x, seen));
+  return Object.values(v as Record<string, unknown>).some((x) => hasBinary(x, seen));
+};
 
 /** A Codex adapter whose binary/preflight seams never touch a real codex (C11). */
 const codexAdapter = (codexHome: string, imageBases: string[] = []) => {
@@ -64,7 +72,19 @@ const setup = (run: TmuxRunner, isRemoving: (cwd: string) => boolean = () => fal
     }),
   );
   const sent: ServerMessage[] = [];
-  const conn = { ws: { bufferedAmount: 0 } as never, send: (m: ServerMessage) => sent.push(m), sameHost: true, sameBrowser: true, fromHub: false, nonceFor: (key: string) => `n${Buffer.from(key).toString("hex").length}` };
+  let nonceSeq = 0;
+  const nonces = new Map<string, string>();
+  const conn = {
+    ws: { bufferedAmount: 0 } as never,
+    send: (m: ServerMessage) => sent.push(m),
+    sameHost: true,
+    sameBrowser: true,
+    fromHub: false,
+    nonceFor: (key: string) => {
+      if (!nonces.has(key)) nonces.set(key, `n${++nonceSeq}`);
+      return nonces.get(key)!;
+    },
+  };
   const media = new Map();
   const projects: string[] = [];
   const area = createTuiArea({ allowed: (p) => (p === REAL ? REAL : undefined), isRemoving, tui, addProject: (cwd) => projects.push(cwd), media: media as never }, conn);
@@ -415,14 +435,81 @@ describe("tui.transcriptMedia through the area", () => {
     const out = await call("tui.transcriptMedia", { sessionId: id, partId: "u1", index: 0 });
     expect(out[0]).toMatchObject({ type: "reply", result: { url: expect.stringMatching(/^\/media\/n\d+\/0\.png\?v=0$/), mime: "image/png", size: Buffer.from(big, "base64").length } });
     expect(media.size).toBe(1);
-    const entry = [...media.values()][0] as { src: { kind: string; read: (o: number, l: number) => Promise<{ data: string; size: number; mime: string }> } };
+    const entry = [...media.values()][0] as {
+      src: { kind: string; mime: string; name: string; read: (o: number, l: number) => Promise<{ data: string; size: number; mime: string } | undefined>; locator?: { file: string; partId: string; index: number; cli: string } };
+      createdAt: number;
+    };
     expect(entry.src.kind).toBe("bytes");
+    // The nonce table holds only the read-only source locator and creation time: no decoded bytes and no payload string.
+    expect(entry.src.locator).toMatchObject({ file, partId: "u1", index: 0, cli: "claude" });
+    expect(entry.createdAt).toEqual(expect.any(Number));
+    expect(hasBinary(entry)).toBe(false);
+    const meta = { createdAt: entry.createdAt, mime: entry.src.mime, name: entry.src.name, locator: entry.src.locator };
+    expect(JSON.stringify(meta).length).toBeLessThan(512);
     await expect(entry.src.read(0, 0)).resolves.toMatchObject({ data: "", size: Buffer.from(big, "base64").length });
     const piece = await entry.src.read(1, 4);
-    expect(piece.data).toBe(Buffer.from(big, "base64").subarray(1, 5).toString("base64"));
+    expect(piece?.data).toBe(Buffer.from(big, "base64").subarray(1, 5).toString("base64"));
     expect(await call("tui.transcriptMedia", { sessionId: id, partId: "u1", index: -1 })).toMatchObject([{ type: "error", code: "bad_request" }]);
     expect(await call("tui.transcriptMedia", { sessionId: id, partId: "nope", index: 0 })).toMatchObject([{ type: "error", code: "not_found" }]);
     expect(await call("tui.transcriptMedia", { sessionId: "nope", partId: "u1", index: 0 })).toMatchObject([{ type: "error", code: "session_not_found" }]);
+  });
+
+  it("signs many transcript images keeping only locator metadata, never a Buffer", async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "tui-projects-many-"));
+    const payloads = Array.from({ length: 24 }, (_, i) => Buffer.alloc(1024 + i, i + 1));
+    const mainOf = async () =>
+      payloads.map((buf, i) => ({
+        type: "user",
+        uuid: `u${i + 1}`,
+        message: { role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: buf.toString("base64") } }, { type: "text", text: `look ${i}` }] },
+      }));
+    const s = setup(recording().run, undefined, undefined, undefined, { projectsDir, mainOf });
+    const created = await s.tui.create({ cwd: REAL, name: "many" });
+    const id = (created as { session: { id: string; cliSessionId: string } }).session.id;
+    const claudeId = (created as { session: { cliSessionId: string } }).session.cliSessionId;
+    const file = transcriptFile(projectsDir, REAL, claudeId);
+    mkdirSync(join(file, ".."), { recursive: true });
+    writeFileSync(file, "{}\n");
+    for (let i = 0; i < payloads.length; i++) {
+      const out = await s.call("tui.transcriptMedia", { sessionId: id, partId: `u${i + 1}`, index: 0 });
+      expect(out[0]).toMatchObject({ type: "reply", result: { mime: "image/png", size: payloads[i]!.length } });
+    }
+    expect(s.media.size).toBe(payloads.length);
+    for (const entry of s.media.values()) {
+      expect(hasBinary(entry)).toBe(false);
+      const src = (entry as { src: { locator?: unknown; read?: unknown } }).src;
+      expect(src.locator).toMatchObject({ file, index: 0 });
+      expect(JSON.stringify(src.locator).length).toBeLessThan(512);
+    }
+  });
+
+  it("reads an incremental transcript media nonce from its JSONL locator on demand; a rotated file reads as missing", async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "tui-projects-inc-"));
+    const { tui, call, media } = setup(recording().run, undefined, undefined, undefined, { projectsDir, incrementalTranscripts: true });
+    const created = await tui.create({ cwd: REAL, name: "incremental" });
+    const id = (created as { session: { id: string } }).session.id;
+    const claudeId = (created as { session: { cliSessionId: string } }).session.cliSessionId;
+    const file = transcriptFile(projectsDir, REAL, claudeId);
+    mkdirSync(join(file, ".."), { recursive: true });
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+    writeFileSync(
+      file,
+      JSON.stringify({
+        type: "user",
+        uuid: "u1",
+        parentUuid: null,
+        sessionId: claudeId,
+        cwd: REAL,
+        message: { role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: png.toString("base64") } }, { type: "text", text: "look" }] },
+      }) + "\n",
+    );
+    const out = await call("tui.transcriptMedia", { sessionId: id, partId: "u1", index: 0 });
+    expect(out[0]).toMatchObject({ type: "reply", result: { mime: "image/png", size: png.length } });
+    const entry = [...media.values()][0] as { src: { read: (o: number, l: number) => Promise<{ data: string; size: number } | undefined>; locator?: { file: string } } };
+    expect(entry.src.locator?.file).toBe(file);
+    rmSync(file);
+    // A cache miss reads the JSONL through the locator; the rotated file is missing, so the read yields no bytes (GET 404 later).
+    await expect(entry.src.read(0, 0)).resolves.toBeUndefined();
   });
 });
 
@@ -557,5 +644,111 @@ describe("tui.image through the area for Codex", () => {
     expect(await call("tui.image", { sessionId: id, n: 1, occurrence: 2 })).toMatchObject([{ type: "error", code: "not_found" }]);
     expect(await call("tui.image", { sessionId: id, n: 1, occurrence: -1 })).toMatchObject([{ type: "error", code: "bad_request" }]);
     expect(await call("tui.image", { sessionId: id, n: 2 })).toMatchObject([{ type: "error", code: "not_found" }]);
+  });
+});
+
+/** A fake tmux runner whose capture-pane answers are held until the test releases each snapshot gate. */
+const gatedAreaSnapshots = () => {
+  const gates: { argv: string[]; release: () => void }[] = [];
+  let gated = false;
+  const run: TmuxRunner = async (argv) => {
+    if (argv.includes("capture-pane")) {
+      if (gated) await new Promise<void>((resolve) => gates.push({ argv, release: resolve }));
+      return { status: 0, stdout: "", stderr: "" };
+    }
+    const template = argv[argv.length - 1] ?? "";
+    if (template.includes("#{cursor_x}")) return { status: 0, stdout: "0 0 1 0 0\n", stderr: "" };
+    if (template.includes("#{pane_width}")) return { status: 0, stdout: "120 36\n", stderr: "" };
+    if (argv.includes("display-message")) return { status: 0, stdout: "120 36 0  /tmp\n", stderr: "" };
+    if (argv[1] === "-V") return { status: 0, stdout: "tmux 3.4\n", stderr: "" };
+    return { status: 0, stdout: "", stderr: "" };
+  };
+  const gate = async (n: number) => {
+    while (gates.length < n) await Promise.resolve();
+    return gates[n - 1]!;
+  };
+  return { run, gates, arm: () => void (gated = true), gate };
+};
+
+describe("concurrent tui.attach through one connection", () => {
+  const startAttach = (area: ReturnType<typeof setup>["area"], sessionId: string, reqId: string) => {
+    const replies: ServerMessage[] = [];
+    const r: Respond = {
+      reply: (result) => void replies.push({ type: "reply", reqId, result }),
+      fail: (code, message) => void replies.push({ type: "error", reqId, code, message }),
+    };
+    const done = Promise.resolve((area.handlers["tui.attach"] as (m: never, r: Respond) => unknown)({ type: "tui.attach", reqId, sessionId } as never, r)).then(() => replies);
+    return { done, replies };
+  };
+
+  it("A→B sends one live stream and never doubles terminal.output", { tags: ["regression"] }, async () => {
+    const g = gatedAreaSnapshots();
+    const { tui, area, sent } = setup(g.run);
+    const created = await tui.create({ cwd: REAL, name: "demo" });
+    const sessionId = (created as { session: { id: string } }).session.id;
+    g.arm();
+    sent.length = 0;
+    const a = startAttach(area, sessionId, "1");
+    await g.gate(1);
+    const b = startAttach(area, sessionId, "2");
+    await g.gate(2);
+    // The newer snapshot resolves first; the older one wakes stale afterwards.
+    g.gates[1]!.release();
+    expect(await b.done).toEqual([]);
+    g.gates[0]!.release();
+    expect(await a.done).toEqual([]);
+    const results = sent.filter((m) => m.type === "tui.attach.result");
+    expect(results).toHaveLength(2);
+    for (const result of results) expect(result).toMatchObject({ type: "tui.attach.result", sessionId, terminalId: `tui:${sessionId}`, scrollback: expect.any(String), cols: 120, rows: 36 });
+    sent.length = 0;
+    tui.onFifoChunk(sessionId, Buffer.from("live\n"));
+    expect(sent).toEqual([{ type: "terminal.output", terminalId: `tui:${sessionId}`, data: Buffer.from("live\n").toString("base64") }]);
+  });
+
+  it("tui.detach during a pending attach stops the stream before and after it wakes", { tags: ["regression"] }, async () => {
+    const g = gatedAreaSnapshots();
+    const { tui, call, area, sent } = setup(g.run);
+    const created = await tui.create({ cwd: REAL, name: "demo" });
+    const sessionId = (created as { session: { id: string } }).session.id;
+    g.arm();
+    const a = startAttach(area, sessionId, "a1");
+    await g.gate(1);
+    await call("tui.detach", { sessionId });
+    sent.length = 0;
+    g.gates[0]!.release();
+    expect(await a.done).toContainEqual(expect.objectContaining({ type: "error", code: "session_not_found" }));
+    tui.onFifoChunk(sessionId, Buffer.from("late\n"));
+    expect(sent.filter((m) => m.type === "terminal.output")).toEqual([]);
+  });
+
+  it("connection close during a pending attach leaves no listener streaming to the closed socket", { tags: ["regression"] }, async () => {
+    const g = gatedAreaSnapshots();
+    const { tui, area, sent } = setup(g.run);
+    const created = await tui.create({ cwd: REAL, name: "demo" });
+    const sessionId = (created as { session: { id: string } }).session.id;
+    g.arm();
+    const a = startAttach(area, sessionId, "a1");
+    await g.gate(1);
+    area.close?.();
+    sent.length = 0;
+    g.gates[0]!.release();
+    expect(await a.done).toContainEqual(expect.objectContaining({ type: "error", code: "session_not_found" }));
+    tui.onFifoChunk(sessionId, Buffer.from("late\n"));
+    expect(sent.filter((m) => m.type === "terminal.output")).toEqual([]);
+    expect(sent.filter((m) => m.type === "tui.attach.result")).toEqual([]);
+  });
+
+  it("connection close detaches a live TUI terminal", async () => {
+    const { tui, call, area, sent } = setup(recording().run);
+    const created = await tui.create({ cwd: REAL, name: "demo" });
+    const sessionId = (created as { session: { id: string } }).session.id;
+    await call("tui.attach", { sessionId });
+    sent.length = 0;
+    tui.onFifoChunk(sessionId, Buffer.from("before\n"));
+    expect(sent.filter((m) => m.type === "terminal.output")).toHaveLength(1);
+    area.close?.();
+    sent.length = 0;
+    tui.onFifoChunk(sessionId, Buffer.from("after\n"));
+    expect(sent.filter((m) => m.type === "terminal.output")).toEqual([]);
   });
 });

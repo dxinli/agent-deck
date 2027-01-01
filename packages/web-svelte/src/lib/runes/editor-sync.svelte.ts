@@ -3,7 +3,7 @@ import type { connect, ConnectionStatus } from "@web/client.ts";
 import type { EditorStore } from "@web/editor-store.ts";
 import { editorSync as sync } from "./editor-store.svelte.ts";
 
-export function editorSync(store: EditorStore, client: ReturnType<typeof connect>, status: () => ConnectionStatus, watch: () => string[]) {
-  sync(store, client, status, watch, () => true);
+export function editorSync(store: EditorStore, client: ReturnType<typeof connect>, status: () => ConnectionStatus) {
+  sync(store, client, status, () => true);
   $effect(() => void (status() === "connected" && store.restore()));
 }
