@@ -2,7 +2,7 @@
 import { Buffer } from "node:buffer";
 import type { IPty } from "node-pty";
 import { describe, expect, it, vi } from "vitest";
-import { createTuiRuntime, type TuiRuntimeOptions } from "../../src/tui-session/runtime.ts";
+import { createTuiRuntime, RESIZE_TRAILING_MS, type TuiRuntimeOptions } from "../../src/tui-session/runtime.ts";
 import { TuiRingBuffer } from "../../src/tui-session/ring-buffer.ts";
 import type { FifoSource } from "../../src/tui-session/fifo.ts";
 
@@ -154,10 +154,34 @@ describe("the Attach PTY of a TUI Session (fake PTY, fake FIFO)", () => {
     expect(rt.write("k")).toBe("unknown_terminal");
   });
 
-  it("resize reaches the Attach PTY only while it is open", () => {
-    const { rt, pty } = setup();
+  it("coalesces resize in a 50 ms trailing window and applies/broadcasts only the latest size", () => {
+    const { rt, pty, timers } = setup();
+    const sizes: string[] = [];
+    const { detach } = rt.attach(() => {}, () => 0, (c, r) => sizes.push(`${c}x${r}`));
+    const before = pty.resizes.length;
     rt.resize(100, 40);
-    expect(pty.resizes).toContainEqual({ cols: 100, rows: 40 });
+    rt.resize(110, 42);
+    rt.resize(120, 44);
+    const pending = timers.filter((t) => t.ms === RESIZE_TRAILING_MS);
+    expect(pending).toHaveLength(1);
+    // Nothing reaches the Attach PTY until the window ends.
+    expect(pty.resizes).toHaveLength(before);
+    expect(sizes).toEqual([]);
+    pending[0]!.fn();
+    expect(pty.resizes.slice(before)).toEqual([{ cols: 120, rows: 44 }]);
+    expect(sizes).toEqual(["120x44"]);
+    detach();
+  });
+
+  it("a pending trailing resize is cancelled by close and ignored after the runtime exited", () => {
+    const { rt, pty, timers } = setup();
+    rt.resize(100, 40);
+    const pending = timers.filter((t) => t.ms === RESIZE_TRAILING_MS);
+    expect(pending).toHaveLength(1);
+    const before = pty.resizes.length;
+    rt.close();
+    pending[0]!.fn();
+    expect(pty.resizes).toHaveLength(before);
   });
 
   it("one Attach PTY respawn keeps the session; retry exhaustion with tmux alive degrades and re-attach rebuilds", { tags: ["regression"] }, async () => {

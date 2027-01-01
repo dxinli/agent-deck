@@ -6,29 +6,29 @@
   import XIcon from "@lucide/svelte/icons/x";
   import { untrack } from "svelte";
   import type { MachineInfoResult, TerminalCreateResult, TerminalInfo, TerminalListResult } from "@agent-deck/protocol";
-  import type { MachineTerminalMessage, RequestError } from "@web/client.ts";
+  import type { ConnectionStatus, MachineTerminalMessage, RequestError } from "@web/client.ts";
   import type { Key } from "@web/i18n.ts";
   import IconButton from "@/chrome/tabs-bar-icon-button.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import HomeTerminalView from "./home-terminal-panel-terminal-view.svelte";
   import type { Client } from "./home-terminal.types.ts";
-  import { machineTerminalConnectionEpoch, subscribeMachineTerminal } from "./machine-terminal-events.svelte.ts";
+  import { machineTerminalConnectionEpoch } from "./machine-terminal-events.svelte.ts";
 
   /**
    * `side`: SideInfo.id of the Side whose HOME this page is; sent on every machine.* request.
    * `client`: the app connection's client (connect() in shell/app-connection.svelte.ts); machine.terminal.* frames are
-   *   received through client.onMachineTerminal() (and the app-connection fan-out, deduped).
+   *   received through client.onMachineTerminal() only.
    * `active`: the page is the visible focused Tool view page. Inactive pages neither create nor attach; they only detach
    *   (deactivation unmounts the view, whose cleanup sends machine.terminal.detach — the shell keeps running).
+   * `status`: the app connection's real status; a disconnected socket gates input/resize and detaches the shell.
    */
   interface Props {
     side: string;
     client: Client;
     active: boolean;
+    status?: ConnectionStatus;
   }
-  let { side, client, active }: Props = $props();
-  // Kept in script so the i18n scan does not mistake this protocol/status literal for user-visible copy.
-  const STATUS_CONNECTED = "connected";
+  let { side, client, active, status = "connected" }: Props = $props();
 
   type Phase = "idle" | "loading" | "ready" | "empty" | "unavailable" | "error";
 
@@ -71,20 +71,8 @@
   let opened = "";
   const connectionEpoch = $derived(machineTerminalConnectionEpoch());
 
-  const listen = (listener: (m: MachineTerminalMessage) => void) => {
-    const seen = new WeakSet<object>();
-    const deliver = (m: MachineTerminalMessage) => {
-      if (seen.has(m)) return;
-      seen.add(m);
-      listener(m);
-    };
-    const offClient = client.onMachineTerminal(deliver);
-    const offBus = subscribeMachineTerminal(deliver);
-    return () => {
-      offClient();
-      offBus();
-    };
-  };
+  // One subscription source: client.onMachineTerminal delivers each frame to each callback exactly once.
+  const listen = (listener: (m: MachineTerminalMessage) => void) => client.onMachineTerminal(listener);
 
   const reset = () => {
     seq += 1;
@@ -333,7 +321,7 @@
         <HomeTerminalView
           {client}
           {side}
-          status={STATUS_CONNECTED}
+          {status}
           {connectionEpoch}
           id={tab.id}
           title={tab.title}

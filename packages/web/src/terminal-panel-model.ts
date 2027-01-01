@@ -40,3 +40,9 @@ export function inputParts(data: string): string[] {
   }
   return parts;
 }
+
+/** Sends `data` in order in 64 KiB-bounded parts; the next part is only sent after the previous one settled. A failure
+ *  stops the rest of this batch and rejects the returned promise. */
+export async function sendInputParts(data: string, send: (part: string) => Promise<unknown>): Promise<void> {
+  for (const part of inputParts(data)) await send(part);
+}

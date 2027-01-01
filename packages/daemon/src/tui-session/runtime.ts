@@ -18,6 +18,8 @@ export const TUI_INITIAL_ROWS = 36;
 const MAX_PENDING_INPUT_BYTES = 1024 * 1024;
 /** A listener with more unsent output than this drops frames until its next replay (C7). */
 const LISTENER_BACKLOG_BYTES = 4 * 1024 * 1024;
+/** Resize requests within this trailing window are coalesced: only the latest applied size reaches the Attach PTY. */
+export const RESIZE_TRAILING_MS = 50;
 
 export type TuiRuntimeOptions = {
   sessionId: string;
@@ -33,6 +35,7 @@ export type TuiRuntimeOptions = {
   writeMaster?: (fd: number, chunk: Buffer) => number;
   makeSource?: (path: string) => FifoSource;
   schedule?: (fn: () => void, ms: number) => NodeJS.Timeout;
+  clear?: (timer: NodeJS.Timeout) => void;
   /** tmux still holds the session after the Attach PTY died (its respawn policy, Q2). */
   hasSession?: (name: string) => Promise<boolean>;
   /** Re-establishes the pipe-pane writer after the FIFO reader ended (the manager re-runs pipe-pane, A6). */
@@ -72,6 +75,7 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
   const writeMaster = o.writeMaster ?? ((fd, chunk) => writeSync(fd, chunk));
   const makeSource = o.makeSource ?? ((path) => createFifoSource({ path }));
   const schedule = o.schedule ?? ((fn, ms) => setTimeout(fn, ms));
+  const clear = o.clear ?? ((timer) => clearTimeout(timer));
   const master: PtyMaster = { fd: -1, socket: { destroyed: true }, pending: [] };
   /** The shell terminal's queue/flush (one implementation, C2); this Attach PTY injects its master writer and timer seam. */
   const flush = () => flushMaster(master, writeMaster, schedule);
@@ -88,6 +92,8 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
   // The pane size the live stream is laid out for: a respawn reuses it so tmux does not snap back to the initial size.
   let cols = TUI_INITIAL_COLS;
   let rows = TUI_INITIAL_ROWS;
+  let resizeTimer: NodeJS.Timeout | undefined;
+  let pendingResize: { cols: number; rows: number } | undefined;
 
   /** The base64 of `frame`, computed lazily once a listener is willing to take it (a lone slow client costs no encoding). */
   const sendFrame = (frame: Buffer) => {
@@ -115,6 +121,19 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
   };
 
   const seedRing = onChunk;
+
+  /** Applies the latest size of the trailing window and tells every subscriber once. */
+  const applyPendingResize = () => {
+    resizeTimer = undefined;
+    const next = pendingResize;
+    pendingResize = undefined;
+    if (!next || state.phase !== "open" || !open(master) || !pty) return;
+    pty.resize(next.cols, next.rows);
+    if (next.cols === cols && next.rows === rows) return;
+    cols = next.cols;
+    rows = next.rows;
+    for (const l of listeners) l.onResize?.(cols, rows);
+  };
 
   /** Confirms tmux pane/Driver liveness: only an explicit false is a confirmed exit; a probe failure is unconfirmed and
    *  degrades instead of falsely marking a live session exited (ADR-0051 §3). */
@@ -280,12 +299,10 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
     },
     resize(nextCols, nextRows) {
       rebuildDegraded();
-      if (!open(master) || !pty) return;
-      pty.resize(nextCols, nextRows);
-      if (nextCols === cols && nextRows === rows) return;
-      cols = nextCols;
-      rows = nextRows;
-      for (const l of listeners) l.onResize?.(cols, rows);
+      if (state.phase !== "open" || !open(master) || !pty) return;
+      pendingResize = { cols: nextCols, rows: nextRows };
+      if (resizeTimer !== undefined) return;
+      resizeTimer = schedule(applyPendingResize, RESIZE_TRAILING_MS);
     },
     geometry() {
       return { cols, rows };
@@ -298,6 +315,11 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
     },
     close() {
       state.phase = "closed";
+      if (resizeTimer !== undefined) {
+        clear(resizeTimer);
+        resizeTimer = undefined;
+      }
+      pendingResize = undefined;
       source?.stop();
       source = undefined;
       stopQueue(master);

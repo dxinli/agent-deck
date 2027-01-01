@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createClaudeAdapter } from "../../src/cli/claude.ts";
 import { transcriptFile } from "../../src/transcript-reader.ts";
 import { createTuiManager, type TuiListener, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
+import { RESIZE_TRAILING_MS } from "../../src/tui-session/runtime.ts";
 import type { TranscriptProbe } from "../../src/tui-session/transcript-probe.ts";
 import type { TmuxError, TmuxRun, TmuxRunner } from "../../src/tui-session/tmux.ts";
 import type { CliAdapter } from "../../src/cli/adapter.ts";
@@ -307,8 +308,15 @@ describe("registry, attach and the tui: terminal routing", () => {
     if (!("code" in second)) second.flush();
     mgr.onFifoChunk(id, Buffer.from("x"));
     expect(seen).toEqual([Buffer.from("x").toString("base64")]);
-    expect(mgr.terminal(`tui:${id}`)!.resize(100, 40)).toBeUndefined();
-    expect(sizes).toEqual(["100x40", "100x40"]);
+    vi.useFakeTimers();
+    try {
+      expect(mgr.terminal(`tui:${id}`)!.resize(100, 40)).toBeUndefined();
+      expect(sizes).toEqual([]);
+      vi.advanceTimersByTime(RESIZE_TRAILING_MS);
+      expect(sizes).toEqual(["100x40", "100x40"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("list rows carry the state, the cwd, the terminal id and the transcript flag", async () => {

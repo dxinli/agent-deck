@@ -1,7 +1,7 @@
 // The shell state, split in slices (docs: development-docs/GH-1153/shell-design.md). Every slice is built by app-<slice>.svelte.ts.
 // TUI-only (ADR-0011): no SDK session view, follow, aside, discussion, worker or plan state exists.
 import type { CliCapabilities, CliName, GitRepo, ListResult, PermissionCard, RecentProject, SessionInfo, SessionListItem, SessionState, SideInfo, UpdateCheckResult, Worktree, WorktreeStatusResult } from "@agent-deck/protocol";
-import type { connect, ConnectionStatus, Request } from "@web/client.ts";
+import type { connect, ConnectionStatus, Request, RequestOptions } from "@web/client.ts";
 import type { createWorkspaceLayout, WorkspaceState } from "@web/workspace-layout.ts";
 import type { SessionView } from "@web/store.ts";
 import type { SettingsView } from "@web/settings-projection.ts";
@@ -100,7 +100,7 @@ export interface ConnSlice {
   update: UpdateInfo | undefined; readonly updateShown: number; stale: string | undefined; dismissStale(): void;
   readonly sideOf: ReturnType<typeof sideLookup>; readonly sideState: { of: (cwd: string) => SideInfo | undefined; act: (side: string, setup?: "needed" | "updateRemote") => void };
   sideArg(cwd: string): { side?: string };
-  request<T = unknown>(m: Request, o?: { timeoutMs?: number }): Promise<T>;
+  request<T = unknown>(m: Request, o?: RequestOptions): Promise<T>;
   refreshList(): Promise<void>;
   applyList(reply: ListResult, sessions: ListResult["sessions"], gen?: number): void;
   /** View cache: keeps the list cursor (the SDK event-view cache is gone, ADR-0011). */

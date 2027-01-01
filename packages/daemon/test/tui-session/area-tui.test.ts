@@ -11,6 +11,7 @@ import { createPiAdapter } from "../../src/cli/pi.ts";
 import type { Respond } from "../../src/dispatch.ts";
 import { transcriptFile } from "../../src/transcript-reader.ts";
 import { createTuiManager, type TuiManager, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
+import { RESIZE_TRAILING_MS } from "../../src/tui-session/runtime.ts";
 import type { TmuxError, TmuxRunner } from "../../src/tui-session/tmux.ts";
 import { withClaudeCli, type ClaudeTestManagerOptions } from "../cli/helpers.ts";
 
@@ -157,16 +158,22 @@ describe("tui.attach through the area", () => {
     const created = await tui.create({ cwd: REAL, name: "demo" });
     const sessionId = (created as { session: { id: string } }).session.id;
     sent.length = 0;
-    const pending = call("tui.attach", { sessionId });
-    // Output and a resize that land while the snapshot is still being captured must not overtake the snapshot.
-    tui.onFifoChunk(sessionId, Buffer.from("during\n"));
-    tui.terminal(`tui:${sessionId}`)!.resize(100, 40);
-    const out = await pending;
-    expect(out[0]).toMatchObject({ type: "tui.attach.result", sessionId, scrollback: "", cols: 120, rows: 36 });
-    expect(out.slice(1)).toEqual([
-      { type: "terminal.output", terminalId: `tui:${sessionId}`, data: Buffer.from("during\n").toString("base64") },
-      { type: "terminal.geometry", terminalId: `tui:${sessionId}`, cols: 100, rows: 40 },
-    ]);
+    vi.useFakeTimers();
+    try {
+      const pending = call("tui.attach", { sessionId });
+      // Output and a resize that land while the snapshot is still being captured must not overtake the snapshot.
+      tui.onFifoChunk(sessionId, Buffer.from("during\n"));
+      tui.terminal(`tui:${sessionId}`)!.resize(100, 40);
+      await vi.advanceTimersByTimeAsync(RESIZE_TRAILING_MS);
+      const out = await pending;
+      expect(out[0]).toMatchObject({ type: "tui.attach.result", sessionId, scrollback: "", cols: 120, rows: 36 });
+      expect(out.slice(1)).toEqual([
+        { type: "terminal.output", terminalId: `tui:${sessionId}`, data: Buffer.from("during\n").toString("base64") },
+        { type: "terminal.geometry", terminalId: `tui:${sessionId}`, cols: 100, rows: 40 },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("detach stops the stream; an unknown session is refused", async () => {

@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, createRoot, h, settle } from "@/lib/test-root.svelte.ts";
-import { omittedImage, type ServerMessage, type SessionInfo } from "@agent-deck/protocol";
+import { MAX_TERMINAL_INPUT_BYTES, omittedImage, type ServerMessage, type SessionInfo } from "@agent-deck/protocol";
 import { TEST_CAPABILITIES, TEST_CLI_FIELDS, TEST_GAP_CAPABILITIES } from "@web/test-fixtures.ts";
 import type { SessionAction } from "@web/session-action.ts";
 import SessionPaneTui from "./session-pane-tui.svelte";
@@ -375,6 +375,70 @@ it("sends typed input through terminal.input with the tui: id, and errors surfac
   xterm.all[0]!.data!("x");
   await settle();
   expect(el.querySelector("[data-testid=tui-session-error]")?.textContent).toBe("the shell has not read");
+});
+
+it("sends a multi-part paste strictly in order, one request at a time, stopping at the first failure", { tags: ["regression"] }, async () => {
+  const c = fakeClient();
+  const base = c.request;
+  const gates: (() => void)[] = [];
+  const parts: string[] = [];
+  c.request = vi.fn((m: { type: string; data?: string }) => {
+    if (m.type === "terminal.input") {
+      parts.push(m.data ?? "");
+      return new Promise((resolve) => gates.push(() => resolve({})));
+    }
+    return base(m as never);
+  }) as never;
+  await render(c);
+  await flush();
+  const t = xterm.all[0]!;
+  const big = "a".repeat(Math.floor(MAX_TERMINAL_INPUT_BYTES / 3) - 1) + "😀" + "é".repeat(30_000);
+  t.data!(big);
+  await settle();
+  // Only the first 64 KiB-bounded part is in flight; the next waits for its reply.
+  expect(parts).toHaveLength(1);
+  for (let i = 0; i < 10 && gates.length; i++) {
+    gates.shift()!();
+    await settle();
+  }
+  expect(parts.length).toBeGreaterThan(1);
+  expect(parts.join("")).toBe(big);
+  for (const p of parts) expect(new TextEncoder().encode(p).length).toBeLessThanOrEqual(MAX_TERMINAL_INPUT_BYTES);
+  expect(parts[0]!.at(-1)).toBe("a");
+
+  // A failed part stops the remaining chunks of that batch and surfaces the existing error path.
+  const failed = fakeClient();
+  const failedBase = failed.request;
+  const sent: string[] = [];
+  failed.request = vi.fn(async (m: { type: string; data?: string }) => {
+    if (m.type === "terminal.input") {
+      sent.push(m.data ?? "");
+      throw Object.assign(new Error("the shell has not read"), { code: "input_backlog" });
+    }
+    return failedBase(m as never);
+  }) as never;
+  await render(failed);
+  await flush();
+  xterm.all[0]!.data!(big);
+  await settle();
+  expect(sent).toHaveLength(1);
+  expect(el.querySelector("[data-testid=tui-session-error]")?.textContent).toBe("the shell has not read");
+});
+
+it("drops TUI input while reconnecting and replays none after reconnect", { tags: ["regression"] }, async () => {
+  const c = fakeClient();
+  await render(c, "reconnecting");
+  await flush();
+  const t = xterm.all[0]!;
+  t.data!("typed-offline");
+  await settle();
+  expect(c.sent().filter((m) => m.type === "terminal.input")).toEqual([]);
+  await render(c, "connected");
+  await flush();
+  expect(c.sent().filter((m) => m.type === "terminal.input")).toEqual([]);
+  t.data!("online");
+  await settle();
+  expect(c.sent().filter((m) => m.type === "terminal.input")).toEqual([expect.objectContaining({ type: "terminal.input", terminalId: "tui:tui-s1", data: "online" })]);
 });
 
 it("Shift+Enter sends ESC CR (the CLI's newline) instead of a plain Enter", async () => {

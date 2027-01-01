@@ -23,7 +23,10 @@ export async function enablePush(client: Client) {
 
 /** Registers the subscription again, e.g. after a reconnect: the daemon may have a fresh config dir. */
 export const sendSubscription = (client: Client, sub: PushSubscription) =>
-  client.request({ type: "push.subscribe", subscription: sub.toJSON() as never });
+  // Audited idempotent write: push.subscribe upserts the browser endpoint's subscription (same subscription, same effect),
+  // so queueing it across a short reconnect is safe and ensures notifications are not silently lost when permission was
+  // granted while the socket was down.
+  client.request({ type: "push.subscribe", subscription: sub.toJSON() as never }, { queueOffline: true });
 
 /** The daemon drops the subscription on its next push, when the push service answers 410 Gone. */
 export async function disablePush() {

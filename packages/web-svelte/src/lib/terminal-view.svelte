@@ -17,7 +17,6 @@
   import { ITEM, POPUP } from "@web/session-action.ts";
   import { openContextMenuFromKey } from "@web/tab-menu.ts";
   import { TERMINAL_FONT, loadTerminalFont, terminalFontSettled } from "@web/terminal-font.ts";
-  import { inputParts } from "@web/terminal-panel-model.ts";
   import { imageLineFromCells, imageLinkAt, imageLinksOnLine, type TerminalCell, type TerminalImageLink } from "@web/terminal-image-links.ts";
   import { cellRect, selectionAnchorCell, terminalSnippet } from "@web/terminal-snippet.ts";
   import { createRowStepper, createTouchScroll } from "@web/terminal-touch.ts";
@@ -423,6 +422,18 @@
         }
       };
       let opened = false;
+      // Coalesce fit.fit() storms (ResizeObserver, font settle, snapshot replay) into one fit per animation frame.
+      let fitFrame = 0;
+      let fitScheduled = false;
+      const scheduleFit = () => {
+        if (disposed || fitScheduled) return;
+        fitScheduled = true;
+        fitFrame = requestAnimationFrame(() => {
+          fitScheduled = false;
+          fitFrame = 0;
+          if (!disposed) fit.fit();
+        });
+      };
       // A hidden box (an inactive tab) is display:none; when it returns, the WebGL canvas may present an empty buffer.
       let wasHidden = true;
       // Adopting the daemon's pane geometry (snapshot or another view's resize) must not echo a terminal.resize back.
@@ -506,7 +517,7 @@
           opened = true;
           guardKeyboard();
         }
-        fit.fit();
+        scheduleFit();
         // A hidden tab or an occluded window can leave xterm's renderer paused: resume before repainting.
         resumePausedRenderer(tm);
         // Repaint a view that was hidden: fit only renders when the size changed, and a re-shown canvas may be blank.
@@ -611,7 +622,7 @@
         if (!tm.element) return;
         tm.options.fontFamily = `${TERMINAL_FONT}, monospace`;
         tm.options.fontFamily = TERMINAL_FONT;
-        fit.fit();
+        scheduleFit();
       };
       // Typed while offline it would arrive late, out of context: dropped. A focusedOnly pane (the TUI) sends only while active.
       tm.onData((data) => {
@@ -621,7 +632,8 @@
           onCtrlConsumed?.();
           if (/^[A-Za-z]$/.test(data)) data = String.fromCharCode(data.toUpperCase().charCodeAt(0) & 0x1f);
         }
-        for (const part of inputParts(data)) input(part);
+        // The input adapter slices into 64 KiB parts and awaits each part in order.
+        input(data);
       });
       tm.onResize(({ cols, rows }) => {
         if (syncingGeometry) return;
@@ -898,6 +910,9 @@
         clearTimeout(imageTimer);
         cancelAnimationFrame(imageFrame);
         imageFrame = 0;
+        if (fitFrame) cancelAnimationFrame(fitFrame);
+        fitFrame = 0;
+        fitScheduled = false;
         imageBoxes = [];
         hoveredImage = undefined;
         thumb = undefined;

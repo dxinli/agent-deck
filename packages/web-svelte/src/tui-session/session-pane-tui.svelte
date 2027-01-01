@@ -7,7 +7,7 @@
   import type { Client } from "@/files/terminal-panel.types.ts";
   import { createResizeThrottle, validSize } from "@web/resize-throttle.ts";
   import { decodeTuiOutput } from "@web/tui-output.ts";
-  import { inputParts } from "@web/terminal-panel-model.ts";
+  import { sendInputParts } from "@web/terminal-panel-model.ts";
   import TerminalView, { type TerminalController } from "@/lib/terminal-view.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import type { Key } from "@web/i18n.ts";
@@ -144,11 +144,10 @@
   /** A hook-reported error (Pi extension image attachment failure) shares the header's inline error line. */
   const headerError = $derived(error ?? tuiState?.error);
   const sendInput = (data: string) => {
-    for (const part of inputParts(data))
-      client.request({ type: "terminal.input", terminalId: termId, data: part }).then(
-        () => (error = undefined),
-        (e: Error) => e.message !== "disconnected" && (error = e.message),
-      );
+    void sendInputParts(data, (part) => client.request({ type: "terminal.input", terminalId: termId, data: part })).then(
+      () => (error = undefined),
+      (e: Error) => e.message !== "disconnected" && (error = e.message),
+    );
   };
   /** A3/R14: a pasted or dropped file is uploaded (the existing upload path), then either the daemon attaches the
    *  uploaded path for this CLI (`tui.imagePaste`: validate/format, writing nothing on failure) or, on an older daemon
