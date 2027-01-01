@@ -8,8 +8,11 @@ import {
   closeGithubTicket,
   detectTracker,
   editGithubTicket,
+  ghFailureStderr,
   listGithubSpecs,
   listGithubTickets,
+  listGithubWork,
+  runGh,
   readGithubTicket,
   repoFromUrl,
   setGithubTicketStatus,
@@ -306,5 +309,36 @@ describe("work-tracker GitHub Specs", () => {
     expect(failed).toMatchObject({ ok: false, reason: "not logged in" });
     const invalid = await listGithubSpecs(cwd, fakeGh(() => ({ ok: true, stdout: "not json", stderr: "" })), async () => "acme/widgets");
     expect(invalid).toMatchObject({ ok: false, reason: "gh returned invalid JSON" });
+  });
+});
+
+describe("runGh diagnostics when gh writes no stderr", { tags: ["regression"] }, () => {
+  it("explains timeout, spawn failure and signal kill instead of returning an empty string", () => {
+    const timeoutErr = Object.assign(new Error("Command failed: gh issue list"), { killed: true, signal: "SIGTERM", code: null });
+    expect(ghFailureStderr(timeoutErr, "", 20_000)).toBe("gh timed out after 20s");
+    const spawnErr = Object.assign(new Error("spawn gh ENOENT"), { code: "ENOENT" });
+    expect(ghFailureStderr(spawnErr, "")).toContain("ENOENT");
+    expect(ghFailureStderr(Object.assign(new Error("killed"), { signal: "SIGKILL", code: null }), "")).toBe("gh terminated by signal SIGKILL");
+    expect(ghFailureStderr(Object.assign(new Error("exit 3"), { code: 3 }), "")).toBe("gh exited with code 3");
+    expect(ghFailureStderr(spawnErr, "HTTP 401: Bad credentials\n")).toBe("HTTP 401: Bad credentials\n");
+  });
+
+  it("surfaces a real runGh spawn failure through listGithubWork instead of the generic 'gh failed'", async () => {
+    const cwd = temp();
+    const savedPath = process.env.PATH;
+    process.env.PATH = join(cwd, "empty-bin");
+    try {
+      const raw = await runGh(["issue", "list"], { cwd });
+      expect(raw.ok).toBe(false);
+      expect(raw.stderr).not.toBe("");
+      const listed = await listGithubWork(cwd, "open", runGh, async () => "acme/widgets");
+      expect(listed.ok).toBe(false);
+      if (!listed.ok) {
+        expect(listed.reason).not.toBe("gh failed");
+        expect(listed.reason).toContain("ENOENT");
+      }
+    } finally {
+      process.env.PATH = savedPath;
+    }
   });
 });

@@ -13,14 +13,29 @@ export type GhResult = { ok: boolean; stdout: string; stderr: string; code?: num
 export type GhRunner = (args: string[], opts: { cwd: string; stdin?: string }) => Promise<GhResult>;
 
 /** Runs the real `gh` CLI. Never called by tests: tests inject a fake runner. */
+const GH_TIMEOUT_MS = 20_000;
+
+type GhExecError = Error & { code?: string | number | null; signal?: string | null; killed?: boolean };
+
+/** Diagnostic text for a failed `gh` process: `execFile` gives an empty `stderr` on timeout, signal kill or spawn error. */
+export function ghFailureStderr(err: GhExecError | null, stderr: string, timeoutMs = GH_TIMEOUT_MS): string {
+  if (stderr.trim()) return stderr;
+  if (err?.killed && err.signal === "SIGTERM") return `gh timed out after ${Math.round(timeoutMs / 1000)}s`;
+  if (err && typeof err.code === "string") return err.message?.trim() || `gh failed to start (${err.code})`;
+  if (err?.signal) return `gh terminated by signal ${err.signal}`;
+  if (typeof err?.code === "number") return `gh exited with code ${err.code}`;
+  return err?.message?.trim() || "gh failed";
+}
+
 export const runGh: GhRunner = (args, { cwd, stdin }) =>
   new Promise((resolve) => {
     let stdinFailed = false;
-    const child = execFile("gh", args, { cwd, timeout: 20_000, maxBuffer: 8 << 20, encoding: "utf8" }, (err, stdout, stderr) => {
+    const child = execFile("gh", args, { cwd, timeout: GH_TIMEOUT_MS, maxBuffer: 8 << 20, encoding: "utf8" }, (err, stdout, stderr) => {
+      const errText = String(stderr ?? "");
       resolve({
         ok: !err,
         stdout: String(stdout ?? ""),
-        stderr: String(stderr ?? err?.message ?? ""),
+        stderr: err ? ghFailureStderr(err, errText, GH_TIMEOUT_MS) : errText,
         ...(err && typeof err.code === "number" ? { code: err.code } : {}),
         ...(stdinFailed ? { stdinFailed: true } : {}),
       });
