@@ -216,7 +216,7 @@ describe("Codex Session lifecycle and discovery", () => {
     // Lock file before the first prompt: the startup hint updates the record and the persisted registry.
     s.writeLock(ID);
     await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === session.id)?.cliSessionId).toBe(ID));
-    expect(s.registryRows().find((r) => r.sessionId === session.id)).toMatchObject({ cli: "codex", cliSessionId: ID });
+    await vi.waitFor(() => expect(s.registryRows().find((r) => r.sessionId === session.id)).toMatchObject({ cli: "codex", cliSessionId: ID }));
 
     // First prompt: the rollout exists and the row sees its transcript.
     s.writeRollout(ID, { mtime: Date.now() - 2_000 });
@@ -226,7 +226,7 @@ describe("Codex Session lifecycle and discovery", () => {
     s.writeLock(ID2);
     s.writeRollout(ID2, { mtime: Date.now(), prompt: "after clear" });
     await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === session.id)?.cliSessionId).toBe(ID2));
-    expect(s.registryRows().find((r) => r.sessionId === session.id)?.cliSessionId).toBe(ID2);
+    await vi.waitFor(() => expect(s.registryRows().find((r) => r.sessionId === session.id)?.cliSessionId).toBe(ID2));
     expect(first).not.toBe(ID);
   });
 

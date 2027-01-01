@@ -447,8 +447,10 @@ describe("Pi adapter capabilities and launch", () => {
       expect(f.manager.list().find((r) => r.id === session.id)?.cliSessionId).toBe(next);
       expect(f.manager.conversationIds().has(first)).toBe(true);
       expect(f.manager.conversationIds().has(next)).toBe(true);
-      const saved = JSON.parse(readFileSync(join(f.stateDir, "tui-sessions.json"), "utf8")) as { sessions: { sessionId: string; previousCliSessionIds?: string[] }[] };
-      expect(saved.sessions.find((r) => r.sessionId === session.id)?.previousCliSessionIds).toEqual([first]);
+      await vi.waitFor(() => {
+        const saved = JSON.parse(readFileSync(join(f.stateDir, "tui-sessions.json"), "utf8")) as { sessions: { sessionId: string; previousCliSessionIds?: string[] }[] };
+        expect(saved.sessions.find((r) => r.sessionId === session.id)?.previousCliSessionIds).toEqual([first]);
+      });
       expect(await f.manager.create({ cwd: f.cwd, name: "old", cli: "pi", resumeSessionId: first })).toMatchObject({ code: "session_owned" });
 
       // The managed process still carries the launch conversation marker (first), but its stable TUI Session marker
