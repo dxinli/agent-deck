@@ -342,7 +342,53 @@ describe("hook-driven state", () => {
     expect(s.row()["cliSessionId"]).toBe(NEW);
     expect(s.mgr.list()[0]!.state).toBe("idle");
     expect(s.mgr.list()[0]!.title).toBe(basename(REAL));
-    expect(s.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: id });
+    await vi.waitFor(() => expect(s.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: id }), { timeout: 500 });
+  });
+
+  it("coalesces hook-path transcript.changed into one 50 ms trailing frame per session and clears it on close", async () => {
+    vi.useFakeTimers();
+    try {
+      const s = setup();
+      const { id, token } = await created(s);
+      s.mgr.hook(id, token, payload("SessionStart", { session_id: OLD, source: "startup" }));
+      s.broadcasts.length = 0;
+      const changes = () => s.broadcasts.filter((m) => m.type === "transcript.changed" && m.sessionId === id);
+      // Three hook changes inside one 50 ms window produce no frame yet and one frame when the window ends.
+      for (let i = 0; i < 3; i++) s.mgr.hook(id, token, payload("SessionStart", { session_id: OLD, source: "clear" }));
+      await vi.advanceTimersByTimeAsync(49);
+      expect(changes()).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(changes()).toHaveLength(1);
+      // A later change opens a new window.
+      s.mgr.hook(id, token, payload("SessionStart", { session_id: OLD, source: "clear" }));
+      await vi.advanceTimersByTimeAsync(50);
+      expect(changes()).toHaveLength(2);
+      // Closing the manager clears the pending timer: no frame after close.
+      s.mgr.hook(id, token, payload("SessionStart", { session_id: OLD, source: "clear" }));
+      s.mgr.close();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(changes()).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears a pending hook transcript.changed frame when the session exits", async () => {
+    vi.useFakeTimers();
+    try {
+      const s = setup();
+      const { id, token } = await created(s);
+      s.mgr.hook(id, token, payload("SessionStart", { session_id: OLD, source: "startup" }));
+      s.broadcasts.length = 0;
+      const changes = () => s.broadcasts.filter((m) => m.type === "transcript.changed" && m.sessionId === id);
+      s.mgr.hook(id, token, payload("SessionStart", { session_id: OLD, source: "clear" }));
+      s.mgr.hook(id, token, payload("SessionEnd", { reason: "other" }));
+      await vi.advanceTimersByTimeAsync(100);
+      expect(changes()).toHaveLength(0);
+      expect(s.mgr.list().find((r) => r.id === id)!.state).toBe("exited");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("remembers a replaced conversation as previous and drift cannot pull it back", async () => {

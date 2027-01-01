@@ -1,6 +1,9 @@
 // @module-tag user-visible
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DetailsScopeContext } from "@/lib/context";
+import { h, WithContext } from "@/lib/test-root.svelte.ts";
+import { DETAILS_OPEN_MAX, readDetailsOpen, writeDetailsOpen } from "./details.ts";
 import MessageResponse from "./message-response.svelte";
 
 let app: Record<string, unknown> | undefined;
@@ -75,5 +78,51 @@ describe("MessageResponse", () => {
     const el = render({ children: "Before\n\n\\[\nx^2\n\\]\n\n```mermaid\ngraph TD\n  A --> B\n```\n", mode: "static" });
     expect(el.querySelector("p.min-h-14")?.textContent).toContain("x^2");
     expect(el.querySelector('[data-testid="mermaid-placeholder"]')?.getAttribute("aria-busy")).toBe("true");
+  });
+});
+
+describe("Markdown <details> open state", () => {
+  const md = "<details>\n<summary>Plan</summary>\n\nSecret body\n\n</details>\n";
+  const mountScoped = (key: string) => {
+    const target = document.body.appendChild(document.createElement("div"));
+    const app = mount(WithContext, {
+      target,
+      props: { setup: () => DetailsScopeContext.set({ current: key }), child: h(MessageResponse, { mode: "static", children: md }) },
+    });
+    flushSync();
+    return { target, app };
+  };
+  const toggle = (target: HTMLElement) => {
+    target.querySelector<HTMLElement>("[data-details] button")!.click();
+    flushSync();
+  };
+
+  it("keeps an opened details block across unmount/remount by its stable session+part scope, not a new part", () => {
+    const first = mountScoped("s1:u1");
+    expect(first.target.querySelector("[data-details]")?.textContent).not.toContain("Secret body");
+    toggle(first.target);
+    expect(first.target.querySelector("[data-details]")?.textContent).toContain("Secret body");
+    flushSync();
+    unmount(first.app);
+    document.body.innerHTML = "";
+
+    const remount = mountScoped("s1:u1");
+    expect(remount.target.querySelector("[data-details]")?.textContent).toContain("Secret body");
+    unmount(remount.app);
+    document.body.innerHTML = "";
+
+    const otherPart = mountScoped("s1:u2");
+    expect(otherPart.target.querySelector("[data-details]")?.textContent).not.toContain("Secret body");
+    unmount(otherPart.app);
+  });
+
+  it("keeps the bounded LRU around 1,000 entries and evicts the least recently used key", () => {
+    const prefix = `details-cap-${DETAILS_OPEN_MAX}`;
+    for (let i = 0; i < DETAILS_OPEN_MAX; i++) writeDetailsOpen(`${prefix}-${i}`, true);
+    expect(readDetailsOpen(`${prefix}-0`)).toBe(true);
+    writeDetailsOpen(`${prefix}-${DETAILS_OPEN_MAX}`, true);
+    expect(readDetailsOpen(`${prefix}-0`)).toBe(true);
+    expect(readDetailsOpen(`${prefix}-1`)).toBeUndefined();
+    expect(readDetailsOpen(`${prefix}-${DETAILS_OPEN_MAX}`)).toBe(true);
   });
 });

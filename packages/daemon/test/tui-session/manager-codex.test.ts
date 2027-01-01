@@ -511,7 +511,7 @@ describe("Codex hooks through the manager (GH-52)", () => {
     expect(s.manager.hook(id, token, s.codexPayload("SessionStart", { session_id: ID2, source: "clear", cwd: s.cwd }))).toBe("ok");
     expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(ID2);
     expect(s.manager.list().find((r) => r.id === id)?.title).toBe(basename(s.cwd));
-    expect(s.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: id });
+    await vi.waitFor(() => expect(s.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: id }), { timeout: 500 });
   });
 
   it("a /new SessionStart (recorded source startup and new id) adopts the new thread, resets the title and serves the new transcript", async () => {
@@ -537,7 +537,7 @@ describe("Codex hooks through the manager (GH-52)", () => {
     expect(s.manager.hook(id, token, s.codexPayload("SessionStart", { session_id: next.id, transcript_path: next.file, source: "startup" }))).toBe("ok");
     expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(next.id);
     expect(s.manager.list().find((r) => r.id === id)?.title).toBe(basename(s.cwd));
-    expect(s.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: id });
+    await vi.waitFor(() => expect(s.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: id }), { timeout: 500 });
     expect(s.broadcasts).toContainEqual({ type: "sessions.changed" });
 
     const page = await s.manager.transcript(id);

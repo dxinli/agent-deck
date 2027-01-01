@@ -137,6 +137,8 @@ export type TuiRecord = {
   transcriptAt?: number;
   /** M2: the 250 ms debounced transcript check after a hook. */
   transcriptTimer?: NodeJS.Timeout;
+  /** Hook-path transcript.changed coalescing timer (one trailing frame per 50 ms window). */
+  transcriptChangeTimer?: NodeJS.Timeout;
   /** M2: the last derived title was applied (or the default was reset by /clear). */
   titleAdopted?: boolean;
   /** When the current turn started (a prompt, or a tool of a turn not yet seen): the CLI's own `idle` status may end it
@@ -241,6 +243,8 @@ export type TuiManager = {
 };
 
 const STATE_POLL_MS = 500;
+/** Hook-path transcript.changed invalidation coalescing window (ADR-0053 §5). */
+const TRANSCRIPT_CHANGED_COALESCE_MS = 50;
 /** The /clear drift poll (plan Q5): a poll, not a watcher; 30 s is inside one manual A7 step. */
 const DRIFT_MS = 30_000;
 /** How often the CLI's own retention cleanup is observed (transcripts gone -> drop dismissals and exited records). */
@@ -520,6 +524,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     r.pendingPrompt = undefined;
     clearTimeout(r.promptRetryTimer);
     r.promptRetryTimer = undefined;
+    clearTimeout(r.transcriptChangeTimer);
+    r.transcriptChangeTimer = undefined;
     if (r.exitedAt === undefined) r.exitedAt = now();
     commit();
     broadcast(stateFrame(r));
@@ -853,6 +859,17 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     r.transcriptTimer = setTimeout(() => void checkTranscript(r), 250);
     r.transcriptTimer.unref?.();
   };
+  /** Hook-path transcript invalidation: one trailing `transcript.changed` frame per session across a 50 ms window. The
+   *  1 s poll / 500 ms checkTranscript rate limit keep their own intervals and broadcasts. */
+  const broadcastTranscriptChangedSoon = (r: TuiRecord) => {
+    if (closed || r.transcriptChangeTimer) return;
+    r.transcriptChangeTimer = setTimeout(() => {
+      r.transcriptChangeTimer = undefined;
+      if (closed || records.get(r.sessionId) !== r) return;
+      broadcast({ type: "transcript.changed", sessionId: r.sessionId });
+    }, TRANSCRIPT_CHANGED_COALESCE_MS);
+    r.transcriptChangeTimer.unref?.();
+  };
 
   /** The 1 s transcript stamp poll while any record runs (the side panel refetches on its frames, never pushes), and with
    *  it the CLI-idle settle: both read per live session, one stat and one small file read. */
@@ -994,7 +1011,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       }, cardTtlMs);
       r.cardTimer.unref?.();
     }
-    if (effect.transcriptChanged || conversationChanged) broadcast({ type: "transcript.changed", sessionId: r.sessionId });
+    if (effect.transcriptChanged || conversationChanged) broadcastTranscriptChangedSoon(r);
     // Broadcast the base state only when it (or the card/activity) actually changed, and after a card frame.
     if (next !== prev && (next.live !== prev.live || next.activity !== prev.activity || next.card?.cardId !== prev.card?.cardId || next.error !== prev.error)) broadcastState(r);
     if (effect.exited) {
@@ -1151,9 +1168,10 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     clearTimeout(rec.hookHealthTimer);
     clearTimeout(rec.idleTimer);
     clearTimeout(rec.transcriptTimer);
+    clearTimeout(rec.transcriptChangeTimer);
     clearTimeout(rec.cardTimer);
     clearTimeout(rec.promptRetryTimer);
-    rec.hookExitTimer = rec.hookHealthTimer = rec.transcriptTimer = rec.cardTimer = rec.promptRetryTimer = undefined;
+    rec.hookExitTimer = rec.hookHealthTimer = rec.transcriptTimer = rec.transcriptChangeTimer = rec.cardTimer = rec.promptRetryTimer = undefined;
   };
 
   /** Drops the runtime of a record (listeners are told nothing extra: the state frame follows) and stops its poll. */
