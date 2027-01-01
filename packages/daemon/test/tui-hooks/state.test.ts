@@ -1,5 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
+import { CLI_HOOK_EVENT_KINDS, type CliHookEventKind } from "../../src/cli/adapter.ts";
 import type { TuiHookEvent } from "../../src/tui-hooks/events.ts";
 import { expireCard, initialHookState, reduce, type HookLiveState } from "../../src/tui-hooks/state.ts";
 
@@ -189,4 +190,103 @@ describe("Stop, SubagentStop and SessionEnd", () => {
 it("never carries an attached state (the overlay lives outside the reducer)", () => {
   const { next } = start();
   expect("attached" in next).toBe(false);
+});
+
+// The mapping table locks what every Hook Event kind does to a running parent turn (live/turn/card/activity/effect).
+// Non-Claude kinds are no-ops in this reducer; the kind list is checked for completeness below.
+type MappingRow = {
+  live: HookLiveState["live"];
+  turn: boolean;
+  card: boolean;
+  activity: string | undefined;
+  exited: boolean;
+};
+const eventFor = (kind: CliHookEventKind): TuiHookEvent => {
+  if (kind === "Notification") return ev("Notification", { notificationType: "idle_prompt" });
+  if (kind === "SessionEnd") return ev("SessionEnd", { reason: "other" });
+  if (kind === "SessionStart") return ev("SessionStart", { source: "startup" });
+  return ev(kind, { toolName: "Bash", summary: "Bash: x", toolInput: { command: "x" } });
+};
+const running = () => run(initialHookState(), ev("UserPromptSubmit")).next;
+const MAPPING_TABLE: Record<CliHookEventKind, MappingRow> = {
+  SessionStart: { live: "running", turn: true, card: false, activity: "started", exited: false },
+  UserPromptSubmit: { live: "running", turn: true, card: false, activity: "prompt", exited: false },
+  PreToolUse: { live: "running", turn: true, card: false, activity: "Bash: x", exited: false },
+  PermissionRequest: { live: "needs_input", turn: true, card: true, activity: "Bash needs input", exited: false },
+  PermissionDenied: { live: "running", turn: true, card: false, activity: "Bash: x denied", exited: false },
+  PostToolUse: { live: "running", turn: true, card: false, activity: "Bash: x done", exited: false },
+  PostToolUseFailure: { live: "running", turn: true, card: false, activity: "Bash: x failed", exited: false },
+  Stop: { live: "idle", turn: false, card: false, activity: undefined, exited: false },
+  SubagentStop: { live: "running", turn: true, card: false, activity: "subagent done", exited: false },
+  SessionEnd: { live: "running", turn: true, card: false, activity: "prompt", exited: true },
+  Notification: { live: "idle", turn: false, card: false, activity: undefined, exited: false },
+  Interrupt: { live: "running", turn: true, card: false, activity: "prompt", exited: false },
+  SubagentStart: { live: "running", turn: true, card: false, activity: "prompt", exited: false },
+  PreCompact: { live: "running", turn: true, card: false, activity: "prompt", exited: false },
+  PostCompact: { live: "running", turn: true, card: false, activity: "prompt", exited: false },
+  UiPromptStart: { live: "running", turn: true, card: false, activity: "prompt", exited: false },
+  UiPromptEnd: { live: "running", turn: true, card: false, activity: "prompt", exited: false },
+  ContextUsage: { live: "running", turn: true, card: false, activity: "prompt", exited: false },
+  TitleChanged: { live: "running", turn: true, card: false, activity: "prompt", exited: false },
+  SessionTree: { live: "running", turn: true, card: false, activity: "prompt", exited: false },
+  AttachFailed: { live: "running", turn: true, card: false, activity: "prompt", exited: false },
+};
+
+describe("Hook Event mapping table", () => {
+  it("covers every CLI Hook Event kind", () => {
+    expect(Object.keys(MAPPING_TABLE).sort()).toEqual([...CLI_HOOK_EVENT_KINDS].sort());
+  });
+
+  it.each(Object.entries(MAPPING_TABLE) as [CliHookEventKind, MappingRow][])("%s from a running turn maps consistently", (kind, expected) => {
+    const prev = running();
+    expect(prev.live).toBe("running");
+    expect(prev.turn).toBe(true);
+    const { next, effect } = run(prev, eventFor(kind));
+    expect(next.live).toBe(expected.live);
+    expect(Boolean(next.turn)).toBe(expected.turn);
+    expect(Boolean(next.card)).toBe(expected.card);
+    expect(next.activity).toBe(expected.activity);
+    expect(Boolean(effect.exited)).toBe(expected.exited);
+  });
+});
+
+// The live/turn/card invariant: a session is idle at its prompt only when no parent turn is open and no card is shown;
+// a card exists only in needs_input. Every Hook Event sequence from the initial state must keep it.
+const expectInvariant = (s: HookLiveState) => {
+  expect(s.card === undefined || s.live === "needs_input", `card requires needs_input: ${JSON.stringify({ live: s.live, turn: s.turn, card: !!s.card })}`).toBe(true);
+  expect(s.live === "idle", `idle iff no turn and no card: ${JSON.stringify({ live: s.live, turn: s.turn, card: !!s.card })}`).toBe(!s.turn && s.card === undefined);
+};
+
+describe("live/turn/card invariant", { tags: ["regression"] }, () => {
+  it("holds after every pair of Hook Events (a subagent stop cannot make an active turn look idle)", () => {
+    const events = CLI_HOOK_EVENT_KINDS.map(eventFor);
+    for (const first of events) {
+      for (const second of events) {
+        let state = initialHookState();
+        expectInvariant(state);
+        for (const event of [first, second]) {
+          state = run(state, event).next;
+          expectInvariant(state);
+        }
+      }
+    }
+  });
+
+  it("SubagentStop during a parent turn keeps running with the subagent activity; at rest it clears the turn flag", () => {
+    const active = run(initialHookState(), ev("UserPromptSubmit"));
+    const after = run(active.next, ev("SubagentStop"));
+    expect(after.next).toMatchObject({ live: "running", turn: true, activity: "subagent done" });
+    expect(after.next.card).toBeUndefined();
+
+    const idle = run(initialHookState(), ev("SubagentStop"));
+    expect(idle.next).toMatchObject({ live: "idle", turn: false, activity: "subagent done" });
+  });
+
+  it("idle_prompt while a permission card is open keeps needs_input and the card", () => {
+    const open = run(initialHookState(), ev("PermissionRequest", { toolName: "Bash", summary: "Bash: x" }));
+    expect(open.next.live).toBe("needs_input");
+    const r = run(open.next, ev("Notification", { notificationType: "idle_prompt" }));
+    expect(r.next).toMatchObject({ live: "needs_input", turn: true });
+    expect(r.next.card).toEqual(open.next.card);
+  });
 });

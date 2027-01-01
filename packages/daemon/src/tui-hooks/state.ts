@@ -15,6 +15,17 @@ export type ReduceContext = CliHookReduceContext;
 
 export { initialHookState };
 
+// The live/turn/card invariant (ADR-0051 §2): every state this reducer produces has `live === "idle"` iff no parent
+// turn is open and no permission card is displayed, and a card only exists with `live === "needs_input"`. The two
+// helpers below are the single derived predicate the manager's prompt gate and idle settlement read, so they can never
+// draw opposite conclusions from different fields (the old SubagentStop bug left live idle with turn true).
+
+/** Whether a parent Turn is unsettled: the turn flag is set or a permission card is open. */
+export const hookTurnActive = (s: HookLiveState): boolean => s.turn === true || s.card !== undefined;
+
+/** Whether the Session is idle at its prompt (the one predicate for prompt gating and idle settlement). */
+export const hookIdleAtPrompt = (s: HookLiveState): boolean => s.live === "idle" && !hookTurnActive(s);
+
 /** A live state after the event, with its open card closed as `decision` first. */
 const transition = (prev: HookLiveState, decision: "allow" | "deny" | "timeout", patch: Omit<CliHookState, "card">, effect: CliHookEffect = {}): ReduceResult => {
   const { state, resolved } = closeOpenCard(prev, decision);
@@ -95,13 +106,23 @@ export function reduce(prev: HookLiveState, ev: TuiHookEvent, ctx: ReduceContext
     }
 
     case "SubagentStop": {
-      return { next: { ...prev, live: "idle", activity: "subagent done" }, effect: {} };
+      // A subagent finishing does not end the parent turn: while a turn or card is open the session's live state stays
+      // running/needs_input (only the activity summary updates); it never becomes idle while `turn` is still set.
+      if (hookTurnActive(prev)) {
+        if (prev.live !== "running") return { next: prev, effect: {} };
+        return { next: { ...prev, activity: "subagent done" }, effect: {} };
+      }
+      // At rest (no parent turn): idle with the turn flag cleared, so prompt gating and idle settlement agree.
+      return { next: { ...prev, live: "idle", turn: false, activity: "subagent done" }, effect: {} };
     }
 
     case "Notification": {
       // `idle_prompt`: the CLI finished and waits for the user's next input. It is the only signal a TUI session that never
       // ran a turn has of its own idleness (Stop only comes after a turn), and the reason a fresh session used to spin.
       if (ev.notificationType !== "idle_prompt") return { next: prev, effect: {} };
+      // An open permission card means the CLI is waiting on the dialog, not idle at its prompt: never drop needs_input
+      // while a card remains (the card/live invariant).
+      if (prev.card) return { next: prev, effect: {} };
       if (prev.live === "idle" && prev.activity === undefined) return { next: prev, effect: {} };
       return { next: { ...prev, live: "idle", turn: false, activity: undefined }, effect: {} };
     }
