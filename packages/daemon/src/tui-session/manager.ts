@@ -545,6 +545,37 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     return tx.file(r.cwd, r.cliSessionId);
   };
 
+  /** Drops a record's cached transcript reader entry on delete / empty-record cleanup; the transcript file is untouched (C5). */
+  const dropRecordTranscript = (rec: TuiRecord) => {
+    const a = adapterOf(rec.cli);
+    const reader = a.transcript.reader;
+    if (!reader) return;
+    const files = new Set<string>();
+    const own = resolveTranscriptPath(rec);
+    if (own) files.add(own);
+    for (const id of new Set([rec.cliSessionId, ...(rec.previousCliSessionIds ?? [])])) {
+      if (!id) continue;
+      try {
+        const file = a.transcript.file(rec.cwd, id);
+        if (file) files.add(file);
+      } catch {}
+    }
+    for (const file of files) reader.drop(file);
+  };
+
+  /** Drops one external conversation's cached transcript reader entry (the file itself is untouched). */
+  const dropExternalTranscript = (a: CliAdapter | undefined, cwd: string, id: string, file?: string) => {
+    const reader = a?.transcript.reader;
+    if (!reader) return;
+    const files = new Set<string>();
+    if (file) files.add(file);
+    try {
+      const path = a.transcript.file(cwd, id);
+      if (path) files.add(path);
+    } catch {}
+    for (const path of files) reader.drop(path);
+  };
+
   /** Another record that already holds this Claude conversation, if any. A session's own transcript is its identity:
    *  adopting or resuming a sibling's id makes two rows show one history (and one title). An exited record still owns the
    *  conversation it would restart, so it counts too (deleting a session removes the record, which frees the id). */
@@ -1321,6 +1352,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     // Re-check after the await: only the same record, still exited and not restarted, may go.
     if (closed || records.get(rec.sessionId) !== rec || rec.state !== "exited" || rec.runtime) return false;
     records.delete(rec.sessionId);
+    dropRecordTranscript(rec);
     emitSessionEvent(rec, "deleted");
     try {
       adapterOf(rec.cli).hooks.remove(hooksDir, rec.sessionId);
@@ -1377,6 +1409,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       } catch (e) {
         console.warn("tui: saving dismissed conversations failed, keeping them in memory:", e);
       }
+      for (const e of gone) dropExternalTranscript(adapters.get(e.cli), e.cwd, e.id);
       tuiLog("dismissed.cleaned", { count: gone.length });
     }
     for (const rec of [...records.values()]) {
@@ -2046,7 +2079,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     [...records.values()].filter((r): r is TuiRecord & { workflow: WorkflowRunMeta } => !!r.workflow).map((r) => ({ sessionId: r.sessionId, cwd: r.cwd, workflow: r.workflow }));
 
   /** Locate an external conversation by its CLI Session ID through the adapters' read-only transcript stores. */
-  const findExternalConversation = async (sessionId: string): Promise<{ cli: CliName; cwd: string } | undefined> => {
+  const findExternalConversation = async (sessionId: string): Promise<{ cli: CliName; cwd: string; file?: string } | undefined> => {
     for (const a of adapters.values()) {
       if (!a.isSessionId(sessionId) || !a.transcript.available) continue;
       let hit: { file: string; cwd?: string } | undefined;
@@ -2060,7 +2093,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
           cwd = (await a.transcript.info(sessionId))?.cwd;
         } catch {}
       }
-      if (cwd) return { cli: a.id, cwd };
+      if (cwd) return { cli: a.id, cwd, ...(hit.file && { file: hit.file }) };
     }
     return undefined;
   };
@@ -2074,6 +2107,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       const found = await findExternalConversation(sessionId);
       if (closed) return undefined;
       if (!found) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+      dropExternalTranscript(adapters.get(found.cli), found.cwd, sessionId, found.file);
       dismissConversations([{ id: sessionId, cli: found.cli, cwd: found.cwd }]);
       broadcast({ type: "sessions.changed", deleted: sessionId });
       return undefined;
@@ -2104,6 +2138,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       // tmux is gone: no more frames can arrive for this session, and the record leaves the map before any cleanup.
       dropRuntime(rec);
       records.delete(sessionId);
+      dropRecordTranscript(rec);
       emitSessionEvent(rec, "deleted");
       commit();
       const owned = [...new Set([rec.cliSessionId, ...(rec.previousCliSessionIds ?? [])])].filter(Boolean);
