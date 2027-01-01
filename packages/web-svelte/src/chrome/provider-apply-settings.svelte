@@ -26,12 +26,25 @@
     error?: string;
     busy?: "preview" | "apply";
   };
+  type PiInput = Extract<ProviderApplyInput, { cli: "pi" }>;
+  type PiState = {
+    modelsFileName?: string;
+    modelsText?: string;
+    settingsFileName?: string;
+    settingsText?: string;
+    preview?: ProviderApplyPreviewResult;
+    applied?: ProviderApplyResult;
+    error?: string;
+    busy?: "preview" | "apply";
+  };
   let { request }: { request: <T>(msg: Request) => Promise<T> } = $props();
 
   let claude = $state<ClaudeState>({});
   let codex = $state<CodexState>({});
+  let pi = $state<PiState>({});
   let seq = 0;
   let codexSeq = 0;
+  let piSeq = 0;
 
   const errorText = (e: unknown): string => {
     const err = e as RequestError;
@@ -178,6 +191,91 @@
 
   const canApplyCodex = $derived(
     !!codex.preview && codex.preview.diff.length > 0 && !codex.busy && !codex.applied && codex.configText !== undefined,
+  );
+
+  const piInputOf = (state: PiState): PiInput | undefined => {
+    if (state.modelsText === undefined) return undefined;
+    return { cli: "pi", models: state.modelsText, ...(state.settingsText !== undefined && { settings: state.settingsText }) };
+  };
+
+  async function previewPi() {
+    const input = piInputOf(pi);
+    if (!input) return;
+    const my = ++piSeq;
+    pi = { ...pi, preview: undefined, applied: undefined, error: undefined, busy: "preview" };
+    try {
+      const preview = await request<ProviderApplyPreviewResult>({ type: "provider.preview", input });
+      if (my !== piSeq) return;
+      pi = { ...pi, preview, busy: undefined };
+    } catch (e) {
+      if (my !== piSeq) return;
+      pi = { ...pi, preview: undefined, error: errorText(e), busy: undefined };
+    }
+  }
+
+  async function choosePiModels(e: Event) {
+    const el = e.currentTarget as HTMLInputElement;
+    const file = el.files?.[0];
+    el.value = "";
+    if (!file) return;
+    const my = ++piSeq;
+    if (file.size > MAX_PROVIDER_APPLY_BYTES) {
+      pi = { ...pi, modelsFileName: file.name, modelsText: undefined, preview: undefined, applied: undefined, error: t("settings.provider.error.tooLarge"), busy: undefined };
+      return;
+    }
+    let text: string;
+    try {
+      text = await file.text();
+    } catch {
+      if (my !== piSeq) return;
+      pi = { ...pi, modelsFileName: file.name, modelsText: undefined, preview: undefined, applied: undefined, error: t("settings.provider.error.read"), busy: undefined };
+      return;
+    }
+    if (my !== piSeq) return;
+    pi = { ...pi, modelsFileName: file.name, modelsText: text, preview: undefined, applied: undefined, error: undefined, busy: undefined };
+    await previewPi();
+  }
+
+  async function choosePiSettings(e: Event) {
+    const el = e.currentTarget as HTMLInputElement;
+    const file = el.files?.[0];
+    el.value = "";
+    if (!file) return;
+    const my = ++piSeq;
+    if (file.size > MAX_PROVIDER_APPLY_BYTES) {
+      pi = { ...pi, settingsFileName: file.name, settingsText: undefined, preview: undefined, applied: undefined, error: t("settings.provider.error.tooLarge"), busy: undefined };
+      return;
+    }
+    let text: string;
+    try {
+      text = await file.text();
+    } catch {
+      if (my !== piSeq) return;
+      pi = { ...pi, settingsFileName: file.name, settingsText: undefined, preview: undefined, applied: undefined, error: t("settings.provider.error.read"), busy: undefined };
+      return;
+    }
+    if (my !== piSeq) return;
+    pi = { ...pi, settingsFileName: file.name, settingsText: text, preview: undefined, applied: undefined, error: undefined, busy: undefined };
+    if (pi.modelsText !== undefined) await previewPi();
+  }
+
+  async function applyPi() {
+    const input = piInputOf(pi);
+    if (!input || !pi.preview || pi.preview.diff.length === 0 || pi.busy || pi.applied) return;
+    const my = ++piSeq;
+    pi = { ...pi, busy: "apply", error: undefined };
+    try {
+      const applied = await request<ProviderApplyResult>({ type: "provider.apply", input });
+      if (my !== piSeq) return;
+      pi = { ...pi, applied, busy: undefined };
+    } catch (e) {
+      if (my !== piSeq) return;
+      pi = { ...pi, error: errorText(e), busy: undefined };
+    }
+  }
+
+  const canApplyPi = $derived(
+    !!pi.preview && pi.preview.diff.length > 0 && !pi.busy && !pi.applied && pi.modelsText !== undefined,
   );
 </script>
 
@@ -387,6 +485,116 @@
     {#if codex.applied}
       <p role="status" class="text-muted-foreground text-xs" data-testid="settings-provider-codex-result">
         {codex.applied.changed ? t("settings.provider.codex.applied") : t("settings.provider.appliedNoChange")}
+      </p>
+    {/if}
+  </div>
+
+  <div class="flex flex-col gap-2 border-t py-2" data-testid="settings-provider-pi">
+    <h4 class="font-medium text-sm">{t("settings.provider.pi.title")}</h4>
+    <p class="text-muted-foreground text-xs">{t("settings.provider.pi.hint")}</p>
+    <label class="flex flex-col gap-1 text-sm">
+      <span>{t("settings.provider.pi.models")}</span>
+      <input
+        type="file"
+        accept=".json,application/json"
+        class="max-w-full text-sm max-md:min-h-11"
+        aria-label={t("settings.provider.pi.chooseModels")}
+        onchange={choosePiModels}
+        data-testid="settings-provider-pi-models"
+      />
+    </label>
+    {#if pi.modelsFileName}
+      <p class="font-mono text-muted-foreground text-xs [overflow-wrap:anywhere]" data-testid="settings-provider-pi-models-filename">{pi.modelsFileName}</p>
+    {/if}
+    <label class="flex flex-col gap-1 text-sm">
+      <span>{t("settings.provider.pi.settings")}</span>
+      <input
+        type="file"
+        accept=".json,application/json"
+        class="max-w-full text-sm max-md:min-h-11"
+        aria-label={t("settings.provider.pi.chooseSettings")}
+        onchange={choosePiSettings}
+        data-testid="settings-provider-pi-settings"
+      />
+    </label>
+    {#if pi.settingsFileName}
+      <p class="font-mono text-muted-foreground text-xs [overflow-wrap:anywhere]" data-testid="settings-provider-pi-settings-filename">{pi.settingsFileName}</p>
+    {/if}
+    {#if pi.error}
+      <p role="alert" class="text-destructive text-xs [overflow-wrap:anywhere]" data-testid="settings-provider-pi-error">{pi.error}</p>
+    {/if}
+    {#if pi.busy === "preview"}
+      <p role="status" class="text-muted-foreground text-xs" data-testid="settings-provider-pi-busy">{t("settings.provider.previewing")}</p>
+    {/if}
+
+    {#if pi.preview}
+      <div class="flex flex-col gap-2" data-testid="settings-provider-pi-preview">
+        <div>
+          <h5 class="font-medium text-muted-foreground text-xs">{t("settings.provider.summary")}</h5>
+          {#if pi.preview.summary.items.length}
+            <ul class="font-mono text-xs [overflow-wrap:anywhere]" data-testid="settings-provider-pi-summary">
+              {#each pi.preview.summary.items as item (item.key)}
+                <li>
+                  {item.key}: {item.value}{#if item.secret} <span class="text-muted-foreground">({t("settings.provider.secret")})</span>{/if}
+                </li>
+              {/each}
+            </ul>
+          {:else}
+            <p class="text-muted-foreground text-xs" data-testid="settings-provider-pi-summary-empty">{t("settings.provider.summaryEmpty")}</p>
+          {/if}
+        </div>
+        <div>
+          <h5 class="font-medium text-muted-foreground text-xs">{t("settings.provider.diff")}</h5>
+          {#if pi.preview.diff.length}
+            <ul class="flex flex-col gap-1 text-xs" data-testid="settings-provider-pi-diff">
+              {#each pi.preview.diff as d (`${d.path}-${d.change}`)}
+                <li class="border-t pt-1" data-change={d.change}>
+                  <span class="font-medium">{changeLabel(d.change)}</span>
+                  <span class="font-mono [overflow-wrap:anywhere]"> {d.path}</span>
+                  {#if d.before !== undefined}
+                    <span class="block font-mono text-muted-foreground [overflow-wrap:anywhere]">{t("settings.provider.before")}: {d.before}</span>
+                  {/if}
+                  {#if d.after !== undefined}
+                    <span class="block font-mono [overflow-wrap:anywhere]">{t("settings.provider.after")}: {d.after}</span>
+                  {/if}
+                  {#if d.secret}
+                    <span class="block text-muted-foreground">{t("settings.provider.secret")}</span>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          {:else}
+            <p class="text-muted-foreground text-xs" data-testid="settings-provider-pi-diff-empty">{t("settings.provider.diffEmpty")}</p>
+          {/if}
+        </div>
+      </div>
+    {/if}
+
+    <div class="flex flex-wrap items-center gap-2">
+      <button
+        type="button"
+        disabled={!canApplyPi}
+        aria-busy={pi.busy === "apply"}
+        onclick={applyPi}
+        class="h-8 rounded-md border px-3 text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 max-md:h-11"
+        data-testid="settings-provider-pi-apply"
+      >
+        {pi.busy === "apply" ? t("settings.provider.applying") : t("settings.provider.apply")}
+      </button>
+      {#if pi.applied}
+        <button
+          type="button"
+          onclick={() => previewPi()}
+          class="h-8 rounded-md border px-3 text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
+          data-testid="settings-provider-pi-preview-again"
+        >
+          {t("settings.provider.previewAgain")}
+        </button>
+      {/if}
+    </div>
+    {#if pi.applied}
+      <p role="status" class="text-muted-foreground text-xs" data-testid="settings-provider-pi-result">
+        {pi.applied.changed ? t("settings.provider.pi.applied") : t("settings.provider.appliedNoChange")}
       </p>
     {/if}
   </div>
