@@ -9,7 +9,7 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse as parseToml } from "smol-toml";
 import WebSocket from "ws";
-import { MAX_PROVIDER_APPLY_BYTES, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ServerMessage } from "@agent-deck/protocol";
+import { MAX_PROVIDER_APPLY_BYTES, MAX_PROVIDER_APPLY_TOTAL_BYTES, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ServerMessage } from "@agent-deck/protocol";
 import { createClaudeAdapter } from "../src/cli/claude.ts";
 import { createCodexAdapter } from "../src/cli/codex.ts";
 import { createDaemon } from "../src/server.ts";
@@ -303,6 +303,42 @@ describe("Provider apply: Claude", () => {
       expect((await c.req({ type: "settings.get" })).result.daemon.externalProvider).toEqual({ claude: true, codex: false });
       await c.req({ type: "provider.apply", input: { cli: "claude", settings: JSON.stringify({ env: {} }) } });
       expect((await c.req({ type: "settings.get" })).result.daemon.externalProvider).toEqual({ claude: false, codex: false });
+    } finally {
+      c.close();
+    }
+  });
+});
+
+describe("Provider apply: request size limits", () => {
+  it.each([
+    ["codex", { config: "x".repeat(1.6 * 1024 * 1024), catalog: "y".repeat(1.6 * 1024 * 1024) }],
+    ["pi", { models: "x".repeat(1.6 * 1024 * 1024), settings: "y".repeat(1.6 * 1024 * 1024) }],
+  ])("rejects a %s upload whose combined files exceed the total cap before parsing", async (_cli, input) => {
+    const c = await client();
+    try {
+      const preview = await c.req({ type: "provider.preview", input });
+      expect(preview).toMatchObject({ type: "error", code: "too_large" });
+      const applied = await c.req({ type: "provider.apply", input });
+      expect(applied).toMatchObject({ type: "error", code: "too_large" });
+      expect(readdirSync(codexHome)).toEqual([]);
+      expect(readdirSync(piAgentDir)).toEqual([]);
+    } finally {
+      c.close();
+    }
+  });
+
+  it.each([
+    ["an extra input field", (padding: string) => ({ input: { cli: "claude", settings: "{}", padding } })],
+    ["an extra top-level message field", (padding: string) => ({ input: { cli: "claude", settings: "{}" }, padding })],
+  ])("rejects %s with a large payload with too_large", async (_label, body) => {
+    const c = await client();
+    try {
+      const padding = "x".repeat(MAX_PROVIDER_APPLY_TOTAL_BYTES + 1);
+      const preview = await c.req({ type: "provider.preview", ...body(padding) });
+      expect(preview).toMatchObject({ type: "error", code: "too_large" });
+      const applied = await c.req({ type: "provider.apply", ...body(padding) });
+      expect(applied).toMatchObject({ type: "error", code: "too_large" });
+      expect(existsSync(claudeTarget())).toBe(false);
     } finally {
       c.close();
     }
@@ -715,6 +751,131 @@ base_url = "https://new.example"
     }
   });
 
+  it("preserves comments inside the updated provider table, subtables and agents while changing only changed keys", async () => {
+    const c = await client();
+    try {
+      const old = `# root comment
+model_provider = "deepseek"
+model = "keep-model" # keep model comment
+
+# provider header comment
+[model_providers.deepseek]
+# provider section comment
+name = "Old" # name trailing
+base_url = "https://old.example" # base url trailing
+wire_api = "old" # removed wire trailing
+# comment before headers
+http_headers = { Authorization = "Bearer old-secret", X-Custom = "old-custom" } # headers trailing
+
+# agents header comment
+[agents]
+# agents section comment
+max_threads = 2 # threads trailing
+
+# review subtable comment
+[agents.review]
+# review body comment
+description = "old" # review trailing
+
+# profiles comment
+[profiles.fast]
+model = "gpt-5-mini" # fast trailing
+`;
+      writeFileSync(codexTarget(), old);
+      const config = `model_provider = "deepseek"
+model = "keep-model"
+
+[model_providers.deepseek]
+name = "New"
+base_url = "https://new.example"
+http_headers = { Authorization = "Bearer new-secret", X-Custom = "new-custom" }
+env_key = "DEEPSEEK_API_KEY"
+
+[agents]
+max_threads = 4
+
+[agents.review]
+description = "new"
+
+[agents.extra]
+description = "extra"
+`;
+      const applied = await c.req({ type: "provider.apply", input: { cli: "codex", config } });
+      expect(applied).toMatchObject({ type: "reply", result: { cli: "codex", changed: true } });
+      const text = readFileSync(codexTarget(), "utf8");
+      for (const comment of [
+        "# root comment",
+        "# keep model comment",
+        "# provider header comment",
+        "# provider section comment",
+        "# name trailing",
+        "# base url trailing",
+        "# removed wire trailing",
+        "# comment before headers",
+        "# headers trailing",
+        "# agents header comment",
+        "# agents section comment",
+        "# threads trailing",
+        "# review subtable comment",
+        "# review body comment",
+        "# review trailing",
+        "# profiles comment",
+        "# fast trailing",
+      ]) {
+        expect(text, comment).toContain(comment);
+      }
+      expect(plainToml(text)).toEqual({
+        model_provider: "deepseek",
+        model: "keep-model",
+        model_providers: {
+          deepseek: {
+            name: "New",
+            base_url: "https://new.example",
+            http_headers: { Authorization: "Bearer new-secret", "X-Custom": "new-custom" },
+            env_key: "DEEPSEEK_API_KEY",
+          },
+        },
+        agents: { max_threads: 4, review: { description: "new" }, extra: { description: "extra" } },
+        profiles: { fast: { model: "gpt-5-mini" } },
+      });
+    } finally {
+      c.close();
+    }
+  });
+
+  it.each([
+    ["CRLF without a final newline", "\r\n", false],
+    ["CRLF with a final newline", "\r\n", true],
+    ["LF without a final newline", "\n", false],
+    ["LF with a final newline", "\n", true],
+  ])("keeps %s when merging Codex config.toml", async (_label, eol, finalNewline) => {
+    const c = await client();
+    try {
+      const lines = ["# keep comment", 'model = "old"', "[model_providers.old]", 'base_url = "https://old.example"'];
+      const old = lines.join(eol) + (finalNewline ? eol : "");
+      writeFileSync(codexTarget(), old);
+      const config = 'model_provider = "deepseek"\nmodel = "new"\n\n[model_providers.deepseek]\nname = "DeepSeek"\nbase_url = "https://api.deepseek.example/v1"\n';
+      const applied = await c.req({ type: "provider.apply", input: { cli: "codex", config } });
+      expect(applied).toMatchObject({ type: "reply", result: { cli: "codex", changed: true } });
+      const text = readFileSync(codexTarget(), "utf8");
+      expect(text).toContain("# keep comment");
+      if (eol === "\r\n") expect(text).not.toMatch(/(?<!\r)\n/);
+      else expect(text).not.toContain("\r");
+      if (finalNewline) expect(text.endsWith(eol)).toBe(true);
+      else expect(/[\r\n]$/.test(text)).toBe(false);
+      expect(plainToml(text)).toEqual({
+        model: "new",
+        model_provider: "deepseek",
+        model_providers: {
+          old: { base_url: "https://old.example" },
+          deepseek: { name: "DeepSeek", base_url: "https://api.deepseek.example/v1" },
+        },
+      });
+    } finally {
+      c.close();
+    }
+  });
+
   it("replaces all [agents] subtables while keeping comments and tables after them", async () => {
     const c = await client();
     try {
@@ -786,6 +947,49 @@ model = "gpt-5-mini"
       const withoutUrl = 'model_provider = "x"\n[model_providers.x]\nbase_url = ""\n';
       await c.req({ type: "provider.apply", input: { cli: "codex", config: withoutUrl } });
       expect((await c.req({ type: "settings.get" })).result.daemon.externalProvider).toEqual({ claude: false, codex: false });
+    } finally {
+      c.close();
+    }
+  });
+
+  it.each(["qianwenai-token-plan", "qianwenai.token-plan"])("redacts Codex credentials without masking a provider id that contains token (%s)", async (id) => {
+    const c = await client();
+    try {
+      const config = `model_provider = ${JSON.stringify(id)}\n\n[model_providers.${JSON.stringify(id)}]\nname = "New Token Plan"\nbase_url = "https://user:pass@new.example/v1?api_key=sk-query-secret"\nexperimental_bearer_token = "sk-codex-secret-token-999"\nhttp_headers = { Authorization = "Bearer header-secret-999", X-Custom = "custom-secret-999" }\nenv_key = "CUSTOM_API_KEY"\n`;
+      const preview = await c.req({ type: "provider.preview", input: { cli: "codex", config } });
+      expect(preview.type, JSON.stringify(preview)).toBe("reply");
+      expect(preview.result.summary.items).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ key: `model_providers.${id}.name`, value: "New Token Plan" }),
+          expect.objectContaining({ key: `model_providers.${id}.experimental_bearer_token`, value: "***", secret: true }),
+          expect.objectContaining({ key: `model_providers.${id}.http_headers.Authorization`, value: "***", secret: true }),
+          expect.objectContaining({ key: `model_providers.${id}.http_headers.X-Custom`, value: "***", secret: true }),
+          expect.objectContaining({ key: `model_providers.${id}.env_key`, value: "***", secret: true }),
+        ]),
+      );
+      const nameItem = preview.result.summary.items.find((i: { key: string }) => i.key === `model_providers.${id}.name`);
+      expect(nameItem.secret).toBeUndefined();
+      const baseUrlItem = preview.result.summary.items.find((i: { key: string }) => i.key === `model_providers.${id}.base_url`);
+      expect(baseUrlItem.secret).toBeUndefined();
+      expect(baseUrlItem.value).toContain("new.example/v1");
+      expect(preview.result.diff).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ path: `model_providers.${id}.name`, change: "add", after: "New Token Plan" }),
+          expect.objectContaining({ path: `model_providers.${id}.experimental_bearer_token`, change: "add", after: "***", secret: true }),
+          expect.objectContaining({ path: `model_providers.${id}.http_headers.Authorization`, change: "add", after: "***", secret: true }),
+          expect.objectContaining({ path: `model_providers.${id}.http_headers.X-Custom`, change: "add", after: "***", secret: true }),
+          expect.objectContaining({ path: `model_providers.${id}.env_key`, change: "add", after: "***", secret: true }),
+        ]),
+      );
+      const baseUrlDiff = preview.result.diff.find((d: { path: string }) => d.path === `model_providers.${id}.base_url`);
+      expect(baseUrlDiff.secret).toBeUndefined();
+      expect(baseUrlDiff.after).toContain("new.example/v1");
+      for (const secret of ["pass", "sk-query-secret", "sk-codex-secret-token-999", "header-secret-999", "custom-secret-999", "CUSTOM_API_KEY"]) {
+        expect(JSON.stringify(preview), secret).not.toContain(secret);
+      }
+      const applied = await c.req({ type: "provider.apply", input: { cli: "codex", config } });
+      expect(applied).toMatchObject({ type: "reply", result: { cli: "codex", changed: true } });
+      expect(JSON.stringify(applied)).not.toContain("sk-codex-secret-token-999");
     } finally {
       c.close();
     }
@@ -1244,10 +1448,9 @@ describe("Provider apply: Pi", () => {
     }
   });
 
-  it("redacts Pi credentials and URL secrets without masking a provider id that contains token", async () => {
+  it.each(["qianwenai-token-plan", "qianwenai.token-plan"])("redacts Pi credentials and URL secrets without masking a provider id that contains token (%s)", async (id) => {
     const c = await client();
     try {
-      const id = "qianwenai-token-plan";
       writeFileSync(piModelsTarget(), JSON.stringify({ providers: { [id]: { name: "Old", baseUrl: "https://old.example/v1", apiKey: "sk-old-secret" } } }, null, 2) + "\n");
       const uploaded = JSON.stringify({
         providers: {

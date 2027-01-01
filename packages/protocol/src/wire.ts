@@ -778,8 +778,8 @@ export type UploadResult = { path: string };
 
 /** Provider apply (ADR-0049): largest uploaded file accepted by `provider.preview` / `provider.apply` (UTF-8 bytes); bigger input is refused with `too_large`. */
 export const MAX_PROVIDER_APPLY_BYTES = 2 * 1024 * 1024;
-/** Provider apply: largest total uploaded content of one request (UTF-8 bytes). */
-export const MAX_PROVIDER_APPLY_TOTAL_BYTES = 4 * 1024 * 1024;
+/** Provider apply: largest total uploaded content and serialized request of one `provider.preview` / `provider.apply` message (UTF-8 bytes); bigger input is refused with `too_large`. */
+export const MAX_PROVIDER_APPLY_TOTAL_BYTES = 3 * 1024 * 1024;
 /** The CLIs Provider apply supports (ADR-0049). */
 export type ProviderApplyCli = "claude" | "codex" | "pi";
 /** The uploaded Provider profile files, keyed by role; never a target path. Claude: `settings`; Codex: `config` and optional `catalog`; Pi: `models` and optional `settings`. */
