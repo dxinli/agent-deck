@@ -15,8 +15,9 @@
   import ListTreeIcon from "@lucide/svelte/icons/list-tree";
   import Maximize2Icon from "@lucide/svelte/icons/maximize-2";
   import Rows2Icon from "@lucide/svelte/icons/rows-2";
-  import type { FsReadResult, GitCommitDetail, GitCommitResult, GitFileChange, GitRepo } from "@agent-deck/protocol";
+  import { LOCAL_SIDE, type FsReadResult, type GitCommitDetail, type GitCommitResult, type GitFileChange, type GitRepo } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
+  import { withSide } from "@web/side-client.ts";
   import { fileStats, type Stats } from "@web/changes.ts";
   import { fileTree, listItems, slashed, treeOrder, KIND_COLOR, KIND_KEY, type Folder, type Row } from "@web/changes-panel-model.ts";
   import { loadListView, loadListWidth, loadStyle, saveListView, saveListWidth, saveStyle, type DiffStyle } from "@web/changes-panel-prefs.ts";
@@ -46,6 +47,8 @@
 
   interface Props {
     client: Client;
+    /** The Side of the pane (ADR 0048): requests name it explicitly. */
+    side?: string;
     /** Repository top for the requests. */
     cwd: string;
     /** Session/panel cwd used to show relative paths and open files in the editor. */
@@ -70,7 +73,8 @@
     onSend?: (text: string) => void;
   }
 
-  let { client, cwd, rootCwd, exact = false, hash, reload, refs, stacked = false, embedded = false, repos, onOpen, onBack, onPopOut, onShowRepo, onSend }: Props = $props();
+  let { client: rawClient, cwd, side = LOCAL_SIDE, rootCwd, exact = false, hash, reload, refs, stacked = false, embedded = false, repos, onOpen, onBack, onPopOut, onShowRepo, onSend }: Props = $props();
+  const client = $derived(withSide(rawClient, side));
 
   const ex = $derived(exact ? { exact: true as const } : {});
   let detail = $state.raw<GitCommitDetail>();

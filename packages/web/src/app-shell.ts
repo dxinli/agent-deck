@@ -27,7 +27,7 @@ export const hashTab = () => tabFromHash(location.hash);
 
 export const lastSegment = (p: string) => p.split(/[\\/]/).pop()!;
 
-export type RemovingWt = { project: string; path: string; branch: string; status?: WorktreeStatusResult; cached?: WorktreeStatusResult; checking: boolean; error?: string };
+export type RemovingWt = { project: string; path: string; branch: string; status?: WorktreeStatusResult; cached?: WorktreeStatusResult; checking: boolean; error?: string; /** The Side owning the worktree (ADR 0048). */ side?: string };
 
 /** The remove dialog's text: Checking… (with the cached status and its age when there is one), the reason when blocked, the error, or the counts. */
 export function removeDialogText(w: RemovingWt | undefined, worktrees: Record<string, Worktree[]>) {

@@ -1,5 +1,5 @@
 // Sidebar helpers for the session list.
-import { LOCAL_SIDE, type SessionListItem, type SessionState, type Worktree, type WorktreeStatusResult } from "@agent-deck/protocol";
+import type { SessionListItem, SessionState, Worktree, WorktreeStatusResult } from "@agent-deck/protocol";
 import { baseName } from "./paths.ts";
 import { projectName } from "./tabs.ts";
 import { t, type Key } from "./i18n.ts";
@@ -11,21 +11,17 @@ export const stateName = (st: SessionState) => t(STATE_KEY[st]);
 
 /**
  * `hidden`: sessions the "Needs attention" filter hides from the row (attentionOnly).
- * Rows of a merged group (`SessionGroup.repo`): `side` the Side id of the row's project, `project` that added project (its Project settings and
- * Remove act on it), `clone` the folder name of a second main checkout on the same Side (the label tells two clones of one branch apart).
  */
-export type WorktreeRow = Worktree & { sessions: SessionListItem[]; hidden?: number; side?: string; project?: string; clone?: string };
+export type WorktreeRow = Worktree & { sessions: SessionListItem[]; hidden?: number };
 /**
  * `cwd`: the project the group shows (the main checkout when it is added). `members`: the added projects of its repository.
  * `worktrees`: one row per worktree when the repository has linked ones (main first, then by branch); `sessions` then holds only
  * sessions of no row.
- * A merged group (`repo` set: the repository key, `mergeRepositories`) holds the projects of one repository on several Sides or clones: `cwd`
- * is its primary project, `sides` the Side ids of its rows, `sessions` is empty and every project has a main row in `worktrees`.
  */
-export type SessionGroup = { cwd: string; members: string[]; sessions: SessionListItem[]; worktrees: WorktreeRow[]; hidden?: number; repo?: string; sides?: string[] };
+export type SessionGroup = { cwd: string; members: string[]; sessions: SessionListItem[]; worktrees: WorktreeRow[]; hidden?: number };
 
-/** The collapse key of a group: the repository key for a merged group (`repo:<host>/<path>`), else the project's cwd. */
-export const groupKey = (g: Pick<SessionGroup, "cwd" | "repo">) => (g.repo ? `repo:${g.repo}` : g.cwd);
+/** The collapse key of a group: the project's cwd. */
+export const groupKey = (g: Pick<SessionGroup, "cwd">) => g.cwd;
 
 /** The added project whose worktree list holds `cwd` (a worktree path), else `cwd`. */
 export const projectOf = (cwd: string, worktrees: Record<string, Worktree[]> = {}) =>
@@ -106,90 +102,6 @@ export function resumeSearchText(name: string, text = "") {
 /** `@project=` match (GH-515): the custom name or the folder name, case-insensitive. */
 export const projectIs = (cwd: string, name: string) => [projectName(cwd), baseName(cwd)].some((n) => n.toLowerCase() === name.toLowerCase());
 
-/**
- * What merging needs: `origins` (session.list: project cwd → repository key, absent for a project without origin or on an older Side), `sideOf` the
- * Side id of a project, `sideOrder` the Side ids in the daemon's order (this machine first), `worktrees` (session.list's), `sideLabel` the Side's label.
- */
-export type MergeContext = { origins: Record<string, string>; sideOf: (cwd: string) => string; sideOrder: string[]; worktrees: Record<string, Worktree[]>; sideLabel?: (cwd: string) => string | undefined };
-
-/** Order of the Sides in a merged group: this machine first, then `sideOrder`, unknown Sides last. */
-const sideRank = (ctx: Pick<MergeContext, "sideOrder">) => (side: string) => (side === LOCAL_SIDE ? -1 : ctx.sideOrder.indexOf(side) < 0 ? Number.MAX_SAFE_INTEGER : ctx.sideOrder.indexOf(side));
-
-/**
- * The merged project of an added project (the tab strip's group by project): `key` is the group key the sidebar uses (`groupKey`), `primary` the
- * project that names and colors it (the same pick as `mergeRepositories`), `multiSide` whether its projects span several Sides. Undefined when
- * the project has no origin or no other project shares it (the group stays that project's own).
- */
-export function mergedProject(project: string, ctx: MergeContext): { key: string; primary: string; multiSide: boolean } | undefined {
-  const origin = ctx.origins[project];
-  if (!origin) return undefined;
-  const peers = Object.keys(ctx.origins).filter((c) => ctx.origins[c] === origin);
-  if (peers.length < 2) return undefined;
-  const rank = sideRank(ctx);
-  const [primary] = [...peers].sort((a, b) => rank(ctx.sideOf(a)) - rank(ctx.sideOf(b)) || a.length - b.length || a.localeCompare(b));
-  return { key: groupKey({ cwd: primary!, repo: origin }), primary: primary!, multiSide: new Set(peers.map(ctx.sideOf)).size > 1 };
-}
-
-/** The repository key of a group (any of its projects has one), undefined without. */
-const repoKeyOf = (g: SessionGroup, origins: Record<string, string>) => [g.cwd, ...g.members].map((c) => origins[c]).find(Boolean);
-
-/**
- * The groups of one repository (same `origin`) on several Sides or clones become one group, at the place of its first group; the others
- * stay. The merged group's primary project (name, avatar, header actions): on this machine the clone with the shortest path (then
- * lexical), else the same on the first Side. Rows: every main checkout first (this machine, then the other Sides in `sideOrder`; per Side the
- * shortest clone, then the other clones by path), then the linked worktrees (same Side order, per Side by branch). A project without linked worktrees
- * gets a row for its main checkout; the sessions of a group's own folder go to its main row.
- */
-export function mergeRepositories(groups: SessionGroup[], ctx: MergeContext): SessionGroup[] {
-  const byRepo = new Map<string, SessionGroup[]>();
-  for (const g of groups) {
-    const key = repoKeyOf(g, ctx.origins);
-    if (!key) continue;
-    const list = byRepo.get(key);
-    if (list) list.push(g);
-    else byRepo.set(key, [g]);
-  }
-  const rank = sideRank(ctx);
-  const done = new Set<string>();
-  return groups.flatMap((g) => {
-    const key = repoKeyOf(g, ctx.origins);
-    const same = key ? byRepo.get(key)! : [];
-    if (same.length < 2) return [g];
-    if (done.has(key!)) return [];
-    done.add(key!);
-    const bySide = new Map<string, SessionGroup[]>();
-    for (const m of same) {
-      const side = ctx.sideOf(m.cwd);
-      const list = bySide.get(side);
-      if (list) list.push(m);
-      else bySide.set(side, [m]);
-    }
-    const sides = [...bySide.keys()].sort((a, b) => rank(a) - rank(b));
-    const allMains: WorktreeRow[] = [];
-    const allLinked: WorktreeRow[] = [];
-    let primary: SessionGroup | undefined;
-    for (const side of sides) {
-      const clones = [...bySide.get(side)!].sort((a, b) => a.cwd.length - b.cwd.length || a.cwd.localeCompare(b.cwd));
-      const [first, ...rest] = clones;
-      const ordered = [first!, ...rest.sort((a, b) => a.cwd.localeCompare(b.cwd))];
-      primary ??= first;
-      const mains: WorktreeRow[] = [];
-      const linked: WorktreeRow[] = [];
-      ordered.forEach((m, i) => {
-        const tag = { side, project: m.cwd, ...(i > 0 && { clone: baseName(m.cwd) }) };
-        const main = m.worktrees.find((r) => r.main);
-        const own = [...(main?.sessions ?? []), ...m.sessions].sort((a, b) => b.lastActivity - a.lastActivity);
-        mains.push({ ...(main ?? ctx.worktrees[m.cwd]?.find((w) => w.main) ?? { path: m.cwd, main: true }), ...tag, sessions: own });
-        for (const r of m.worktrees) if (!r.main) linked.push({ ...r, ...tag });
-      });
-      allMains.push(...mains);
-      allLinked.push(...linked.sort(byRow));
-    }
-    const rows = [...allMains, ...allLinked];
-    return [{ cwd: primary!.cwd, members: same.flatMap((m) => m.members), sessions: [], worktrees: rows, repo: key, sides }];
-  });
-}
-
 /** What the `@side`, `@status` filters need from the sidebar: the Side name of a cwd, a session's state, the "Needs attention" predicate; `showMissing` includes Missing worktree rows and Missing-cwd Sessions alongside normal ones. */
 export type FilterContext = { sideName: (cwd: string) => string; stateOf: (s: SessionListItem) => SessionState; attention: (s: SessionListItem) => boolean; showMissing?: boolean };
 
@@ -197,17 +109,16 @@ export type FilterContext = { sideName: (cwd: string) => string; stateOf: (s: Se
  * One group per working directory (per repository with `worktrees`) whatever the input order; groups and sessions newest first.
  * `query` is the search text or its parse (parseSessionQuery). Tags: different filters combine with AND, the values of one filter with OR.
  * `@project=<name>` keeps only the group with a project (its main checkout or an added worktree) of that name (case-insensitive), worktree rows included.
- * `@side=<label>` keeps the projects (rows of a merged group) of that Side. `@branch=`, `@status=running|attention` keep the sessions that match
+ * `@side=<label>` keeps the groups of that Side. `@branch=`, `@status=running|attention` keep the sessions that match
  * (`filters`: state, Needs attention and Side lookups of the sidebar; `showMissing` includes missing rows and sessions alongside
  * normal ones). Missing worktree rows and the Missing-cwd Sessions in them are hidden by default; `@status=missing` shows only them.
  * A text keeps sessions whose title, project name or worktree branch contains it.
  * With `projects` (the daemon's known projects): one group per project in that order, empty ones too; other sessions
  * are dropped, except those of the projects' worktrees (`worktrees`: session.list's). A text or a session-level tag
  * (`@branch`, `@status`) keeps only the groups and rows with a match.
- * `merge` (with `projects`): the groups of one repository merge (`mergeRepositories`) before the search and `@project=` decide what stays:
- * a project of the repository named by `@project=` keeps the whole merged group, a text also matches a row by its Side label.
+ * The list is one target's (this Hub or one Side, ADR-0048): no cross-Side project / session merge happens here.
  */
-export function groupByCwd(items: SessionListItem[], query: string | ParsedQuery = "", projects?: string[], worktrees: Record<string, Worktree[]> = {}, merge?: MergeContext, filters?: FilterContext): SessionGroup[] {
+export function groupByCwd(items: SessionListItem[], query: string | ParsedQuery = "", projects?: string[], worktrees: Record<string, Worktree[]> = {}, filters?: FilterContext): SessionGroup[] {
   const { tags, text } = typeof query === "string" ? parseSessionQuery(query) : query;
   const values = (key: FilterKey) => tags.filter((x) => x.key === key).map((x) => x.value.toLowerCase());
   const projectTags = values("project");
@@ -219,29 +130,16 @@ export function groupByCwd(items: SessionListItem[], query: string | ParsedQuery
   const statusTags = rawStatusTags.filter((v) => v !== "missing");
   const sessionTagged = !!(branchTags.length || statusTags.length || missingView);
   const missingPaths = new Set<string>();
-  for (const rows of [...Object.values(worktrees), ...Object.values(merge?.worktrees ?? {})]) for (const w of rows) if (w.missing) missingPaths.add(projectCwd(w.path));
+  for (const rows of Object.values(worktrees)) for (const w of rows) if (w.missing) missingPaths.add(projectCwd(w.path));
   for (const s of items) if (s.missing) missingPaths.add(projectCwd(s.cwd));
-  const sideName = filters?.sideName ?? ((cwd: string) => merge?.sideLabel?.(cwd) ?? t("sidebar.filter.thisMachine"));
+  const sideName = filters?.sideName ?? (() => t("sidebar.filter.thisMachine"));
   const stateOf = filters?.stateOf ?? ((s: SessionListItem) => s.state);
   const attention = filters?.attention ?? ((s: SessionListItem) => s.state === "running" || s.state === "needs_input");
   const sideOk = (cwd: string) => !sideTags.length || sideTags.includes(sideName(cwd).toLowerCase());
-  const ctx = projects ? merge : undefined;
   const q = text.toLowerCase();
   const has = (text: string | undefined) => !!text && text.toLowerCase().includes(q);
   const direct = (g: SessionGroup) => [g.cwd, ...g.members].some((c) => projectTags.some((n) => projectIs(c, n)));
-  const keyOfGroup = (g: SessionGroup) => repoKeyOf(g, ctx!.origins);
-  let scoped: Set<string> | undefined;
-  let shared: Set<string> | undefined;
-  const inScope = (g: SessionGroup) => (!projectTags.length || direct(g) || (!!ctx && !!keyOfGroup(g) && (scoped ??= new Set([...groups.values()].filter(direct).map(keyOfGroup).filter((k): k is string => !!k))).has(keyOfGroup(g)!))) && (!sideTags.length || [g.cwd, ...g.members].some(sideOk));
-  const sideNamed = (g: SessionGroup) => {
-    if (!ctx || !q || !has(ctx.sideLabel?.(g.cwd))) return false;
-    if (!shared) {
-      const n = new Map<string, number>();
-      for (const o of groups.values()) n.set(keyOfGroup(o) ?? "", (n.get(keyOfGroup(o) ?? "") ?? 0) + 1);
-      shared = new Set([...n].filter(([k, c]) => k && c > 1).map(([k]) => k));
-    }
-    return shared.has(keyOfGroup(g) ?? "");
-  };
+  const inScope = (g: SessionGroup) => (!projectTags.length || direct(g)) && (!sideTags.length || [g.cwd, ...g.members].some(sideOk));
   const groups = new Map<string, SessionGroup>();
   const at = new Map<string, { g: SessionGroup; row?: WorktreeRow }>();
   const add = (cwd: string) => {
@@ -271,19 +169,18 @@ export function groupByCwd(items: SessionListItem[], query: string | ParsedQuery
     if (missingView ? !isMissing : !showMissing && isMissing) continue;
     if (!inScope(found.g)) continue;
     if (!sessionOk(s, found)) continue;
-    if (q && !has(s.title) && !has(projectName(found.g.cwd)) && !has(baseName(found.g.cwd)) && !has(found.row?.branch) && !sideNamed(found.g)) continue;
+    if (q && !has(s.title) && !has(projectName(found.g.cwd)) && !has(baseName(found.g.cwd)) && !has(found.row?.branch)) continue;
     (found.row ?? found.g).sessions.push(s);
   }
   const all = [...groups.values()];
-  return (ctx ? mergeRepositories(all, ctx) : all)
+  return all
     .filter((g) => (missingView || showMissing || !missingPaths.has(projectCwd(g.cwd))) && inScope(g))
     .flatMap((g) => {
-    const named = !q || [g.cwd, ...(g.repo ? g.members : [])].some((c) => has(projectName(c)) || has(baseName(c)));
-    const own = g.repo && sideTags.length ? g.worktrees.filter((r) => sideOk(r.project ?? r.path)) : g.worktrees;
-    const rows = own.filter((r) => r.sessions.length || (!sessionTagged && (named || has(r.branch) || (!!r.side && has(ctx?.sideLabel?.(r.project ?? r.path))))));
-    const count = g.sessions.length + rows.reduce((n, r) => n + r.sessions.length, 0);
-    return count || (!sessionTagged && (named || rows.length) && (!g.repo || !sideTags.length || own.length)) ? [{ ...g, worktrees: rows }] : [];
-  });
+      const named = !q || [g.cwd, ...g.members].some((c) => has(projectName(c)) || has(baseName(c)));
+      const rows = g.worktrees.filter((r) => r.sessions.length || (!sessionTagged && (named || has(r.branch))));
+      const count = g.sessions.length + rows.reduce((n, r) => n + r.sessions.length, 0);
+      return count || (!sessionTagged && (named || rows.length)) ? [{ ...g, worktrees: rows }] : [];
+    });
 }
 
 export const groupSessionCount = (g: SessionGroup) => g.sessions.length + g.worktrees.reduce((n, r) => n + r.sessions.length, 0);
@@ -400,39 +297,34 @@ export function attentionOnly(groups: SessionGroup[], keep: (s: SessionListItem)
 
 /**
  * Classic layout: one list per project, the sessions of the main checkout and of every worktree merged newest first (as the flat order),
- * no worktree rows; `branch` names the branch of each session that sits in a linked worktree, and in a merged group (`repo`) also the
- * clone folder, joined by " · ". `side`: in a merged group, the project cwd of a session not on this machine (the row shows its Side badge).
+ * no worktree rows; `branch` names the branch of each session that sits in a linked worktree.
  */
-export function classicGroup(g: SessionGroup): { group: SessionGroup; branch: Map<string, string>; side: Map<string, string> } {
+export function classicGroup(g: SessionGroup): { group: SessionGroup; branch: Map<string, string> } {
   const branch = new Map<string, string>();
-  const side = new Map<string, string>();
   for (const r of g.worktrees) {
-    const parts = [!r.main && (r.branch ?? r.path.split("/").filter(Boolean).pop() ?? r.path), g.repo && r.clone].filter(Boolean);
-    for (const s of r.sessions) {
-      if (parts.length) branch.set(s.id, parts.join(" · "));
-      if (g.repo && r.side !== LOCAL_SIDE) side.set(s.id, r.project ?? r.path);
-    }
+    const parts = [!r.main && (r.branch ?? r.path.split("/").filter(Boolean).pop() ?? r.path)].filter(Boolean);
+    for (const s of r.sessions) if (parts.length) branch.set(s.id, parts.join(" · "));
   }
   const sessions = [...g.sessions, ...g.worktrees.flatMap((r) => r.sessions)].sort((a, b) => b.lastActivity - a.lastActivity);
-  return { group: { ...g, sessions, worktrees: [] }, branch, side };
+  return { group: { ...g, sessions, worktrees: [] }, branch };
 }
 
 /** Sidebar view settings, per browser. */
 export type SidebarLayout = "default" | "classic";
-/** `merge`: the projects of one repository on several Sides or clones are one group (mergeRepositories); `showMissing`: show Missing worktree rows and Missing-cwd Sessions alongside normal ones (default hidden). */
-export type SidebarView = { alwaysSelect: boolean; dayHeaders: boolean; layout: SidebarLayout; merge: boolean; needsAttention: boolean; showMissing: boolean; sort: SidebarSort };
+/** `showMissing`: show Missing worktree rows and Missing-cwd Sessions alongside normal ones (default hidden). */
+export type SidebarView = { alwaysSelect: boolean; dayHeaders: boolean; layout: SidebarLayout; needsAttention: boolean; showMissing: boolean; sort: SidebarSort };
 const VIEW_KEY = "agent-deck.sidebarView";
 /** Fired on `window` by saveSidebarView. */
 export const VIEW_EVENT = "agent-deck:sidebar-view";
-const VIEW_DEFAULT: SidebarView = { alwaysSelect: false, dayHeaders: true, layout: "default", merge: true, needsAttention: false, showMissing: false, sort: "recent" };
+const VIEW_DEFAULT: SidebarView = { alwaysSelect: false, dayHeaders: true, layout: "default", needsAttention: false, showMissing: false, sort: "recent" };
 
 export function loadSidebarView(): SidebarView {
   try {
     const v = JSON.parse(localStorage.getItem(VIEW_KEY) ?? "{}") as Record<string, unknown>;
-    const bool = (k: "alwaysSelect" | "dayHeaders" | "merge" | "needsAttention" | "showMissing") => (typeof v[k] === "boolean" ? (v[k] as boolean) : VIEW_DEFAULT[k]);
+    const bool = (k: "alwaysSelect" | "dayHeaders" | "needsAttention" | "showMissing") => (typeof v[k] === "boolean" ? (v[k] as boolean) : VIEW_DEFAULT[k]);
     // `onlyActive` is the former name of needsAttention: a stored one still counts.
     const needsAttention = typeof v.needsAttention === "boolean" ? v.needsAttention : typeof v.onlyActive === "boolean" ? v.onlyActive : false;
-    return { alwaysSelect: bool("alwaysSelect"), dayHeaders: bool("dayHeaders"), layout: v.layout === "classic" ? "classic" : "default", merge: bool("merge"), needsAttention, showMissing: bool("showMissing"), sort: v.sort === "name" ? "name" : "recent" };
+    return { alwaysSelect: bool("alwaysSelect"), dayHeaders: bool("dayHeaders"), layout: v.layout === "classic" ? "classic" : "default", needsAttention, showMissing: bool("showMissing"), sort: v.sort === "name" ? "name" : "recent" };
   } catch {
     return VIEW_DEFAULT;
   }

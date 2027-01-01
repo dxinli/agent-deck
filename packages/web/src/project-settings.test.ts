@@ -27,9 +27,11 @@ describe("defaultCliOf", () => {
     expect(defaultCliOf({ projectOverrides: overrides as never, defaultCli: "claude" }, {}, "/p/app-wt", worktrees)).toBe("codex");
   });
 
-  it("uses the global default for no cwd or a Side project (a Side override never applies)", () => {
-    const overrides = { local: { "/p/app": { cli: "codex" } } } as const;
+  it("uses the global default without a cwd and a Side project's own override on that Side", () => {
+    const overrides = { local: { "/p/app": { cli: "codex" } }, "ssh:x": { "/p/app": { cli: "claude" } } } as const;
     expect(defaultCliOf({ projectOverrides: overrides as never, defaultCli: "codex" }, {}, undefined)).toBe("codex");
-    expect(defaultCliOf({ projectOverrides: overrides as never, defaultCli: "codex" }, { "/p/app": "ssh:x" }, "/p/app")).toBe("codex");
+    expect(defaultCliOf({ projectOverrides: overrides as never, defaultCli: "codex" }, { "/p/app": "ssh:x" }, "/p/app")).toBe("claude");
+    // No override on the other Side: the global default stays.
+    expect(defaultCliOf({ projectOverrides: overrides as never, defaultCli: "codex" }, { "/p/app": "docker:dev" }, "/p/app")).toBe("codex");
   });
 });

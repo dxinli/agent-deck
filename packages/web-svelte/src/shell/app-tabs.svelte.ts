@@ -1,8 +1,7 @@
 // Tabs slice: flat tab strip, close variants, Undo, Clean up tabs, auto-close, unread marks, tab menu commands, Reopen closed tab (TUI-only, ADR-0011).
-import { LOCAL_SIDE } from "@agent-deck/protocol";
-import { draftKeys, NEW_TAB_DRAFT } from "@web/drafts.ts";
+import { draftKeys } from "@web/drafts.ts";
 import { count, offer } from "@web/recommendations.ts";
-import { displayTitle, loadSidebarView, mergedProject, projectCwd, projectOf, VIEW_EVENT, worktreeName, type MergeContext } from "@web/sessions.ts";
+import { displayTitle, projectCwd, projectOf, worktreeName } from "@web/sessions.ts";
 import { tuiSessionState } from "@web/tab-status.ts";
 import { autoCloseDue, autoCloseTargets, cleanupMenu as buildCleanupMenu, cleanupTargets, loadAutoClose, saveAutoClose, type AutoClose, type CleanupContext, type CleanupRule, type TabFacts } from "@web/tab-cleanup.ts";
 import type { TabCommand } from "@web/tab-menu.ts";
@@ -21,18 +20,9 @@ export function createTabs(app: App): TabsSlice {
   let used = $state.raw(loadUsed());
   let seen = $state.raw<Record<string, Seen>>(loadSeen());
   let shownActivity = $state.raw(loadShownActivity());
-  let mergeOn = $state.raw(loadSidebarView().merge);
   let revealSeq = $state.raw(0);
   let undoToast: { key: number; parts: UndoPart[] } | undefined;
-
-  $effect(() => {
-    const sync = () => (mergeOn = loadSidebarView().merge);
-    window.addEventListener(VIEW_EVENT, sync);
-    return () => window.removeEventListener(VIEW_EVENT, sync);
-  });
-
-  const tabMerge = $derived<MergeContext | undefined>(mergeOn ? { origins: app.conn.origins, sideOf: (cwd) => app.conn.sideState.of(cwd)?.id ?? LOCAL_SIDE, sideOrder: app.conn.sides?.map((x) => x.id) ?? [], worktrees: app.conn.worktrees } : undefined);
-  const keysFinal = $derived(tabKeysFinal(app.ws.tabs, app.conn.listShown, (id) => !!app.ws.sessionOf(id)));
+  const keysFinal = $derived(tabKeysFinal(app.ws.tabs, app.conn.listShown, (id) => !!app.ws.sessionOf(id) || app.ws.tabRetained(id)));
 
   const stateOf = (id: string) => app.conn.tuiStates[id]?.state ?? app.conn.list.find((s) => s.id === id)?.state;
   const visibleOnScreen = $derived(new Set(app.split.visibleIds.filter((id) => id && app.ws.tabs.includes(id))));
@@ -117,15 +107,14 @@ export function createTabs(app: App): TabsSlice {
     const cwd = s?.cwd;
     const worktree = cwd ? worktreeName(cwd, app.conn.worktrees) : undefined;
     const project = cwd ? projectOf(projectCwd(cwd), app.conn.worktrees) : undefined;
-    const merged = project && tabMerge ? mergedProject(project, tabMerge) : undefined;
     const item = app.conn.list.find((l) => l.id === id);
-    const raw = item?.title || app.conn.titles[id] || "Untitled";
-    const tuiState = app.conn.tuiStates[id]?.state ?? item?.state;
+    const raw = item?.title || app.conn.titles[id] || app.ws.tabTitleSnapshot(id) || "Untitled";
+    const tuiState = app.conn.tuiStates[id]?.state ?? item?.state ?? s?.state;
     return {
       title: displayTitle(raw),
       cwd,
-      ...(project && { project: merged ? projectName(merged.primary) : projectName(project) }),
-      ...(merged?.multiSide && { multiSide: true }),
+      side: app.ws.tabSide(id),
+      ...(project && { project: projectName(project) }),
       worktree,
       state: tuiSessionState(tuiState) ?? s?.state,
       unread: unread.current.has(id),
@@ -200,7 +189,7 @@ export function createTabs(app: App): TabsSlice {
     const shownAt = (id: string) => ((shownActivity[id] ?? shown[id]) === undefined ? undefined : Math.max(shownActivity[id] ?? 0, shown[id] ?? 0));
     const visible = new Set(app.split.visibleIds);
     return app.ws.store.get().tabs.map((id): TabFacts => {
-      if (id === NEW_TAB) return { id, unread: false, draft: drafts.has(NEW_TAB_DRAFT), listed: true, transcript: false, busy: false, lastUsed: usedAt(id) };
+      if (id === NEW_TAB) return { id, unread: false, draft: drafts.has(app.send.draftKey), listed: true, transcript: false, busy: false, lastUsed: usedAt(id) };
       const item = app.conn.list.find((s) => s.id === id);
       const at = shownAt(id);
       return {
@@ -248,7 +237,7 @@ export function createTabs(app: App): TabsSlice {
   );
 
   function revealTab(id: string) {
-    if (id !== app.ws.store.get().active) app.ws.open(id);
+    if (id !== app.ws.store.get().active) app.ws.openFrom(id);
     if (app.ui.wide(768)) app.ui.sidebar = true;
     else app.ui.drawer = true;
     revealSeq++;
@@ -283,12 +272,6 @@ export function createTabs(app: App): TabsSlice {
     },
     set autoClose(v) {
       changeAutoClose(v);
-    },
-    get mergeOn() {
-      return mergeOn;
-    },
-    get tabMerge() {
-      return tabMerge;
     },
     get keysFinal() {
       return keysFinal;

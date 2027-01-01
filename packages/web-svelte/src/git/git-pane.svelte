@@ -6,7 +6,7 @@
   import ArchiveIcon from "@lucide/svelte/icons/archive";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import SearchIcon from "@lucide/svelte/icons/search";
-  import type { GitCommit, GitLogResult } from "@agent-deck/protocol";
+  import { LOCAL_SIDE, type GitCommit, type GitLogResult } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
   import { EMPTY_VIEW } from "@web/app-shell.ts";
   import { RESIZE_STEP } from "@web/app-layout.ts";
@@ -18,6 +18,7 @@
   import { ackGraphFocus } from "@web/graph-focus.ts";
   import { cn } from "@web/lib/utils";
   import { repoLabel, selectorVisible, type RepoList } from "@web/repo-choice.ts";
+  import { withSide } from "@web/side-client.ts";
   import { untrack } from "svelte";
   import { Button } from "@/components/ui/button";
   import ChangesPanel from "./changes-panel.svelte";
@@ -51,6 +52,8 @@
   interface Props {
     client: Client;
     cwd: string;
+    /** The Side of the pane (ADR 0048): every Git request names it explicitly. */
+    side?: string;
     hidden?: boolean;
     repos?: RepoList;
     ignoreSubmodules?: boolean;
@@ -76,7 +79,8 @@
     generateGap?: string;
   }
 
-  let { client, cwd, hidden = false, repos, ignoreSubmodules, sessionId, emptyText, reveal, commitReveal, showChangesSeq, stacked = false, onOpen, onCopy, onCount, onPopOut, onReload, onSend, onGitWrite, onResolve, project, generateGap }: Props = $props();
+  let { client: rawClient, cwd, side = LOCAL_SIDE, hidden = false, repos, ignoreSubmodules, sessionId, emptyText, reveal, commitReveal, showChangesSeq, stacked = false, onOpen, onCopy, onCount, onPopOut, onReload, onSend, onGitWrite, onResolve, project, generateGap }: Props = $props();
+  const client = $derived(withSide(rawClient, side));
 
   const isNarrow = narrowRune();
   const rowH = $derived(isNarrow.current ? 44 : 28);
@@ -177,7 +181,7 @@
     reload += 1;
   };
   $effect(() => {
-    void [gitCwd, exact, ref, q, reload, hidden];
+    void [client, gitCwd, exact, ref, q, reload, hidden];
     if (hidden) return;
     untrack(fetchFirst);
   });
@@ -269,6 +273,31 @@
     untrack(() => {
       selection = { kind: "changes" };
       loadError = undefined;
+    });
+  });
+  // Another Side for the same path: drop the old Side's rows and reload.
+  let lastGitClient: unknown;
+  $effect(() => {
+    const c = client;
+    if (lastGitClient === c) return;
+    const first = lastGitClient === undefined;
+    lastGitClient = c;
+    if (first) return;
+    untrack(() => {
+      page = NO_PAGE;
+      more = false;
+      error = undefined;
+      loadError = undefined;
+      loading = false;
+      loadingMore = false;
+      branches = [];
+      head = undefined;
+      wanted = undefined;
+      selection = { kind: "changes" };
+      ref = HEAD;
+      freshNext = true;
+      reload += 1;
+      changesRefresh += 1;
     });
   });
   // Another repository: start on Current changes and drop the old history (a pending commit reveal keeps waiting).

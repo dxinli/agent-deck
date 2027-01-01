@@ -2,7 +2,8 @@
   // Ticket detail dialog of the Work pane: preview, claim/close/status, acceptance checkboxes and edit/save
   // (`.scratch` through fs.write; GitHub title/body through tickets.update).
   import type { EditorView } from "@codemirror/view";
-  import type { FsReadResult, FsWriteResult, TicketDetail, TicketDetailResult, TicketUpdateAction, WorkTicketSummary, WorkflowActionDef } from "@agent-deck/protocol";
+  import { withSide } from "@web/side-client.ts";
+  import { LOCAL_SIDE, type FsReadResult, type FsWriteResult, type TicketDetail, type TicketDetailResult, type TicketUpdateAction, type WorkTicketSummary, type WorkflowActionDef } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
   import { Button } from "@/components/ui/button";
   import type { Client } from "@/files/files-panel.types.ts";
@@ -16,6 +17,8 @@
   interface Props {
     client: Client;
     cwd: string;
+    /** The Side of the pane (ADR 0048): requests name it explicitly. */
+    side?: string;
     /** The open Ticket summary; undefined closes the dialog. */
     ticket?: WorkTicketSummary;
     opener?: HTMLElement | null;
@@ -31,7 +34,8 @@
     onAction?: (action: WorkflowActionDef) => void;
   }
 
-  let { client, cwd, ticket, opener, refreshSeq = 0, onClose, onChanged, actions = [], actionBusy = false, workflowError = "", onAction }: Props = $props();
+  let { client: rawClient, cwd, side = LOCAL_SIDE, ticket, opener, refreshSeq = 0, onClose, onChanged, actions = [], actionBusy = false, workflowError = "", onAction }: Props = $props();
+  const client = $derived(withSide(rawClient, side));
 
   let detail = $state<TicketDetail>();
   let mode = $state<"preview" | "edit">("preview");

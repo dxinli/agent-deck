@@ -17,6 +17,7 @@
   import { canOpenSide, externalEntries, externalHow, isExternalId, isSshSide } from "@web/open-external-menu.ts";
   import { baseName, inDir, isWinPath, joinPath, relPath } from "@web/paths.ts";
   import { count, offer, tipOpenInFileManager } from "@web/recommendations.ts";
+  import { withSide } from "@web/side-client.ts";
   import { reopenMenu } from "@web/rec-highlight.ts";
   import { setRepoChoice, type RepoList } from "@web/repo-choice.ts";
   import { ITEM, POPUP } from "@web/session-action.ts";
@@ -85,7 +86,7 @@
     onFilter?: (active: boolean) => void;
   };
   let {
-    client,
+    client: rawClient,
     cwd,
     side = LOCAL_SIDE,
     sideLabel,
@@ -109,6 +110,9 @@
     handleRef,
     onFilter,
   }: Props = $props();
+
+  /** Every request of this tree names its Side explicitly (ADR 0048); the Hub-local tree keeps the plain client. */
+  const client = $derived(withSide(rawClient, side));
 
   /** Commands that move focus themselves (an input, a dialog, the editor): the menu does not return it to the row. */
   const MOVES_FOCUS = new Set<TreeCommand>(["open", "changes", "repoChanges", "repoGraph", "mention", "rename", "duplicate", "delete", "newFile", "newFolder"]);
@@ -163,7 +167,7 @@
   async function list(dir: string) {
     model = { ...model, dirs: { ...model.dirs, [dir]: Array.isArray(model.dirs[dir]) ? model.dirs[dir]! : "loading" } };
     // The sort is inside the settled promise: a reply that cannot be read becomes the folder's error row.
-    const got = await settle(client.request<FsListResult>({ type: "fs.list", path: dir }).then((r) => sortEntries(r.entries)));
+    const got = await settle(client.request<FsListResult>({ type: "fs.list", path: dir, ...(side !== LOCAL_SIDE && { side }) }).then((r) => sortEntries(r.entries)));
     const next: DirState = got.ok ? got.result : { error: got.err.message };
     model = { ...model, dirs: { ...model.dirs, [dir]: next } };
   }
@@ -202,7 +206,7 @@
     const timer = setTimeout(
       () =>
         client
-          .request<FsSearchResult>({ type: "fs.search", cwd: dir, query })
+          .request<FsSearchResult>({ type: "fs.search", cwd: dir, query, ...(side !== LOCAL_SIDE && { side }) })
           .then((r) => live && (found = { query, paths: r.paths }))
           .catch(() => live && (found = { query, paths: [] })),
       150,

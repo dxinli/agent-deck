@@ -8,8 +8,9 @@
   import CheckIcon from "@lucide/svelte/icons/check";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
-  import type { GitBranchResult } from "@agent-deck/protocol";
+  import { LOCAL_SIDE, type GitBranchResult } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
+  import { withSide } from "@web/side-client.ts";
   import { ALL, HEAD } from "@web/git-graph-panel-model.ts";
   import { cn } from "@web/lib/utils";
   import type { BranchAskAction } from "@web/panel-ask.ts";
@@ -28,8 +29,9 @@
   const short = (ref: string) => ref.replace(/^refs\/(heads|remotes|tags)\//, "");
   const isNav = (r: Row) => r.kind !== "title";
 
-  type Props = { client: Client; cwd: string; exact?: boolean; repoName?: string; busy: boolean; onRun: OnRun; branches: string[]; head?: string; value: string; label: string; headLabel: string; allLabel: string; onChange: (value: string) => void };
-  let { client, cwd, exact = false, repoName, busy, onRun, branches, head, value, label, headLabel, allLabel, onChange }: Props = $props();
+  type Props = { client: Client; cwd: string; /** The Side of the pane (ADR 0048). */ side?: string; exact?: boolean; repoName?: string; busy: boolean; onRun: OnRun; branches: string[]; head?: string; value: string; label: string; headLabel: string; allLabel: string; onChange: (value: string) => void };
+  let { client: rawClient, cwd, side = LOCAL_SIDE, exact = false, repoName, busy, onRun, branches, head, value, label, headLabel, allLabel, onChange }: Props = $props();
+  const client = $derived(withSide(rawClient, side));
 
   const host = branchHost(() => ({ client, cwd, exact, repoName, busy, onRun }));
   let open = $state(false);

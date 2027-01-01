@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PULL_REQUEST_TEMPLATE_MAX, type Settings } from "@agent-deck/protocol";
+import { PULL_REQUEST_TEMPLATE_MAX, type Settings, type SideCandidate, type SideCheck, type SideDiscoveryResult, type SideInfo } from "@agent-deck/protocol";
 import type { Request } from "@web/client.ts";
 import { TEST_CAPABILITIES, TEST_CLI_CAPABILITIES } from "@web/test-fixtures.ts";
 import SettingsDialog from "./settings-dialog.svelte";
@@ -32,13 +32,17 @@ const SETTINGS = {
   app: { icon: "", name: "" },
 } as unknown as Settings;
 
-type Extra = { project?: { cwd: string; name: string }; overrides?: Settings["projects"]["overrides"]; onProjectSettings?: () => void; cliCapabilities?: typeof TEST_CLI_CAPABILITIES; defaultCli?: "claude" | "codex"; tabAutoClose?: "off" | "1h" | "1d" };
-async function render({ project, overrides, onProjectSettings, cliCapabilities, defaultCli, tabAutoClose }: Extra = {}) {
+type Extra = { project?: { cwd: string; name: string }; overrides?: Settings["projects"]["overrides"]; onProjectSettings?: () => void; cliCapabilities?: typeof TEST_CLI_CAPABILITIES; defaultCli?: "claude" | "codex"; tabAutoClose?: "off" | "1h" | "1d"; sides?: SideInfo[]; reply?: (msg: Request) => unknown };
+async function render({ project, overrides, onProjectSettings, cliCapabilities, defaultCli, tabAutoClose, sides, reply }: Extra = {}) {
   localStorage.removeItem("agent-deck.settingsGroup");
   let settings = { ...SETTINGS, ...(defaultCli && { sessions: { defaultCli } }), projects: { overrides: overrides ?? {} } } as Settings;
   const calls: Request[] = [];
   const request = vi.fn(async (msg: Request) => {
     calls.push(msg);
+    if (reply) {
+      const r = reply(msg);
+      if (r !== undefined) return r;
+    }
     if (msg.type === "settings.set") {
       const patch = msg.patch as Record<string, object>;
       settings = Object.fromEntries(Object.entries(settings).map(([k, v]) => [k, patch[k] ? { ...(v as object), ...patch[k] } : v])) as unknown as Settings;
@@ -46,7 +50,7 @@ async function render({ project, overrides, onProjectSettings, cliCapabilities, 
     if (msg.type === "perf.report") return { daemon: { pid: 1, since: 0, monitor: true, eld: { resolutionMs: 50 }, elu: 0, handlers: {}, spans: {}, children: {}, memory: [], worst: [], cost: { ownMs: 0, wallMs: 0 } } };
     return { settings, daemon: { host: "box" }, claudeAccounts: [], codexAccounts: [{ id: "cx1", name: "Codex Work" }] };
   });
-  const props = $state({ open: true, changed: 0, request: request as never, onClose: () => {}, project, onProjectSettings, ...(cliCapabilities && { cliCapabilities }), ...(tabAutoClose && { tabAutoClose, onTabAutoClose: () => {} }) });
+  const props = $state({ open: true, changed: 0, request: request as never, onClose: () => {}, project, onProjectSettings, ...(sides && { sides }), ...(cliCapabilities && { cliCapabilities }), ...(tabAutoClose && { tabAutoClose, onTabAutoClose: () => {} }) });
   app = mount(SettingsDialog, { target: document.body, props });
   await vi.waitFor(() => expect(calls.some((c) => c.type === "settings.get")).toBe(true));
   await Promise.resolve();
@@ -257,5 +261,259 @@ describe("Settings dialog", () => {
     pick("files");
     q("settings-history-enabled-overridden-open")!.click();
     expect(onProjectSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("Settings › Sides Add Side probes once when opened, refreshes on demand, shows agent-deck and switchable aliases", async () => {
+    let discovers = 0;
+    const fingerprint = (c: string) => c.repeat(64);
+    const first: SideDiscoveryResult = {
+      candidates: [
+        {
+          id: "docker:dev",
+          kind: "docker",
+          name: "dev",
+          label: "Docker: dev",
+          aliases: [
+            { id: "docker:dev", kind: "docker", name: "dev", label: "Docker: dev" },
+            { id: "ssh:devbox", kind: "ssh", name: "devbox", label: "SSH: devbox" },
+          ],
+          fingerprint: fingerprint("f"),
+          platform: "linux",
+          hostname: "devbox",
+          agentDeck: { version: "1.2.3", schema: [2, 2], compatible: true },
+        },
+        {
+          id: "ssh:plain",
+          kind: "ssh",
+          name: "plain",
+          label: "SSH: plain",
+          aliases: [{ id: "ssh:plain", kind: "ssh", name: "plain", label: "SSH: plain" }],
+          fingerprint: fingerprint("e"),
+          platform: "linux",
+          hostname: "plainbox",
+        },
+      ],
+    };
+    const second: SideDiscoveryResult = { candidates: [first.candidates[1]!] };
+    const { q, pick, calls } = await render({ sides: [{ id: "local", label: "Linux", state: "ready" }], reply: (m) => (m.type === "side.discover" ? (++discovers === 1 ? first : second) : undefined) });
+    pick("sides");
+    expect(q("add-side-panel")).toBeNull();
+    q("add-side-toggle")!.click();
+    await vi.waitFor(() => expect(q("side-candidate-docker:dev")).not.toBeNull());
+    expect(calls.filter((c) => c.type === "side.discover")).toHaveLength(1);
+    expect(q("side-candidate-ssh:plain")).not.toBeNull();
+    expect(q("side-candidate-name")!.textContent).toBe("Docker: dev");
+    expect(q("side-candidate-host")!.textContent).toContain("devbox");
+    const decks = [...document.querySelectorAll<HTMLElement>('[data-testid="side-candidate-agentdeck"]')];
+    expect(decks.map((d) => d.dataset.agentdeck)).toEqual(["running", "none"]);
+    expect(decks[0]!.textContent).toContain("Agent Deck running (1.2.3)");
+    expect(decks[1]!.textContent).toContain("No Agent Deck running");
+    // The merged candidate's alias is switchable.
+    q("side-candidate-alias-ssh:devbox")!.click();
+    flushSync();
+    expect(q("side-candidate-ssh:devbox")).not.toBeNull();
+    expect(q("side-candidate-name")!.textContent).toBe("SSH: devbox");
+    expect(q("side-candidate-alias-ssh:devbox")!.getAttribute("aria-pressed")).toBe("true");
+    // No background probing: still one request while the panel stays open.
+    await new Promise((r) => setTimeout(r, 30));
+    expect(calls.filter((c) => c.type === "side.discover")).toHaveLength(1);
+    // Refresh probes again and replaces the list.
+    q("add-side-refresh")!.click();
+    await vi.waitFor(() => expect(q("side-candidate-docker:dev")).toBeNull());
+    expect(calls.filter((c) => c.type === "side.discover")).toHaveLength(2);
+    expect(q("side-candidate-ssh:plain")).not.toBeNull();
+    // Closing and reopening the panel probes once more.
+    q("add-side-toggle")!.click();
+    flushSync();
+    expect(q("add-side-panel")).toBeNull();
+    q("add-side-toggle")!.click();
+    await vi.waitFor(() => expect(calls.filter((c) => c.type === "side.discover")).toHaveLength(3));
+  });
+
+  it("Settings › Sides Add Side offers the Add SSH host entry and reports a discovery failure", async () => {
+    let fail = true;
+    const { q, pick, calls } = await render({
+      sides: [{ id: "local", label: "Linux", state: "ready" }],
+      reply: (m) => {
+        if (m.type === "side.discover") return fail ? Promise.reject(new Error("older daemon")) : { candidates: [] };
+        if (m.type === "ssh.add") return { side: "ssh:added" };
+        return undefined;
+      },
+    });
+    pick("sides");
+    q("add-side-toggle")!.click();
+    await vi.waitFor(() => expect(q("add-side-error")?.textContent).toContain("older daemon"));
+    expect(q("add-ssh-host")).not.toBeNull();
+    fail = false;
+    q("add-ssh-host")!.click();
+    flushSync();
+    expect(q("add-ssh-host-dialog")).not.toBeNull();
+    const input = q("add-ssh-host-command") as HTMLInputElement;
+    type(input, "ssh me@newbox");
+    q("add-ssh-host-submit")!.click();
+    await vi.waitFor(() => expect(calls.some((c) => c.type === "ssh.add" && (c as { command?: string }).command === "ssh me@newbox")).toBe(true));
+    await vi.waitFor(() => expect(calls.filter((c) => c.type === "side.discover")).toHaveLength(2));
+    await vi.waitFor(() => expect(q("add-side-empty")).not.toBeNull());
+  });
+
+  it("Settings › Sides lists Configured Sides only (not this machine), with blocked/offline reasons, Retry, Update and Remove", async () => {
+    const local: SideInfo = { id: "local", label: "Linux", state: "ready", hostname: "hubbox" };
+    const ready: SideInfo = { id: "wsl:Ubuntu", label: "WSL: Ubuntu", state: "ready", autoStart: true };
+    const off: SideInfo = { id: "docker:off", label: "Docker: off", state: "off" };
+    const blocked: SideInfo = { id: "ssh:blocked", label: "SSH: blocked", state: "off", blocked: { reason: "tmux_missing", message: "SSH: blocked has no tmux." } };
+    const old: SideInfo = { id: "ssh:old", label: "SSH: old", state: "error", mismatch: { local: "2.0.0", remote: "1.0.0", localSchema: [2, 2], remoteSchema: [1, 1], remoteOlder: true } };
+    let current = [local, ready, off, blocked, old];
+    const { q, pick, calls } = await render({
+      sides: current,
+      reply: (m) => {
+        if (m.type === "side.list") return { sides: current };
+        if (m.type === "side.remove") {
+          current = current.filter((s) => s.id !== (m as { side?: string }).side);
+          return {};
+        }
+        if (m.type === "side.start" || m.type === "side.updateRemote" || m.type === "side.prefs") return {};
+        return undefined;
+      },
+    });
+    pick("sides");
+    await vi.waitFor(() => expect(q("settings-side-wsl:Ubuntu")).not.toBeNull());
+    expect(q("settings-side-local"), "this machine is not managed as a Side").toBeNull();
+    expect(q("settings-side-ssh:blocked")!.textContent).toContain("SSH: blocked has no tmux.");
+    expect(q("settings-side-docker:off")!.textContent).toContain("Not running");
+    // Retry and Update actions.
+    q("settings-side-retry-ssh:blocked")!.click();
+    await vi.waitFor(() => expect(calls.some((c) => c.type === "side.start" && (c as { side?: string }).side === "ssh:blocked")).toBe(true));
+    q("settings-side-update-remote-ssh:old")!.click();
+    await vi.waitFor(() => expect(calls.some((c) => c.type === "side.updateRemote" && (c as { side?: string }).side === "ssh:old")).toBe(true));
+    // Remove clears the row through a fresh side.list.
+    q("settings-side-remove-wsl:Ubuntu")!.click();
+    await vi.waitFor(() => expect(q("settings-side-wsl:Ubuntu")).toBeNull());
+    expect(calls).toContainEqual(expect.objectContaining({ type: "side.remove", side: "wsl:Ubuntu" }));
+    expect(calls.filter((c) => c.type === "side.list").length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Settings › Sides Add Side checks candidates: blocked tmux / CLI cannot be added; passing candidates save and start with the right setup; failures offer Retry", async () => {
+    const local: SideInfo = { id: "local", label: "Linux", state: "ready" };
+    const candidates: SideCandidate[] = [
+      { id: "docker:blocked", kind: "docker", name: "blocked", label: "Docker: blocked", aliases: [{ id: "docker:blocked", kind: "docker", name: "blocked", label: "Docker: blocked" }], fingerprint: "a".repeat(64), platform: "linux", hostname: "box1" },
+      { id: "wsl:U", kind: "wsl", name: "U", label: "WSL: U", aliases: [{ id: "wsl:U", kind: "wsl", name: "U", label: "WSL: U" }], fingerprint: "b".repeat(64), platform: "linux", hostname: "box2" },
+      { id: "ssh:box", kind: "ssh", name: "box", label: "SSH: box", aliases: [{ id: "ssh:box", kind: "ssh", name: "box", label: "SSH: box" }], fingerprint: "c".repeat(64), platform: "linux", hostname: "box3", agentDeck: { version: "1.1.0", schema: [1, 1], compatible: false } },
+    ];
+    const checks: Record<string, SideCheck> = {
+      "docker:blocked": { verdict: "blocked", reason: "tmux_missing", message: "Docker: blocked has no tmux.", key: "k", facts: { reachable: true, installed: "none", clis: { claude: "2.0.0" } } },
+      "wsl:U": { verdict: "install", message: "Install agent-deck there.", key: "k", facts: { reachable: true, installed: "none", tmux: "tmux 3.4", clis: { claude: "2.0.0" } } },
+      "ssh:box": { verdict: "installed", key: "k", facts: { reachable: true, installed: "current", tmux: "tmux 3.4", clis: { claude: "2.0.0" }, hub: { version: "1.2.3" } } },
+    };
+    let live: SideInfo[] = [local];
+    let failStart = false;
+    const put = (row: SideInfo) => {
+      live = [...live.filter((x) => x.id !== row.id), row];
+    };
+    const { q, pick, calls } = await render({
+      sides: live,
+      reply: (m) => {
+        if (m.type === "side.discover") return { candidates };
+        if (m.type === "side.check") return checks[(m as { side?: string }).side ?? ""]!;
+        if (m.type === "side.prefs") {
+          const side = (m as { side?: string }).side!;
+          put({ id: side, label: side, state: "off" });
+          return {};
+        }
+        if (m.type === "side.start") {
+          const side = (m as { side?: string }).side!;
+          if (failStart && side === "ssh:box") {
+            failStart = false;
+            throw new Error("start failed");
+          }
+          put({ id: side, label: side, state: "ready", autoStart: true });
+          return {};
+        }
+        if (m.type === "side.list") return { sides: live };
+        return undefined;
+      },
+    });
+    pick("sides");
+    q("add-side-toggle")!.click();
+    await vi.waitFor(() => expect(q("side-candidate-docker:blocked")).not.toBeNull());
+    const inRow = (id: string, tid: string) => q(`side-candidate-${id}`)!.querySelector<HTMLElement>(`[data-testid="${tid}"]`);
+    expect(inRow("ssh:box", "side-candidate-update")?.textContent).toContain("Agent Deck 1.1.0");
+
+    // Every discovered candidate is checked read-only before Add; blocked shows its reason and tmux / CLI facts.
+    await vi.waitFor(() => expect(calls.filter((c) => c.type === "side.check").map((c) => (c as { side?: string }).side).sort()).toEqual(["docker:blocked", "ssh:box", "wsl:U"]));
+    await vi.waitFor(() => expect(inRow("docker:blocked", "side-candidate-blocked")).not.toBeNull());
+    expect(inRow("docker:blocked", "side-candidate-blocked")!.textContent).toContain("tmux");
+    expect((inRow("docker:blocked", "side-candidate-add-docker:blocked") as HTMLButtonElement).disabled).toBe(true);
+    expect(inRow("docker:blocked", "side-candidate-fact-tmux")!.dataset.status).toBe("missing");
+    expect(inRow("docker:blocked", "side-candidate-fact-claude")!.dataset.status).toBe("ok");
+    expect(inRow("docker:blocked", "side-candidate-fact-codex")!.dataset.status).toBe("missing");
+    expect(inRow("docker:blocked", "side-candidate-fact-pi")!.dataset.status).toBe("missing");
+    expect(inRow("docker:blocked", "side-candidate-recheck")).not.toBeNull();
+    expect(calls.some((c) => (c.type === "side.prefs" || c.type === "side.start") && (c as { side?: string }).side === "docker:blocked")).toBe(false);
+    inRow("docker:blocked", "side-candidate-recheck")!.click();
+    await vi.waitFor(() => expect(calls.filter((c) => c.type === "side.check" && (c as { side?: string }).side === "docker:blocked")).toHaveLength(2));
+    await vi.waitFor(() => expect(inRow("docker:blocked", "side-candidate-blocked")).not.toBeNull());
+
+    // Install candidate: already checked, single-CLI absence is visible, Add is enabled; save (start: true), then start with setup needed.
+    await vi.waitFor(() => expect(inRow("wsl:U", "side-candidate-fact-claude")).not.toBeNull());
+    expect(inRow("wsl:U", "side-candidate-fact-claude")!.dataset.status).toBe("ok");
+    expect(inRow("wsl:U", "side-candidate-fact-codex")!.dataset.status).toBe("missing");
+    await vi.waitFor(() => expect((inRow("wsl:U", "side-candidate-add-wsl:U") as HTMLButtonElement).disabled).toBe(false));
+    q("side-candidate-add-wsl:U")!.click();
+    await vi.waitFor(() => expect(inRow("wsl:U", "side-candidate-added")).not.toBeNull());
+    expect(calls.filter((c) => c.type === "side.check" && (c as { side?: string }).side === "wsl:U")).toHaveLength(1);
+    expect(calls).toContainEqual(expect.objectContaining({ type: "side.prefs", side: "wsl:U", start: true }));
+    expect(calls).toContainEqual(expect.objectContaining({ type: "side.start", side: "wsl:U", setup: "needed" }));
+
+    // Installed candidate starts with setup never; a failed start shows the reason and Retry starts again.
+    failStart = true;
+    await vi.waitFor(() => expect((inRow("ssh:box", "side-candidate-add-ssh:box") as HTMLButtonElement).disabled).toBe(false));
+    q("side-candidate-add-ssh:box")!.click();
+    await vi.waitFor(() => expect(inRow("ssh:box", "side-candidate-error")).not.toBeNull());
+    expect(inRow("ssh:box", "side-candidate-error")!.textContent).toContain("start failed");
+    expect(calls).toContainEqual(expect.objectContaining({ type: "side.start", side: "ssh:box", setup: "never" }));
+    inRow("ssh:box", "side-candidate-retry")!.click();
+    await vi.waitFor(() => expect(inRow("ssh:box", "side-candidate-added")).not.toBeNull());
+    expect(calls.filter((c) => c.type === "side.start" && (c as { side?: string }).side === "ssh:box")).toHaveLength(2);
+  });
+
+  it("Settings › Sides Add Side checks the selected alias of a merged candidate before Add", async () => {
+    const local: SideInfo = { id: "local", label: "Linux", state: "ready" };
+    const candidate: SideCandidate = {
+      id: "ssh:ok",
+      kind: "ssh",
+      name: "ok",
+      label: "SSH: ok",
+      aliases: [
+        { id: "ssh:ok", kind: "ssh", name: "ok", label: "SSH: ok" },
+        { id: "ssh:blocked", kind: "ssh", name: "blocked", label: "SSH: blocked" },
+      ],
+      fingerprint: "d".repeat(64),
+      platform: "linux",
+      hostname: "box",
+    };
+    const checks: Record<string, SideCheck> = {
+      "ssh:ok": { verdict: "installed", key: "k", facts: { reachable: true, installed: "current", tmux: "tmux 3.4", clis: { claude: "2.0.0", codex: "0.9.0", pi: "1.0.0" } } },
+      "ssh:blocked": { verdict: "blocked", reason: "cli_missing", message: "SSH: blocked has no supported CLI.", key: "k", facts: { reachable: true, installed: "current", tmux: "tmux 3.4", clis: {} } },
+    };
+    const { q, pick, calls } = await render({
+      sides: [local],
+      reply: (m) => {
+        if (m.type === "side.discover") return { candidates: [candidate] };
+        if (m.type === "side.check") return checks[(m as { side?: string }).side ?? ""]!;
+        return undefined;
+      },
+    });
+    pick("sides");
+    q("add-side-toggle")!.click();
+    await vi.waitFor(() => expect(q("side-candidate-ssh:ok")).not.toBeNull());
+    const inRow = (id: string, tid: string) => q(`side-candidate-${id}`)!.querySelector<HTMLElement>(`[data-testid="${tid}"]`);
+    await vi.waitFor(() => expect((inRow("ssh:ok", "side-candidate-add-ssh:ok") as HTMLButtonElement).disabled).toBe(false));
+    q("side-candidate-alias-ssh:blocked")!.click();
+    flushSync();
+    await vi.waitFor(() => expect(q("side-candidate-ssh:blocked")).not.toBeNull());
+    await vi.waitFor(() => expect(inRow("ssh:blocked", "side-candidate-blocked")).not.toBeNull());
+    expect(inRow("ssh:blocked", "side-candidate-fact-claude")!.dataset.status).toBe("missing");
+    expect((inRow("ssh:blocked", "side-candidate-add-ssh:blocked") as HTMLButtonElement).disabled).toBe(true);
+    expect(calls.filter((c) => c.type === "side.check" && (c as { side?: string }).side === "ssh:blocked")).toHaveLength(1);
   });
 });

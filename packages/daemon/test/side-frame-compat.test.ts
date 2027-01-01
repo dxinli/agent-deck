@@ -1,5 +1,6 @@
 // @module-tag contract
 // GH-549 / ADR 0023: the Side wire protocol. The frame lines below are pinned: a Hub reads every frame an attach server writes, and an attach server understands every line a Hub writes.
+import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { parseSideFrame, schemaOverlap } from "../src/side-frame.ts";
@@ -64,7 +65,7 @@ describe("an attach server serves the lines a Hub writes", () => {
     const sent: string[] = [];
     stdin.on("data", (b) => sent.push(...String(b).split("\n").filter(Boolean)));
     const stdout = new PassThrough();
-    stdout.write('{"ready":true,"killTree":true,"hb":true,"build":"old","schema":[1,1],"version":"1.1.0"}\n{"running":false}\n');
+    stdout.write('{"ready":true,"killTree":true,"hb":true,"build":"old","schema":[2,2],"version":"1.1.0"}\n{"running":false}\n');
     const proc: SideProcess = { stdin, stdout, stderr: new PassThrough(), kill: () => {}, on: () => {} };
     vi.useFakeTimers();
     try {
@@ -77,7 +78,7 @@ describe("an attach server serves the lines a Hub writes", () => {
       await vi.advanceTimersByTimeAsync(2_000); // heartbeats
       const shapes = new Set(sent.map((l) => JSON.stringify(Object.keys(JSON.parse(l)).sort())));
       expect([...shapes].every((x) => SHAPES.includes(x)), [...shapes].join(" ")).toBe(true);
-      expect(sent[0]).toBe('{"hello":{"schema":[1,1]}}');
+      expect(sent[0]).toBe('{"hello":{"schema":[2,2]}}');
       sides.close();
     } finally {
       vi.useRealTimers();
@@ -94,7 +95,56 @@ it("schemaOverlap: ranges that share a number overlap", () => {
   expect(schemaOverlap([3, 4], [1, 2])).toBe(false);
 });
 
-const mismatch = (remoteOlder: boolean) => ({ local: "1.2.0", remote: "1.0.0", localSchema: [1, 1] as [number, number], remoteOlder });
+describe("schema [2, 2] baseline (ADR-0048)", () => {
+  function readyProc(schema: [number, number], version: string): SideProcess {
+    const exit = new EventEmitter();
+    const stdout = new PassThrough();
+    const proc = { stdin: new PassThrough(), stdout, stderr: new PassThrough(), kill: () => exit.emit("exit", 0), on: (e: "exit", l: (c: number | null) => void) => exit.on(e, l) } as SideProcess;
+    setTimeout(() => stdout.write(JSON.stringify({ ready: true, schema, version }) + "\n"), 1);
+    return proc;
+  }
+  it("an old [1, x] Side shows the update-there mismatch; a newer Side means updating this Hub", async () => {
+    for (const [schema, version, remoteOlder] of [
+      [[1, 1], "1.1.0", true],
+      [[3, 3], "3.0.0", false],
+    ] as const) {
+      const sides = createSides({ targets: [sideTarget("ssh", "box")], spawn: () => readyProc([...schema] as [number, number], version), key: () => "2.0.0", version: "2.0.0" });
+      await expect(sides.start("ssh:box")).rejects.toThrow(remoteOlder ? "Update it there; it attaches by itself afterwards." : "Update this Agent Deck.");
+      const row = sides.list().find((s) => s.id === "ssh:box")!;
+      expect(row).toMatchObject({ state: "error", mismatch: { local: "2.0.0", remote: version, localSchema: [2, 2], remoteSchema: [...schema], remoteOlder } });
+      sides.close();
+    }
+  });
+});
+
+describe("database relay frames (ADR-0048)", () => {
+  it("pins the Side -> Hub relay frames and rejects malformed ones", () => {
+    for (const [line, expected] of [
+      ['{"db":{"r":1,"ok":true}}', { kind: "db", r: 1, ok: true }],
+      ['{"db":{"r":2,"close":true}}', { kind: "db", r: 2, close: true }],
+      ['{"db":{"r":3,"error":"source unavailable"}}', { kind: "db", r: 3, error: "source unavailable" }],
+      ['{"db":{"r":4,"data":"aGk="}}', { kind: "db", r: 4, data: "aGk=" }],
+    ] as const)
+      expect(parseSideFrame(line), line).toEqual({ frame: expected });
+    expect(parseSideFrame('{"db":{"r":1,"data":"not base64!"}}')).toEqual({ error: "unknown frame" });
+    expect(parseSideFrame('{"db":{"r":1}}')).toEqual({ error: "unknown frame" });
+  });
+
+  it("accepts Hub -> Side relay open/data/close lines and answers an unavailable target with an error frame", async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const out: string[] = [];
+    output.on("data", (b) => out.push(String(b)));
+    runSide({ input, output, accept: () => {}, databaseTarget: async () => undefined });
+    input.write('{"db":{"r":7,"op":"open","sourceKey":"host:postgres:5432"}}\n');
+    await vi.waitFor(() => expect(out.join("")).toContain('{"db":{"r":7,"error":"source unavailable"}}'));
+    input.write('{"db":{"r":8,"data":"bad!"}}\n');
+    await new Promise((r) => setTimeout(r, 10));
+    expect(out.join("")).not.toContain('"r":8');
+  });
+});
+
+const mismatch = (remoteOlder: boolean) => ({ local: "1.2.0", remote: "1.0.0", localSchema: [2, 2] as [number, number], remoteOlder });
 it("mismatchMessage: an older remote is updated there, a newer remote means updating this Hub", () => {
   expect(mismatchMessage("SSH: box", mismatch(true))).toBe("SSH: box runs Agent Deck 1.0.0, this is 1.2.0: they cannot work together. Update it there; it attaches by itself afterwards.");
   expect(mismatchMessage("SSH: box", mismatch(false))).toBe("SSH: box runs Agent Deck 1.0.0, newer than this 1.2.0: they cannot work together. Update this Agent Deck.");

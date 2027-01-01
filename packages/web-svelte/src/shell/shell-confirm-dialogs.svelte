@@ -1,7 +1,7 @@
 <script lang="ts">
   // Remove project, Create worktree, Remove worktree (App.tsx 4250-4390).
   import { removeDialogText } from "@web/app-shell.ts";
-  import { sideOfCwd } from "@web/project-settings.ts";
+  import { projectOf } from "@web/sessions.ts";
   import { projectName } from "@web/tabs.ts";
   import ConfirmDialog from "@/components/app/session-actions-confirm-dialog.svelte";
   import DialogFallback from "@/components/app/lazy-dialog-dialog-fallback.svelte";
@@ -15,6 +15,15 @@
   const last = $derived(act.last);
   const many = $derived((last.removingAll?.length ?? 0) > 1);
   const rows = () => [...document.querySelectorAll<HTMLElement>('[data-testid="session-group"]')];
+  /** The Side of a worktree's Project: an explicit sidebar target first, then the active Session's / draft's Side, then the current sidebar target (Hub or Side). */
+  const sideOfProject = (cwd: string | undefined, explicit?: string) => {
+    if (!cwd) return undefined;
+    if (explicit !== undefined) return explicit;
+    const shown = app.ws.shown;
+    if (shown && (shown.cwd === cwd || projectOf(shown.cwd, app.conn.worktrees) === cwd)) return app.ws.tabSide(shown.id);
+    if (app.send.draftShown && app.send.draftProject === cwd) return app.conn.sidebarSide;
+    return app.conn.cwdSides[cwd] ?? app.conn.sidebarSide;
+  };
 </script>
 
 <ConfirmDialog
@@ -42,11 +51,11 @@
   load={() => import("@/git/create-worktree-dialog.svelte")}
   props={{
     project: act.creatingWt,
-    side: act.creatingWt === undefined ? undefined : sideOfCwd(app.conn.cwdSides, act.creatingWt),
+    side: sideOfProject(act.creatingWt, act.creatingWtSide),
     sideLabel: act.creatingWt === undefined ? undefined : app.conn.sideOf.badge(act.creatingWt)?.label,
     request: app.conn.request,
     onClose: () => (act.creatingWt = undefined),
-    onCreated: (project: string, r: { path: string }) => void act.openInWorktree(project, r.path),
+    onCreated: (project: string, r: { path: string }) => void act.openInWorktree(project, r.path, sideOfProject(project, act.creatingWtSide)),
     onJiraSettings: (own: boolean) => {
       const p = act.creatingWt;
       act.creatingWt = undefined;

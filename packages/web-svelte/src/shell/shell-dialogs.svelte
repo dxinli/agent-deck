@@ -21,7 +21,7 @@
   const deletingTitle = $derived(act.deleting && (deletingRow?.title ?? t("app.palette.untitled")));
   const ps = $derived(act.projectSettings);
   const resumeDir = $derived(act.resumeDir);
-  const resumeOptions = $derived(resumeDir ? resumeDirectoryOptions(resumeProjectCandidates(app.conn.projects, app.conn.list), app.conn.worktrees) : []);
+  const resumeOptions = $derived(resumeDir?.options ?? (resumeDir ? resumeDirectoryOptions(resumeProjectCandidates(app.conn.projects, app.conn.list), app.conn.worktrees) : []));
 </script>
 
 <DeleteDialog title={deletingTitle} tui onConfirm={() => act.deleteSession(act.deleting!)} onCancel={() => (act.deleting = undefined)} />
@@ -41,6 +41,7 @@
   load={() => import("@/git/cleanup-dialog.svelte")}
   props={{
     scope: act.cleanup,
+    side: app.conn.sidebarSide,
     list: app.conn.list,
     worktrees: app.conn.worktrees,
     state: (s: Parameters<typeof act.listState>[0]) => act.listState(s),

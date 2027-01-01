@@ -43,7 +43,7 @@
 
 {#if tgt && client}
   <!-- Files -->
-  <div class={pn.shows("files") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.files)}>
+  <div class={pn.shows("files") ? "flex min-h-0 flex-1 flex-col" : "hidden"} data-side={tgt.side} {@attach portal(() => pn.hosts.files)}>
       {#await import("@/files/files-panel.svelte")}
         <PaneFallback />
       {:then m}
@@ -51,8 +51,8 @@
         <FilesPanel
           {client}
           cwd={tgt.cwd}
-          side={app.conn.sideOf.sideOf(tgt.cwd)}
-          sideLabel={app.conn.sideOf.label(tgt.cwd)}
+          side={tgt.side}
+          sideLabel={app.conn.sideOf.labelOf(tgt.side) ?? app.conn.sideOf.titleOf(tgt.side)}
           {onSend}
           onCopy={(text: string, what: string) => app.ui.copyText(text, what)}
           onOpenFile={(path, o) => pn.popFile(path, undefined, undefined, { preview: !o?.pinned, focusEditor: o?.focusEditor })}
@@ -70,7 +70,7 @@
   </div>
 
   <!-- Git pane: merged Current changes + commit history (ADR-0043); keyed by the session / new-session tab. -->
-  <div class={pn.shows("git") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.git)}>
+  <div class={pn.shows("git") ? "flex min-h-0 flex-1 flex-col" : "hidden"} data-side={tgt.side} {@attach portal(() => pn.hosts.git)}>
     {#key tgt.key}
       {#await import("@/git/git-pane.svelte")}
         <PaneFallback />
@@ -79,6 +79,7 @@
         <GitPane
           {client}
           cwd={tgt.cwd}
+          side={tgt.side}
           hidden={!pn.shows("git")}
           repos={pn.repoList}
           ignoreSubmodules={app.conn.ignoreSubmodules}
@@ -104,22 +105,22 @@
   </div>
 
   <!-- Work: Specs & Tickets grouped list plus the Artifacts view -->
-  <div class={pn.shows("work") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.work)}>
+  <div class={pn.shows("work") ? "flex min-h-0 flex-1 flex-col" : "hidden"} data-side={tgt.side} {@attach portal(() => pn.hosts.work)}>
       {#await import("@/work/work-panel.svelte")}
         <PaneFallback />
       {:then m}
         {@const WorkPanel = m.default}
-        <WorkPanel {client} cwd={tgt.cwd} sessionView={sid ? app.ws.viewOf(sid) : undefined} visible={pn.inSight("work")} onOpenSession={openWorkflowSession} />
+        <WorkPanel {client} cwd={tgt.cwd} side={tgt.side} sessionView={sid ? app.ws.viewOf(sid) : undefined} visible={pn.inSight("work")} onOpenSession={openWorkflowSession} />
       {/await}
   </div>
 
   <!-- Project Databases -->
-  <div class={pn.shows("databases") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.databases)}>
+  <div class={pn.shows("databases") ? "flex min-h-0 flex-1 flex-col" : "hidden"} data-side={tgt.side} {@attach portal(() => pn.hosts.databases)}>
     {#await import("@/databases/project-databases-panel.svelte")}
       <PaneFallback />
     {:then m}
       {@const ProjectDatabasesPanel = m.default}
-      <ProjectDatabasesPanel {client} projectCwd={pn.projectCwd} visible={pn.inSight("databases")} />
+      <ProjectDatabasesPanel {client} projectCwd={pn.projectCwd} side={tgt.side} visible={pn.inSight("databases")} />
     {/await}
   </div>
 
@@ -127,9 +128,9 @@
   {#each pn.addonPanes as id (id)}
     {@const v = addonViewOf(enabledAddons(app.addons.addons.addons), id)}
     {#if v && sid}
-      <div class={pn.shows(id) ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts[id])}>
+      <div class={pn.shows(id) ? "flex min-h-0 flex-1 flex-col" : "hidden"} data-side={tgt.side} {@attach portal(() => pn.hosts[id])}>
         {#key `${id}:${sid}`}
-          <AddonFrame addon={v.addon} entry={v.view.entry} role="pane" view={v.view.id} sessionId={sid} />
+          <AddonFrame addon={v.addon} entry={v.view.entry} role="pane" view={v.view.id} sessionId={sid} side={tgt.side} cwd={tgt.cwd} />
         {/key}
       </div>
     {/if}
@@ -137,12 +138,12 @@
 {/if}
 
 {#if draftSheet && client}
-  <div class={pn.shows("databases") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.databases)}>
+  <div class={pn.shows("databases") ? "flex min-h-0 flex-1 flex-col" : "hidden"} data-side={app.conn.sidebarSide} {@attach portal(() => pn.hosts.databases)}>
     {#await import("@/databases/project-databases-panel.svelte")}
       <PaneFallback />
     {:then m}
       {@const ProjectDatabasesPanel = m.default}
-      <ProjectDatabasesPanel {client} projectCwd={pn.projectCwd} visible={pn.inSight("databases")} />
+      <ProjectDatabasesPanel {client} projectCwd={pn.projectCwd} side={app.conn.sidebarSide} visible={pn.inSight("databases")} />
     {/await}
   </div>
 {/if}

@@ -1,7 +1,7 @@
 // Cache slice: the session list of the last page life, in IndexedDB, shown before the socket opens. SDK event views are gone (ADR-0011).
 import { flushSync } from "svelte";
 import type { DaemonHello } from "@web/client.ts";
-import type { ListResult } from "@agent-deck/protocol";
+import { LOCAL_SIDE, type ListResult } from "@agent-deck/protocol";
 import { storedToken } from "@web/pairing.ts";
 import { createSaveScheduler, createViewCache, idbFactory, tokenHash, type CacheMeta, type Hydrated } from "@web/view-cache.ts";
 import type { App, CacheSlice } from "./app-types.ts";
@@ -16,6 +16,8 @@ export function createCache(app: App): CacheSlice {
 
   function applyHydrated(h: Hydrated) {
     if (!h.list) return;
+    // The cached list is this Hub's own view (ADR-0048): an offline Side's cached list is never shown.
+    if (app.conn.sidebarSide !== LOCAL_SIDE) return;
     try {
       const reply = JSON.parse(h.list.json) as ListResult;
       if (Array.isArray(reply.sessions) && Array.isArray(reply.projects)) {
@@ -65,7 +67,7 @@ export function createCache(app: App): CacheSlice {
     const s = createSaveScheduler({
       saveList: () => {
         const full = app.conn.listFull;
-        if (full) void cacheGate.then(() => cache.saveList(JSON.stringify(full), full.version ?? ""));
+        if (full && app.conn.sidebarSide === LOCAL_SIDE) void cacheGate.then(() => cache.saveList(JSON.stringify(full), full.version ?? ""));
       },
     });
     saver = s;

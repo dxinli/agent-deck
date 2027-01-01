@@ -15,7 +15,7 @@ afterEach(() => vi.useRealTimers());
 describe("attach server: the Grace period", () => {
   it("does not count while a Hub is attached or a turn runs; counts while a turn waits on a prompt; at expiry stops idle turns and exits", async () => {
     const { d, st } = daemon({ graceMs: 30 * MIN, startedBy: "attach" });
-    const p = pipe(d, [1, 1]);
+    const p = pipe(d, [2, 2]);
     await vi.advanceTimersByTimeAsync(2 * 60 * MIN);
     expect(st.exited).toBe(0); // attached: held at 0
     p.drop();
@@ -33,7 +33,7 @@ describe("attach server: the Grace period", () => {
 
   it("the Grace period restarts from full when a long unattended turn ends", async () => {
     const { d, st } = daemon({ graceMs: 30 * MIN, startedBy: "attach" });
-    pipe(d, [1, 1]).drop();
+    pipe(d, [2, 2]).drop();
     await vi.advanceTimersByTimeAsync(20 * MIN);
     st.busy = true; // a turn starts while unattended
     await vi.advanceTimersByTimeAsync(60 * MIN);
@@ -47,9 +47,9 @@ describe("attach server: the Grace period", () => {
 
   it("a Hub that attaches within the Grace period starts the count over", async () => {
     const { d, st } = daemon({ graceMs: 30 * MIN, startedBy: "attach" });
-    pipe(d, [1, 1]).drop();
+    pipe(d, [2, 2]).drop();
     await vi.advanceTimersByTimeAsync(29 * MIN);
-    const p = pipe(d, [1, 1]);
+    const p = pipe(d, [2, 2]);
     await vi.advanceTimersByTimeAsync(60 * MIN);
     p.drop();
     await vi.advanceTimersByTimeAsync(29 * MIN);
@@ -59,7 +59,7 @@ describe("attach server: the Grace period", () => {
 
   it("the Hub sets the Grace period on attach ({grace: ms})", async () => {
     const { d, st } = daemon({ graceMs: 30 * MIN, startedBy: "attach" });
-    const p = pipe(d, [1, 1]);
+    const p = pipe(d, [2, 2]);
     p.stdin.write('{"grace":120000}\n');
     await vi.advanceTimersByTimeAsync(10);
     p.drop();
@@ -85,8 +85,8 @@ describe("attach server: the Grace period", () => {
 
   it("two pipes attach at once: both get pushes and running; one dropping leaves the other", async () => {
     const { d, st } = daemon({ graceMs: MIN, startedBy: "attach" });
-    const a = pipe(d, [1, 1]);
-    const b = pipe(d, [1, 1]);
+    const a = pipe(d, [2, 2]);
+    const b = pipe(d, [2, 2]);
     await vi.advanceTimersByTimeAsync(10);
     d.push({ sessionId: "s", title: "t", body: "b" });
     d.running(true);
@@ -106,16 +106,17 @@ describe("attach server: the Grace period", () => {
 
   it("a hello with a schema range that does not overlap gets one ready frame, then the pipe ends", async () => {
     const { d } = daemon({ startedBy: "attach" });
-    const p = pipe(d, [2, 2]);
+    // An old [1, x] Side is outside this build's [2, 2] baseline (ADR-0048): the attach server answers ready and ends the pipe.
+    const p = pipe(d, [1, 1]);
     await vi.advanceTimersByTimeAsync(10);
-    expect(p.received.join("").trim().split("\n")).toEqual([expect.stringContaining('"schema":[1,1]')]);
+    expect(p.received.join("").trim().split("\n")).toEqual([expect.stringContaining('"schema":[2,2]')]);
     expect((p.stdout as unknown as PassThrough).writableEnded).toBe(true);
     d.close();
   });
 
   it("heartbeats both ways every 15 s; 3 missed frames from the Hub end the pipe", async () => {
     const { d, st } = daemon({ heartbeatMs: 15_000 });
-    const p = pipe(d, [1, 1]);
+    const p = pipe(d, [2, 2]);
     p.stdin.write('{"c":1,"o":1}\n');
     const out: string[] = [];
     p.stdout.on("data", (b) => out.push(String(b)));
@@ -154,7 +155,7 @@ describe("Side registry: an SSH Side survives the pipe", () => {
     stdin.on("data", (b) => sent.push(String(b)));
     let killed = 0;
     const silent: SideProcess = { stdin, stdout, stderr: new PassThrough(), kill: () => (killed++, exit.emit("exit", 255)), on: (e, l) => exit.on(e, l) };
-    stdout.write('{"ready":true,"killTree":true,"hb":true,"schema":[1,1],"version":"1.1.0"}\n');
+    stdout.write('{"ready":true,"killTree":true,"hb":true,"schema":[2,2],"version":"1.1.0"}\n');
     const sides = createSides({ targets: [sideTarget("ssh", "box")], spawn: () => silent, reconnectMs: [60_000] });
     await sides.start("ssh:box");
     await vi.advanceTimersByTimeAsync(30_000);

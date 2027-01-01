@@ -284,8 +284,8 @@ describe("checkSshSide", () => {
       expect(args.slice(args.indexOf("-F"), args.indexOf("--"))).toEqual(["-F", "/s/cfg"]);
     }
     {
-      const hub = Buffer.from(JSON.stringify({ port: 1, pid: 2, version: "1.2.1", startedAt: "x", attach: "/s", schema: [1, 1], exec: ["/n", "/c.js"] })).toString("base64");
-      const c = await check({ code: 0, stdout: `AGENT_DECK_CHECK installed=none\nAGENT_DECK_CHECK os=Linux\nAGENT_DECK_CHECK hub=${hub}\n` });
+      const hub = Buffer.from(JSON.stringify({ port: 1, pid: 2, version: "1.2.1", startedAt: "x", attach: "/s", schema: [2, 2], exec: ["/n", "/c.js"] })).toString("base64");
+      const c = await check({ code: 0, stdout: `AGENT_DECK_CHECK installed=none\nAGENT_DECK_CHECK os=Linux\nAGENT_DECK_CHECK tmux=tmux 3.4\nAGENT_DECK_CHECK cli_claude=2.0.0\nAGENT_DECK_CHECK hub=${hub}\n` });
       expect(c).toMatchObject({ verdict: "installed", facts: { hub: { version: "1.2.1" } } });
     }
     {
@@ -446,7 +446,7 @@ describe("addSshHost", () => {
 });
 
 describe("checkSshSide: hosts the bundle does not cover", () => {
-  const out = (o: Record<string, string>) => Object.entries({ node: "24.1.0", foundnode: "1", make: "1", python3: "1", cxx: "1", writable: "/tmp,$HOME", arch: "arm64", libc: "unknown", cxxrt: "0", tar: "1", gzip: "1", git: "1", npm: "1", bundled: "0", installed: "none", os: "Darwin", ...o }).map(([k, v]) => `AGENT_DECK_CHECK ${k}=${v}`).join("\n");
+  const out = (o: Record<string, string>) => Object.entries({ node: "24.1.0", foundnode: "1", make: "1", python3: "1", cxx: "1", tmux: "tmux 3.4", cli_claude: "2.0.0", writable: "/tmp,$HOME", arch: "arm64", libc: "unknown", cxxrt: "0", tar: "1", gzip: "1", git: "1", npm: "1", bundled: "0", installed: "none", os: "Darwin", ...o }).map(([k, v]) => `AGENT_DECK_CHECK ${k}=${v}`).join("\n");
   const pkg = () => {
     const d = dir("pkg-");
     mkdirSync(join(d, "dist", "web"), { recursive: true });

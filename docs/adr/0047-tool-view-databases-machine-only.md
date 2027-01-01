@@ -3,6 +3,7 @@
 - 状态：accepted（2027-01-01）；已实现
 - 修订：[ADR-0036](0036-database-discovery-and-data-endpoints.md) 第 1 条中 Machine / Projects 两区的页面表达；[ADR-0042](0042-unified-tool-view.md) 第 1 条 Databases 区域“沿用现有 Machine / Projects 两区”与第 2、5 条的项目区块定位；[ADR-0043](0043-merge-side-panes-and-project-databases.md) 中“`/tools` 的 Databases 面板保持不动 / 整机 Tool view 保持现状”的表述
 - 关联：[CONTEXT.md](../../CONTEXT.md)、`docs/architecture/databases.md`、`docs/architecture/overview.md`
+- 修订：[ADR-0048](0048-side-full-support-and-discovery.md) 在保留 Databases 面板只显示 Machine 区的前提下，让页面级 Side 选择器作用于 Databases（选 Side 时显示该 Side 的 Machine 来源，选本机（Hub）时仍是 Hub 本机）；Project 类来源仍只由工作台 Project Databases Pane 承载，Tool view 仍不列 Projects。
 
 ## 背景
 

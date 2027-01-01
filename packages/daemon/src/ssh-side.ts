@@ -6,7 +6,8 @@ import { parseSshCommand, type SideCheck, type SidePhase, type SideSetup } from 
 export { parseSshCommand };
 import { execRun, lastLines, packSide, sendBundle, streamTo, type BundleSource, type Exec } from "./docker-side.ts";
 import { bundleParts, installMethodOf, safeKey, sideBuild } from "./side-bundle.ts";
-import { blockedCheck, checkScript, hasBuild, parseCheck, shq, verdictOf, type SideBundle } from "./sides.ts";
+import { blockedCheck, checkScript, hasBuild, parseCheck, verdictOf, type SideBundle } from "./sides.ts";
+import { shq } from "./side-util.ts";
 import type { Runner } from "./update.ts";
 
 /** A usable alias: no wildcard or negation, not read by `ssh` as an option, no whitespace, quote or control character. */

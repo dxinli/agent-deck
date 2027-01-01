@@ -167,3 +167,12 @@ it("a read-only tab (permission failure) shows the read-only badge and Save inst
   expect(q(el, "editor-save")).toBeNull();
   expect(store.get().tabs[k("/o/x.ts")]?.readOnly).toBe(true);
 });
+
+it("a Side tab's HTML preview names the Side explicitly", async () => {
+  const { client, store, el, request } = setup();
+  await store.open("/p/a.html", { cwd: "/p", side: "wsl:Ubuntu", preview: false });
+  await drawEditor(client, store, { side: "wsl:Ubuntu", openPath: "/p/a.html", onOpened: () => {} });
+  request.mockClear();
+  q(el, "html-view-preview")!.click(); await settle();
+  expect(request).toHaveBeenCalledWith({ type: "fs.htmlPreview", path: "/p/a.html", cwd: "/p", side: "wsl:Ubuntu" });
+});

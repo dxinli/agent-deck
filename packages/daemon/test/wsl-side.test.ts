@@ -217,7 +217,7 @@ describe("checkWslSide: the install method follows the distro's target and this 
     return d;
   };
   const run = (extra: string[], side = true) =>
-    checkWslSide({ distro: "Ubuntu", pkgDir: pkgWith(side), key: "1-1", exec: async () => ({ code: 0, stdout: lines(["make=0", "python3=0", "cxx=0", "credentials=1", "package=1", ...extra, "tar=1", "gzip=1", "git=1", "npm=1", "bundled=0", "installed=none"]), stderr: "" }) });
+    checkWslSide({ distro: "Ubuntu", pkgDir: pkgWith(side), key: "1-1", exec: async () => ({ code: 0, stdout: lines(["make=0", "python3=0", "cxx=0", "credentials=1", "package=1", "tmux=tmux 3.4", "cli_claude=2.0.0", ...extra, "tar=1", "gzip=1", "git=1", "npm=1", "bundled=0", "installed=none"]), stderr: "" }) });
   const glibc = ["arch=x86_64", "libc=glibc", "glibc=2.36", "cxxrt=1"];
 
   it("a covered distro without Node.js, make or g++ can install: the bundle needs none of them", async () => {
@@ -229,7 +229,7 @@ describe("checkWslSide: the install method follows the distro's target and this 
   it("the parts fact: cold cache says download, every part file cached says cached; without a bundle source there is none", { tags: ["regression"] }, async () => {
     const cacheRoot = join(dir("wsl-home-"), "agent-deck", "side");
     const d = pkgWith(true);
-    const exec = async () => ({ code: 0, stdout: lines(["make=0", "python3=0", "cxx=0", "credentials=1", "package=1", ...glibc, "tar=1", "gzip=1", "git=1", "npm=1", "bundled=0", "installed=none"]), stderr: "" });
+    const exec = async () => ({ code: 0, stdout: lines(["make=0", "python3=0", "cxx=0", "credentials=1", "package=1", "tmux=tmux 3.4", "cli_claude=2.0.0", ...glibc, "tar=1", "gzip=1", "git=1", "npm=1", "bundled=0", "installed=none"]), stderr: "" });
     const src = { cacheRoot, version: "1.0.0", parts };
     const at = (bundle?: typeof src) => checkWslSide({ distro: "Ubuntu", pkgDir: d, key: "1-1", exec, ...(bundle && { bundle }) });
     expect((await at(src)).facts.install).toEqual({ method: "bundle", parts: "download" });

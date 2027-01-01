@@ -122,21 +122,22 @@ describe("strip", () => {
     expect(labels).not.toContain("Unpin tab");
   });
 
-  it("a merged cross-Side project tab shows the Side badge, names the Side and keeps project / worktree / cwd in its tooltip", async () => {
+  it("a Side tab shows its Side badge and names the Side in its tooltip; a Hub-local tab keeps the project avatar", async () => {
     const side = (cwd: string) => (cwd.startsWith("/srv") ? { label: "SSH box", short: "SSH" } : { label: "This machine", short: "Local" });
     const info = (id: string): TabInfo =>
       id === "y"
-        ? { title: "Remote one", cwd: "/srv/acme-code", project: "acme", worktree: "acme · feature-x", multiSide: true, state: "running", unread: false }
-        : { title: "Local one", cwd: "/r/acme", project: "acme", multiSide: true, state: "idle", unread: false };
+        ? { title: "Remote one", cwd: "/srv/acme-code", project: "acme", worktree: "acme · feature-x", side: "ssh:box", state: "running", unread: false }
+        : { title: "Local one", cwd: "/r/acme", project: "acme", side: "local", state: "idle", unread: false };
     const noop = { onSelect: () => {}, onClose: () => {}, onMove: () => {}, onNew: () => {}, onAction: () => {}, onRenamed: () => {} };
     const root = createRoot(document.body.appendChild(document.createElement("div")));
     try {
       root.render(h(WithContext, { setup: () => SideLabel.set(side), child: h(TabsBar, { ...noop, tabs: ["x", "y"], activeId: "x", info }) }));
       await act();
       const tab = (id: string) => document.querySelector<HTMLElement>(`[data-tab-id="${id}"]`)!;
-      expect(tab("x").querySelector('[data-testid="side-badge"]')?.textContent?.replace(/\s+/g, "")).toBe("Local");
-      expect(tab("x").querySelector('[role="tab"]')!.getAttribute("aria-label")).toBe("Local one, This machine");
+      expect(tab("x").querySelector('[data-testid="side-badge"]')).toBeNull();
+      expect(tab("x").querySelector('[role="tab"]')!.getAttribute("aria-label")).toBeNull();
       expect(tab("y").querySelector('[data-testid="side-badge"]')?.textContent?.replace(/\s+/g, "")).toBe("SSH");
+      expect(tab("y").querySelector('[role="tab"]')!.getAttribute("aria-label")).toContain("SSH box");
       expect(tab("y").title).toContain("acme · feature-x");
       expect(tab("y").title).toContain("SSH box");
       expect(tab("y").title).toContain("acme");

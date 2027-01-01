@@ -31,7 +31,7 @@ const list = [item("s-safe", P("safe")), item("s-work", P("work"))];
 let view: ReturnType<typeof render> | undefined;
 afterEach(() => view?.unmount());
 
-async function open(o: { scope?: CleanupScope; remove?: (m: { type: string; path?: string }) => Promise<object>; list?: SessionListItem[]; worktrees?: Record<string, Worktree[]> } = {}) {
+async function open(o: { scope?: CleanupScope; remove?: (m: { type: string; path?: string }) => Promise<object>; list?: SessionListItem[]; worktrees?: Record<string, Worktree[]>; side?: string } = {}) {
   const sent: Record<string, unknown>[] = [];
   const request = vi.fn(async (m: Record<string, unknown>) => {
     sent.push(m);
@@ -43,7 +43,7 @@ async function open(o: { scope?: CleanupScope; remove?: (m: { type: string; path
   const onDone = vi.fn();
   const onRemoving = vi.fn();
   view?.unmount();
-  view = render(CleanupDialog, { scope: o.scope ?? { kind: "all" }, list: o.list ?? list, worktrees: o.worktrees ?? worktrees, state: (s: SessionListItem) => s.state, request, onClose, onDone, onRemoving });
+  view = render(CleanupDialog, { scope: o.scope ?? { kind: "all" }, ...(o.side && { side: o.side }), list: o.list ?? list, worktrees: o.worktrees ?? worktrees, state: (s: SessionListItem) => s.state, request, onClose, onDone, onRemoving });
   await settle();
   return { sent, onClose, onDone, onRemoving };
 }
@@ -154,4 +154,17 @@ it("shows 'Nothing to clean up' for an empty scope", async () => {
   await open({ scope: { kind: "project", cwd: "/none" }, list: [] });
   expect(q("cleanup-dialog")!.textContent).toContain("Nothing to clean up");
   expect(confirm().disabled).toBe(true);
+});
+
+it("a Side cleanup sends worktree.status, cached, fetch and remove with its explicit Side", async () => {
+  const { sent } = await open({ side: "wsl:Ubuntu" });
+  await vi.waitFor(() => expect(check(`wt:${P("safe")}`).disabled).toBe(false), { timeout: 3000 });
+  for (const type of ["worktree.status", "worktree.cached", "git.fetch"]) {
+    const calls = sent.filter((m) => m.type === type);
+    expect(calls.length, type).toBeGreaterThan(0);
+    expect(calls.every((m) => m.side === "wsl:Ubuntu"), type).toBe(true);
+  }
+  await click(confirm());
+  await vi.waitFor(() => expect(sent.some((m) => m.type === "worktree.remove")).toBe(true), { timeout: 3000 });
+  expect(sent.filter((m) => m.type === "worktree.remove").every((m) => m.side === "wsl:Ubuntu")).toBe(true);
 });

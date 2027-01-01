@@ -75,4 +75,11 @@ describe("service worker notifications", () => {
   it("has no fetch handler (installable without an offline cache)", () => {
     expect(read("sw.js")).not.toMatch(/addEventListener\("fetch"/);
   });
+
+  it("notification clicks carry the source Side to the open tab and into a new window URL", { tags: ["contract"] }, () => {
+    const sw = read("sw.js");
+    expect(sw).toMatch(/const \{ sessionId, side \} = e\.notification\.data/);
+    expect(sw).toContain('tab.postMessage({ type: "open", sessionId, ...(side ? { side } : {}) })');
+    expect(sw).toContain("?side=${encodeURIComponent(side)}#${sessionId}");
+  });
 });

@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import { clearDrafts, draftKeys, loadDraft, loadDraftImages, MAX_DRAFTS, saveDraft, saveDraftImages } from "./drafts.ts";
+import { clearDrafts, draftKeys, loadDraft, loadDraftImages, MAX_DRAFTS, NEW_TAB_DRAFT, newTabDraftKey, saveDraft, saveDraftImages } from "./drafts.ts";
 
 const memory = () => {
   const m = new Map<string, string>();
@@ -43,6 +43,17 @@ describe("drafts", () => {
     saveDraft("new", "x", s, 5001);
     expect(loadDraft("k5", s)).toBe("again");
     expect(loadDraft("k6", s)).toBe("");
+  });
+
+  it("new-session prompt drafts are isolated per target: this Hub keeps the legacy `new` key, each Side has its own", () => {
+    expect(newTabDraftKey("local")).toBe(NEW_TAB_DRAFT);
+    expect(newTabDraftKey("wsl:Ubuntu")).not.toBe(NEW_TAB_DRAFT);
+    expect(newTabDraftKey("wsl:Ubuntu")).not.toBe(newTabDraftKey("ssh:box"));
+    const s = memory();
+    saveDraft(newTabDraftKey("local"), "hub draft", s);
+    saveDraft(newTabDraftKey("wsl:Ubuntu"), "side draft", s);
+    expect(loadDraft("new", s)).toBe("hub draft");
+    expect(loadDraft(newTabDraftKey("wsl:Ubuntu"), s)).toBe("side draft");
   });
 
   it("clearDrafts removes every draft and the index, nothing else", () => {

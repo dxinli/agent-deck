@@ -598,6 +598,26 @@ it("GH-396 with no editor sync no fs.watch is sent; the editor sync sends one fo
   root.render(null); await settle();
 });
 
+it("GH-396 a Side tab's editor sync watches its Side and refreshes on Side-stamped fs.changed", async () => {
+  const request = vi.fn(async (m: { type: string; path?: string; side?: string }) => (m.type === "fs.list" ? { entries: [] } : m.type === "fs.read" ? { content: "x", mtime: 1 } : {}));
+  let listener: ((m: { path: string; side?: string }) => void) | undefined;
+  const client = { request, onFsChanged: (l: (m: { path: string; side?: string }) => void) => ((listener = l), () => {}) } as unknown as ReturnType<typeof connect>;
+  const store = createEditorStore(() => client);
+  await store.open("/p/a.ts", { cwd: "/p", side: "wsl:Ubuntu", preview: false });
+  const el = document.createElement("div");
+  document.body.append(el);
+  const root = createRoot(el);
+  root.render(FileEditorHost, { client, cwd: "/p", side: "wsl:Ubuntu", editors: store, sync: true }); await settle();
+  const watches = request.mock.calls.map(([m]) => m).filter((m) => m.type === "fs.watch");
+  expect(watches.at(-1)).toMatchObject({ type: "fs.watch", paths: ["/p/a.ts"], side: "wsl:Ubuntu" });
+  request.mockClear();
+  listener?.({ path: "/p/a.ts", side: "wsl:Ubuntu" });
+  await settle();
+  expect(request.mock.calls.some(([m]) => m.type === "fs.read" && m.side === "wsl:Ubuntu")).toBe(true);
+  root.render(null); await settle();
+  el.remove();
+});
+
 it("GH-396 the editor pane shows only tabs inside its cwd, preferring the store's active tab", async () => {
   const request = vi.fn(async (m: { type: string; path?: string }) => (m.type === "fs.list" ? { entries: [] } : m.type === "fs.read" ? { content: m.path!.split("/").pop()!, mtime: 1 } : {}));
   const client = { request, onFsChanged: () => () => {} } as unknown as ReturnType<typeof connect>;

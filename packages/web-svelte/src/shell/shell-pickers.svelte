@@ -10,12 +10,13 @@
   const app = useApp();
   const cmds = app.cmds;
   const shown = $derived(app.ws.shown);
+  const shownSide = $derived(shown ? app.ws.tabSide(shown.id) : undefined);
 </script>
 
 {#if cmds.quickOpen && shown}
   <QuickOpen
     connected={app.conn.status === "connected"}
-    onSearch={app.send.search(shown.cwd)}
+    onSearch={app.send.search(shown.cwd, shownSide)}
     initialQuery={cmds.quickOpenQuery}
     onOpen={(p) => (cmds.hideQuickOpen(false), app.panels.openInPanel(p))}
     onMention={(p) => {
@@ -32,11 +33,12 @@
       connected={app.conn.status === "connected"}
       initialQuery={cmds.findQuery}
       initialReplace={cmds.findReplace || undefined}
-      onSearch={cmds.grep(shown.cwd)}
-      onReplace={cmds.replaceFiles(shown.cwd)}
-      onUndo={cmds.undoReplace(shown.cwd)}
+      onSearch={cmds.grep(shown.cwd, shownSide)}
+      onReplace={cmds.replaceFiles(shown.cwd, shownSide)}
+      onUndo={cmds.undoReplace(shown.cwd, shownSide)}
       isUnsaved={(rel) => {
-        const tab = app.panels.editors.get().tabs[editorKey(app.conn.sideOf.sideOf(shown.cwd), joinPath(shown.cwd, rel))];
+        const side = app.ws.tabSide(shown.id);
+        const tab = app.panels.editors.get().tabs[editorKey(side, joinPath(shown.cwd, rel))];
         return !!tab && isDirty(tab);
       }}
       onOpen={(p, line) => (cmds.hideFind(false), app.panels.openInPanel(p, line))}
@@ -48,12 +50,12 @@
   <CommandPalette
     items={cmds.commands}
     start={cmds.palette.start}
-    files={shown && { search: app.send.search(shown.cwd), open: (p) => app.panels.openInPanel(p) }}
+    files={shown && { search: app.send.search(shown.cwd, shownSide), open: (p) => app.panels.openInPanel(p) }}
     messages={{
       cwd: app.send.project,
       search: (query, cwd, onResult) => (app.conn.status === "connected" ? app.conn.client!.search({ type: "sessions.search", query, ...(cwd && { cwd }) }, onResult) : Promise.reject(new Error(`the daemon is ${app.conn.status}`))),
       open: (sessionId) => {
-        app.ws.open(sessionId);
+        app.ws.openFrom(sessionId);
         app.panels.showSession();
       },
     }}

@@ -2,8 +2,9 @@
   // Conflict banner of the Changes tab: an unfinished merge, rebase, cherry-pick, revert or am, or unmerged files
   // alone. Shows the conflicted files; Resolve with CLI fills the prompt box (never sends), Continue and Abort run in the daemon.
   import GitMergeIcon from "@lucide/svelte/icons/git-merge";
-  import type { GitOperation } from "@agent-deck/protocol";
+  import { LOCAL_SIDE, type GitOperation } from "@agent-deck/protocol";
   import type { connect } from "@web/client.ts";
+  import { withSide } from "@web/side-client.ts";
   import { ofRepo } from "@web/git-branch-menu-text.ts";
   import { runRemoteOp } from "@web/git-remote-ops.ts";
   import { joinPath } from "@web/paths.ts";
@@ -19,6 +20,8 @@
 
   type Props = {
     client: Client;
+    /** The Side of the pane (ADR 0048): requests name it explicitly. */
+    side?: string;
     /** The repository the operation belongs to. */
     cwd: string;
     exact?: boolean;
@@ -29,7 +32,8 @@
     /** Gets the prompt text; absent: no Resolve button (the popup viewer has no prompt box). */
     onResolve?: (prompt: string) => void;
   };
-  let { client, cwd, exact, operation, repoName, onOpen, onResolve }: Props = $props();
+  let { client: rawClient, cwd, side = LOCAL_SIDE, exact, operation, repoName, onOpen, onResolve }: Props = $props();
+  const client = $derived(withSide(rawClient, side));
 
   const op = remoteOp(() => cwd);
   let abort = $state(false);

@@ -1,5 +1,5 @@
 // The text and decisions of the side panel (pure; shared by the React and Svelte components).
-import { NODE_MIN, NODE_MIN_MAJOR, type SideCheck, type SidePhase, type SideSetup } from "@agent-deck/protocol";
+import { CLI_NAMES, NODE_MIN, NODE_MIN_MAJOR, type CliName, type SideCheck, type SideCheckFacts, type SidePhase, type SideSetup } from "@agent-deck/protocol";
 import { t } from "./i18n.ts";
 
 /** What a button asks `side.start` for: a setup mode, or "plain" (a hub without side.check: no setup field). */
@@ -40,6 +40,10 @@ export function fixText(check: SideCheck, label: string): string | undefined {
       return t("app.sidePanel.fix.noBuild");
     case "package_unreadable":
       return t("app.sidePanel.fix.packageUnreadable");
+    case "tmux_missing":
+      return t("app.sidePanel.fix.tmuxMissing", v);
+    case "cli_missing":
+      return t("app.sidePanel.fix.cliMissing", v);
     case "node_missing":
       return t("app.sidePanel.fix.nodeMissing", v);
     case "node_old":
@@ -60,6 +64,19 @@ export function fixText(check: SideCheck, label: string): string | undefined {
 const missingTools = (tools?: { make: boolean; python3: boolean; cxx: boolean }) => (tools ? ([!tools.make && "make", !tools.python3 && "python3", !tools.cxx && "g++"].filter(Boolean) as string[]) : []);
 
 export type Row = { name: string; value: string; status: "ok" | "missing" | "na" };
+export type DependencyRow = Row & { key: "tmux" | CliName };
+/** tmux and each supported CLI of a check, present or missing (empty when the facts carry no dependency check). */
+export function dependencyRows(f: SideCheckFacts): DependencyRow[] {
+  if (f.tmux === undefined && f.clis === undefined) return [];
+  const missing = t("app.sidePanel.row.notInstalled");
+  const rows: DependencyRow[] = [{ key: "tmux", name: t("app.sidePanel.row.tmuxName"), value: f.tmux ?? missing, status: f.tmux ? "ok" : "missing" }];
+  const clis = f.clis ?? {};
+  for (const cli of CLI_NAMES) {
+    const version = clis[cli];
+    rows.push({ key: cli, name: t(`app.sidePanel.row.cli.${cli}` as Parameters<typeof t>[0]), value: version ?? missing, status: version ? "ok" : "missing" });
+  }
+  return rows;
+}
 export function rowsOf(c: SideCheck, noun: "container" | "distro" | "host" = "container"): Row[] {
   const f = c.facts;
   const na = (name: string): Row => ({ name, value: t("app.sidePanel.row.notChecked"), status: "na" });
@@ -67,20 +84,22 @@ export function rowsOf(c: SideCheck, noun: "container" | "distro" | "host" = "co
   const node = t("app.sidePanel.row.nodeName", { major: NODE_MIN_MAJOR });
   const buildTools = t("app.sidePanel.row.buildToolsName");
   const forBuild = t("app.sidePanel.row.forBuild");
+  const depsRows = (): Row[] => dependencyRows(f);
   if (!f.reachable) return [{ name: reachable, value: t("app.sidePanel.row.no"), status: "missing" }, na(node), na(buildTools), na(forBuild)];
   const tools = missingTools(f.buildTools);
   const build: Row = f.installed === "current" ? { name: forBuild, value: t("app.sidePanel.row.installed"), status: "ok" } : f.installed === "other" ? { name: forBuild, value: t("app.sidePanel.row.olderInstalled"), status: "missing" } : { name: forBuild, value: t("app.sidePanel.row.notInstalled"), status: "missing" };
   const up: Row = { name: reachable, value: t(f.running ? "app.sidePanel.row.yesRunning" : "app.sidePanel.row.yes"), status: "ok" };
   // A Hub runs there: it is used as it is, so Node.js, build tools and the install of this build do not matter.
-  if (f.hub) return [up, { name: forBuild, value: t("app.sidePanel.row.hubRunning", { version: f.hub.version }), status: "ok" }];
+  if (f.hub) return [up, ...depsRows(), { name: forBuild, value: t("app.sidePanel.row.hubRunning", { version: f.hub.version }), status: "ok" }];
   // Docker with the bundle (or a build that runs on its own Node.js): the container's Node.js and build tools do not matter.
   if ((f.install?.method === "bundle" && f.installed !== "current") || (f.installed === "current" && f.bundled)) {
     const tg = f.target;
     const target = !tg ? "Linux" : tg.os === "Darwin" ? `macOS, ${tg.arch}` : `${tg.arch}, ${tg.libc}${tg.glibc ? ` ${tg.glibc}` : ""}`;
-    return [up, { name: t(`app.sidePanel.row.${noun}`), value: f.install?.method === "bundle" ? t(f.install.parts === "download" ? "app.sidePanel.row.bundleDownload" : "app.sidePanel.row.bundle", { target }) : target, status: "ok" }, build];
+    return [up, ...depsRows(), { name: t(`app.sidePanel.row.${noun}`), value: f.install?.method === "bundle" ? t(f.install.parts === "download" ? "app.sidePanel.row.bundleDownload" : "app.sidePanel.row.bundle", { target }) : target, status: "ok" }, build];
   }
   return [
     up,
+    ...depsRows(),
     f.node === undefined && f.nodeOk === undefined ? na(node) : f.node && f.nodeOk ? { name: node, value: f.node, status: "ok" } : { name: node, value: f.node ? t("app.sidePanel.row.tooOld", { node: f.node }) : t("app.sidePanel.row.notInstalled"), status: "missing" },
     !f.buildTools ? na(buildTools) : tools.length ? { name: buildTools, value: t("app.sidePanel.row.missing", { tools: tools.join(", ") }), status: "missing" } : { name: buildTools, value: t("app.sidePanel.row.found"), status: "ok" },
     build,

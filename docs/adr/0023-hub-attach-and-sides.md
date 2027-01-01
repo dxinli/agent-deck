@@ -1,6 +1,7 @@
 # ADR-0023：每台机器一个 Hub；Hub 把另一台机器的 Hub 当 Side 附着
 
 - 状态：accepted（2026-12-24 重记为中文；前身是上游 ADR-0009 与 0007）
+- 修订：[ADR-0048](0048-side-full-support-and-discovery.md) 扩展 Side 的能力（TUI Session、Side panel、Bottom panel、Tool view、Databases 全功能对等）、增加 Settings 握手发现 / Self 过滤、按 Side 隔离与按需拉取，并把 Side 帧 schema 升到 `[2,2]`；本 ADR 的每台机器一个 Hub、attach socket 与 Grace period 决策不变。
 
 一台 Side 机器（SSH 主机、WSL 发行版、Docker 容器）上可能已经跑着用户的 Hub。不再另起一个 `--side` 进程（它会写同一份配置、恢复同一个会话，造成两个进程往同一份 transcript 里写）：`agent-deck side --attach` 读那里的 `daemon.json`，把 stdio 桥到那个 Hub 的 attach socket（0600）。没有 Hub 就装一份当前版本、以 `--no-open --port 0` 分离启动一个（`AGENT_DECK_STARTED_BY=attach`）。
 

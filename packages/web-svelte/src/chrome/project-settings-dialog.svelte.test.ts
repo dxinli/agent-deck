@@ -199,14 +199,16 @@ it("a Codex project still saves and resets the commit message model override", a
   expect(q("project-commit-model-status")!.textContent).toBe("Global");
 });
 
-it("a Project on another Side keys its entry by the Side and has no account, CLI or workflow row", async () => {
+it("a Project on another Side keys its entry by the Side, allows a CLI override, and has no account or workflow row", async () => {
   const { patches } = await setup({ side: "wsl:Ubuntu" });
   expect(q("project-account")).toBeNull();
   expect(q("project-account-side")).not.toBeNull();
-  expect(q("project-cli")).toBeNull();
+  expect(q("project-cli")).not.toBeNull();
   expect(q("project-settings-workflow")).toBeNull();
   await choose("project-history", "off");
   expect(patches()).toEqual([{ "wsl:Ubuntu": { "/p": { history: { enabled: false } } } }]);
+  await choose("project-cli", "codex");
+  expect(patches().at(-1)).toEqual({ "wsl:Ubuntu": { "/p": { cli: "codex", history: { enabled: false } } } });
 });
 
 it("the daemon's refusal shows under the field", async () => {

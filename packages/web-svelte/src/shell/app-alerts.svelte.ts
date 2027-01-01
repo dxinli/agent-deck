@@ -44,7 +44,10 @@ export function createAlerts(app: App): AlertsSlice {
   $effect(() => () => clearInterval(timer));
   const timer = setInterval(() => (cardsNow = Date.now()), 60_000);
 
-  const stateOf = (id: string) => app.conn.tuiStates[id]?.state ?? app.conn.list.find((s) => s.id === id)?.state;
+  /** A session row of the current target (Hub or Side) or of a cached inactive Side (multi-Side tabs); title/cwd fallbacks use it too. */
+  const rowOf = (id: string) => app.conn.list.find((s) => s.id === id) ?? app.conn.infos[id];
+  const stateOf = (id: string) => app.conn.tuiStates[id]?.state ?? rowOf(id)?.state;
+  const sideOf = (id: string, row?: { cwd?: string }) => app.conn.sessionSides[id] ?? (row?.cwd ? app.conn.sideOf.sideOf(row.cwd) : app.conn.sidebarSide);
   const anyRunning = $derived(app.conn.list.some((s) => ["running", "needs_input"].includes(stateOf(s.id) ?? s.state)));
   const awake = keepAwake(() => anyRunning);
   const computerAwake = () => app.conn.computerAwake;
@@ -83,23 +86,27 @@ export function createAlerts(app: App): AlertsSlice {
     },
   );
 
-  // In-app cards from TUI state transitions: needs input and finished while this page is focused.
+  // In-app cards from TUI state transitions (current target or a cached Side): needs input and finished while this page is focused.
   const prevStates = new Map<string, string>();
   const tuiStateKey = $derived(Object.entries(app.conn.tuiStates).map(([id, s]) => `${id}:${s.state}`).join());
   watch(
-    () => [app.conn.list, tuiStateKey],
+    () => [app.conn.list, app.conn.infos, app.conn.sessionSides, tuiStateKey],
     () => {
       const next = new Map<string, string>();
       const visible = new Set(app.split.visibleIds);
       const add: Card[] = [];
-      for (const s of app.conn.list) {
-        const state = stateOf(s.id) ?? s.state;
-        next.set(s.id, state);
-        const prev = prevStates.get(s.id);
-        if (!inApp || !app.ui.focused || visible.has(s.id)) continue;
+      const ids = new Set<string>([...app.conn.list.map((s) => s.id), ...Object.keys(app.conn.infos), ...Object.keys(app.conn.tuiStates)]);
+      for (const id of ids) {
+        const row = rowOf(id);
+        const state = stateOf(id);
+        if (!state) continue;
+        next.set(id, state);
+        const prev = prevStates.get(id);
+        if (!inApp || !app.ui.focused || visible.has(id)) continue;
         if (prev !== state && (prev === "running" || prev === "needs_input")) {
-          if (state === "idle") add.push({ sessionId: s.id, kind: "finished", text: t("notify.finished"), since: Date.now() });
-          else if (state === "needs_input" && prev !== "needs_input") add.push({ sessionId: s.id, kind: "question", text: t("sidebar.state.needs_input"), since: Date.now() });
+          const side = sideOf(id, row);
+          if (state === "idle") add.push({ sessionId: id, kind: "finished", text: t("notify.finished"), since: Date.now(), side });
+          else if (state === "needs_input" && prev !== "needs_input") add.push({ sessionId: id, kind: "question", text: t("sidebar.state.needs_input"), since: Date.now(), side });
         }
       }
       prevStates.clear();
@@ -110,9 +117,12 @@ export function createAlerts(app: App): AlertsSlice {
   // Cards of sessions shown, gone or with in-app notifications off leave.
   $effect(() => {
     const list = app.conn.list;
+    const infos = app.conn.infos;
+    const titles = app.conn.titles;
     const visible = new Set(app.split.visibleIds);
     const on = inApp;
-    const keep = cards.filter((c) => on && !visible.has(c.sessionId) && list.some((s) => s.id === c.sessionId));
+    const sides = app.conn.sessionSides;
+    const keep = cards.filter((c) => on && !visible.has(c.sessionId) && (list.some((s) => s.id === c.sessionId) || !!infos[c.sessionId] || !!titles[c.sessionId] || !!sides[c.sessionId] || !!app.ws.tabTitleSnapshot(c.sessionId)));
     if (keep.length !== cards.length) cards = keep;
   });
 
@@ -162,9 +172,10 @@ export function createAlerts(app: App): AlertsSlice {
 
   const cardItems = $derived<CardItem[]>(
     cards.map((card) => {
-      const s = app.conn.list.find((x) => x.id === card.sessionId);
+      const s = rowOf(card.sessionId);
       const cwd = s?.cwd ?? "";
-      return { card, d: describeCard(card), title: s?.title || t("app.palette.untitled"), place: cwd ? (worktreeName(cwd, app.conn.worktrees) ?? projectName(cwd)) : "", cwd: cwd || undefined };
+      const title = (s as { title?: string } | undefined)?.title || app.conn.titles[card.sessionId] || app.ws.tabTitleSnapshot(card.sessionId) || t("app.palette.untitled");
+      return { card, d: describeCard(card), title, place: cwd ? (worktreeName(cwd, app.conn.worktrees) ?? projectName(cwd)) : "", cwd: cwd || undefined };
     }),
   );
 
@@ -172,8 +183,9 @@ export function createAlerts(app: App): AlertsSlice {
     void specOf("notifications.focus");
     const card = cards[0];
     if (!card) return undefined;
-    const s = app.conn.list.find((x) => x.id === card.sessionId);
-    return cardText({ kind: card.kind, title: s?.title || t("app.palette.untitled"), body: card.text ?? "" });
+    const s = rowOf(card.sessionId);
+    const title = (s as { title?: string } | undefined)?.title || app.conn.titles[card.sessionId] || app.ws.tabTitleSnapshot(card.sessionId) || t("app.palette.untitled");
+    return cardText({ kind: card.kind, title, body: card.text ?? "" });
   });
 
   return {

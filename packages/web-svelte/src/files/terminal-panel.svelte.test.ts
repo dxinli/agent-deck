@@ -173,35 +173,50 @@ afterEach(async () => {
 
 /** Fake daemon: `terminals` per cwd, `buffers` replayed on attach. */
 /** `createError`: terminal.create fails with it, like the daemon's too_many_terminals. */
-function fakeClient(running: { id: string; title: string; cwd?: string }[] = [], createError?: string) {
+function fakeClient(running: { id: string; title: string; cwd?: string; side?: string }[] = [], createError?: string) {
   let n = running.length;
   const terminals = running.map((t) => ({ cwd: "/p", ...t }));
   const buffers: Record<string, string> = {};
   /** Set: terminal.input fails with it, like the daemon's input_backlog. */
   const inputError: { message?: string } = {};
-  const request = vi.fn(async (m: { type: string; terminalId?: string; cwd?: string; login?: true | string }) => {
-    if (m.type === "terminal.list") return { terminals: terminals.filter((t) => t.cwd === m.cwd).map(({ id, title }) => ({ id, title })) };
+  /** Set: terminal.list fails with it (an offline Side's side_not_ready, or a disconnect). */
+  const listError: { message?: string; code?: string } = {};
+  /** Set: terminal.attach fails with it (a Side offline after the list loaded). */
+  const attachError: { message?: string; code?: string } = {};
+  const request = vi.fn(async (m: { type: string; terminalId?: string; cwd?: string; side?: string; login?: true | string }) => {
+    const sideOf = (t: { side?: string }) => t.side ?? "local";
+    const reqSide = m.side ?? "local";
+    if (m.type === "terminal.list") {
+      if (listError.message) throw Object.assign(new Error(listError.message), { code: listError.code });
+      return { terminals: terminals.filter((t) => t.cwd === m.cwd && sideOf(t) === reqSide).map(({ id, title, side }) => ({ id, title, ...(side && { side }) })) };
+    }
     if (m.type === "terminal.create") {
       if (createError) throw new Error(createError);
       const title = m.login === "codex" ? "Codex login" : m.login === true ? "Claude login" : `Terminal ${n + 1}`;
-      const t = { id: `t${++n}`, title };
+      const t = { id: `t${++n}`, title, ...(m.side && { side: m.side }) };
       terminals.push({ ...t, cwd: m.cwd! });
       return { terminal: t };
     }
     if (m.type === "terminal.input" && inputError.message) throw Object.assign(new Error(inputError.message), { code: "input_backlog" });
-    if (m.type === "terminal.attach") return { buffer: buffers[m.terminalId!] ?? "" };
-    if (m.type === "terminal.close") terminals.splice(terminals.findIndex((t) => t.id === m.terminalId), 1);
+    if (m.type === "terminal.attach") {
+      if (attachError.message) throw Object.assign(new Error(attachError.message), { code: attachError.code });
+      return { buffer: buffers[m.terminalId!] ?? "" };
+    }
+    if (m.type === "terminal.close") {
+      const i = terminals.findIndex((t) => t.id === m.terminalId && sideOf(t) === reqSide);
+      if (i >= 0) terminals.splice(i, 1);
+    }
     return {};
   });
   const listeners = new Set<(m: TerminalMessage) => void>();
   const onTerminal = (l: (m: TerminalMessage) => void) => (listeners.add(l), () => void listeners.delete(l));
   const emit = (m: TerminalMessage) => listeners.forEach((l) => l(m));
-  return Object.assign({ request, onTerminal } as unknown as ReturnType<typeof connect>, { emit, buffers, inputError, sent: () => request.mock.calls.map((c) => c[0]) });
+  return Object.assign({ request, onTerminal } as unknown as ReturnType<typeof connect>, { emit, buffers, inputError, listError, attachError, sent: () => request.mock.calls.map((c) => c[0]) });
 }
 
 const flush = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
 const tabs = () => [...el.querySelectorAll("[data-testid=terminal-tab]")].map((t) => t.textContent);
-const render = (client: ReturnType<typeof fakeClient>, status: ConnectionStatus = "connected", onEmpty = () => {}, extra: { ensure?: boolean; onEnsured?: () => void; onTerminals?: (n: number) => void; login?: "claude" | "codex"; onLoginStarted?: () => void; run?: { command: string; n: number }; onRunStarted?: () => void; connectionEpoch?: number } = {}) =>
+const render = (client: ReturnType<typeof fakeClient>, status: ConnectionStatus = "connected", onEmpty = () => {}, extra: { ensure?: boolean; onEnsured?: () => void; onTerminals?: (n: number) => void; login?: "claude" | "codex"; onLoginStarted?: () => void; run?: { command: string; n: number }; onRunStarted?: () => void; connectionEpoch?: number; side?: string; sideReady?: boolean } = {}) =>
   act(async () => root.render(TerminalPanel, { client: client, status: status, cwd: "/p", onEmpty: onEmpty, ...extra }));
 
 it("opens Terminal 1 in the project when none runs and an open is requested (ensure), streams its output and sends typed input", async () => {
@@ -451,6 +466,120 @@ it("switching to another project shows its terminals but spawns no shell; + does
   (el.querySelector("[data-testid=terminal-new]") as HTMLButtonElement).click(); await settle();
   await flush();
   expect(client.sent().filter((m) => m.type === "terminal.create").at(-1)).toMatchObject({ cwd: "/q" });
+});
+
+it("a Side shell terminal sends its Side on every request, streams only that Side's frames and detaches with the Side", async () => {
+  const client = fakeClient([{ id: "s1", title: "Side 1", side: "wsl:Ubuntu" }]);
+  await render(client, "connected", () => {}, { side: "wsl:Ubuntu" });
+  await flush();
+  expect(client.sent()).toContainEqual(expect.objectContaining({ type: "terminal.list", cwd: "/p", side: "wsl:Ubuntu" }));
+  expect(client.sent()).toContainEqual(expect.objectContaining({ type: "terminal.attach", terminalId: "s1", side: "wsl:Ubuntu" }));
+  await client.emit({ type: "terminal.output", terminalId: "s1", data: "wrong side", side: "wsl:Debian" });
+  await settle();
+  expect(xterm.all[0]!.written).toEqual([]);
+  await client.emit({ type: "terminal.output", terminalId: "s1", data: "side output", side: "wsl:Ubuntu" });
+  await settle();
+  expect(xterm.all[0]!.written).toEqual(["side output"]);
+  await xterm.all[0]!.data!("ls\r");
+  await settle();
+  expect(client.sent()).toContainEqual({ type: "terminal.input", terminalId: "s1", data: "ls\r", side: "wsl:Ubuntu" });
+  await xterm.all[0]!.resize!({ cols: 100, rows: 30 });
+  await settle();
+  expect(client.sent()).toContainEqual({ type: "terminal.resize", terminalId: "s1", cols: 100, rows: 30, side: "wsl:Ubuntu" });
+  (el.querySelector("[data-testid=terminal-new]") as HTMLButtonElement).click();
+  await settle();
+  await flush();
+  expect(client.sent()).toContainEqual(expect.objectContaining({ type: "terminal.create", cwd: "/p", side: "wsl:Ubuntu" }));
+  root.render(null);
+  await settle();
+  expect(client.sent()).toContainEqual(expect.objectContaining({ type: "terminal.detach", terminalId: "s1", side: "wsl:Ubuntu" }));
+});
+
+it("Hub-local shell terminals omit side on every request", async () => {
+  const client = fakeClient([{ id: "t1", title: "Terminal 1" }]);
+  await render(client);
+  await flush();
+  (el.querySelector("[data-testid=terminal-new]") as HTMLButtonElement).click();
+  await settle();
+  await flush();
+  const terminalRequests = client.sent().filter((m) => m.type.startsWith("terminal."));
+  expect(terminalRequests.map((m) => m.type)).toEqual(expect.arrayContaining(["terminal.list", "terminal.attach", "terminal.create"]));
+  expect(terminalRequests.every((m) => !("side" in m))).toBe(true);
+});
+
+it("shows a Side list failure with Retry (never retrying another Side) and re-lists and re-attaches when the Side becomes ready", async () => {
+  const client = fakeClient([{ id: "s1", title: "Side 1", side: "wsl:Ubuntu" }]);
+  client.listError.message = "wsl:Ubuntu is not running. Start it in Settings › Sides.";
+  client.listError.code = "side_not_ready";
+  // A getter-backed prop: updating it re-renders only sideReady, like the shell does when side.list refreshes.
+  let ready = $state(false);
+  await act(async () =>
+    root.render(
+      h(TerminalPanel, {
+        client: client as never,
+        status: "connected",
+        cwd: "/p",
+        side: "wsl:Ubuntu",
+        onEmpty: () => {},
+        get sideReady() {
+          return ready;
+        },
+      }),
+    ),
+  );
+  await flush();
+  expect(el.querySelector("[role=alert]")?.textContent).toBe("wsl:Ubuntu is not running. Start it in Settings › Sides.");
+  expect(el.querySelector("[data-testid=terminal-retry]")).not.toBeNull();
+  expect(client.sent().filter((m) => m.type === "terminal.list").every((m) => (m as { side?: string }).side === "wsl:Ubuntu")).toBe(true);
+  expect(client.sent().some((m) => m.type === "terminal.list" && !("side" in m))).toBe(false);
+
+  client.listError.message = undefined;
+  (el.querySelector("[data-testid=terminal-retry]") as HTMLButtonElement).click();
+  await settle();
+  await flush();
+  expect(el.querySelector("[role=alert]")).toBeNull();
+  expect(tabs()).toEqual(["Side 1"]);
+  expect(client.sent()).toContainEqual(expect.objectContaining({ type: "terminal.attach", terminalId: "s1", side: "wsl:Ubuntu" }));
+  const lists = client.sent().filter((m) => m.type === "terminal.list").length;
+  const attaches = client.sent().filter((m) => m.type === "terminal.attach").length;
+  ready = true;
+  await settle();
+  await flush();
+  expect(client.sent().filter((m) => m.type === "terminal.list").length).toBe(lists + 1);
+  expect(client.sent().filter((m) => m.type === "terminal.attach").length).toBe(attaches + 1);
+});
+
+it("shows a Side attach failure and Retry attaches again on that Side", async () => {
+  const client = fakeClient([{ id: "s1", title: "Side 1", side: "wsl:Ubuntu" }]);
+  client.attachError.message = "wsl:Ubuntu is not running. Start it in Settings › Sides.";
+  client.attachError.code = "side_not_ready";
+  await render(client, "connected", () => {}, { side: "wsl:Ubuntu" });
+  await flush();
+  expect(el.querySelector("[role=alert]")?.textContent).toBe(client.attachError.message);
+  client.attachError.message = undefined;
+  (el.querySelector("[data-testid=terminal-retry]") as HTMLButtonElement).click();
+  await settle();
+  await flush();
+  expect(el.querySelector("[role=alert]")).toBeNull();
+  expect(client.sent().filter((m) => m.type === "terminal.attach").length).toBe(2);
+  expect(client.sent()).toContainEqual(expect.objectContaining({ type: "terminal.attach", terminalId: "s1", side: "wsl:Ubuntu" }));
+});
+
+it("switching to a Side with the same folder reloads that Side's terminals and back to the Hub's", async () => {
+  const client = fakeClient([
+    { id: "l1", title: "Local 1", cwd: "/p" },
+    { id: "s1", title: "Side 1", cwd: "/p", side: "wsl:Ubuntu" },
+  ]);
+  await render(client);
+  await flush();
+  expect(tabs()).toEqual(["Local 1"]);
+  await render(client, "connected", () => {}, { side: "wsl:Ubuntu" });
+  await flush();
+  expect(tabs()).toEqual(["Side 1"]);
+  expect(client.sent()).toContainEqual(expect.objectContaining({ type: "terminal.list", cwd: "/p", side: "wsl:Ubuntu" }));
+  await render(client, "connected", () => {}, { side: "local" });
+  await flush();
+  expect(tabs()).toEqual(["Local 1"]);
 });
 
 it("shows the daemon's too_many_terminals error", async () => {

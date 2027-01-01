@@ -77,6 +77,15 @@ describe("TUI wire surface (DESIGN section 4.2, ADR-0007)", () => {
     expect(failure).toMatchObject({ type: "tui.state", error: "Pi image attachment failed: not a valid image" });
     expect(resolved.decision).toBe("allow");
   });
+
+  it("Side-forwarded streaming frames and attach results carry their source Side (ADR-0048)", () => {
+    const output: ServerMessage = { type: "terminal.output", terminalId: "tui:s", data: "eA==", side: "wsl:Ubuntu" };
+    const geometry: ServerMessage = { type: "terminal.geometry", terminalId: "tui:s", cols: 100, rows: 40, side: "wsl:Ubuntu" };
+    const state: ServerMessage = { type: "tui.state", sessionId: "s", state: "running", side: "wsl:Ubuntu" };
+    const attach: ServerMessage = { type: "tui.attach.result", reqId: "2", sessionId: "s", terminalId: "tui:s", scrollback: "", cols: 120, rows: 36, side: "wsl:Ubuntu" };
+    const changed: ServerMessage = { type: "sessions.changed", side: "wsl:Ubuntu" };
+    expect([output, geometry, state, attach, changed].map((m) => ("side" in m ? m.side : undefined))).toEqual(["wsl:Ubuntu", "wsl:Ubuntu", "wsl:Ubuntu", "wsl:Ubuntu", "wsl:Ubuntu"]);
+  });
 });
 
 describe("TUI CLI wire contract (GH-50)", () => {

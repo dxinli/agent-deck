@@ -1,5 +1,5 @@
 // An SSH Side survives the pipe (GH-548, ADR 0023: the Hub of the host stays): see features/ssh-side-survive.feature. POSIX with docker and the ssh tools only.
-// Shared steps (throwaway host, choose host, open project folder, Settings › Sides, close Settings) live in ssh-side.steps.ts / create-worktree.steps.ts.
+// Shared steps (throwaway host, add SSH Side in Settings, open the SSH Side project folder, Settings › Sides) live in ssh-side.steps.ts and support/flow.ts.
 import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";

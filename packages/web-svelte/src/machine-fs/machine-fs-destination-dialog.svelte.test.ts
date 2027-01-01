@@ -1,6 +1,7 @@
 // @module-tag user-visible
 import type { FsPathResult, MachineEntry, MachineInfoResult, MachineListResult, SideInfo } from "@agent-deck/protocol";
 import { translate } from "@web/i18n.ts";
+import { OPEN_SETTINGS_EVENT } from "@web/settings-group.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import { click, q, render, settle } from "@/git/dialogs-test-utils.svelte";
 import MachineFsDestinationDialog from "./machine-fs-destination-dialog.svelte";
@@ -436,4 +437,25 @@ it("6c. A copy error shows an alert, keeps the dialog open and can be retried", 
   await click(confirmButton());
   expect(calls.filter((m) => m.type === "machine.copy")).toHaveLength(2);
   expect(onDone).toHaveBeenCalledWith({ from: "/home/tester/a.txt", to: "/home/tester/dest/a.txt" });
+});
+
+it("6. cross-Side targets offer this Hub and ready Configured Sides only; Manage Sides opens Settings and closes the dialog", async () => {
+  const source = fileEntry("/home/tester/a.txt");
+  const { client } = fakeDaemon(serve(() => machineInfo(), { "local:/home/tester/dest": [] }));
+  const blocked: SideInfo = { id: "ssh:blocked", label: "SSH blocked", state: "ready", blocked: { reason: "tmux_missing", message: "no tmux" } };
+  const off: SideInfo = { id: "wsl:off", label: "WSL off", state: "off" };
+  const events: string[] = [];
+  const on = (e: Event) => events.push(String((e as CustomEvent).detail));
+  window.addEventListener(OPEN_SETTINGS_EVENT, on);
+  try {
+    const { onClose } = await openDialog({ client, source, initialPath: "/home/tester/dest", sides: [{ id: "local", label: "Linux", state: "ready" }, SSH_BOX, blocked, off] });
+    const select = q<HTMLSelectElement>("machine-fs-destination-side")!;
+    expect([...select.options].map((o) => o.textContent)).toEqual(["This machine (Hub)", "SSH box"]);
+    expect(q("machine-fs-destination-manage-sides")).not.toBeNull();
+    await click(q("machine-fs-destination-manage-sides")!);
+    expect(events).toEqual(["sides"]);
+    expect(onClose).toHaveBeenCalled();
+  } finally {
+    window.removeEventListener(OPEN_SETTINGS_EVENT, on);
+  }
 });

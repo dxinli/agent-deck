@@ -350,11 +350,11 @@ afterEach(() => {
   localStorage.clear();
 });
 
-async function mount(client: Client, o: { sessionView?: SessionView; visible?: boolean; onOpenSession?: (sessionId: string) => void } = {}) {
+async function mount(client: Client, o: { sessionView?: SessionView; visible?: boolean; side?: string; onOpenSession?: (sessionId: string) => void } = {}) {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   roots.push(root);
-  const render = (visible = o.visible ?? true) => act(() => root.render(WorkPanel, { client, cwd: "/p", sessionView: o.sessionView, visible, onOpenSession: o.onOpenSession }));
+  const render = (visible = o.visible ?? true) => act(() => root.render(WorkPanel, { client, cwd: "/p", side: o.side, sessionView: o.sessionView, visible, onOpenSession: o.onOpenSession }));
   await render();
   return {
     root,
@@ -1452,4 +1452,33 @@ describe("Workflow actions and Workflow runs (ADR-0046)", () => {
     await vi.waitFor(() => expect(q("workflow-action-error")).not.toBeNull());
     expect.soft(q("workflow-action-error")!.textContent, "restart failure is shown with its reason").toContain("no transcript of this session's conversation");
   });
+});
+
+it("a Side work pane names the Side explicitly on Work, tracker, file and artifact requests", async () => {
+  const c = fake();
+  await mount(c.client, { side: "wsl:Ubuntu" });
+  await vi.waitFor(() => expect(all("spec-row")).toHaveLength(1));
+  expect(c.calls.filter((m) => m.type === "work.list").every((m) => m.side === "wsl:Ubuntu")).toBe(true);
+  q("spec-row")!.click();
+  await vi.waitFor(() => expect(q("spec-preview")).not.toBeNull());
+  expect(c.calls.find((m) => m.type === "spec.read")).toMatchObject({ side: "wsl:Ubuntu" });
+  q("work-dialog-close")!.click();
+  await vi.waitFor(() => expect(q("work-detail-dialog")).toBeNull());
+  all("ticket-row")[0]!.click();
+  await vi.waitFor(() => expect(q("ticket-preview")).not.toBeNull());
+  expect(c.calls.find((m) => m.type === "tickets.read")).toMatchObject({ side: "wsl:Ubuntu" });
+  (all("ticket-acceptance-item")[0] as HTMLInputElement).click();
+  await vi.waitFor(() => expect(c.calls.some((m) => m.type === "tickets.update")).toBe(true));
+  expect(c.calls.filter((m) => m.type === "tickets.update").every((m) => m.side === "wsl:Ubuntu")).toBe(true);
+  q("work-dialog-close")!.click();
+  await vi.waitFor(() => expect(q("work-detail-dialog")).toBeNull());
+  q("work-view-artifacts")!.click();
+  await settle();
+  q("work-refresh")!.click();
+  await vi.waitFor(() => expect(c.calls.some((m) => m.type === "artifact.list")).toBe(true));
+  expect(c.calls.find((m) => m.type === "artifact.list")).toMatchObject({ side: "wsl:Ubuntu" });
+  q("scratch-artifact-row")!.click();
+  await vi.waitFor(() => expect(q("artifact-preview")).not.toBeNull());
+  expect(c.calls.find((m) => m.type === "fs.htmlPreview")).toMatchObject({ side: "wsl:Ubuntu" });
+  expect(c.calls.find((m) => m.type === "fs.read")).toMatchObject({ side: "wsl:Ubuntu" });
 });

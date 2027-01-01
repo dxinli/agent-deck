@@ -75,4 +75,32 @@ describe("in-app notifications", () => {
     const last = () => [...sent].reverse().find((m) => m.type === "push.focus");
     expect(last()).toMatchObject({ sessionId: A });
   });
+
+  it("a Side session transition shows a card carrying its Side; opening it switches to that Side and session", async () => {
+    const SIDE = "33333333-2222-3333-4444-555555555555";
+    page.unmount();
+    document.body.innerHTML = "";
+    Object.assign(replies, {
+      "side.list": { sides: [{ id: "local", label: "Linux", state: "ready", hostname: "hubbox" }, { id: "wsl:Ubuntu", label: "WSL: Ubuntu", state: "ready" }] },
+      "session.list": (m: { side?: string }) => (m.side === "wsl:Ubuntu" ? { sessions: [mk(SIDE, "Side task", "running")], projects: ["/srv/ubuntu"] } : { sessions: [mk(A, "Shown one")], projects: ["/p/demo"] }),
+      "tui.attach": (m: { sessionId: string }) => ({ sessionId: m.sessionId, terminalId: `tui:${m.sessionId}`, scrollback: "" }),
+    });
+    localStorage.setItem("agent-deck.sidebarSide", "local");
+    location.hash = `#${A}`;
+    page = renderApp();
+    await settle();
+    tuiState({ type: "tui.state", sessionId: SIDE, state: "running", hooks: "ok", side: "wsl:Ubuntu" });
+    await settle();
+    tuiState({ type: "tui.state", sessionId: SIDE, state: "idle", hooks: "ok", side: "wsl:Ubuntu" });
+    await settle();
+    expect(cards()).toHaveLength(1);
+    const open = [...cards()[0]!.querySelectorAll("button")].find((b) => b.textContent?.includes("Open session"))!;
+    open.click();
+    await settle();
+    await settle();
+    const select = document.querySelector<HTMLSelectElement>('[data-testid="sidebar-side-select"]')!;
+    await vi.waitFor(() => expect(select.value).toBe("wsl:Ubuntu"), { timeout: 3000 });
+    expect(location.hash).toBe(`#${SIDE}`);
+    expect(sent).toContainEqual(expect.objectContaining({ type: "session.list", side: "wsl:Ubuntu" }));
+  });
 });

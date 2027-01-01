@@ -80,7 +80,7 @@ export function createPaneTab(app: App): PaneTabSlice {
       const current = app.send.project ? projectOf(app.send.project, app.conn.worktrees) : undefined;
       if (current !== target) {
         const session = app.conn.list.find((s) => projectOf(s.cwd, app.conn.worktrees) === target);
-        if (session) app.ws.open(session.id);
+        if (session) app.ws.openFrom(session.id, { side: app.conn.sessionSides[session.id] ?? app.conn.sidebarSide });
         else app.send.newSession(target);
         switched = true;
       }

@@ -2,7 +2,7 @@
 import { basename } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import type { Daemon } from "./daemon.ts";
-import { waitConnected } from "./ui.ts";
+import { openSettings, waitConnected } from "./ui.ts";
 
 /** Opens the paired app. The first-run tour is marked as offered, as it is for any returning user. */
 export async function openApp(page: Page, daemon: Daemon): Promise<void> {
@@ -60,6 +60,64 @@ export async function prepareTuiSession(page: Page, projectName: string): Promis
   }).toPass({ timeout: 60_000 });
   await expect(page.getByTestId("tui-launch-hint")).toContainText(projectName, { timeout: 10_000 });
   await page.getByTestId("tui-launch-start").click();
-  await expect(page.getByTestId("tui-session-header")).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator('[data-testid="tui-session-header"]:visible').first()).toBeVisible({ timeout: 60_000 });
   await expect(page.locator('[data-testid="terminal-view"]:visible .xterm').first()).toBeVisible({ timeout: 30_000 });
+}
+
+/** Closes the Settings dialog when it is open (Escape), returning to the workspace. */
+export async function closeSettings(page: Page): Promise<void> {
+  const dialog = page.getByTestId("settings-dialog");
+  if (!(await dialog.isVisible())) return;
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+}
+
+/** Opens the Open project dialog, chooses a Side kind (the local Hub or a ready Configured Side) and picks `path` on it. */
+export async function openProjectOnKind(page: Page, kindLabel: string, path: string): Promise<void> {
+  const dialog = page.getByTestId("open-project-dialog");
+  if (!(await dialog.isVisible())) {
+    if (await page.getByTestId("open-drawer").isVisible()) await page.getByTestId("open-drawer").click();
+    await page.getByTestId("open-project").click();
+  }
+  await expect(dialog).toBeVisible();
+  const kind = page.getByTestId("side-kind").filter({ hasText: kindLabel });
+  await expect(kind).toBeVisible({ timeout: 30_000 });
+  await kind.click();
+  await openProject(page, path);
+}
+
+/** Opens Settings › Sides and the Add Side panel, waiting for its on-demand discovery result. */
+export async function openAddSidePanel(page: Page): Promise<void> {
+  const panel = page.getByTestId("add-side-panel");
+  if (!(await panel.isVisible())) await page.getByTestId("add-side-toggle").click();
+  await expect(panel).toBeVisible();
+  await expect(page.getByTestId("add-side-candidates").or(page.getByTestId("add-side-empty")).or(page.getByTestId("add-side-error"))).toBeVisible({ timeout: 180_000 });
+}
+
+/** Chooses one alias of a discovered Side candidate and clicks Add Side (side.check -> save -> start/attach). */
+export async function addSideAlias(page: Page, alias: string): Promise<void> {
+  const aliasButton = page.getByTestId(`side-candidate-alias-ssh:${alias}`);
+  await expect(aliasButton).toBeVisible({ timeout: 30_000 });
+  await aliasButton.click();
+  await expect(page.getByTestId(`side-candidate-ssh:${alias}`)).toBeVisible();
+  await page.getByTestId(`side-candidate-add-ssh:${alias}`).click({ timeout: 30_000 });
+}
+
+/** Ensures one SSH Side is configured and Running through Settings › Sides (adding it via Add Side when it is not there yet). */
+export async function ensureSshSide(page: Page, daemon: Daemon, alias: string, leaveSettingsOpen = false): Promise<void> {
+  await openApp(page, daemon);
+  await openSettings(page);
+  await page.getByTestId("settings-group-sides").click();
+  await expect(page.getByTestId("settings-sides")).toBeVisible();
+  const row = page.getByTestId(`settings-side-ssh:${alias}`);
+  if (!(await row.isVisible())) {
+    await openAddSidePanel(page);
+    const candidate = page.getByTestId(`side-candidate-ssh:${alias}`);
+    const aliasButton = page.getByTestId(`side-candidate-alias-ssh:${alias}`);
+    await expect(candidate.or(aliasButton)).toBeVisible({ timeout: 180_000 });
+    await addSideAlias(page, alias);
+    await expect(row).toBeVisible({ timeout: 300_000 });
+  }
+  await expect(row).toContainText("Running", { timeout: 300_000 });
+  if (!leaveSettingsOpen) await closeSettings(page);
 }

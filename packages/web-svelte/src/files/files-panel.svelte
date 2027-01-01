@@ -8,6 +8,7 @@
   import { entryMention, isDirty } from "@web/files.ts";
   import { inDir } from "@web/paths.ts";
   import type { RepoList } from "@web/repo-choice.ts";
+  import { withSide } from "@web/side-client.ts";
   import { editorStore } from "@/lib/runes/editor-store.svelte";
   import { locale as localeRune, t } from "@/lib/runes/i18n.svelte";
   import FileTree from "./file-tree.svelte";
@@ -45,16 +46,18 @@
     onRevealed?: () => void;
   }
 
-  let { client, cwd, side, sideLabel, onSend, onCopy, onOpenFile, onShowChanges, onFindInFiles, repos, onShowGraph, gitStamp, visible = true, editors, revealPath, onRevealed }: Props = $props();
+  let { client: rawClient, cwd, side, sideLabel, onSend, onCopy, onOpenFile, onShowChanges, onFindInFiles, repos, onShowGraph, gitStamp, visible = true, editors, revealPath, onRevealed }: Props = $props();
 
   const loc = localeRune(); // keys the FileTree: its texts come from helpers that read the module language
-  const own = untrack(() => (editors ? undefined : createEditorStore(() => client)));
+  /** The Side of this view: its editor keys carry it (`editorKey(side, path)`). */
+  const sideKey = $derived(side ?? LOCAL_SIDE);
+  /** Requests of this pane name its Side explicitly (ADR 0048); the Hub-local view keeps the plain client. */
+  const client = $derived(withSide(rawClient, sideKey));
+  const own = untrack(() => (editors ? undefined : createEditorStore(() => rawClient)));
   const store = $derived((editors ?? own)!);
   const snap = editorStore(() => store);
   const tabs = $derived(snap.current.tabs);
   const activePath = $derived(snap.current.activePath);
-  /** The Side of this view: its editor keys carry it (`editorKey(side, path)`). */
-  const sideKey = $derived(side ?? LOCAL_SIDE);
   const recent = $derived(snap.current.recent);
   const gitNudge = $derived(snap.current.gitNudge);
   const error = $derived(snap.current.error);
@@ -121,7 +124,7 @@
 
 <!-- Timeline (GH-565): under the tree. -->
 {#snippet timeline()}
-  <TimelinePanel {client} {cwd} path={active?.path} {repos} stamp={`${gitNudge}:${gitStamp ?? ""}:${active?.mtime ?? ""}`} dirty={!!active && isDirty(active)} mtime={active?.mtime} />
+  <TimelinePanel {client} {cwd} side={sideKey} path={active?.path} {repos} stamp={`${gitNudge}:${gitStamp ?? ""}:${active?.mtime ?? ""}`} dirty={!!active && isDirty(active)} mtime={active?.mtime} />
 {/snippet}
 
 <div class="flex min-h-0 flex-1 flex-col" data-testid="files-panel" data-part="files-panel">

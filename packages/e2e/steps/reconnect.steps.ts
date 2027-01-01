@@ -32,7 +32,7 @@ When("the connection to the daemon is back", async ({ page }) => {
 });
 
 Then("the TUI terminal is shown", async ({ page }) => {
-  await expect(page.getByTestId("tui-session-header")).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator('[data-testid="tui-session-header"]:visible').first()).toBeVisible({ timeout: 60_000 });
   await expect(page.locator('[data-testid="terminal-view"]:visible .xterm-rows').last()).toContainText(/\S/, { timeout: 30_000 });
 });
 

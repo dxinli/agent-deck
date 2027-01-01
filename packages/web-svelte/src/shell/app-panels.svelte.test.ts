@@ -331,6 +331,13 @@ describe("fixed panels", () => {
     expect(tab.getAttribute("aria-selected")).toBe("true");
     expect(sidePanel().querySelector('[data-testid^="dock-refresh"]')).toBeNull();
     expect(sidePanel().querySelector('[data-testid="pane-tabs-refresh"]')).toBeNull();
+    const iframe = sidePanel().querySelector<HTMLIFrameElement>('[data-testid="addon-frame-example-pane"]')!;
+    expect(iframe).not.toBeNull();
+    const posted: Record<string, unknown>[] = [];
+    Object.defineProperty(iframe, "contentWindow", { configurable: true, value: { postMessage: (m: Record<string, unknown>) => posted.push(m) } });
+    iframe.dispatchEvent(new Event("load"));
+    await settle();
+    expect(posted).toContainEqual(expect.objectContaining({ v: 1, type: "init", addon: "example", role: "pane", view: "stats", session: ID, side: "local", cwd: "/p/demo" }));
 
     page.unmount();
     replies["addons.list"] = { addons: [], picks: {} };

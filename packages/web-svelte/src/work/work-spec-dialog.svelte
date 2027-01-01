@@ -1,7 +1,8 @@
 <script lang="ts">
   // Spec detail dialog of the Work pane: Markdown preview and edit/save for `.scratch` specs (GitHub Spec issues stay read-only).
   import type { EditorView } from "@codemirror/view";
-  import type { FsWriteResult, SpecReadResult, WorkSpecSummary, WorkflowActionDef } from "@agent-deck/protocol";
+  import { withSide } from "@web/side-client.ts";
+  import { LOCAL_SIDE, type FsWriteResult, type SpecReadResult, type WorkSpecSummary, type WorkflowActionDef } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
   import { workSpecKey } from "@web/work-keys.ts";
   import { Button } from "@/components/ui/button";
@@ -16,6 +17,8 @@
   interface Props {
     client: Client;
     cwd: string;
+    /** The Side of the pane (ADR 0048): requests name it explicitly. */
+    side?: string;
     /** The open Spec; undefined closes the dialog. */
     spec?: WorkSpecSummary;
     opener?: HTMLElement | null;
@@ -31,7 +34,8 @@
     onAction?: (action: WorkflowActionDef) => void;
   }
 
-  let { client, cwd, spec, opener, refreshSeq = 0, onClose, onChanged, actions = [], actionBusy = false, workflowError = "", onAction }: Props = $props();
+  let { client: rawClient, cwd, side = LOCAL_SIDE, spec, opener, refreshSeq = 0, onClose, onChanged, actions = [], actionBusy = false, workflowError = "", onAction }: Props = $props();
+  const client = $derived(withSide(rawClient, side));
 
   let mode: "preview" | "edit" = $state("preview");
   let disk = $state("");

@@ -189,20 +189,20 @@
       </Section>
     {/if}
     <Section id="sessions" title={t("projectSettings.group.sessions")}>
+      <Row {ui} id="project-cli" label={t("projectSettings.cli.label")} hint={t("projectSettings.cli.hint")} set={o.cli !== undefined} reset={{ cli: undefined }}>
+        {#snippet children(p)}
+          <Choice
+            {ui}
+            id="project-cli"
+            {p}
+            value={o.cli}
+            globalValue={cliLabel(s.sessions?.defaultCli ?? "claude")}
+            options={cliOptions}
+            onChange={(v) => ui.save("project-cli", { cli: isCliName(v) ? v : undefined })}
+          />
+        {/snippet}
+      </Row>
       {#if side === LOCAL_SIDE}
-        <Row {ui} id="project-cli" label={t("projectSettings.cli.label")} hint={t("projectSettings.cli.hint")} set={o.cli !== undefined} reset={{ cli: undefined }}>
-          {#snippet children(p)}
-            <Choice
-              {ui}
-              id="project-cli"
-              {p}
-              value={o.cli}
-              globalValue={cliLabel(s.sessions?.defaultCli ?? "claude")}
-              options={cliOptions}
-              onChange={(v) => ui.save("project-cli", { cli: isCliName(v) ? v : undefined })}
-            />
-          {/snippet}
-        </Row>
         {#if externalProviderForCli}
           <p class="border-t py-2 text-muted-foreground text-xs" data-testid="project-account-external-provider">{t("projectSettings.account.externalProvider")}</p>
         {:else if accountSwitchGap}

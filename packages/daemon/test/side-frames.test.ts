@@ -25,7 +25,7 @@ async function setup(o: { before?: string; maxLineChars?: number } = {}) {
     ...(o.maxLineChars && { maxLineChars: o.maxLineChars }),
   });
   if (o.before) stdout.write(o.before);
-  stdout.write('{"ready":true,"schema":[1,1],"version":"1.0.0"}\n');
+  stdout.write('{"ready":true,"schema":[2,2],"version":"1.0.0"}\n');
   await sides.start("wsl:Ubuntu");
   const got: ServerMessage[] = [];
   const conn = sides.open("wsl:Ubuntu", (m) => got.push(m))!;
@@ -102,13 +102,21 @@ describe("side frames (GH-278)", { tags: ["regression"] }, () => {
     const t = await setup();
     await t.feed('{"push":{}}\n');
     await t.feed(JSON.stringify({ push: valid }) + "\n");
-    expect(t.shown).toEqual([valid]);
+    expect(t.shown).toEqual([{ ...valid, side: "wsl:Ubuntu" }]);
   });
 
   it("keeps optional push fields", async () => {
     const t = await setup();
     await t.feed(JSON.stringify({ push: { ...valid, tag: "t", silent: true, replace: false } }) + "\n");
-    expect(t.shown).toEqual([{ ...valid, tag: "t", silent: true, replace: false }]);
+    expect(t.shown).toEqual([{ ...valid, tag: "t", silent: true, replace: false, side: "wsl:Ubuntu" }]);
+  });
+
+  it("keeps the optional source side of a push payload and drops a non-string side", async () => {
+    const t = await setup();
+    await t.feed(JSON.stringify({ push: { ...valid, side: "wsl:Ubuntu" } }) + "\n");
+    expect(t.shown).toEqual([{ ...valid, side: "wsl:Ubuntu" }]);
+    await t.feed(JSON.stringify({ push: { ...valid, side: 7 } }) + "\n");
+    expect(t.shown).toHaveLength(1);
   });
 
   it("covers the largest legitimate frame: the cap is at least 128 MiB", () => {
@@ -144,14 +152,14 @@ describe("side frames (GH-278)", { tags: ["regression"] }, () => {
     await t.feed(JSON.stringify({ push: valid }) + "\n"); // the end of the same line
     expect(t.shown).toEqual([]);
     await t.feed(JSON.stringify({ push: valid }) + "\n");
-    expect(t.shown).toEqual([valid]);
+    expect(t.shown).toEqual([{ ...valid, side: "wsl:Ubuntu" }]);
   });
 
   it("does not parse the tail of a dropped long line sent in one chunk with the next line", async () => {
     const t = await setup({ maxLineChars: 1000 });
     await t.feed("z".repeat(2000));
     await t.feed(JSON.stringify({ push: valid }) + "\n" + JSON.stringify({ push: { ...valid, title: "second" } }) + "\n");
-    expect(t.shown).toEqual([{ ...valid, title: "second" }]);
+    expect(t.shown).toEqual([{ ...valid, title: "second", side: "wsl:Ubuntu" }]);
   });
 
   it("logs a dropped line with at most 32 characters of it", async () => {
@@ -202,7 +210,7 @@ describe("side frames (GH-278)", { tags: ["regression"] }, () => {
     const input = new PassThrough();
     const output = new PassThrough();
     const accepted: unknown[] = [];
-    runSide({ ready: { schema: [1, 1], version: "1.0.0" },  input, output, accept: (ws) => accepted.push(ws) });
+    runSide({ ready: { schema: [2, 2], version: "1.0.0" },  input, output, accept: (ws) => accepted.push(ws) });
     expect(() => input.write('null\n42\n[1]\n"s"\n{"c":1,"o":1}\n')).not.toThrow();
     await new Promise((r) => setTimeout(r, 20));
     expect(accepted).toHaveLength(1);

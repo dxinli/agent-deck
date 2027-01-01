@@ -348,3 +348,15 @@ it("3000 changed files mount only the rows near the viewport; Show changes of a 
   sizes.mockRestore();
   clientH.mockRestore();
 });
+
+it("a Side changes panel sends git.status, git.diff and fs.read with its explicit Side", async () => {
+  saveDiffMode("uncommitted");
+  const client = fakeClient({ "/p/a.ts": "a = 2\n" }, { status: { branch: "main", added: 0, removed: 0 }, diff: { prefix: "", base: "b".repeat(40), files: [{ status: "M", path: "a.ts", added: 1, removed: 1 }] } });
+  await show(client, [], { side: "wsl:Ubuntu" });
+  const msgs = client.calls.mock.calls.map((a) => a[0] as Record<string, unknown>);
+  for (const type of ["git.status", "git.diff", "fs.read"]) {
+    const calls = msgs.filter((m) => m.type === type);
+    expect(calls.length, type).toBeGreaterThan(0);
+    expect(calls.every((m) => m.side === "wsl:Ubuntu"), type).toBe(true);
+  }
+});

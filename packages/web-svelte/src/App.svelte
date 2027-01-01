@@ -32,6 +32,8 @@
     panelHost?: boolean;
     /** There is a project the panels show (React `panelTarget`). */
     panelTarget?: boolean;
+    /** The owning Side (or `local` for this Hub) of the active tab / new-session draft the panels act on (ADR-0048). */
+    panelSide?: string;
     panelWidth?: number;
     onPanelWidth?: (w: number) => void;
     sideShown?: boolean;
@@ -97,6 +99,7 @@
     onSidebarWidth = () => {},
     panelHost = true,
     panelTarget = true,
+    panelSide,
     panelWidth = 480,
     onPanelWidth = () => {},
     sideShown = true,
@@ -145,7 +148,7 @@
       class={`min-h-0 min-w-0 flex-1 flex-col lg:w-(--panel-w) lg:flex-none ${panelHost && sideShown ? "flex" : "hidden lg:hidden"}`}
       style={`--panel-w: ${panelWidth}px`}
     >
-      <section class={`${CARD} flex-1`} id="side-panel" data-testid="side-panel" data-part="side-panel" aria-label={t("app.main.sidePanel")}>
+      <section class={`${CARD} flex-1`} id="side-panel" data-testid="side-panel" data-part="side-panel" data-side={panelSide} aria-label={t("app.main.sidePanel")}>
         {@render sidePanel?.()}
       </section>
     </div>
@@ -232,6 +235,7 @@
             aria-label={t("app.main.bottomPanel")}
             class={`${CARD} ${!panelHost ? "hidden" : bottomMax ? "flex-1" : "h-(--terminal-h) max-h-[60vh] min-h-25 flex-none"}`}
             data-testid="bottom-panel"
+            data-side={panelSide}
             data-dock="bottom"
           >
             {@render terminal?.()}

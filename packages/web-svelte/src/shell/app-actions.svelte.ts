@@ -1,10 +1,10 @@
 // Actions slice: rename, delete, projects (open, create, clone, remove), worktrees, Clean up, labels, project settings, sidebar row state (TUI-only, ADR-0011).
-import type { ProjectOpenResult, SessionListItem, SessionState, WorktreeBranchesResult, WorktreeCreateResult, WorktreeRemoveResult, WorktreeStatusResult } from "@agent-deck/protocol";
+import { LOCAL_SIDE, type ProjectOpenResult, type SessionListItem, type SessionState, type WorktreeBranchesResult, type WorktreeCreateResult, type WorktreeRemoveResult, type WorktreeStatusResult } from "@agent-deck/protocol";
 import type { CloneProgressMessage, Request, RequestError } from "@web/client.ts";
 import { lastSegment, type RemovingWt } from "@web/app-shell.ts";
 import { ignoredText, type CleanupScope } from "@web/cleanup.ts";
 import { inProject, patchSession, repoOf } from "@web/sessions.ts";
-import { isMissingCwd, resumeDirectoryDefault, resumeProjectCandidates } from "@web/resume-directory.ts";
+import { isMissingCwd, resumeDirectoryDefault, resumeDirectoryOptions, resumeProjectCandidates } from "@web/resume-directory.ts";
 import { quickWorktreeTarget } from "@web/create-worktree.ts";
 import type { SessionAction } from "@web/session-action.ts";
 import { sameRecord } from "@web/stable.ts";
@@ -22,6 +22,7 @@ export function createActions(app: App): ActionsSlice {
   let openingProject = $state.raw<false | ProjectMode>(false);
   let worktreeJob = $state.raw<ActionsSlice["worktreeJob"]>();
   let creatingWt = $state.raw<string>();
+  let creatingWtSide = $state.raw<string>();
   let removingWt = $state.raw<RemovingWt>();
   let removingPaths = $state.raw<ReadonlySet<string>>(new Set());
   let cleanup = $state.raw<CleanupScope>();
@@ -38,11 +39,20 @@ export function createActions(app: App): ActionsSlice {
   let removedWt: string | undefined;
   let askToken: object | undefined;
   const wtStatus = new Map<string, WorktreeStatusResult>();
-  let warmed = { project: "", path: "", at: 0, scan: "" };
+  let warmed = { project: "", path: "", side: LOCAL_SIDE, at: 0, scan: "" };
 
   const client = () => app.conn.client!;
   const setError = (m: string | undefined) => (app.conn.error = m);
   const setToast = app.ui.setToast;
+  /** A row of the current target (Hub or Side) or of a cached inactive Side (multi-Side tabs). */
+  const rowOf = (id: string): SessionListItem | undefined => app.conn.list.find((s) => s.id === id) ?? (app.conn.infos[id] as SessionListItem | undefined);
+  /** The owning Side of a session (learned from lists / Side-stamped frames, else the current sidebar target). */
+  const sideOfSession = (id: string, row?: { cwd?: string }) => app.conn.sessionSides[id] ?? (row?.cwd ? app.conn.sideOf.sideOf(row.cwd) : app.conn.sidebarSide);
+  const sideField = (side: string | undefined) => (side && side !== LOCAL_SIDE ? { side } : {});
+  /** The Side owning a Project on the current sidebar target (ADR 0048): worktree requests carry it explicitly. */
+  const sideOfProject = (cwd: string) => app.conn.cwdSides[cwd] ?? app.conn.sidebarSide;
+  const sideArg = (side: string) => (side !== LOCAL_SIDE ? { side } : {});
+  const wtKey = (side: string, path: string) => `${side}\0${path}`;
 
   $effect(() => {
     if (openingProject) void app.conn.refreshList();
@@ -51,11 +61,13 @@ export function createActions(app: App): ActionsSlice {
   async function newWorktree(project: string, branch?: string): Promise<string | undefined> {
     if (worktreeJob && !worktreeJob.error) return;
     setError(undefined);
+    const side = sideOfProject(project);
+    const extra = sideArg(side);
     worktreeJob = { project };
-    app.send.newSession(project);
+    app.send.newSession(project, side);
     try {
-      const target = branch ? quickWorktreeTarget((await client().request<WorktreeBranchesResult>({ type: "worktree.branches", cwd: project })).branches, branch) : {};
-      const { path } = await client().request<WorktreeCreateResult>({ type: "worktree.create", cwd: project, ...target });
+      const target = branch ? quickWorktreeTarget((await client().request<WorktreeBranchesResult>({ type: "worktree.branches", cwd: project, ...extra })).branches, branch) : {};
+      const { path } = await client().request<WorktreeCreateResult>({ type: "worktree.create", cwd: project, ...extra, ...target });
       await app.conn.refreshList();
       if (app.send.draftCwd === project) app.send.draftCwd = path;
       worktreeJob = undefined;
@@ -65,15 +77,20 @@ export function createActions(app: App): ActionsSlice {
     }
   }
 
-  async function openInWorktree(project: string, path: string) {
+  async function openInWorktree(project: string, path: string, side?: string) {
     creatingWt = undefined;
     setError(undefined);
-    app.send.newSession(project);
+    app.send.newSession(project, side ?? sideOfProject(project));
     await app.conn.refreshList();
     if (app.send.draftCwd === project) app.send.draftCwd = path;
   }
 
-  const cleanupRequest = <T>(m: Request) => client().request<T>(m);
+  const cleanupRequest = <T,>(m: Request) => {
+    const type = m.type as string;
+    const cwd = (m as { cwd?: string }).cwd;
+    const side = cwd ? sideOfProject(cwd) : app.conn.sidebarSide;
+    return client().request<T>(side !== LOCAL_SIDE && (type.startsWith("worktree.") || type === "git.fetch") ? ({ ...m, side } as Request) : m);
+  };
   const setResuming = (id: string, on: boolean) => {
     const next = new Set(resuming);
     if (on) next.add(id);
@@ -106,7 +123,7 @@ export function createActions(app: App): ActionsSlice {
   /** Resume (an exited external conversation): adopt it into a TUI Session, then open it and close its read-only tab. */
   async function continueInTui(sessionId: string, targetCwd?: string): Promise<void> {
     if (resuming.has(sessionId)) return;
-    const row = app.conn.list.find((x) => x.id === sessionId);
+    const row = rowOf(sessionId);
     if (!row) return;
     if (row.capabilities?.continueInTui?.supported === false) {
       setError(row.capabilities.continueInTui.reason ?? t("tui.resumeUnsupported"));
@@ -115,10 +132,19 @@ export function createActions(app: App): ActionsSlice {
     setError(undefined);
     setResuming(sessionId, true);
     const cwd = targetCwd ?? row.cwd;
+    const side = sideOfSession(sessionId, row);
     try {
-      const r = await client().request<{ session: SessionListItem }>({ type: "tui.create", name: row.title || lastSegment(cwd), cwd, cli: row.cli, resumeSessionId: row.cliSessionId ?? sessionId });
+      const r = await client().request<{ session: SessionListItem }>({
+        type: "tui.create",
+        name: row.title || lastSegment(cwd),
+        cwd,
+        cli: row.cli,
+        resumeSessionId: row.cliSessionId ?? sessionId,
+        ...sideField(side),
+      });
+      app.conn.rememberSessionSide(r.session.id, side);
       if (app.ws.tabs.includes(sessionId)) app.ws.close(sessionId);
-      app.ws.open(r.session.id);
+      app.ws.openFrom(r.session.id, { side });
     } catch (e) {
       const err = e as RequestError;
       if (err.message === "disconnected") return;
@@ -131,28 +157,30 @@ export function createActions(app: App): ActionsSlice {
 
   function warmWorktree(project: string, path: string) {
     const w = warmed;
-    if (w.path === path && Date.now() - w.at < 10_000) return;
-    if (w.scan) void app.conn.client?.request({ type: "worktree.cancel", cwd: w.project, scan: w.scan }).catch(() => {});
+    const side = sideOfProject(project);
+    if (w.path === path && w.side === side && Date.now() - w.at < 10_000) return;
+    if (w.scan) void app.conn.client?.request({ type: "worktree.cancel", cwd: w.project, scan: w.scan, ...sideArg(w.side) }).catch(() => {});
     const scan = crypto.randomUUID();
-    warmed = { project, path, at: Date.now(), scan };
-    app.conn.client?.request<WorktreeStatusResult>({ type: "worktree.status", cwd: project, path, scan }).then(
-      (st) => wtStatus.set(path, st),
+    warmed = { project, path, side, at: Date.now(), scan };
+    app.conn.client?.request<WorktreeStatusResult>({ type: "worktree.status", cwd: project, path, scan, ...sideArg(side) }).then(
+      (st) => wtStatus.set(wtKey(side, path), st),
       () => {},
     );
   }
 
   async function askRemoveWorktree(project: string, path: string) {
     setError(undefined);
+    const side = sideOfProject(project);
     const branch = app.conn.worktrees[project]?.find((w) => w.path === path)?.branch ?? lastSegment(path);
     const tok = {};
     askToken = tok;
-    removingWt = { project, path, branch, cached: wtStatus.get(path), checking: true };
+    removingWt = { project, path, branch, cached: wtStatus.get(wtKey(side, path)), checking: true, side };
     try {
-      const st = await client().request<WorktreeStatusResult>({ type: "worktree.status", cwd: project, path });
+      const st = await client().request<WorktreeStatusResult>({ type: "worktree.status", cwd: project, path, ...sideArg(side) });
       if (askToken !== tok) return;
-      wtStatus.set(path, st);
+      wtStatus.set(wtKey(side, path), st);
       const c = removingWt;
-      if (c?.path === path) removingWt = { ...c, branch: st.branch, status: st, checking: false };
+      if (c?.path === path) removingWt = { ...c, branch: st.branch, status: st, checking: false, side };
     } catch (e) {
       if (askToken !== tok) return;
       const c = removingWt;
@@ -167,11 +195,12 @@ export function createActions(app: App): ActionsSlice {
     removingPaths = n;
   }
 
-  async function removeWorktree(w: { project: string; path: string; branch?: string; status?: WorktreeStatusResult }) {
+  async function removeWorktree(w: { project: string; path: string; branch?: string; status?: WorktreeStatusResult; side?: string }) {
     markRemoving(w.path, true);
     try {
       const st = w.status;
-      const r = await client().request<WorktreeRemoveResult>({ type: "worktree.remove", cwd: w.project, path: w.path, ...(st && { expectSafe: st.safety === "safe", expect: { uncommitted: st.uncommitted, ahead: st.ahead } }) });
+      const side = w.side ?? sideOfProject(w.project);
+      const r = await client().request<WorktreeRemoveResult>({ type: "worktree.remove", cwd: w.project, path: w.path, ...sideArg(side), ...(st && { expectSafe: st.safety === "safe", expect: { uncommitted: st.uncommitted, ahead: st.ahead } }) });
       if (r?.ignoredDeleted) setToast(t("app.main.removedIgnored", { name: w.branch ?? lastSegment(w.path), ignored: ignoredText(r.ignoredDeleted) }));
       if (app.send.draftCwd === w.path) app.send.draftCwd = w.project;
       await app.conn.refreshList();
@@ -182,14 +211,14 @@ export function createActions(app: App): ActionsSlice {
     }
   }
 
-  function restartTui(sessionId: string, targetCwd?: string): Promise<void> {
+  function restartTui(sessionId: string, targetCwd?: string, side?: string): Promise<void> {
     if (resuming.has(sessionId)) return Promise.resolve();
     setError(undefined);
     setResuming(sessionId, true);
     return client()
-      .request({ type: "tui.restart", sessionId, ...(targetCwd !== undefined && { cwd: targetCwd }) })
+      .request({ type: "tui.restart", sessionId, ...(targetCwd !== undefined && { cwd: targetCwd }), ...sideField(side) })
       .then(
-        () => app.ws.open(sessionId),
+        () => app.ws.openFrom(sessionId, side ? { side } : undefined),
         (e: RequestError) => {
           if (e.message === "disconnected") return;
           setError(resumeErrorText(e));
@@ -200,30 +229,44 @@ export function createActions(app: App): ActionsSlice {
   }
 
   /** Resume an exited row in the chosen directory (or its recorded cwd): an External conversation is adopted, a TUI Session restarted. */
-  const resumeOrAdopt = (row: SessionListItem | undefined, sessionId: string, targetCwd?: string): Promise<void> =>
-    row?.external ? continueInTui(sessionId, targetCwd) : restartTui(sessionId, targetCwd);
+  const resumeOrAdopt = (row: SessionListItem | undefined, sessionId: string, targetCwd?: string): Promise<void> => {
+    const side = sideOfSession(sessionId, row);
+    return row?.external ? continueInTui(sessionId, targetCwd) : restartTui(sessionId, targetCwd, side);
+  };
 
   const stateOf = (s: SessionListItem) => app.conn.tuiStates[s.id]?.state ?? s.state;
 
-  /** A Missing-cwd Session resumes in the directory the user picks (opened Projects and their worktrees). */
-  function askResumeDir(sessionId: string) {
-    const row = app.conn.list.find((s) => s.id === sessionId);
+  let resumeAsk = 0;
+  /** A Missing-cwd Session resumes in the directory the user picks (the owning Side's opened Projects and their worktrees). */
+  async function askResumeDir(sessionId: string): Promise<void> {
+    const row = rowOf(sessionId);
     if (!row) return;
     setError(undefined);
-    const projects = resumeProjectCandidates(app.conn.projects, app.conn.list);
-    const initial = resumeDirectoryDefault(row.cwd, projects, app.conn.worktrees);
-    resumeDir = { sessionId, ...(initial !== undefined && { initial }) };
+    const token = ++resumeAsk;
+    const side = sideOfSession(sessionId, row);
+    let data = side === app.conn.sidebarSide ? { projects: app.conn.projects, worktrees: app.conn.worktrees, sessions: app.conn.list } : app.conn.sideData(side);
+    if (!data && app.conn.sideData(side) === undefined) {
+      await app.conn.hydrateSide(side);
+      data = app.conn.sideData(side);
+    }
+    if (token !== resumeAsk) return;
+    const projects = resumeProjectCandidates(data?.projects ?? [], data?.sessions ?? []);
+    const worktrees = data?.worktrees ?? {};
+    const initial = resumeDirectoryDefault(row.cwd, projects, worktrees);
+    resumeDir = { sessionId, ...(initial !== undefined && { initial }), options: resumeDirectoryOptions(projects, worktrees) };
   }
 
   const cancelResumeDir = () => {
+    resumeAsk += 1;
     resumeDir = undefined;
   };
 
   async function confirmResumeDir(targetCwd: string): Promise<void> {
+    resumeAsk += 1;
     const target = resumeDir;
     resumeDir = undefined;
     if (!target) return;
-    const row = app.conn.list.find((s) => s.id === target.sessionId);
+    const row = rowOf(target.sessionId);
     await resumeOrAdopt(row, target.sessionId, targetCwd);
   }
 
@@ -231,8 +274,9 @@ export function createActions(app: App): ActionsSlice {
   function openSessionRow(sessionId: string) {
     if (resuming.has(sessionId)) return;
     const row = app.conn.list.find((s) => s.id === sessionId);
-    if (!row) return app.ws.open(sessionId);
-    if (stateOf(row) !== "exited" || (row.external && row.capabilities?.continueInTui?.supported === false)) return app.ws.open(sessionId);
+    const side = sideOfSession(sessionId, row);
+    if (!row) return app.ws.openFrom(sessionId);
+    if (stateOf(row) !== "exited" || (row.external && row.capabilities?.continueInTui?.supported === false)) return app.ws.openFrom(sessionId, { side });
     if (isMissingCwd(row.cwd, app.conn.worktrees, row.missing)) return void askResumeDir(sessionId);
     return void resumeOrAdopt(row, sessionId);
   }
@@ -240,7 +284,8 @@ export function createActions(app: App): ActionsSlice {
   function sessionAction(where: "list" | "tab") {
     return (sessionId: string, a: string) => {
       const act = a as SessionAction;
-      const row = app.conn.list.find((s) => s.id === sessionId);
+      const row = rowOf(sessionId);
+      const side = sideOfSession(sessionId, row);
       setError(undefined);
       if (act === "rename" || act === "rename-inline") {
         if (row?.external) return;
@@ -252,12 +297,13 @@ export function createActions(app: App): ActionsSlice {
         return;
       }
       if (act === "restart") {
-        if (row && isMissingCwd(row.cwd, app.conn.worktrees, row.missing)) return void askResumeDir(sessionId);
+        const worktrees = side === app.conn.sidebarSide ? app.conn.worktrees : (app.conn.sideData(side)?.worktrees ?? {});
+        if (row && isMissingCwd(row.cwd, worktrees, row.missing)) return void askResumeDir(sessionId);
         return void resumeOrAdopt(row, sessionId);
       }
       if (act === "close")
         return void client()
-          .request({ type: "tui.close", sessionId })
+          .request({ type: "tui.close", sessionId, ...sideField(side) })
           .then(
             () => setToast(t("tui.closed")),
             (e: Error) => e.message !== "disconnected" && setError(e.message),
@@ -273,40 +319,44 @@ export function createActions(app: App): ActionsSlice {
       return;
     }
     if (!title) return;
-    const row = app.conn.list.find((s) => s.id === sessionId);
+    const row = rowOf(sessionId);
     if (row?.external) return;
+    const side = sideOfSession(sessionId, row);
     app.conn.list = patchSession(app.conn.list, sessionId, { title });
+    app.conn.titles = { ...app.conn.titles, [sessionId]: title };
+    app.ws.noteTabMeta(sessionId, { title });
     client()
-      .request({ type: "tui.rename", sessionId, name: title })
+      .request({ type: "tui.rename", sessionId, name: title, ...sideField(side) })
       .catch((e: Error) => (setError(e.message), void app.conn.refreshList()));
   }
 
   function deleteSession(sessionId: string) {
     deleting = undefined;
+    const side = sideOfSession(sessionId, rowOf(sessionId));
     client()
-      .request({ type: "tui.delete", sessionId })
+      .request({ type: "tui.delete", sessionId, ...sideField(side) })
       .catch((e: Error) => setError(e.message));
   }
 
+  /** Selects the Side (or `local`) a just-opened/created Project lives on before refreshing its list and starting its draft (ADR-0048). */
+  async function projectAdded(cwd: string, side?: string) {
+    openingProject = false;
+    const target = side ?? LOCAL_SIDE;
+    if (target !== app.conn.sidebarSide) app.conn.setSidebarSide(target);
+    await app.conn.refreshList();
+    app.send.newSession(cwd, target);
+  }
   async function openProject(path: string, side?: string) {
     const { cwd } = await client().request<ProjectOpenResult>({ type: "project.open", cwd: path, ...(side && { side }) });
-    openingProject = false;
-    await app.conn.refreshList();
-    app.send.newSession(cwd);
-  }
-
-  async function projectAdded(cwd: string) {
-    openingProject = false;
-    await app.conn.refreshList();
-    app.send.newSession(cwd);
+    await projectAdded(cwd, side);
   }
   async function createProject({ parent, name, gitInit, side }: { parent: string; name: string; gitInit: boolean; side?: string }) {
     const { cwd } = await client().request<ProjectOpenResult>({ type: "project.create", path: parent, name, gitInit, ...(side && { side }) });
-    await projectAdded(cwd);
+    await projectAdded(cwd, side);
   }
   async function cloneRepo({ parent, url, name, id, side }: { parent: string; url: string; name: string; id: string; side?: string }, onProgress: (p: CloneProgress) => void) {
     const { cwd } = await client().stream<ProjectOpenResult, CloneProgressMessage>({ type: "project.clone", path: parent, url, name, id, ...(side && { side }) }, ({ line, phase, percent }) => onProgress({ line, phase, percent }));
-    await projectAdded(cwd);
+    await projectAdded(cwd, side);
   }
 
   async function removeProject(cwd: string, all?: string[]) {
@@ -314,8 +364,10 @@ export function createActions(app: App): ActionsSlice {
     const roots = all?.length ? all : [cwd];
     const worktrees = app.conn.worktrees;
     const gone = app.conn.projects.filter((p) => roots.some((r) => repoOf(p, worktrees) === repoOf(r, worktrees)));
+    // Only the current sidebar target (ADR-0048): a Side sends its explicit `side`; Hub-local keeps the plain message.
+    const extra = sideArg(app.conn.sidebarSide);
     try {
-      for (const p of gone.length ? gone : roots) await client().request({ type: "project.remove", cwd: p });
+      for (const p of gone.length ? gone : roots) await client().request({ type: "project.remove", cwd: p, ...extra });
       app.conn.projects = app.conn.projects.filter((x) => !gone.includes(x) && !roots.includes(x));
       app.ws.closeTabs(new Set(app.conn.list.filter((s) => roots.some((r) => inProject(r)(s))).map((s) => s.id)));
       if (app.send.draftCwd && roots.includes(app.send.draftCwd)) app.send.draftCwd = undefined;
@@ -370,6 +422,13 @@ export function createActions(app: App): ActionsSlice {
     },
     set creatingWt(v) {
       creatingWt = v;
+      if (v === undefined) creatingWtSide = undefined;
+    },
+    get creatingWtSide() {
+      return creatingWtSide;
+    },
+    set creatingWtSide(v) {
+      creatingWtSide = v;
     },
     get removingWt() {
       return removingWt;

@@ -416,36 +416,77 @@ describe("unified Tool view Databases right panel", () => {
     await vi.waitFor(() => expect(calls).toBe(1), { timeout: 3000 });
   });
 
-  it("ignores the page-level Side selector and stays Hub-local", async () => {
-    let calls = 0;
+  it("follows the page-level Side selector: Hub requests stay local and Side requests carry that Side", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     const localSide = { id: "local", label: "Linux", state: "ready", machine: { platform: "linux", home: "/home/u", roots: ["/home/u"] } };
     const wslSide = { id: "wsl:Ubuntu", label: "WSL: Ubuntu", state: "ready", machine: { platform: "linux", home: "/wsl-home", roots: ["/wsl-home"] } };
+    const localSource = { key: "host:postgres:5432", kind: "postgres", status: "reachable", host: "127.0.0.1", port: 5432, address: "127.0.0.1:5432" };
+    const sideSource = { key: "docker:side-pg", kind: "postgres", status: "reachable", host: "127.0.0.1", port: 5433, address: "127.0.0.1:5433" };
+    const lists: { side?: string }[] = [];
     await mountShell(
       {
-        "session.list": { sessions: [], projects: [], sides: [localSide, wslSide] },
-        "databases.list": () => {
-          calls += 1;
-          return listWith([{ key: "host:postgres:5432", kind: "postgres", status: "reachable", host: "127.0.0.1", port: 5432, address: "127.0.0.1:5432" }]);
+        "session.list": { sessions: [], projects: [] },
+        "side.list": { sides: [localSide, wslSide] },
+        "databases.list": (m: { side?: string }) => {
+          lists.push(m);
+          const side = m.side === "wsl:Ubuntu";
+          return {
+            machine: { status: "ok", platform: "linux", sources: [side ? sideSource : localSource] },
+            projects: { status: "ok", sources: [] },
+            tailscale: { enabled: true, hostname: "hub.example.ts.net" },
+            endpoints: side ? [{ sourceKey: sideSource.key, state: { status: "allocated", port: 15432, host: "hub.example.ts.net", address: "hub.example.ts.net:15432", active: true } }] : [],
+          };
         },
+        "databases.connection": (m: { side?: string; sourceKey: string }) => ({
+          descriptor: {
+            sourceKey: m.sourceKey,
+            kind: "postgres",
+            host: "127.0.0.1",
+            port: m.side === "wsl:Ubuntu" ? 5433 : 5432,
+            user: "alice",
+            database: "shop",
+            endpoint: { host: "hub.example.ts.net", port: 15432, address: "hub.example.ts.net:15432" },
+          },
+        }),
+        "databases.forget": (m: { sourceKey: string }) => ({ sourceKey: m.sourceKey, retiredPort: 15432 }),
       },
       { url: "/tools?side=local" },
     );
     await vi.waitFor(() => expect(q('[data-testid="machine-fs"]')).not.toBeNull(), { timeout: 3000 });
     await click(toolToggle()!);
     await vi.waitFor(() => expect(q('[data-testid="databases-source"]')).not.toBeNull(), { timeout: 3000 });
-    expect.soft(dbListCalls()[0], "Databases scans the Hub without a Side").not.toHaveProperty("side");
-    expect.soft(calls, "scanned once").toBe(1);
+    expect.soft(dbListCalls()[0], "Hub path sends no side field").not.toHaveProperty("side");
+    expect.soft(q('[data-testid="databases-source"]')?.textContent, "Hub source shown").toContain("127.0.0.1:5432");
+    expect.soft(lists.length, "scanned once").toBe(1);
 
     const select = q<HTMLSelectElement>('[data-testid="tool-view-side-select"]')!;
     select.value = "wsl:Ubuntu";
     select.dispatchEvent(new Event("change", { bubbles: true }));
     await settle();
     await vi.waitFor(() => expect(q('[data-testid="tool-view-side"][data-side="wsl:Ubuntu"]')?.classList.contains("hidden")).toBe(false), { timeout: 3000 });
+    await vi.waitFor(() => expect(q('[data-testid="databases-source"]')?.textContent).toContain("127.0.0.1:5433"), { timeout: 3000 });
     expect.soft(dbPanelShown(), "Databases panel stays open across Side switches").toBe(true);
-    expect.soft(calls, "Side switch does not rescan Databases").toBe(1);
-    expect.soft(sent.filter((m) => m.type === "databases.list").every((m) => m.side === undefined), "all Databases requests stay Hub-local").toBe(true);
-    expect.soft(page.el.querySelectorAll('[data-testid="databases"]').length, "single Hub Databases panel, not per Side").toBe(1);
-    expect.soft(q('[data-testid="databases-source"]'), "results still visible").not.toBeNull();
+    expect.soft(dbListCalls().some((m) => m.side === "wsl:Ubuntu"), "Side switch rescans that Side").toBe(true);
+    expect.soft(page.el.querySelectorAll('[data-testid="databases"]').length, "single Databases panel follows the selector").toBe(1);
+    expect.soft(q('[data-testid="databases"]')!.textContent, "Hub source hidden on Side").not.toContain("127.0.0.1:5432");
+
+    await click(q('[data-testid="databases-copy-dsn"]')!);
+    await vi.waitFor(() => expect(sent.some((m) => m.type === "databases.connection")).toBe(true), { timeout: 3000 });
+    expect.soft(sent.filter((m) => m.type === "databases.connection").at(-1), "connection carries the selected Side").toMatchObject({ side: "wsl:Ubuntu", sourceKey: sideSource.key });
+    await vi.waitFor(() => expect(q('[data-testid="databases-forget"]')).not.toBeNull(), { timeout: 3000 });
+    await click(q('[data-testid="databases-forget"]')!);
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="databases-forget-confirm"]')).not.toBeNull(), { timeout: 3000 });
+    await click(document.querySelector('[data-testid="databases-forget-confirm"]')!);
+    await vi.waitFor(() => expect(sent.some((m) => m.type === "databases.forget")).toBe(true), { timeout: 3000 });
+    expect.soft(sent.filter((m) => m.type === "databases.forget").at(-1), "forget carries the selected Side").toMatchObject({ side: "wsl:Ubuntu", sourceKey: sideSource.key });
+
+    select.value = "local";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    await vi.waitFor(() => expect(q('[data-testid="databases-source"]')?.textContent).toContain("127.0.0.1:5432"), { timeout: 3000 });
+    expect.soft(dbListCalls().at(-1), "back to Hub sends no side field").not.toHaveProperty("side");
+    expect.soft(dbListCalls().filter((m) => m.side === undefined).length, "Hub rescanned locally").toBeGreaterThan(1);
   });
 
   it("repeated project deep links rescan and reopen the Databases panel without a Projects section", async () => {

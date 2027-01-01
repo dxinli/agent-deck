@@ -8,8 +8,8 @@ export type TabInfo = {
   cwd?: string;
   /** Project name for the tooltip. */
   project?: string;
-  /** The tab's project is merged across several Sides (GH-1051): its tabs show their Side badge in place of the icon. */
-  multiSide?: boolean;
+  /** The owning Side of the session (ADR-0048): a Side tab shows its Side badge and name; local keeps the project avatar. */
+  side?: string;
   /** A terminal CLI outside agent-deck runs this TUI conversation: read-only, no lifecycle actions. */
   external?: true;
   /** The CLI that runs this session (data only; the tab marker derives its display label from it). */

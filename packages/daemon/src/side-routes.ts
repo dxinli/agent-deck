@@ -11,13 +11,13 @@ export type OnSide = "forward" | "unsupported" | "media" | "page" | "openApp";
  * - `session`: the owner of `sessionId` (an unlisted ID is looked up on every Side; contested = `side_conflict`).
  * - `sessionOrPath`: `sessionId` when it is a string, else the folder of `cwd`/`path`.
  * - `path`: the Side that owns `cwd ?? path`, else the Hub.
- * - `terminal`: the Side that owns `terminalId`, else the Hub.
- * - `named`: only `side`; absent = the Hub.
+ * - `terminal`: the Side that owns `terminalId`, else the Hub (`tui:<sessionId>` resolves by session ownership, ADR 0048).
+ * - `named`: only `side`; absent or `"local"` = the Hub (`session.list` pulls one target, ADR 0048).
  * - `explicit`: a required `side` that names the Hub or an existing, ready Side (ADR 0015); absent or unknown is
  *   refused and never inferred from a path.
  * - `request`: the Side that raised `requestId`, else the Hub.
- * - `fanOut`: the router splits the message over the Hub and every ready Side and merges the answers.
- * The forwardable classes (`session` … `explicit`) honour an explicit `side` first; `hub`, `request` and `fanOut` never do.
+ * - `fanOut`: the router splits the message over the Hub and every ready Side (`push.focus`, `fs.watch`).
+ * The forwardable classes (`session` … `explicit`) honour an explicit `side` first (unknown/offline side = error, never a fallback); `hub`, `request` and `fanOut` never do, except `fs.watch` whose explicit `side` sends its paths to that Side only.
  */
 export type Route = { readonly by: "hub" | "request" | "fanOut" | "explicit" } | { readonly by: "session" | "sessionOrPath" | "path" | "terminal" | "named"; readonly onSide?: OnSide };
 export type RouteClass = Route["by"];
@@ -26,11 +26,11 @@ const HUB: Route = { by: "hub" };
 const REQUEST: Route = { by: "request" };
 const FAN_OUT: Route = { by: "fanOut" };
 const SESSION: Route = { by: "session" };
-/** `artifact.preview`: the side builds the preview, the hub issues its own URL and streams the bytes (`opts.page`). */
-const SESSION_PAGE: Route = { by: "session", onSide: "page" };
 const SESSION_OR_PATH: Route = { by: "sessionOrPath" };
+/** `tui.image` / `tui.transcriptMedia`: the side finds the image and issues its own URL; the hub re-signs a URL and proxies the bytes via `media.read` (opts.media). */
+const SESSION_OR_PATH_MEDIA: Route = { by: "sessionOrPath", onSide: "media" };
 const PATH: Route = { by: "path" };
-/** `fs.htmlPreview`: as `artifact.preview`, the side builds the preview and the hub streams the bytes. */
+/** `fs.htmlPreview`: the side builds the preview, the hub issues its own URL and streams the bytes (`opts.page`). */
 const PATH_PAGE: Route = { by: "path", onSide: "page" };
 /** `fs.media`: a file on a Side is proxied in pieces (`opts.media`). */
 const PATH_MEDIA: Route = { by: "path", onSide: "media" };
@@ -42,7 +42,8 @@ const NAMED: Route = { by: "named" };
 const EXPLICIT: Route = { by: "explicit" };
 
 export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
-  "session.list": FAN_OUT,
+  // Per-target list (ADR 0048): no `side` or "local" is this Hub's list; `side` is forwarded to that Side only.
+  "session.list": NAMED,
   "session.ids": HUB,
   "sessions.search": PATH,
   "project.open": PATH,
@@ -66,10 +67,15 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "perf.client": HUB,
   "perf.clear": HUB,
   "fs.list": PATH,
-  "fs.upload": HUB,
+  // A session image belongs to the machine that owns the session (a Side's `tui.imagePaste` accepts only its own upload folder); a draft
+  // upload routes by its project cwd. This Hub's own uploads stay local as before.
+  "fs.upload": SESSION_OR_PATH,
   "side.start": HUB,
   "side.updateRemote": HUB,
   "side.check": HUB,
+  "side.list": HUB,
+  "side.remove": HUB,
+  "side.discover": HUB,
   "ssh.add": HUB,
   "side.prefs": HUB,
   "fs.search": PATH,
@@ -134,9 +140,11 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "machine.duplicate": EXPLICIT,
   "machine.openExternal": EXPLICIT,
   "machine.openExternalTarget": HUB,
-  "databases.list": HUB,
-  "databases.connection": HUB,
-  "databases.forget": HUB,
+  // Databases follow the target (ADR-0048): absent / "local" is this Hub's own sources; `side` asks that Side's sources while
+  // the Hub still allocates/listens the Data endpoint and relays bytes through the Side pipe.
+  "databases.list": NAMED,
+  "databases.connection": NAMED,
+  "databases.forget": NAMED,
   "machine.search": EXPLICIT,
   "machine.grep": EXPLICIT,
   "machine.replace": EXPLICIT,
@@ -148,20 +156,21 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "machine.terminal.input": EXPLICIT,
   "machine.terminal.resize": EXPLICIT,
   "machine.terminal.close": EXPLICIT,
-  // TUI sessions live on the Hub's tmux (DESIGN section 3, ADR-0002): never forwarded to a Side.
-  "tui.create": HUB,
-  "tui.attach": HUB,
-  "tui.detach": HUB,
-  "tui.restart": HUB,
-  "tui.close": HUB,
-  "tui.rename": HUB,
-  "tui.delete": HUB,
-  "tui.transcript": HUB,
-  "tui.transcriptPrompts": HUB,
-  "tui.context": HUB,
-  "tui.image": HUB,
-  "tui.imagePaste": HUB,
-  "tui.transcriptMedia": HUB,
+  // TUI Sessions follow their owning Side (ADR 0048): `tui.create` routes by its cwd/path; session-scoped lifecycle and
+  // terminal actions by the session's owner; transcript/context/image reads by session or an external conversation's cwd.
+  "tui.create": PATH,
+  "tui.attach": SESSION,
+  "tui.detach": SESSION,
+  "tui.restart": SESSION,
+  "tui.close": SESSION,
+  "tui.rename": SESSION,
+  "tui.delete": SESSION,
+  "tui.transcript": SESSION_OR_PATH,
+  "tui.transcriptPrompts": SESSION_OR_PATH,
+  "tui.context": SESSION_OR_PATH,
+  "tui.image": SESSION_OR_PATH_MEDIA,
+  "tui.imagePaste": SESSION,
+  "tui.transcriptMedia": SESSION_OR_PATH_MEDIA,
   "git.status": PATH,
   "git.refs": PATH,
   "git.repos": PATH,

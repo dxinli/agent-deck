@@ -1,5 +1,8 @@
 // Terminal panel: the pure parts (the selected terminal per folder, a big paste in parts) shared by the React and Svelte panels.
-import { MAX_TERMINAL_INPUT_BYTES } from "@agent-deck/protocol";
+import { LOCAL_SIDE, MAX_TERMINAL_INPUT_BYTES } from "@agent-deck/protocol";
+
+/** Key of a folder's Shell Terminals on one target (Hub or Side): the plain folder on the Hub (legacy), `<side>\0<folder>` on a Side (ADR-0048). */
+export const terminalOwnerKey = (side: string | undefined, cwd: string) => (!side || side === LOCAL_SIDE ? cwd : `${side}\0${cwd}`);
 
 /** The selected terminal's ID per project folder (`{ [cwd]: id }`), so a reload selects it again. */
 export const ACTIVE_KEY = "agent-deck.terminalActive";

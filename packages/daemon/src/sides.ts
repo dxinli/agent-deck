@@ -2,17 +2,19 @@
 // through the Hub of that machine: `agent-deck side --attach` (the bridge, side-attach.ts) connects the stdio of wsl.exe, docker exec or ssh to the attach
 // socket of the Hub there (or first starts one), and the wire protocol runs over it without HTTP. The hub routes each
 // browser request to the side that owns its session, terminal or path; one URL, one pairing, one page for every side.
-// Frames are JSON lines. hub -> side: {c, o} opens virtual connection c, {c, m} a client message, {c, x} closes it.
-// side -> hub: {ready} once listening, {c, m} a server message, {push} a Web Push payload. Other stdout lines are ignored.
+// Frames are JSON lines. hub -> side: {c, o} opens virtual connection c, {c, m} a client message, {c, x} closes it;
+// {db: {r, op: "open" | data | close}} streams one Hub Data endpoint connection to a Side source (ADR-0048).
+// side -> hub: {ready} once listening, {c, m} a server message, {push} a Web Push payload, {db: {r, ...}} relay frames. Other stdout lines are ignored.
 // Git of a WSL project the hub opened by its Windows path: hub -> side {g, git: {cwd, args, env, input?, timeout?, maxBuffer?, killTree?}} runs git in
 // the side; side -> hub {g, out: <base64 stdout>, err, error?: {message, code?, killed, signal?}} answers it (`wsl-git.ts`).
 import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
+import { connect, type Socket } from "node:net";
+import { homedir, hostname as osHostname } from "node:os";
 import { join, posix } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { perf, type PerfSpanHandle } from "./perf.ts";
-import { CHUNK_BYTES, LOCAL_SIDE, NODE_MIN, NODE_MIN_MAJOR, TRANSFER_MAX_BYTES, TRANSFER_MAX_ENTRIES, type ClientMessage, type FsChunkResult, type FsWalkResult, type MachineInfo, type PushPayload, type ServerMessage, type SettingsResult, type Settings, type SideCheck, type SideCheckFacts, type SideCheckReason, type SshAddResult, type DockerState, type SideInfo, type SidePhase, type SideSetup } from "@agent-deck/protocol";
+import { CHUNK_BYTES, CLI_NAMES, LOCAL_SIDE, NODE_MIN, NODE_MIN_MAJOR, TRANSFER_MAX_BYTES, TRANSFER_MAX_ENTRIES, tuiSessionOf, tuiTerminalId, type CliName, type ClientMessage, type FsChunkResult, type FsWalkResult, type MachineInfo, type PushPayload, type ServerMessage, type SettingsResult, type Settings, type SideCheck, type SideCheckFacts, type SideCheckReason, type SideDiscoveryResult, type SshAddResult, type DockerState, type SideInfo, type SideListResult, type SidePhase, type SideSetup } from "@agent-deck/protocol";
 import type { BundleSource, Exec } from "./docker-side.ts";
 import type { GitRunOptions, GitRunOutput, GitRunner } from "./git-runner.ts";
 import { SideGone } from "./wsl-git.ts";
@@ -20,11 +22,15 @@ import { kindOf, nameOf, NOUN, sideTarget, startOptIn } from "./side-kinds.ts";
 import { archOf, isDarwin, safeKey, type BundleTarget } from "./side-bundle.ts";
 import { bundleParts, installMethodOf, NVM_LINE, parseTarget, sideBuild, TARGET_PROBE_LINES, TARGET_PROBE_LINES_POSIX, USABLE_NODE_FN, VER_FN, type ContainerTarget } from "./side-bundle.ts";
 import { HUB_PROBE, parseHub } from "./hub-probe.ts";
+import { discoverSideCandidates, handshakeCandidate, localFingerprint, type SideHandshakeResult } from "./side-handshake.ts";
 import { MEDIA_PIECE_TIMEOUT_MS } from "./media.ts";
 import type { Push } from "./push.ts";
-import { logPrefix, MAX_SIDE_LINE_CHARS, parseSideFrame, schemaOverlap, SIDE_SCHEMA, type Schema } from "./side-frame.ts";
+import { EndpointStoreError, type DatabasesEndpointManager } from "./databases-endpoints.ts";
+import { parseSideDatabasesConnection, parseSideDatabasesForget, parseSideDatabasesList } from "./databases-side.ts";
+import { DB_RELAY_CHUNK_BYTES, logPrefix, MAX_SIDE_LINE_CHARS, parseHubDbFrame, parseSideFrame, schemaOverlap, SIDE_SCHEMA, type HubDbFrame, type Schema, type SideDbFrame } from "./side-frame.ts";
 import { routeOf, type Route } from "./side-routes.ts";
 import { sideSettings } from "./settings.ts";
+import { shq } from "./side-util.ts";
 /** Server messages that stream before the reply of their request (`reqId`): a Side's are relayed until the reply or error. */
 /** Minutes the Hub that an attach started on a Side keeps running with no Hub attached, no browser and no turn (the Grace period). */
 export const SIDE_GRACE_MINUTES = 30;
@@ -57,14 +63,14 @@ export function mismatchMessage(label: string, m: NonNullable<SideInfo["mismatch
 const fallbackNote = (s: { id: string; fallback?: string }) => (s.fallback ? `\nagent-deck used npm in the ${NOUN[kindOf(s.id) ?? "wsl"]} because ${s.fallback}.` : "");
 
 /** A side started with the hub ("Start with Agent Deck"): `key`: the agent-deck build it last ran; `update: false`: no automatic update. */
-export type SavedSide = { id: string; key?: string; update?: false };
+export type SavedSide = { id: string; key?: string; update?: false; /** Configured, but "Start with Agent Deck" is off: connects only when attached at the last shutdown, never starts a Hub. */ start?: false };
 /** sides.json: `{sides: [...]}`, or a legacy array of IDs (entries without a key). Anything else reads as none. */
 export function parseSaved(raw: unknown): SavedSide[] {
   const rows = Array.isArray(raw) ? raw : raw && typeof raw === "object" && Array.isArray((raw as { sides?: unknown }).sides) ? (raw as { sides: unknown[] }).sides : [];
   return rows.flatMap((r): SavedSide[] => {
-    const o = typeof r === "string" ? { id: r } : (r as { id?: unknown; key?: unknown; update?: unknown } | null);
+    const o = typeof r === "string" ? { id: r } : (r as { id?: unknown; key?: unknown; update?: unknown; start?: unknown } | null);
     if (typeof o?.id !== "string") return [];
-    return [{ id: o.id, key: typeof (o as { key?: unknown }).key === "string" ? ((o as { key: string }).key) : undefined, ...((o as { update?: unknown }).update === false && { update: false as const }) }];
+    return [{ id: o.id, key: typeof (o as { key?: unknown }).key === "string" ? ((o as { key: string }).key) : undefined, ...((o as { update?: unknown }).update === false && { update: false as const }), ...((o as { start?: unknown }).start === false && { start: false as const }) }];
   });
 }
 
@@ -201,8 +207,6 @@ export type SideBundle = {
   host?: { partsDir: string; sideDir: string; version: string; partsId: string };
 };
 
-/** `v` as one single-quoted POSIX shell word (a quote inside becomes `'\''`): paths with an apostrophe or a space stay intact. */
-export const shq = (v: string) => `'${v.replace(/'/g, "'\\''")}'`;
 /** An SSH host's install folder must be creatable: the one message when the home folder is read-only or missing. */
 const HOME_CHECK = 'mkdir -p "$root" 2>/dev/null && [ -w "$root" ] || say home_not_writable';
 /** Roots, then the side runs on its own Node.js when the install carries one (a bundle install), else on the container's. */
@@ -357,6 +361,8 @@ export function checkScript(key: string, kind: "wsl" | "docker" | "ssh", source 
     "command -v make >/dev/null 2>&1 && emit make 1 || emit make 0",
     "command -v python3 >/dev/null 2>&1 && emit python3 1 || emit python3 0",
     "{ command -v g++ || command -v c++; } >/dev/null 2>&1 && emit cxx 1 || emit cxx 0",
+    "if command -v tmux >/dev/null 2>&1; then v=$(tmux -V 2>/dev/null | head -n 1); emit tmux \"${v:-yes}\"; else emit tmux none; fi",
+    "for c in claude codex pi; do if command -v $c >/dev/null 2>&1; then v=$($c --version 2>/dev/null | head -n 1); emit cli_$c \"${v:-yes}\"; else emit cli_$c none; fi; done",
     ...(docker
       ? [
           `w=; wr() { [ -d "$1" ] && [ -w "$1" ] && w="$w\${w:+,}$2"; }; wr /tmp /tmp; wr /dev/shm /dev/shm; wr "$HOME" '$HOME'; emit writable "$w"`,
@@ -390,6 +396,12 @@ type Checked = {
   node?: string;
   /** A Node.js in range that the side can run on (the one rule of usable_node). */
   foundNode?: boolean;
+  /** tmux version line; absent when tmux is missing. */
+  tmux?: string;
+  /** Supported CLIs found on the side (id -> version line); missing CLIs are absent. */
+  clis?: Partial<Record<CliName, string>>;
+  /** The check script reported tmux / CLI facts (an older or manually built check has none). */
+  depsChecked?: boolean;
   make: boolean;
   python3: boolean;
   cxx: boolean;
@@ -411,7 +423,7 @@ type Checked = {
 export function parseCheck(out: string): Checked | undefined {
   const kv = new Map<string, string>();
   for (const line of out.split(/\r?\n/)) {
-    const m = /^AGENT_DECK_CHECK ([a-zA-Z0-9]+)=(.*)$/.exec(line.trim());
+    const m = /^AGENT_DECK_CHECK ([a-zA-Z0-9_]+)=(.*)$/.exec(line.trim());
     if (m) kv.set(m[1]!, m[2]!.trim());
   }
   const inst = kv.get("installed");
@@ -419,9 +431,18 @@ export function parseCheck(out: string): Checked | undefined {
   const node = kv.get("node");
   const flag = (k: string) => kv.get(k) === "1";
   const hub = parseHub(out);
+  const tmux = kv.get("tmux");
+  const depsChecked = kv.has("tmux") || CLI_NAMES.some((c) => kv.has(`cli_${c}`));
+  const clis: Partial<Record<CliName, string>> = {};
+  for (const c of CLI_NAMES) {
+    const v = kv.get(`cli_${c}`);
+    if (v && v !== "none") clis[c] = v;
+  }
   return {
     ...(node && node !== "none" && { node }),
     ...(kv.has("foundnode") && { foundNode: flag("foundnode") }),
+    ...(tmux && tmux !== "none" && { tmux }),
+    ...(depsChecked && { clis, depsChecked: true }),
     make: flag("make"),
     python3: flag("python3"),
     cxx: flag("cxx"),
@@ -449,6 +470,10 @@ export function checkMessage(reason: SideCheckReason, side: string, o: { docker?
       return "This version of Agent Deck has no complete build yet. Wait for a running build to finish, or run npm start, then check again.";
     case "package_unreadable":
       return `${side} cannot read the agent-deck files on Windows. Wait for a running build to finish, then check again.`;
+    case "tmux_missing":
+      return `${side} has no tmux. Install tmux there (Debian or Ubuntu: apt-get install -y tmux), then check again.`;
+    case "cli_missing":
+      return `${side} has no supported CLI (claude, codex or pi). Install one of them there, then check again.`;
     case "node_missing":
       return o.docker ? `Node.js is not installed in ${side}. Use an image with Node.js ${NODE_MIN} or newer (for example node:${NODE_MIN_MAJOR}), or install it in the container. Then check again.` : `Node.js is not installed in ${side}. Install version ${NODE_MIN} or newer there (for example nvm install ${NODE_MIN_MAJOR}). Then check again.`;
     case "node_old":
@@ -492,12 +517,17 @@ export function verdictOf(o: { key: string; label: string; kind: "wsl" | "docker
     ...(o.network !== undefined && { network: o.network }),
     ...(c.bundled !== undefined && { bundled: c.bundled }),
     ...(c.hub && { hub: c.hub }),
+    ...(c.tmux && { tmux: c.tmux }),
+    ...(c.clis && { clis: c.clis }),
   };
-  // A bridge through the Hub there needs no build, Node.js or build tools of ours.
-  if (c.hub) return { verdict: "installed", key, facts };
   // A Node.js or build-tools block on the npm path says why the bundle is not used.
   const why = o.install?.method === "npm" && o.install.reason ? ` (agent-deck installs with npm here: ${o.install.reason}.)` : "";
+  // A Side runs TUI Sessions only with tmux and at least one supported CLI (ADR-0048).
   const blocked = (reason: SideCheckReason, detail?: string): SideCheck => ({ verdict: "blocked", reason, message: checkMessage(reason, label, { docker, detail, name: o.name, noun: o.noun }) + (reason === "node_missing" || reason === "node_old" || reason === "build_tools_missing" ? why : ""), key, facts });
+  if (!c.tmux) return blocked("tmux_missing");
+  if (!c.clis || Object.keys(c.clis).length === 0) return blocked("cli_missing");
+  // A bridge through the Hub there needs no build, Node.js or build tools of ours.
+  if (c.hub) return { verdict: "installed", key, facts };
   const needsInstall = c.installed !== "current";
   // The container's Node.js matters only when the side runs on it: not for a bundle install, nor for an installed build that carries its own.
   // An installed build on a bundle target is not blocked when its Node.js is gone: the start installs the pinned one.
@@ -595,7 +625,9 @@ function lines(stream: Readable, onLine: (line: string) => void, max = Infinity,
 }
 
 type GitCall = { ok: (o: GitRunOutput) => void; fail: (e: Error) => void; timer: NodeJS.Timeout };
-type Side = SideInfo & { /** GH-523: the side has a session running or waiting for the user (its `running` frame). */ running?: boolean; proc?: SideProcess; starting?: Promise<void>; conns: Map<number, (m: ServerMessage) => void>; gits: Map<number, GitCall>; killTree?: boolean; /** `reconnecting`: when the pipe dropped, and the attach tries since. */ lost?: { at: number; tries: number }; /** `updateRemote` runs: a mismatch or an ended pipe is not final, the Hub there is replaced and this Hub attaches again. */ updatingRemote?: boolean; /** Counts the ready frames of this Side (an update waits for the next one). */ gen?: number; /** The remote Hub was started by an attach (its `ready` frame): only such a Hub gets this Hub's settings and its Grace period. */ startedBy?: "attach"; beat?: ReturnType<typeof setInterval> };
+type DbRelayEntry = { frame: (f: SideDbFrame) => void; fail: (message: string) => void };
+type SideRelayEntry = { closed: boolean; done: boolean; opened: boolean; socket?: Socket; pending: Buffer[]; pendingBytes: number };
+type Side = SideInfo & { /** GH-523: the side has a session running or waiting for the user (its `running` frame). */ running?: boolean; proc?: SideProcess; starting?: Promise<void>; conns: Map<number, (m: ServerMessage) => void>; gits: Map<number, GitCall>; killTree?: boolean; /** `reconnecting`: when the pipe dropped, and the attach tries since. */ lost?: { at: number; tries: number }; /** `updateRemote` runs: a mismatch or an ended pipe is not final, the Hub there is replaced and this Hub attaches again. */ updatingRemote?: boolean; /** Counts the ready frames of this Side (an update waits for the next one). */ gen?: number; /** The Hub there was started by an attach (its `ready` frame): only such a Hub gets this Hub's settings and its Grace period. */ startedBy?: "attach"; beat?: ReturnType<typeof setInterval>; /** Removed from the Hub while a process was running: its late exit is ignored. */ removed?: boolean };
 
 let nextGit = 0;
 
@@ -621,26 +653,32 @@ export function createSides(opts: {
   addSshHost?: (command: string, alias?: string) => string;
   /** Read-only look at a side that is not running (`side.check`); this agent-deck's build key is `key`. */
   check?: (id: string) => Promise<SideCheck>;
+  /** Settings Side discovery (ADR-0048): raw candidates probed on demand by `side.discover`; never added to the normal side list. */
+  candidates?: () => Promise<SideTarget[]>;
+  /** Read-only handshake of a candidate id (ADR-0048); undefined when unreachable. Default: the built-in read-only probe. */
+  handshake?: (id: string) => Promise<SideHandshakeResult | undefined>;
+  /** This Hub's machine fingerprint for Self filtering; default: digest of the Hub's own platform, hostname and machine id. */
+  selfFingerprint?: () => Promise<string | undefined>;
   key?: () => string;
   /** Longest a check may take (default 30 s: a stopped WSL distro boots). */
   checkMs?: number;
   /** Label of this daemon's own side (default "Windows"). */
   localLabel?: string;
+  /** This Hub's own hostname, shown as a hint next to the local entry (`SideInfo.hostname`). */
+  localHostname?: string;
   /** This daemon's own machine facts (platform, HOME, canonical roots) for the Filesystem tab / HOME Terminal (ADR 0015). */
   localMachine?: MachineInfo;
   /** Dynamic sides (Docker containers), called by refresh(); never rejects (returns [] on failure). */
   discover?: () => Promise<SideTarget[]>;
   /** A kind's own wording for a Side process that ended before or after ready (SSH: why the login or host failed); undefined: the generic message. */
   exitMessage?: (id: string, code: number | null, stderr: string) => string | undefined;
-  /** The Docker engine state found by the last discover() (`session.list` reply `docker`); undefined: unknown yet or no docker command. */
+  /** The Docker engine state found by the last discover() (Settings discovery and saved Docker Side polling); undefined: unknown yet or no docker command. */
   dockerState?: () => DockerState | undefined;
   /** Minimum ms between two discover() runs (default 5000; tests 0). */
   discoverMs?: number;
   onPush?: (p: PushPayload) => void;
   saved?: SavedSide[];
   save?: (sides: SavedSide[]) => void;
-  /** The last list of each saved side, kept across hub runs (`side-lists.json`), so its projects stay in the sidebar while it starts. */
-  cache?: { read(): Record<string, unknown>; write(c: Record<string, unknown>): void };
   /** Wait before restart 1, 2, 3 after an exit of a ready side (default 2 s, 10 s, 60 s; a 4th exit within 10 min is an error). */
   restartMs?: number[];
   /** Wait before attach try 1, 2, 3 ... of a dropped pipe; the last repeats (default 2 s, 5 s, 15 s, 30 s). */
@@ -665,12 +703,30 @@ export function createSides(opts: {
   maxLineChars?: number;
 }) {
   const sides = new Map<string, Side>(opts.targets.map((t) => [t.id, { ...t, state: "off", conns: new Map(), gits: new Map() }]));
+  const staticIds = new Set(opts.targets.map((t) => t.id));
+  /** Candidates identified as Self (ADR-0048): never listed, started or managed as a Side. */
+  const selfSides = new Set<string>();
+  /** Ids handed out by Settings discovery / ssh.add: check / start may name them before they are configured. */
+  const candidateIds = new Set<string>();
+  /** Last blocked check result per side (shown in Settings while it stays off). */
+  const blockedChecks = new Map<string, NonNullable<SideInfo["blocked"]>>();
+  /** Ids that discovery has listed (targets are known from the start): dynamic Configured Sides (Docker, SSH) stay `missing` until then. */
+  const discovered = new Set<string>(staticIds);
+  const needsDiscover = (id: string) => (kindOf(id) === "docker" || kindOf(id) === "ssh") && !!opts.discover;
   const localDirs = (opts.localDirs ?? (opts.posixLocal ? [homedir()] : [])).map((p) => posix.normalize(p).replace(/(.)\/+$/, "$1")).filter(canonical);
   const routers = new Set<Router>();
   const changeListeners = new Set<() => void>();
   const changed = () => changeListeners.forEach((l) => l());
   const runningListeners = new Set<() => void>();
   let nextConn = 1;
+  let nextDbRelay = 0;
+  /** Hub Data endpoint relays in flight per Side id (ADR-0048), keyed by the Side pipe relay id. */
+  const dbRelays = new Map<string, Map<number, DbRelayEntry>>();
+  const relaysOf = (id: string) => dbRelays.get(id) ?? dbRelays.set(id, new Map()).get(id)!;
+  const failDbRelays = (id: string, message: string) => {
+    for (const entry of dbRelays.get(id)?.values() ?? []) entry.fail(message);
+    dbRelays.delete(id);
+  };
   /** Sides with "Start with Agent Deck" on: they start again with the next daemon start (a saved ID not seen yet stays saved). */
   const saved = new Map((opts.saved ?? []).map((e) => [e.id, e]));
   const persist = () => opts.save?.([...saved.values()]);
@@ -679,8 +735,21 @@ export function createSides(opts: {
    * Sides attached at the last shutdown. Added on ready; removed when the Side ends on purpose (no Hub, mismatch, lost for good);
    * kept on Hub close, a dropped pipe and an unreachable host.
    */
-  const attached = new Set(opts.attached?.read() ?? [...saved.keys()]);
+  const attached = new Set(opts.attached?.read() ?? [...saved.keys()].filter((id) => saved.get(id)?.start !== false));
+  /** Configured Sides: static targets, saved records (including legacy ones) and attached records. Only these are listed and routable. */
+  const configured = new Set<string>([...staticIds, ...saved.keys(), ...attached]);
+  /** Makes or finds the runtime entry of a known side ID; undefined for an unknown kind. */
+  function ensure(id: string): Side | undefined {
+    const existing = sides.get(id);
+    if (existing) return existing;
+    const k = kindOf(id);
+    if (!k) return undefined;
+    const s: Side = { ...sideTarget(k, nameOf(id)), state: "off", conns: new Map(), gits: new Map() };
+    sides.set(id, s);
+    return s;
+  }
   const setAttached = (id: string, on: boolean) => {
+    if (on) configured.add(id);
     if (closing || attached.has(id) === on) return;
     on ? attached.add(id) : attached.delete(id);
     opts.attached?.write([...attached]);
@@ -701,13 +770,14 @@ export function createSides(opts: {
   /** Times of each side's exits within the last 10 minutes. */
   const exits = new Map<string, number[]>();
   /**
-   * Starts a saved side the way the hub run left it: the build it last ran (or no automatic update): only what is installed;
+   * Starts a Configured Side the way the hub run left it: the build it last ran (or no automatic update): only what is installed;
    * another build: installed from the bundle only (no npm: the side then stays off and offers Update). A failure is retried once after `retryMs`, except a setup error the side reports (it waits for Retry).
    */
   const startSaved = (id: string, retried = false) => {
     const e = saved.get(id);
     if (closing) return;
-    if (!e) {
+    const on = !!e && e.start !== false;
+    if (!on) {
       // "Start with Agent Deck" off: only a Side attached at the last shutdown is attached again; no Hub is started.
       if (attached.has(id)) start(id, "never", undefined, undefined, true).catch(() => {});
       return;
@@ -715,6 +785,8 @@ export function createSides(opts: {
     const same = (e.key !== undefined && e.key === opts.key?.()) || e.update === false;
     // "Start with Agent Deck" on is the owner's opt-in: the Side is connected and a Hub is started there when none runs (launch, not attach-only).
     start(id, same ? "never" : "needed", undefined, !same, undefined).catch((err) => {
+      // Blocked (tmux / no CLI): stays off in Settings with its reason, waits for Retry.
+      if ((err as { blocked?: boolean }).blocked) return;
       console.error(`starting ${id} failed:`, (err as Error).message);
       // A setup error is a fault the user fixes ("... then retry"): it waits for Retry. node_changed is transient: it keeps the one retry.
       const setup = (err as { setup?: string }).setup;
@@ -723,22 +795,27 @@ export function createSides(opts: {
   };
   const autoStart = (id: string) => {
     if (!(saved.has(id) || attached.has(id)) || autoTried.has(id)) return;
+    if (!sides.has(id) || (needsDiscover(id) && !discovered.has(id))) return;
     autoTried.add(id);
+    // A saved Side that needs tmux / a supported CLI stays off (blocked in Settings) until the dependency is fixed.
+    if (opts.check) {
+      void probe(id).then(
+        (c) => {
+          if (c.verdict === "blocked" && (c.reason === "tmux_missing" || c.reason === "cli_missing")) return;
+          startSaved(id);
+        },
+        () => startSaved(id),
+      );
+      return;
+    }
     startSaved(id);
   };
-  /** Last list of each saved side (projects, recent projects, sessions, worktrees). */
-  const lists = new Map<string, string>();
-  /** A list without its `lastActivity` times: only a change of this is written to the cache file. */
-  const sig = (j: string) => j.replace(/"lastActivity":\d+,?/g, "");
-  const sigs = new Map<string, string>();
-  for (const [id, l] of Object.entries(opts.cache?.read() ?? {})) if (saved.has(id)) (lists.set(id, JSON.stringify(l)), sigs.set(id, sig(JSON.stringify(l))));
-  const writeCache = () => opts.cache?.write(Object.fromEntries([...lists].map(([id, j]) => [id, JSON.parse(j)])));
   /** After an exit of a ready side: restart (`starting`) after the next wait, or false when it exited too often. */
   function scheduleRestart(s: Side) {
     const now = Date.now();
     const n = [...(exits.get(s.id) ?? []).filter((t) => now - t < 600_000), now];
     exits.set(s.id, n);
-    if (closing || !saved.has(s.id) || n.length > restartMs.length) return false;
+    if (closing || !saved.has(s.id) || saved.get(s.id)?.start === false || n.length > restartMs.length) return false;
     Object.assign(s, { state: "starting", message: undefined });
     later(s.id, restartMs[n.length - 1]!, async () => {
       // A container that is gone is not restarted: it starts when it is listed again.
@@ -754,6 +831,8 @@ export function createSides(opts: {
   const sessionSide = new Map<string, string>();
   const terminalSide = new Map<string, string>();
   const cwdSide = new Map<string, string>();
+  /** Every Side that has claimed one exact cwd: more than one owner makes path routing ambiguous (ADR 0048). */
+  const cwdOwners = new Map<string, Set<string>>();
   /** Permission and question request ID -> the side that raised it; shared by every connection, so a reconnect still answers it. Bounded; a side's entries go when it exits. */
   const requestSide = new Map<string, string>();
   /** Each side's request IDs, oldest first: the cap is per side, so a side cannot push another side's request out. */
@@ -834,7 +913,7 @@ export function createSides(opts: {
     changed();
   };
 
-  /** The remote Hub speaks no frame schema of ours: the row shows both versions (`mismatch`) and the way out. Returns the row's message. */
+  /** The Hub there speaks no frame schema of ours: the row shows both versions (`mismatch`) and the way out. Returns the row's message. */
   function setMismatch(s: Side, remoteVersion: string | undefined, remoteSchema: Schema | undefined) {
     const remoteOlder = !remoteSchema || remoteSchema[1] < SIDE_SCHEMA[0];
     s.mismatch = { local: opts.version ?? "unknown", remote: remoteVersion || "unknown", localSchema: [...SIDE_SCHEMA], ...(remoteSchema && { remoteSchema: [...remoteSchema] as [number, number] }), remoteOlder };
@@ -875,6 +954,8 @@ export function createSides(opts: {
     void (async () => {
       let downAt = Date.now();
       for (let i = 0; !closing; ) {
+        // Removed while the update runs: never attach or start it again.
+        if (s.removed || !configured.has(id)) return;
         if (s.state === "ready" && s.gen !== from) break;
         if (s.state === "ready") downAt = Date.now();
         else if (Date.now() - downAt > SIDE_GRACE_MINUTES * 60_000 + 60_000) return void fail("did not come back after the update");
@@ -889,10 +970,13 @@ export function createSides(opts: {
 
   /** `attach`: attach to the Hub that runs there only (a reconnect, a Hub start of a Side attached before); else a Hub is started there when none runs. */
   function start(id: string, setup: SideSetup = "needed", nodeNote?: string, bundleOnly?: boolean, attach?: boolean): Promise<void> {
-    const s = sides.get(id);
+    const s = selfSides.has(id) ? undefined : ensure(id);
     if (!s) return Promise.reject(new Error(`unknown side ${id}`));
     if (s.state === "ready") return Promise.resolve();
     if (s.starting) return s.starting;
+    // Starting a side (Add, Retry, an Open project pick) configures it: it stays listed in Settings, even when it fails.
+    configured.add(id);
+    delete s.removed;
     clearTimeout(timers.get(id));
     timers.delete(id);
     delete s.update;
@@ -908,6 +992,16 @@ export function createSides(opts: {
     changed();
     spans.set(s, { top: perf.span("side.start") });
     s.starting = (async () => {
+      // A Side known to be blocked (tmux / a supported CLI missing) is re-checked before installing or starting anything (ADR-0048).
+      if (!attach && opts.check && blockedChecks.has(id)) {
+        const c = await probe(id).catch(() => undefined);
+        if (c?.verdict === "blocked" && (c.reason === "tmux_missing" || c.reason === "cli_missing")) {
+          delete s.phase;
+          Object.assign(s, { state: "off", message: undefined, proc: undefined });
+          changed();
+          throw Object.assign(new Error(c.message ?? `${s.label} cannot run sessions`), { blocked: true, check: c });
+        }
+      }
       let proc: SideProcess;
       const spawning = perf.span("side.spawn", spans.get(s)?.top);
       try {
@@ -932,6 +1026,8 @@ export function createSides(opts: {
         const raw = (e as Error).message;
         const message = (raw.startsWith(s.label) ? raw : `${s.label}: ${raw}`) + fallbackNote(s);
         delete s.phase;
+        delete s.blocked;
+        blockedChecks.delete(s.id);
         Object.assign(s, { state: "error", message, proc: undefined });
         changed();
         throw new Error(message);
@@ -943,7 +1039,7 @@ export function createSides(opts: {
       let setupError: string | undefined;
       let setupCode: string | undefined;
       let setupDetail = "";
-      /** The remote Hub speaks no schema of ours (its `ready` frame, or no attach socket): no attach, no reconnect. */
+      /** The Hub there speaks no schema of ours (its `ready` frame, or no attach socket): no attach, no reconnect. */
       let mismatched = false;
       let mismatchText = "";
       let stderr = "";
@@ -991,6 +1087,9 @@ export function createSides(opts: {
           delete s.phase;
           delete s.bundle;
           delete s.fallback;
+          delete s.blocked;
+          blockedChecks.delete(s.id);
+          configured.add(s.id);
           clashed.delete(s.id);
           Object.assign(s, { state: "ready", message: undefined, killTree: f.killTree, running: undefined, startedBy: f.startedBy, machine: f.machine, gen: (s.gen ?? 0) + 1 });
           // A Hub that an attach started and that runs another build is replaced by this build once nothing runs there; a Hub the user started is never touched.
@@ -1014,14 +1113,34 @@ export function createSides(opts: {
         } else if (f.kind === "running") {
           if (s.running !== f.running) (s.running = f.running), runningListeners.forEach((l) => l());
         } else if (f.kind === "push") {
-          // A side notifies for its own sessions only (GH-279): not for one another side owns.
+          // A side notifies for its own sessions only (GH-279): not for one another side owns. The Hub stamps the source Side
+          // (ADR-0048) so notification clicks can switch to that Side and session.
           const owner = sessionSide.get(f.push.sessionId);
-          if (!owner || owner === s.id) opts.onPush?.(f.push);
-        }
-        else s.conns.get(f.c)?.(f.m);
+          if (!owner || owner === s.id) opts.onPush?.({ ...f.push, side: s.id });
+        } else if (f.kind === "db") {
+          dbRelays.get(s.id)?.get(f.r)?.frame(f);
+        } else s.conns.get(f.c)?.(f.m);
       }, opts.maxLineChars ?? MAX_SIDE_LINE_CHARS, () => console.error(`side ${s.id}: dropped a line (too long, more than ${opts.maxLineChars ?? MAX_SIDE_LINE_CHARS} chars)`));
       proc.on("exit", (code) => {
         clearInterval(s.beat);
+        if (s.removed) {
+          delete s.blocked;
+          blockedChecks.delete(s.id);
+          s.conns.clear();
+          s.running = false;
+          for (const [gid, c] of s.gits) {
+            clearTimeout(c.timer);
+            c.fail(new SideGone(`${s.label} was removed`, true));
+            s.gits.delete(gid);
+          }
+          for (const reqId of [...(requestsOf.get(s.id) ?? [])]) forgetRequest(reqId);
+          failDbRelays(s.id, `${s.label} was removed`);
+          if (s.state !== "ready") reject(Object.assign(new Error(`${s.label} was removed`), setupCode && { setup: setupCode }));
+          routers.forEach((r) => r.detach(s.id));
+          return;
+        }
+        delete s.blocked;
+        blockedChecks.delete(s.id);
         const wasReady = s.state === "ready";
         // A crashed side logs `agent-deck daemon: uncaughtException: <error>` first; Node's own fatal print ends in frames and a `Node.js vX` trailer.
         const crash = CRASH.exec(partial)?.[1] ?? crashLine;
@@ -1084,6 +1203,7 @@ export function createSides(opts: {
           s.gits.delete(gid);
         }
         for (const reqId of [...(requestsOf.get(s.id) ?? [])]) forgetRequest(reqId);
+        failDbRelays(s.id, `${s.label} stopped`);
         // A mismatch rejects with what the row says (both versions, the way out), not the setup code.
         if (!wasReady) reject(Object.assign(new Error(mismatched && !updating ? mismatchText : message), setupCode && { setup: setupCode }));
         routers.forEach((r) => r.detach(s.id));
@@ -1110,6 +1230,90 @@ export function createSides(opts: {
     };
   }
 
+  /**
+   * Streams one Hub Data endpoint TCP connection to a source on a ready Side over its pipe (ADR-0048): the Side resolves the
+   * source's actual target on every open and pipes the bytes; resolves once the Side connected, rejects otherwise.
+   */
+  function connectDatabaseRelay(id: string, sourceKey: string, client: Socket): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const s = sides.get(id);
+      if (s?.state !== "ready" || !s.proc) return reject(new Error(`${id} is not running`));
+      const r = ++nextDbRelay;
+      const relays = relaysOf(id);
+      let opened = false;
+      let settled = false;
+      let cleaned = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        clearTimeout(timer);
+        if (relays.get(r) === entry) relays.delete(r);
+        client.off("close", onClientClose);
+        client.off("error", onClientError);
+        client.off("data", onClientData);
+      };
+      const fail = (message: string) => {
+        if (cleaned) return;
+        if (!opened) write(s, { db: { r, close: 1 } });
+        cleanup();
+        if (!settled) {
+          settled = true;
+          reject(new Error(message));
+        }
+        if (!client.destroyed) client.destroy();
+      };
+      const onClientClose = () => {
+        if (cleaned) return;
+        write(s, { db: { r, close: 1 } });
+        cleanup();
+        if (!settled) {
+          settled = true;
+          reject(new Error("connection closed"));
+        }
+      };
+      const onClientError = () => onClientClose();
+      const onClientData = (chunk: Buffer | string) => {
+        if (cleaned) return;
+        const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+        for (let i = 0; i < buf.length; i += DB_RELAY_CHUNK_BYTES) write(s, { db: { r, data: buf.subarray(i, i + DB_RELAY_CHUNK_BYTES).toString("base64") } });
+      };
+      const entry: DbRelayEntry = {
+        frame: (f) => {
+          if (cleaned) return;
+          if ("ok" in f) {
+            opened = true;
+            clearTimeout(timer);
+            if (!settled) {
+              settled = true;
+              resolve();
+            }
+            return;
+          }
+          if ("error" in f) return fail(f.error || "database relay failed");
+          if ("data" in f) {
+            if (client.destroyed) return;
+            const buf = Buffer.from(f.data, "base64");
+            if (buf.length) client.write(buf);
+            return;
+          }
+          if ("close" in f) {
+            cleanup();
+            if (!client.destroyed) client.destroy();
+          }
+        },
+        fail,
+      };
+      client.once("close", onClientClose);
+      client.once("error", onClientError);
+      client.on("data", onClientData);
+      relays.set(r, entry);
+      timer = setTimeout(() => fail("database relay open timed out"), 10_000);
+      timer.unref?.();
+      write(s, { db: { r, op: "open", sourceKey } });
+    });
+  }
+
   const exists = opts.localPathExists ?? ((p: string) => !!opts.posixLocal && existsSync(p));
   /** A local folder, whatever a side says (GH-320): a local dir or a parent of one; a folder inside a local dir that exists on the hub (GH-328); a local cwd, a parent or a sub-folder of one. */
   function localFolder(p: string): boolean {
@@ -1118,14 +1322,32 @@ export function createSides(opts: {
   /** Records that side `id` has cwd `p`; refused (false) when `p` is not canonical or is a local folder. */
   function claimCwd(id: string, p: unknown): boolean {
     if (typeof p !== "string" || !canonical(p) || localFolder(p)) return false;
+    const owners = cwdOwners.get(p) ?? new Set<string>();
+    if (owners.has(LOCAL_SIDE)) return false;
+    owners.add(id);
+    cwdOwners.set(p, owners);
     cwdSide.set(p, id);
     return true;
   }
   /** `p` is local (POSIX hub): side entries that are its parents or sub-folders go back to local. */
   function markLocal(p: unknown) {
     if (!opts.posixLocal || typeof p !== "string" || !p.startsWith("/")) return;
-    for (const [c, s] of cwdSide) if (s !== LOCAL_SIDE && (within(c, p) || within(p, c))) cwdSide.delete(c);
+    for (const [c, s] of [...cwdSide]) if (s !== LOCAL_SIDE && (within(c, p) || within(p, c))) (cwdSide.delete(c), cwdOwners.delete(c));
+    cwdOwners.set(p, new Set([LOCAL_SIDE]));
     cwdSide.set(p, LOCAL_SIDE);
+  }
+  /** Drops one Side from every cwd claim (Remove Side, Self filtering): a path another Side also claimed stays with that Side. */
+  function dropCwdOwner(id: string) {
+    for (const [p, owners] of [...cwdOwners]) {
+      if (!owners.delete(id)) continue;
+      if (owners.size === 0) cwdOwners.delete(p);
+      else if (owners.size === 1) cwdSide.set(p, [...owners][0]!);
+    }
+    for (const [c, owner] of [...cwdSide]) if (owner === id) {
+      const owners = cwdOwners.get(c);
+      if (owners?.size) cwdSide.set(c, [...owners][0]!);
+      else cwdSide.delete(c);
+    }
   }
 
   /**
@@ -1143,45 +1365,90 @@ export function createSides(opts: {
   }
 
   /**
-   * Side of a path: a Windows path is local; a POSIX path belongs to the side of the longest known cwd containing it (on a
-   * POSIX hub the local list's cwds count too: "local"), else to the only ready side. ponytail: the same POSIX path in two
-   * sides goes to the one learned last, and a bind mount at the same path on the host and in a container goes to local on a
-   * POSIX hub; carry the side in every request if that matters.
+   * Side of a path (legacy fallback when a request carries no explicit `side`): a Windows path is local; a POSIX path belongs
+   * to the side of the longest known cwd containing it, else to the side of the known cwds inside it when they all belong to one
+   * side (a repository root above a session cwd), else to the only ready side. A path claimed by more than one Side is ambiguous
+   * (`conflict`) rather than going to whichever Side was learned last; new requests carry their side explicitly (ADR 0048).
    */
-  function pathSide(p: unknown): string | undefined {
-    if (typeof p !== "string" || !p.startsWith("/")) return undefined;
-    let best: [string, string] | undefined;
-    for (const [cwd, id] of cwdSide) if (within(p, cwd) && (!best || cwd.length > best[0].length)) best = [cwd, id];
-    if (best || opts.posixLocal) return best?.[1];
+  function pathLookup(p: unknown): { side?: string; conflict: boolean } {
+    if (typeof p !== "string" || !p.startsWith("/")) return { conflict: false };
+    const ownersOf = (key: string, fallback: string) => cwdOwners.get(key) ?? new Set([fallback]);
+    let best: string | undefined;
+    let bestLen = -1;
+    for (const cwd of cwdSide.keys()) if (within(p, cwd) && cwd.length > bestLen) (best = cwd), (bestLen = cwd.length);
+    if (best !== undefined) {
+      const owners = ownersOf(best, cwdSide.get(best)!);
+      return owners.size > 1 ? { conflict: true } : { side: [...owners][0]!, conflict: false };
+    }
+    const inside = new Set<string>();
+    for (const [cwd, id] of cwdSide) {
+      if (!within(cwd, p)) continue;
+      for (const owner of ownersOf(cwd, id)) inside.add(owner);
+    }
+    if (inside.size > 1) return { conflict: true };
+    if (inside.size === 1) return { side: [...inside][0]!, conflict: false };
+    if (opts.posixLocal) return { conflict: false };
     const ready = [...sides.values()].filter((s) => s.state === "ready");
-    return ready.length === 1 ? ready[0]!.id : undefined;
+    return { side: ready.length === 1 ? ready[0]!.id : undefined, conflict: false };
+  }
+  function pathSide(p: unknown): string | undefined {
+    const r = pathLookup(p);
+    return r.conflict ? undefined : r.side;
+  }
+  function pathConflict(p: unknown): boolean {
+    return pathLookup(p).conflict;
   }
 
   /** One check per side at a time: a second request gets the running one's answer. */
   const checking = new Map<string, Promise<SideCheck>>();
+  /** Keeps the blocked reason of the last check for Settings; clears it when the check passes. */
+  function recordCheck(id: string, r: SideCheck) {
+    const s = sides.get(id);
+    const prev = blockedChecks.get(id);
+    if (r.verdict === "blocked" && r.reason) {
+      const label = s?.label ?? sideTarget(kindOf(id) ?? "wsl", nameOf(id)).label;
+      const next = { reason: r.reason, message: r.message ?? checkMessage(r.reason, label) };
+      if (prev?.reason !== next.reason || prev?.message !== next.message) {
+        blockedChecks.set(id, next);
+        if (s && s.state !== "ready") s.blocked = next;
+        changed();
+      }
+      return;
+    }
+    let diff = blockedChecks.delete(id);
+    if (s?.blocked) (delete s.blocked, (diff = true));
+    if (diff) changed();
+  }
+  /** Runs the read-only check script for `id` (no ready/starting shortcut), one at a time. */
+  function probe(id: string): Promise<SideCheck> {
+    const running = checking.get(id);
+    if (running) return running;
+    const s = sides.get(id);
+    const key = opts.key?.() ?? "";
+    const docker = isDocker(id);
+    const label = s?.label ?? sideTarget(kindOf(id) ?? "wsl", nameOf(id)).label;
+    const ms = opts.checkMs ?? 30_000;
+    let timer: ReturnType<typeof setTimeout>;
+    const timeout = new Promise<SideCheck>((resolve) => (timer = setTimeout(() => resolve(blockedCheck(key, label, "unreachable", { docker, detail: "no answer in time" })), ms)));
+    const asked = (opts.check ? opts.check(id) : Promise.resolve(blockedCheck(key, label, "check_failed", { docker, detail: "this version of Agent Deck cannot check it" }))).catch((e) => blockedCheck(key, label, "check_failed", { docker, detail: (e as Error).message }));
+    const p = Promise.race([asked, timeout]).then((r) => (recordCheck(id, r), r)).finally(() => (clearTimeout(timer), checking.delete(id)));
+    checking.set(id, p);
+    return p;
+  }
   /**
    * `side.check`: read-only. A ready side answers `running` and a starting one `starting` without running anything; otherwise
    * `opts.check` looks at it (never rejects; no answer in `checkMs`: blocked `unreachable`).
    */
   function check(id: string): Promise<SideCheck> {
-    const s = sides.get(id)!;
+    const s = sides.get(id);
     const key = opts.key?.() ?? "";
     const facts = (running: boolean): SideCheck["facts"] => ({ reachable: true, running, installed: "current" });
-    if (s.state === "ready") return Promise.resolve({ verdict: "running", key, facts: facts(true) });
-    if (s.state === "starting") return Promise.resolve({ verdict: "starting", key, facts: facts(true), ...(s.phase && { phase: s.phase }) });
-    const running = checking.get(id);
-    if (running) return running;
-    const docker = isDocker(id);
-    const ms = opts.checkMs ?? 30_000;
-    let timer: ReturnType<typeof setTimeout>;
-    const timeout = new Promise<SideCheck>((resolve) => (timer = setTimeout(() => resolve(blockedCheck(key, s.label, "unreachable", { docker, detail: "no answer in time" })), ms)));
-    const asked = (opts.check ? opts.check(id) : Promise.resolve(blockedCheck(key, s.label, "check_failed", { docker, detail: "this version of Agent Deck cannot check it" }))).catch((e) => blockedCheck(key, s.label, "check_failed", { docker, detail: (e as Error).message }));
-    const p = Promise.race([asked, timeout]).finally(() => (clearTimeout(timer), checking.delete(id)));
-    checking.set(id, p);
-    return p;
+    if (s?.state === "ready") return Promise.resolve({ verdict: "running", key, facts: facts(true) });
+    if (s?.state === "starting") return Promise.resolve({ verdict: "starting", key, facts: facts(true), ...(s.phase && { phase: s.phase }) });
+    return probe(id);
   }
 
-  for (const id of new Set([...saved.keys(), ...attached])) if (sides.has(id)) autoStart(id);
+  for (const id of new Set([...saved.keys(), ...attached])) autoStart(id);
 
   let lastDiscover = 0;
   /** IDs the last discover() listed. */
@@ -1204,16 +1471,19 @@ export function createSides(opts: {
           let diff = opts.dockerState?.() !== before;
           const ids = new Set(found.map((t) => t.id));
           listed = ids;
-          for (const t of found)
+          for (const t of found) {
+            discovered.add(t.id);
             if (!sides.has(t.id)) {
               sides.set(t.id, { ...t, state: "off", conns: new Map(), gits: new Map() });
-              dynamic.add(t.id);
               diff = true;
             }
+            if (!staticIds.has(t.id)) dynamic.add(t.id);
+          }
           for (const id of dynamic)
             if (!ids.has(id) && sides.get(id)?.state === "off") {
               sides.delete(id);
               dynamic.delete(id);
+              discovered.delete(id);
               autoTried.delete(id);
               diff = true;
             }
@@ -1228,55 +1498,183 @@ export function createSides(opts: {
   // A saved Docker side that is not running starts when its container runs again, without a browser asking for a list.
   const poll = opts.discover
     ? setInterval(() => {
-        if ([...saved.keys()].some((id) => isDocker(id) && !["ready", "starting"].includes(sides.get(id)?.state ?? ""))) void refresh(true);
+        if ([...saved.keys()].some((id) => saved.get(id)?.start !== false && isDocker(id) && !["ready", "starting"].includes(sides.get(id)?.state ?? ""))) void refresh(true);
       }, opts.pollMs ?? 30_000)
     : undefined;
   poll?.unref();
 
   /** The side row of a saved ID the hub does not list. */
-  const missingRow = (id: string): SideInfo => ({ id, label: sideTarget(kindOf(id) ?? "wsl", nameOf(id)).label, state: "off", missing: true, autoStart: true });
+  const missingRow = (id: string): SideInfo => {
+    const blocked = blockedChecks.get(id);
+    return { id, label: sideTarget(kindOf(id) ?? "wsl", nameOf(id)).label, state: "off", missing: true, ...(saved.has(id) && saved.get(id)?.start !== false && { autoStart: true as const }), ...(blocked && { blocked }) };
+  };
+  /** A configured Docker / SSH side that the last discovery did not list yet: shown in Settings as missing, never in normal selectors. */
+  const isMissingNow = (id: string, s: Side | undefined) => configured.has(id) && needsDiscover(id) && !discovered.has(id) && (s?.state ?? "off") === "off";
 
   return {
-    /** Every side, local first. */
-    list: (): SideInfo[] => [
-      { id: LOCAL_SIDE, label: opts.localLabel ?? "Windows", state: "ready", ...(opts.localMachine && { machine: opts.localMachine }) },
-      ...[...sides.values()].map(({ id, label, state, message, phase, bundle, fallback, nodeNote, update, updatePending, mismatch, machine }) => ({ id, label, state, ...(machine && { machine }), ...(message && { message }), ...(mismatch && { mismatch }), ...(phase && state === "starting" && { phase }), ...(bundle && state === "starting" && { bundle }), ...(fallback && (state === "starting" || state === "error" || (state === "off" && update)) && { fallback }), ...(nodeNote && state === "starting" && { nodeNote }), ...(saved.has(id) && { autoStart: true as const }), ...(updatePending && state === "ready" && { updatePending: true as const }), ...(saved.get(id)?.update === false && { autoUpdate: false as const }), ...(update && state === "off" && { update: true as const }) })),
-      ...[...saved.keys()].filter((id) => !sides.has(id)).map(missingRow),
-    ],
+    /** Configured sides only, local first. Self candidates and unconfigured discovered candidates are never listed. */
+    list: (): SideInfo[] => {
+      const rows: SideInfo[] = [];
+      for (const s of sides.values()) {
+        if (!configured.has(s.id) || selfSides.has(s.id)) continue;
+        if (isMissingNow(s.id, s)) {
+          rows.push(missingRow(s.id));
+          continue;
+        }
+        const { id, label, state, message, phase, bundle, fallback, nodeNote, update, updatePending, mismatch, machine } = s;
+        const blocked = blockedChecks.get(id);
+        rows.push({
+          id,
+          label,
+          state,
+          ...(machine && { machine }),
+          ...(message && { message }),
+          ...(mismatch && { mismatch }),
+          ...(phase && state === "starting" && { phase }),
+          ...(bundle && state === "starting" && { bundle }),
+          ...(fallback && (state === "starting" || state === "error" || (state === "off" && update)) && { fallback }),
+          ...(nodeNote && state === "starting" && { nodeNote }),
+          ...(saved.has(id) && saved.get(id)?.start !== false && { autoStart: true as const }),
+          ...(updatePending && state === "ready" && { updatePending: true as const }),
+          ...(saved.get(id)?.update === false && { autoUpdate: false as const }),
+          ...(update && state === "off" && { update: true as const }),
+          ...(blocked && state !== "ready" && { blocked }),
+        });
+      }
+      for (const id of configured) if (!sides.has(id) && !selfSides.has(id)) rows.push(missingRow(id));
+      return [{ id: LOCAL_SIDE, label: opts.localLabel ?? "Windows", state: "ready", hostname: opts.localHostname ?? osHostname(), ...(opts.localMachine && { machine: opts.localMachine }) }, ...rows];
+    },
+    /** Settings-only discovery (ADR-0048): read-only handshake; drops failures/Self, merges equal fingerprints, clears saved Self records and their Hub Data endpoints (`onSelf`). */
+    async discoverCandidates(onSelf?: (id: string) => Promise<void> | void): Promise<SideDiscoveryResult> {
+      const { candidates, selfIds } = await discoverSideCandidates({
+        sources: opts.candidates ?? (() => Promise.resolve([])),
+        handshake: opts.handshake ?? ((id: string) => handshakeCandidate(id)),
+        selfFingerprint: opts.selfFingerprint ?? (() => localFingerprint()),
+      });
+      for (const c of candidates) for (const a of c.aliases) candidateIds.add(a.id);
+      // A machine that is already a Configured Side is not a candidate to add again.
+      const visible = candidates.filter((c) => !c.aliases.some((a) => configured.has(a.id)));
+      if (selfIds.length) {
+        let dirty = false;
+        for (const id of selfIds) {
+          selfSides.add(id);
+          configured.delete(id);
+          blockedChecks.delete(id);
+          if (saved.delete(id)) dirty = true;
+          attached.delete(id);
+          clearTimeout(timers.get(id));
+          timers.delete(id);
+          const s = sides.get(id);
+          if (s) {
+            clearInterval(s.beat);
+            if (s.state === "ready" && s.proc) s.proc.kill();
+            delete s.lost;
+            delete s.updatingRemote;
+            delete s.updatePending;
+            s.conns.clear();
+            Object.assign(s, { state: "off" as const, proc: undefined, starting: undefined });
+            delete s.message;
+          }
+          dropCwdOwner(id);
+          for (const [key, owner] of [...sessionSide]) if (owner === id) sessionSide.delete(key);
+          for (const [key, owner] of [...terminalSide]) if (owner === id) terminalSide.delete(key);
+          failDbRelays(id, `${s?.label ?? id} was removed`);
+          routers.forEach((r) => r.detach(id));
+          try {
+            await onSelf?.(id);
+          } catch (e) {
+            console.error(`side ${id}: clearing Data endpoints failed: ${(e as Error).message}`);
+          }
+        }
+        opts.attached?.write([...attached]);
+        if (dirty) persist();
+        changed();
+      }
+      return { candidates: visible };
+    },
     /** "Start with Agent Deck" / "Update automatically" (side.prefs). False: no such side. Turning start on starts nothing now. */
     prefs(id: string, p: { start?: boolean; update?: boolean }): boolean {
-      if (!sides.has(id) && !saved.has(id)) return false;
+      if (selfSides.has(id) || id === LOCAL_SIDE) return false;
+      if (!(configured.has(id) || sides.has(id) || saved.has(id) || attached.has(id) || candidateIds.has(id))) return false;
       if (p.start === false) {
-        saved.delete(id);
-        // A restart waiting for its timer shows `starting`: with the timer gone the side is off.
-        const s = sides.get(id);
-        clearTimeout(timers.get(id));
-        if (timers.delete(id) && s && s.state === "starting" && !s.starting) Object.assign(s, { state: "off", message: undefined });
-        if (lists.delete(id)) (sigs.delete(id), writeCache());
-      } else if (p.start === true && !saved.has(id)) {
-        saved.set(id, { id });
+        const e = saved.get(id);
+        if (e) {
+          e.start = false;
+          // A restart waiting for its timer shows `starting`: with auto-start off the side is off until Retry.
+          const s = sides.get(id);
+          clearTimeout(timers.get(id));
+          if (timers.delete(id) && s && s.state === "starting" && !s.starting) Object.assign(s, { state: "off", message: undefined });
+        }
+      } else if (p.start === true) {
+        const e = saved.get(id);
+        if (e) delete e.start;
+        else saved.set(id, { id });
+        ensure(id);
+        configured.add(id);
         // Next hub start, not now (a listed container would start at once).
         autoTried.add(id);
       }
       const e = saved.get(id);
       if (e && p.update !== undefined) p.update ? delete e.update : (e.update = false);
-      persist();
+      if (e) persist();
       changed();
       return true;
     },
-    /** Remembers a saved side's list when it changed. */
-    remember(id: string, list: unknown) {
-      const j = JSON.stringify(list);
-      if (!saved.has(id)) return;
-      lists.set(id, j);
-      if (sigs.get(id) === sig(j)) return;
-      sigs.set(id, sig(j));
-      writeCache();
-    },
-    /** Last lists of the saved sides that are not ready. */
-    cached: (): [string, unknown][] => [...lists].filter(([id]) => saved.has(id) && sides.get(id)?.state !== "ready").map(([id, j]) => [id, JSON.parse(j)]),
     docker: () => opts.dockerState?.(),
-    has: (id: string) => sides.has(id),
+    /** A known Side by ID (configured, including an offline saved one, or discovered; never Self). UI selectors use `list()` and ready state. */
+    has: (id: string) => (sides.has(id) || configured.has(id)) && !selfSides.has(id),
+    /** Whether Settings may check / start / save / remove this Side ID (a configured Side or a discovered candidate). */
+    manageable: (id: string) => id !== LOCAL_SIDE && !selfSides.has(id) && (configured.has(id) || sides.has(id) || saved.has(id) || attached.has(id) || candidateIds.has(id)),
+    /** Removes a Configured Side from this Hub only: saved, attached, runtime connection and cache; the Side's data stays. */
+    remove(id: string): boolean {
+      if (selfSides.has(id) || id === LOCAL_SIDE) return false;
+      if (!(configured.has(id) || saved.has(id) || attached.has(id))) return false;
+      saved.delete(id);
+      attached.delete(id);
+      configured.delete(id);
+      persist();
+      opts.attached?.write([...attached]);
+      clearTimeout(timers.get(id));
+      timers.delete(id);
+      autoTried.delete(id);
+      exits.delete(id);
+      blockedChecks.delete(id);
+      const s = sides.get(id);
+      if (s) {
+        s.removed = true;
+        clearInterval(s.beat);
+        try {
+          s.proc?.kill();
+        } catch {
+          // Already gone.
+        }
+        delete s.lost;
+        delete s.updatingRemote;
+        delete s.updatePending;
+        delete s.mismatch;
+        delete s.phase;
+        delete s.bundle;
+        delete s.fallback;
+        delete s.nodeNote;
+        delete s.update;
+        delete s.blocked;
+        s.conns.clear();
+        Object.assign(s, { state: "off", proc: undefined, starting: undefined, message: undefined, running: false });
+      }
+      for (const reqId of [...(requestsOf.get(id) ?? [])]) forgetRequest(reqId);
+      failDbRelays(id, `${s?.label ?? id} was removed`);
+      requestsOf.delete(id);
+      clashed.delete(id);
+      for (const [key, owner] of [...sessionSide]) if (owner === id) sessionSide.delete(key);
+      for (const [key, owner] of [...terminalSide]) if (owner === id) terminalSide.delete(key);
+      dropCwdOwner(id);
+      dynamic.delete(id);
+      discovered.delete(id);
+      if (!staticIds.has(id)) sides.delete(id);
+      routers.forEach((r) => r.detach(id));
+      changed();
+      return true;
+    },
     /** The Hub there was started by an attach (ADR 0023): only such a Hub gets this Hub's settings; a Hub the user started keeps its own. */
     attachStarted: (id: string) => sides.get(id)?.startedBy === "attach",
     check,
@@ -1311,12 +1709,15 @@ export function createSides(opts: {
       if (!opts.addSshHost) throw new Error("ssh is not available on this machine.");
       const a = opts.addSshHost(command, alias);
       await refresh(true);
-      return sideTarget("ssh", a).id;
+      const id = sideTarget("ssh", a).id;
+      candidateIds.add(id);
+      return id;
     },
     /** The hub can add SSH hosts, so the web shows the SSH kind with no host yet. */
     sshAvailable: !!opts.addSshHost,
     posixLocal: !!opts.posixLocal,
     open,
+    connectDatabaseRelay,
     learn,
     requestSide,
     noteRequest,
@@ -1330,6 +1731,7 @@ export function createSides(opts: {
     claimCwd,
     markLocal,
     pathSide,
+    pathConflict,
     onChange(l: () => void) {
       changeListeners.add(l);
       return () => void changeListeners.delete(l);
@@ -1347,6 +1749,7 @@ export function createSides(opts: {
       clearInterval(poll);
       timers.forEach((t) => clearTimeout(t));
       timers.clear();
+      for (const id of [...dbRelays.keys()]) failDbRelays(id, "closed");
       sides.forEach((s) => s.proc?.kill());
     },
   };
@@ -1358,12 +1761,21 @@ type Router = { attach(id: string): void; detach(id: string): void };
 /** The local daemon's answer to one message: its reply or error. */
 type LocalCall = (msg: ClientMessage) => Promise<ServerMessage>;
 
-type ListLike = { engines?: unknown[]; sessions: { id: string; cwd: string; lastActivity: number }[]; projects: string[]; recentProjects: { cwd: string; lastActivity: number }[]; worktrees?: Record<string, { path: string }[]>; origins?: Record<string, string> };
+type ListLike = {
+  sessions: { id: string; cwd: string; lastActivity: number }[];
+  projects?: string[];
+  recentProjects?: { cwd: string; lastActivity: number }[];
+  worktrees?: Record<string, { path: string }[]>;
+  origins?: Record<string, string>;
+  ids?: string[];
+  delta?: true;
+  [k: string]: unknown;
+};
 
 /**
- * Per browser connection: forwards each request to its side and merges the answers that span sides. `local` handles a
- * message in this daemon and sends to the browser; `localCall` returns the local answer instead. `isLocalSession`: this
- * daemon has the session (live or as a transcript inside its roots).
+ * Per browser connection: forwards each request to its Side. `session.list` pulls one target (the Hub's list by default or
+ * `"local"`, a Side's list by its id, ADR 0048). `local` handles a message in this daemon and sends to the browser; `localCall`
+ * returns the local answer instead. `isLocalSession`: this daemon has the session (live or as a transcript inside its roots).
  */
 export function createRouter(opts: {
   sides: Sides;
@@ -1373,30 +1785,31 @@ export function createRouter(opts: {
   local: (msg: ClientMessage) => Promise<void>;
   localCall: LocalCall;
   isLocalSession: (id: string) => Promise<boolean>;
-  /** The local IDs of the cached transcript scan: session.list claims answer from it instead of one `isLocalSession` lookup per side ID. Absent: `isLocalSession`. */
+  /** The local IDs of the cached transcript scan: a Side `session.list`'s claims answer from it instead of one `isLocalSession` lookup per side ID. Absent: `isLocalSession`. */
   localSessionIds?: () => Promise<Set<string>>;
   /** fs.media of a side's path: the hub serves it (server.ts sideMedia); `call` asks that side. Absent: refused with side_unsupported. */
   /** Longest wait for one media piece from a side (default MEDIA_PIECE_TIMEOUT_MS). */
   mediaTimeoutMs?: number;
   /** Longest wait for a side's list in the lookup of an unlisted session ID (default LOOKUP_TIMEOUT_MS); no answer: the side lists nothing. */
   lookupTimeoutMs?: number;
-  media?: (id: string, msg: Extract<ClientMessage, { type: "fs.media" }>, call: (m: ClientMessage) => Promise<ServerMessage>) => Promise<ServerMessage>;
+  /** fs.media of a side's path and Hub re-signing/proxying of tui.image / tui.transcriptMedia (server.ts sideMedia); `call` asks that side. Absent: refused with side_unsupported. */
+  media?: (id: string, msg: Extract<ClientMessage, { type: "fs.media" | "tui.image" | "tui.transcriptMedia" }>, call: (m: ClientMessage) => Promise<ServerMessage>) => Promise<ServerMessage>;
   /** artifact.preview of a side's session: the hub forwards it, issues its own URL for the side's page and streams the bytes (server.ts sidePage); `call` asks that side. Absent: refused with side_unsupported. */
   page?: (id: string, msg: ClientMessage, call: (m: ClientMessage) => Promise<ServerMessage>) => Promise<ServerMessage>;
   /** fs.openExternal / machine.openExternal of an SSH Side for a Host-local browser (ADR 0032): validates the path on the Side and opens it in the Hub machine's editor (Remote-SSH); `call` asks that Side. Absent: refused with side_unsupported. */
   remoteApp?: (id: string, msg: Extract<ClientMessage, { type: "fs.openExternal" | "machine.openExternal" }>, call: (m: ClientMessage) => Promise<ServerMessage>) => Promise<ServerMessage>;
-  /** The browser's list reply: a delta against the `since` version when the daemon holds it (server.ts listVersions, GH-767). Absent: the whole list. Only for a request with `since` (a string, empty for the first one). The lists the router asks of the sides and of the local daemon carry no `since`. */
-  encodeList?: (result: ListLike & object, since: unknown) => object;
+  /** Hub-owned Data endpoint store/relays (ADR-0048): Side `databases.*` requests get their endpoints allocated on the Hub. */
+  databaseEndpoints?: DatabasesEndpointManager;
 }) {
   const { sides, send } = opts;
   const conns = new Map<string, Conn>();
-  /** Answers of side requests the router asked itself (merged lists, fan-outs), by internal reqId. */
+  /** Answers of side requests the router asked itself (fan-outs, media pieces), by internal reqId. */
   const own = new Map<string, (m: ServerMessage) => void>();
   /** Calls waiting for a side's answer, by their hub reqId: detach settles them. */
   const pending = new Map<string, { id: string; settle: (m: ServerMessage) => void; type: string }>();
   let nextReq = 1;
   /** Requests forwarded to each side, by the browser's reqId: only a reply or error to one of these is accepted from that side (GH-279). */
-  const forwarded = new Map<string, Map<string, string>>();
+  const forwarded = new Map<string, Map<string, { type: string; sessionId?: string }>>();
   const { noteRequest, requestSide, forgetRequest } = sides;
   /**
    * A side owns a session ID only when it was told so by a reply to a request it was sent (or by its own /clear heir): never an
@@ -1426,8 +1839,84 @@ export function createRouter(opts: {
   };
   const sideConflict = (reqId: string): ServerMessage => ({ type: "error", reqId, code: "side_conflict", message: "more than one side has this session" });
   const conflict = (m: ServerMessage & { reqId?: string }): ServerMessage => ({ type: "error", reqId: m.reqId, code: "side_conflict", message: "the side named a session it does not own" });
+  /** Stamps the source Side on the event frames a Side forwards to the browser (ADR 0048). */
+  const withSide = (id: string, m: ServerMessage): ServerMessage => {
+    switch (m.type) {
+      case "reply":
+      case "error":
+      case "fs.changed":
+      case "sessions.changed":
+      case "sessions.search.result":
+      case "project.clone.progress":
+      case "terminal.output":
+      case "terminal.exit":
+      case "terminal.geometry":
+      case "tui.attach.result":
+      case "tui.state":
+      case "permission":
+      case "permission.resolved":
+      case "transcript.changed":
+      case "settings_changed":
+        return { ...m, side: id };
+      default:
+        return m;
+    }
+  };
+  /** The session a Side event belongs to (tui:<sessionId> for terminal frames), else undefined. */
+  const eventSessionId = (m: ServerMessage): string | undefined => {
+    switch (m.type) {
+      case "tui.state":
+      case "permission":
+      case "permission.resolved":
+      case "transcript.changed":
+        return m.sessionId;
+      case "terminal.output":
+      case "terminal.exit":
+      case "terminal.geometry":
+        return tuiSessionOf(m.terminalId);
+      default:
+        return undefined;
+    }
+  };
+  /** `tui.attach.result` is the special reply of a forwarded `tui.attach` (ADR 0048): validate it, clear the pending request, claim the session and stamp its Side. */
+  async function handleAttachResult(id: string, m: Extract<ServerMessage, { type: "tui.attach.result" }>): Promise<void> {
+    const reqId = typeof m.reqId === "string" && m.reqId !== "" ? m.reqId : undefined;
+    const f = forwarded.get(id);
+    const entry = reqId ? f?.get(reqId) : undefined;
+    if (!reqId || !f || !entry) return;
+    f.delete(reqId);
+    const bad = (message: string) => send({ type: "error", reqId, code: "bad_side_reply", message });
+    if (entry.type !== "tui.attach") return bad("the Side sent an attach result for another request");
+    const okShape =
+      typeof m.sessionId === "string" &&
+      m.sessionId.length > 0 &&
+      typeof m.terminalId === "string" &&
+      m.terminalId === tuiTerminalId(m.sessionId) &&
+      typeof m.scrollback === "string" &&
+      Number.isInteger(m.cols) &&
+      m.cols >= 1 &&
+      m.cols <= 1000 &&
+      Number.isInteger(m.rows) &&
+      m.rows >= 1 &&
+      m.rows <= 1000;
+    if (!okShape || (entry.sessionId !== undefined && entry.sessionId !== m.sessionId)) return bad("the Side sent an unusable attach reply");
+    if (!(await claimSession(id, m.sessionId))) return send(conflict(m));
+    send({ ...m, side: id });
+  }
+  /** A forwarded Side terminal reply names its Side on each TerminalInfo (ADR 0048). */
+  const stampTerminalReply = (id: string, kind: string, m: Extract<ServerMessage, { type: "reply" }>): ServerMessage => {
+    if (kind !== "terminal.create" && kind !== "terminal.list") return m;
+    const r = m.result as { terminal?: unknown; terminals?: unknown } | null;
+    if (!r || typeof r !== "object") return m;
+    const withSide = (t: unknown) => (t && typeof t === "object" && !Array.isArray(t) ? { ...(t as object), side: id } : t);
+    const terminal = Object.hasOwn(r, "terminal") ? withSide(r.terminal) : undefined;
+    const terminals = Array.isArray(r.terminals) ? r.terminals.map(withSide) : undefined;
+    if (terminal === undefined && terminals === undefined) return m;
+    return { ...m, result: { ...r, ...(terminal !== undefined && { terminal }), ...(terminals !== undefined && { terminals }) } };
+  };
   /** One message of side `id`, after the ones before it (a claim may wait for the local check). */
   const onSide = async (id: string, m: ServerMessage) => {
+    if (m.type === "tui.attach.result") return handleAttachResult(id, m);
     if (m.type === "reply" || m.type === "error" || isStreamed(m)) {
       const reqId = m.reqId;
       let kind = "";
@@ -1443,18 +1932,28 @@ export function createRouter(opts: {
       if (!(m.type === "error" && !reqId)) {
         const f = forwarded.get(id);
         if (!reqId || !f?.has(reqId)) return;
-        kind = f.get(reqId)!;
+        kind = f.get(reqId)!.type;
         // A search streams results before its reply.
         if (!isStreamed(m)) f.delete(reqId);
       }
-      if (m.type === "reply" && !(await noteReply(id, m, kind))) return send(conflict(m));
-      return send(m);
+      if (m.type === "reply") {
+        if (!(await noteReply(id, m, kind))) return send(conflict(m));
+        return send(withSide(id, stampTerminalReply(id, kind, m)));
+      }
+      return send(withSide(id, m));
     }
     // The browser's connection has the Hub's identity and epoch (GH-771); a side's hello would replace it.
     if (m.type === "daemon_hello") return;
+    // Events of one Side never apply to a session another Side owns (or one no Side owns because it is contested).
+    const sessionId = eventSessionId(m);
+    if (sessionId && sides.contested.has(sessionId)) return;
+    const owner = sessionId ? sides.sessionSide.get(sessionId) : undefined;
+    if (owner && owner !== id) return;
     // A side deletes its own sessions from the list only.
-    if (m.type === "sessions.changed" && m.deleted !== undefined && sides.sessionSide.get(m.deleted) !== id) return send({ type: "sessions.changed" });
-    send(m);
+    if (m.type === "sessions.changed" && m.deleted !== undefined && sides.sessionSide.get(m.deleted) !== id) return send({ type: "sessions.changed", side: id });
+    // A shell terminal's exit ends its ownership entry (TUI `tui:` terminals resolve by session ownership instead).
+    if (m.type === "terminal.exit" && tuiSessionOf(m.terminalId) === undefined && sides.terminalSide.get(m.terminalId) === id) sides.terminalSide.delete(m.terminalId);
+    send(withSide(id, m));
   };
   const router: Router = {
     attach(id) {
@@ -1497,6 +1996,54 @@ export function createRouter(opts: {
       c.send({ ...msg, reqId } as ClientMessage);
     });
   const call = (id: string, msg: ClientMessage) => (id === LOCAL_SIDE ? opts.localCall(msg) : sideCall(id, msg));
+
+  /** `databases.*` on a Side (ADR-0048): the Side returns its raw sources/descriptor/Project scope; the Hub allocates/listens the Data endpoint and relays bytes through the Side pipe. */
+  async function sideDatabases(id: string, msg: Msg): Promise<void> {
+    const manager = opts.databaseEndpoints;
+    if (!manager) return send({ type: "error", reqId: msg.reqId, code: "side_unsupported", message: "Databases are not available for Sides" });
+    const { side: _side, ...rest } = msg;
+    const reply = await sideCall(id, rest as ClientMessage);
+    if (reply.type !== "reply") return send(reply.type === "error" ? { ...reply, reqId: msg.reqId } : reply);
+    const bad = () => send({ type: "error", reqId: msg.reqId, code: "bad_side_reply", message: "the Side sent an unusable databases reply" });
+    const fail = (error: unknown) => {
+      if (error instanceof EndpointStoreError) return send({ type: "error", reqId: msg.reqId, code: error.code, message: error.message });
+      send({ type: "error", reqId: msg.reqId, code: "endpoint_allocation_failed", message: error instanceof Error ? error.message : String(error) });
+    };
+    if (msg.type === "databases.list") {
+      const parsed = parseSideDatabasesList(reply.result);
+      if (!parsed) return bad();
+      const sources = [...parsed.machine.sources, ...parsed.projects.sources];
+      try {
+        const result = await manager.listResult({ machine: parsed.machine, projects: parsed.projects }, sources, { side: id, projectCwds: parsed.projectCwds });
+        return send({ type: "reply", reqId: msg.reqId, result });
+      } catch (error) {
+        return fail(error);
+      }
+    }
+    if (msg.type === "databases.connection") {
+      const sourceKey = typeof msg.sourceKey === "string" ? msg.sourceKey : "";
+      const parsed = parseSideDatabasesConnection(reply.result);
+      if (!parsed || (parsed.source && parsed.source.key !== sourceKey)) return bad();
+      const descriptor = parsed.descriptor ?? { sourceKey, kind: "other" as const, host: "", port: 0 };
+      try {
+        const result = await manager.connection(sourceKey, parsed.source ?? undefined, descriptor, msg.includePassword === true, { side: id, projectCwds: parsed.projectCwds });
+        return send({ type: "reply", reqId: msg.reqId, result });
+      } catch (error) {
+        return fail(error);
+      }
+    }
+    if (msg.type === "databases.forget") {
+      const sourceKey = typeof msg.sourceKey === "string" ? msg.sourceKey : "";
+      const parsed = parseSideDatabasesForget(reply.result);
+      if (!parsed) return bad();
+      try {
+        const result = await manager.forget(sourceKey, parsed.known, { side: id, projectCwds: parsed.projectCwds });
+        return send({ type: "reply", reqId: msg.reqId, result });
+      } catch (error) {
+        return fail(error);
+      }
+    }
+  }
 
   /** A cross-Side Filesystem copy (ADR 0015): the source is walked and streamed through the Hub; the destination is created
    *  only after every entry has been validated, and a failed copy removes what this call created, never an existing target. */
@@ -1614,8 +2161,9 @@ export function createRouter(opts: {
 
   const forward = (id: string, msg: ClientMessage) => {
     const c = conns.get(id);
-    if (!c) return send({ type: "error", reqId: msg.reqId, code: "side_not_ready", message: `${sides.list().find((s) => s.id === id)?.label ?? id} is not running. Open it in the project picker to start it.` });
-    forwarded.get(id)?.set(msg.reqId, msg.type);
+    if (!c) return send({ type: "error", reqId: msg.reqId, code: "side_not_ready", message: `${sides.list().find((s) => s.id === id)?.label ?? id} is not running. Start it in Settings › Sides.` });
+    const sessionId = typeof (msg as { sessionId?: unknown }).sessionId === "string" ? (msg as { sessionId: string }).sessionId : undefined;
+    forwarded.get(id)?.set(msg.reqId, { type: msg.type, ...(sessionId !== undefined && { sessionId }) });
     c.send(msg);
   };
   const all = () => [LOCAL_SIDE, ...conns.keys()];
@@ -1639,31 +2187,51 @@ export function createRouter(opts: {
   }
 
   /**
-   * Session rows of each side's list that the side may own (GH-279, GH-321): an unowned ID two or more sides list in one round is
-   * contested; local and foreign IDs are left out. A side that fails its list leaves it out; its state shows in `sides`.
+   * A Side's `session.list` reply: claims each listed Session ID into the ownership table (local IDs first, contested rules
+   * kept), leaves out rows the Side does not own, and learns the Side's cwds for legacy path routing.
    */
-  async function claimListed(answers: (readonly [string, ServerMessage])[], localIds: Set<string>): Promise<Map<string, ListLike>> {
-    // The scan starts on the first ID that needs a check, once: a list whose side IDs are all claimed already does not scan.
+  async function claimSideList(id: string, m: Extract<ServerMessage, { type: "reply" }>): Promise<Extract<ServerMessage, { type: "reply" }>> {
+    const r = m.result as ListLike | null;
+    if (!r || typeof r !== "object" || !Array.isArray(r.sessions)) return m;
+    // The scan starts on the first ID that needs a check, once (GH-328, GH-767): cached local transcript IDs.
     let scan: Promise<Set<string> | undefined> | undefined;
     const isLocal = async (sid: string) => {
       if (!opts.localSessionIds) return opts.isLocalSession(sid);
       const ids = await (scan ??= opts.localSessionIds().catch(() => undefined));
       return ids ? ids.has(sid) : opts.isLocalSession(sid);
     };
-    const valid = answers.filter((x): x is readonly [string, Extract<ServerMessage, { type: "reply" }>] => x[1].type === "reply" && Array.isArray((x[1].result as ListLike | null)?.sessions));
-    const listedBy = new Map<string, string[]>();
-    for (const [id, a] of valid) for (const sid of new Set((a.result as ListLike).sessions.map((s) => s.id))) if (!localIds.has(sid) && !sides.sessionSide.has(sid)) listedBy.set(sid, [...(listedBy.get(sid) ?? []), id]);
-    // A local ID is never contested (a shared ~/.claude): each side's row is left out as a clash below (GH-328).
-    for (const [sid, ids] of listedBy) if (ids.length > 1 && !(await isLocal(sid))) sides.contest(sid, ids);
-    const out = new Map<string, ListLike>();
-    for (const [id, a] of valid) {
-      const r = a.result as ListLike;
-      // A side lists its own sessions only: not an ID the local daemon lists or has, nor one of another side.
-      const owned = await Promise.all(r.sessions.map(async (s) => (localIds.has(s.id) ? (sides.clash(id, s.id), false) : await claimSession(id, s.id, isLocal))));
-      r.sessions = r.sessions.filter((_, i) => owned[i]);
-      out.set(id, r);
+    const dropped = new Set<string>();
+    const sessions: ListLike["sessions"] = [];
+    for (const s of r.sessions) {
+      if (!s || typeof s !== "object" || typeof s.id !== "string") {
+        sessions.push(s);
+        continue;
+      }
+      if (await isLocal(s.id)) {
+        sides.clash(id, s.id);
+        dropped.add(s.id);
+        continue;
+      }
+      if (!(await claimSession(id, s.id, async () => false))) {
+        dropped.add(s.id);
+        continue;
+      }
+      sessions.push(s);
     }
-    return out;
+    for (const s of sessions) if (typeof s.cwd === "string") sides.claimCwd(id, s.cwd);
+    for (const p of r.projects ?? []) sides.claimCwd(id, p);
+    for (const p of (r.recentProjects ?? []).map((x) => x?.cwd)) sides.claimCwd(id, p);
+    for (const list of Object.values(r.worktrees ?? {})) for (const w of list ?? []) sides.claimCwd(id, w?.path);
+    const out: ListLike = { ...r, ...(dropped.size ? { sessions } : {}) };
+    // A delta names every listed Session ID: keep only the ones this Side owns (a dropped / clashing / contested ID never enters the page's base).
+    if (Array.isArray(r.ids)) out.ids = r.ids.filter((x) => typeof x !== "string" || (!dropped.has(x) && sides.sessionSide.get(x) === id));
+    return { ...m, result: out };
+  }
+  /** Marks the Hub's own listed cwds local (GH-320): a Side never claims them or a parent / sub-folder. */
+  function markLocalList(result: unknown): void {
+    const l = result as ListLike | null;
+    if (!l || typeof l !== "object") return;
+    for (const p of [...(l.sessions ?? []).map((s) => s?.cwd), ...(l.projects ?? []), ...(l.recentProjects ?? []).map((x) => x?.cwd), ...Object.values(l.worktrees ?? {}).flatMap((w) => (w ?? []).map((x) => x?.path))]) sides.markLocal(p);
   }
   /** Session IDs side `id` has: `session.ids`; an older side without it: the IDs of its list (added projects only). None on error or timeout. */
   async function idsOf(id: string): Promise<Set<string>> {
@@ -1707,8 +2275,13 @@ export function createRouter(opts: {
         return typeof msg.sessionId === "string" ? sessionTarget(msg.sessionId) : (sides.pathSide(msg.cwd ?? msg.path) ?? LOCAL_SIDE);
       case "path":
         return sides.pathSide(msg.cwd ?? msg.path) ?? LOCAL_SIDE;
-      case "terminal":
-        return (typeof msg.terminalId === "string" ? sides.terminalSide.get(msg.terminalId) : undefined) ?? LOCAL_SIDE;
+      case "terminal": {
+        const terminalId = typeof msg.terminalId === "string" ? msg.terminalId : undefined;
+        // A TUI Session's Attach PTY (`tui:<sessionId>`) belongs to the session's Side, not to a pre-registered terminal map (ADR 0048).
+        const sessionId = tuiSessionOf(terminalId);
+        if (sessionId !== undefined) return sessionTarget(sessionId);
+        return (terminalId ? sides.terminalSide.get(terminalId) : undefined) ?? LOCAL_SIDE;
+      }
     }
   }
   /** The owner of a session ID; null when contested. */
@@ -1726,59 +2299,6 @@ export function createRouter(opts: {
     return LOCAL_SIDE;
   }
 
-  async function mergedList(msg: ClientMessage): Promise<ServerMessage> {
-    void sides.refresh();
-    // The versions are the hub's: each side and the local daemon answer the whole list.
-    const { since, ...whole } = msg as ClientMessage & { since?: unknown };
-    const answers = await Promise.all(all().map(async (id) => [id, await call(id, whole as ClientMessage)] as const));
-    const local = answers[0]![1];
-    if (local.type !== "reply") return local;
-    const merged = { ...(local.result as ListLike & object) } as ListLike & Record<string, unknown>;
-    const cwdSides: Record<string, string> = {};
-    const docker = sides.docker();
-    // A POSIX hub: local cwds are marked first, so a side never claims one of them or a parent or sub-folder (GH-320).
-    if (sides.posixLocal) {
-      const l = local.result as ListLike;
-      for (const p of [...l.sessions.map((s) => s.cwd), ...l.projects, ...l.recentProjects.map((x) => x.cwd), ...Object.values(l.worktrees ?? {}).flatMap((w) => w.map((x) => x.path))]) sides.markLocal(p);
-    }
-    // A saved side that is not ready keeps its last projects and sessions (not live) in the list, owned by that side.
-    const cached = sides.cached().filter(([id]) => !conns.has(id)) as [string, ListLike][];
-    const cachedIds = new Set(cached.map(([id]) => id));
-    const stale = cached.map(([id, l]) => [id, { type: "reply", reqId: msg.reqId, result: { ...l, sessions: l.sessions.map((s) => ({ ...s, live: false, state: "exited" })) } }] as const);
-    const lists = await claimListed([...answers.slice(1), ...stale], new Set((local.result as ListLike).sessions.map((s) => s.id)));
-    const perSide = [(local.result as ListLike).projects];
-    for (const [id, r] of lists) if (!cachedIds.has(id)) sides.remember(id, r);
-    const sideEngines: Record<string, unknown[]> = {};
-    for (const [id, r] of lists) {
-      if (r.engines) sideEngines[id] = r.engines;
-      for (const p of [...r.sessions.map((s) => s.cwd), ...r.projects, ...r.recentProjects.map((x) => x.cwd), ...Object.values(r.worktrees ?? {}).flatMap((w) => w.map((x) => x.path))]) if (sides.claimCwd(id, p)) cwdSides[p] = id;
-      merged.worktrees = { ...merged.worktrees, ...r.worktrees };
-      merged.origins = { ...merged.origins, ...r.origins };
-      merged.sessions = [...merged.sessions, ...r.sessions];
-      merged.projects = [...merged.projects, ...r.projects];
-      perSide.push(r.projects);
-      merged.recentProjects = [...merged.recentProjects, ...r.recentProjects];
-    }
-    // Newest activity first across sides, as each side orders its own.
-    const newest = new Map<string, number>();
-    for (const s of merged.sessions) newest.set(s.cwd, Math.max(newest.get(s.cwd) ?? 0, s.lastActivity));
-    // Each side's own order stays (it counts when a project was added, a session-less project too): a key never rises down a side's list.
-    // shortcut: session-less projects above a side's first session go first only on the local side (the router cannot see other sides' added times), #672.
-    const order = perSide.flatMap((ps, side) => {
-      let key: number | undefined;
-      return ps.map((p) => {
-        const t = newest.get(p);
-        if (t !== undefined) key = Math.min(key ?? t, t);
-        return [p, key ?? (side ? -1 : Infinity)] as const;
-      });
-    });
-    merged.projects = order.map((x, i) => [...x, i] as const).sort((a, b) => b[1] - a[1] || a[2] - b[2]).map(([p]) => p);
-    merged.sessions.sort((a, b) => b.lastActivity - a.lastActivity);
-    merged.recentProjects.sort((a, b) => b.lastActivity - a.lastActivity);
-    const result = { ...merged, sides: sides.list(), ...(docker && { docker }), ...(sides.sshAvailable && { ssh: true as const }), cwdSides, ...(Object.keys(sideEngines).length && { sideEngines }) };
-    return { type: "reply", reqId: msg.reqId, result: opts.encodeList && typeof since === "string" ? opts.encodeList(result, since) : result };
-  }
-
   type Msg = ClientMessage & Record<string, unknown>;
   /** Hub-class types the router answers itself (the rest of the `hub` class goes to `opts.local`). */
   async function settingsChange(msg: Msg) {
@@ -1788,8 +2308,13 @@ export function createRouter(opts: {
   }
   const hubOwn: { [T in ClientMessage["type"]]?: (msg: Msg) => Promise<unknown> } = {
     "side.start": async (msg) => {
-      if (typeof msg.side !== "string" || !sides.has(msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `unknown side ${String(msg.side)}` });
+      if (typeof msg.side !== "string" || !sides.manageable(msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `unknown side ${String(msg.side)}` });
       if (msg.setup !== undefined && msg.setup !== "never" && msg.setup !== "needed" && msg.setup !== "force") return send({ type: "error", reqId: msg.reqId, code: "bad_request", message: "setup must be never, needed or force" });
+      // tmux + at least one supported CLI are required to add / start a Configured Side (ADR-0048).
+      const c = await sides.check(msg.side);
+      if (c.verdict === "blocked" && (c.reason === "tmux_missing" || c.reason === "cli_missing")) {
+        return send({ type: "error", reqId: msg.reqId, code: "side_failed", message: c.message ?? (c.reason === "tmux_missing" ? "tmux is missing" : "no supported CLI is installed") });
+      }
       try {
         await sides.start(msg.side, msg.setup);
         router.attach(msg.side);
@@ -1799,7 +2324,7 @@ export function createRouter(opts: {
       }
     },
     "side.updateRemote": async (msg) => {
-      if (typeof msg.side !== "string" || !sides.has(msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `unknown side ${String(msg.side)}` });
+      if (typeof msg.side !== "string" || !sides.manageable(msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `unknown side ${String(msg.side)}` });
       try {
         await sides.updateRemote(msg.side);
         return send({ type: "reply", reqId: msg.reqId, result: {} });
@@ -1808,7 +2333,7 @@ export function createRouter(opts: {
       }
     },
     "side.prefs": async (msg) => {
-      if (typeof msg.side !== "string" || msg.side === LOCAL_SIDE || !sides.list().some((s) => s.id === msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `unknown side ${String(msg.side)}` });
+      if (typeof msg.side !== "string" || !sides.manageable(msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `unknown side ${String(msg.side)}` });
       const ok = (v: unknown) => v === undefined || typeof v === "boolean";
       // GH-1078: `graceMinutes` of an older browser is accepted and ignored (the Grace period is SIDE_GRACE_MINUTES).
       const graceOnly = msg.start === undefined && msg.update === undefined && (msg as { graceMinutes?: unknown }).graceMinutes !== undefined;
@@ -1827,19 +2352,49 @@ export function createRouter(opts: {
     },
     "side.check": async (msg) => {
       // Read-only and the hub's own: never forwarded to a side.
-      if (typeof msg.side !== "string" || !sides.has(msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `unknown side ${String(msg.side)}` });
+      if (typeof msg.side !== "string" || !sides.manageable(msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `unknown side ${String(msg.side)}` });
       return send({ type: "reply", reqId: msg.reqId, result: await sides.check(msg.side) });
+    },
+    "side.list": async (msg) => {
+      // Lightweight configured Side status for Settings and the normal UI (local first).
+      return send({ type: "reply", reqId: msg.reqId, result: { sides: sides.list() } satisfies SideListResult });
+    },
+    "side.remove": async (msg) => {
+      if (typeof msg.side !== "string" || !sides.remove(msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `unknown side ${String(msg.side)}` });
+      // Hub records of that Side include its Data endpoint mappings/relays (ADR-0048); ports stay retired, the Side's data is untouched.
+      try {
+        await opts.databaseEndpoints?.removeSide(msg.side);
+      } catch (e) {
+        // The Side is already removed from the Hub; a failed store write is logged, not returned as a failed removal.
+        console.error(`side ${msg.side}: clearing Data endpoints failed: ${(e as Error).message}`);
+      }
+      return send({ type: "reply", reqId: msg.reqId, result: {} });
+    },
+    "side.discover": async (msg) => {
+      // Settings-only (ADR-0048): never forwarded to a side and never fills the normal side list; the handshake is read-only,
+      // Self records are cleared on the Hub, including the Side's Hub Data endpoint mappings/relays (ADR-0048).
+      try {
+        return send({ type: "reply", reqId: msg.reqId, result: await sides.discoverCandidates((id) => opts.databaseEndpoints?.removeSide(id)) });
+      } catch (e) {
+        return send({ type: "error", reqId: msg.reqId, code: "side_discover_failed", message: (e as Error).message });
+      }
     },
     // A change of one Project (`settings.project`) syncs like a whole patch: each Side gets its own entries from the Hub's merged settings.
     "settings.set": settingsChange,
     "settings.project": settingsChange,
   };
 
-  /** `fanOut` class: the router splits the message over the Hub and every ready side. */
+  /** The `unknown_side` (and, with `ready`, `side_not_ready`) error of a request that names a side explicitly, or undefined when it can be served. */
+  const explicitError = (msg: Msg, side: string, ready = false): ServerMessage | undefined => {
+    if (side === LOCAL_SIDE) return undefined;
+    if (!sides.has(side)) return { type: "error", reqId: msg.reqId, code: "unknown_side", message: `no such side: ${side}` };
+    if (ready && !conns.has(side)) return { type: "error", reqId: msg.reqId, code: "side_not_ready", message: `${sides.list().find((s) => s.id === side)?.label ?? side} is not running.` };
+    return undefined;
+  };
+
+  /** `fanOut` class: the router splits `push.focus` and `fs.watch` over the Hub and every ready Side. An explicit `side` on `fs.watch` sends its paths to that Side only. */
   async function fanOut(msg: Msg) {
     switch (msg.type) {
-      case "session.list":
-        return send(await mergedList(msg));
       case "push.focus":
         // Each side suppresses pushes for the sessions shown here that it owns, and learns no other ID.
         for (const id of conns.keys()) {
@@ -1850,6 +2405,15 @@ export function createRouter(opts: {
         return opts.local(msg);
       case "fs.watch": {
         if (!Array.isArray(msg.paths)) return opts.local(msg);
+        const explicit = typeof msg.side === "string" && msg.side !== "" ? msg.side : undefined;
+        if (explicit !== undefined) {
+          const bad = explicitError(msg, explicit);
+          if (bad) return send(bad);
+          if (explicit === LOCAL_SIDE) return opts.local(msg);
+          const { side: _side, ...rest } = msg;
+          return forward(explicit, rest as ClientMessage);
+        }
+        for (const p of msg.paths as unknown[]) if (sides.pathConflict(p)) return send({ type: "error", reqId: msg.reqId, code: "side_conflict", message: "more than one side has this path" });
         const by = new Map<string, string[]>(all().map((id) => [id, []]));
         for (const p of msg.paths as unknown[]) by.get(sides.pathSide(p) ?? LOCAL_SIDE)?.push(p as string);
         const answers = await Promise.all([...by].map(([id, paths]) => call(id, { ...msg, paths } as ClientMessage)));
@@ -1876,13 +2440,22 @@ export function createRouter(opts: {
         return send(answer);
       }
       default: {
-        let id: string | null;
+        const explicitSide = typeof msg.side === "string" && msg.side !== "" ? msg.side : undefined;
         if (route.by === "explicit") {
-          if (typeof msg.side !== "string" || msg.side === "") return send({ type: "error", reqId: msg.reqId, code: "bad_request", message: "this request must name a Side explicitly" });
-          if (msg.side !== LOCAL_SIDE && !sides.has(msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `no such side: ${msg.side}` });
-          if (msg.side !== LOCAL_SIDE && !conns.has(msg.side)) return send({ type: "error", reqId: msg.reqId, code: "side_not_ready", message: `${sides.list().find((s) => s.id === msg.side)?.label ?? msg.side} is not running.` });
-          id = msg.side;
-        } else {
+          if (explicitSide === undefined) return send({ type: "error", reqId: msg.reqId, code: "bad_request", message: "this request must name a Side explicitly" });
+          const bad = explicitError(msg, explicitSide, true);
+          if (bad) return send(bad);
+        } else if (explicitSide !== undefined) {
+          // A named side is authoritative in every forwardable class: an unknown side never falls back to path or the Hub. A known but
+          // offline side reaches its route so hub-side checks can still refuse it, then forward/call answers `side_not_ready`.
+          const bad = explicitError(msg, explicitSide);
+          if (bad) return send(bad);
+        }
+        if (explicitSide === undefined && (route.by === "path" || (route.by === "sessionOrPath" && typeof msg.sessionId !== "string")) && sides.pathConflict(msg.cwd ?? msg.path))
+          return send({ type: "error", reqId: msg.reqId, code: "side_conflict", message: "more than one side has this path" });
+        let id: string | null;
+        if (route.by === "explicit") id = explicitSide!;
+        else {
           id = await target(msg, route.by);
           if (id === null) return send(sideConflict(msg.reqId));
         }
@@ -1893,6 +2466,12 @@ export function createRouter(opts: {
         if (msg.type === "machine.copy" && msg.toSide !== undefined && msg.toSide !== id)
           return send(await copyAcrossSides(msg as Extract<ClientMessage, { type: "machine.copy" }>, id, msg.toSide));
         if (id === LOCAL_SIDE) {
+          // The Hub's own list marks its cwds local at once, before a Side can claim them (GH-320); its version/delta stays the daemon's.
+          if (msg.type === "session.list") {
+            const r = await opts.localCall(msg);
+            if (r.type === "reply") markLocalList(r.result);
+            return send(r);
+          }
           // The folder the local daemon opened is local at once, before the next list (GH-320).
           if ((msg.type === "project.open" || msg.type === "project.create" || msg.type === "project.clone") && sides.posixLocal) {
             const r = await opts.localCall(msg);
@@ -1901,9 +2480,15 @@ export function createRouter(opts: {
           }
           return opts.local(msg);
         }
+        if (msg.type === "databases.list" || msg.type === "databases.connection" || msg.type === "databases.forget") return sideDatabases(id as string, msg);
         const { side: _side, ...rest } = msg;
         // `machine.*` handlers need the target Side: an explicit route injects the validated Side instead of stripping it.
         const body = route.by === "explicit" ? ({ ...rest, side: id } as ClientMessage) : (rest as ClientMessage);
+        // Per-target list (ADR 0048): ask only that Side, claim its Session IDs and return only its data.
+        if (msg.type === "session.list") {
+          const r = await sideCall(id, body);
+          return send(r.type === "reply" ? await claimSideList(id, r as Extract<ServerMessage, { type: "reply" }>) : r);
+        }
         if (msg.type === "machine.openExternal") {
           if (kindOf(id) === "ssh") {
             if (!opts.remoteApp) return send({ type: "error", reqId: msg.reqId, code: "side_unsupported", message: `Opening in an app is not available for files in ${kindName(id)}` });
@@ -1917,7 +2502,7 @@ export function createRouter(opts: {
             return send({ type: "error", reqId: msg.reqId, code: "side_unsupported", message: `Preview is not available for sessions in ${kindName(id)}` });
           case "media":
             if (!opts.media) return send({ type: "error", reqId: msg.reqId, code: "side_unsupported", message: `Preview is not available for files in ${kindName(id)}` });
-            return send(await opts.media(id, body as Extract<ClientMessage, { type: "fs.media" }>, (m) => sideCall(id, m, opts.mediaTimeoutMs ?? MEDIA_PIECE_TIMEOUT_MS)));
+            return send(await opts.media(id, body as Extract<ClientMessage, { type: "fs.media" | "tui.image" | "tui.transcriptMedia" }>, (m) => sideCall(id, m, opts.mediaTimeoutMs ?? MEDIA_PIECE_TIMEOUT_MS)));
           case "page":
             if (!opts.page) return send({ type: "error", reqId: msg.reqId, code: "side_unsupported", message: `Preview is not available for sessions in ${kindName(id)}` });
             return send(await opts.page(id, body as ClientMessage, (m) => sideCall(id, m, opts.mediaTimeoutMs ?? MEDIA_PIECE_TIMEOUT_MS)));
@@ -1985,24 +2570,114 @@ export class SideSocket extends EventEmitter {
  * writes their messages to `output`. `ready` goes into the first frame (schema range, version, build, who started this Hub).
  * `heartbeatMs`: a `{"hb":1}` frame both ways every period; no frame from the other end for 3 periods ends the pipe.
  */
-export function runSide(opts: { ready?: { schema: Schema; version: string; build?: string; startedBy?: "attach" }; input: Readable; output: Writable; accept: (ws: SideSocket, machineTrust?: boolean) => void; onEnd?: () => void; git?: GitRunner; heartbeatMs?: number; /** The attaching Hub's Grace period (`{"grace":ms}`, sent on attach). */ onGrace?: (ms: number) => void }) {
+export function runSide(opts: {
+  ready?: { schema: Schema; version: string; build?: string; startedBy?: "attach" };
+  input: Readable;
+  output: Writable;
+  accept: (ws: SideSocket, machineTrust?: boolean) => void;
+  onEnd?: () => void;
+  git?: GitRunner;
+  heartbeatMs?: number;
+  /** The attaching Hub's Grace period (`{"grace":ms}`, sent on attach). */
+  onGrace?: (ms: number) => void;
+  /** Resolves the actual target of a Data source on this Side (ADR-0048) for each relay connection; absent: the relay is unavailable. */
+  databaseTarget?: (sourceKey: string) => Promise<{ host: string; port: number } | undefined>;
+}) {
   const sockets = new Map<number, SideSocket>();
+  const sideDbRelays = new Map<number, SideRelayEntry>();
   let ended = false;
   let beat: ReturnType<typeof setInterval> | undefined;
   let seen = Date.now();
   const write = (s: string) => void (!ended && opts.output.write(s + "\n"));
+  const writeDb = (frame: object) => write(JSON.stringify({ db: frame }));
+  const handleHubDb = (db: HubDbFrame) => {
+    if (db.kind === "open") {
+      if (sideDbRelays.has(db.r)) return void writeDb({ r: db.r, error: "duplicate relay" });
+      const entry: SideRelayEntry = { closed: false, done: false, opened: false, pending: [], pendingBytes: 0 };
+      sideDbRelays.set(db.r, entry);
+      const fail = (message: string) => {
+        if (entry.done) return;
+        entry.done = true;
+        sideDbRelays.delete(db.r);
+        entry.socket?.destroy();
+        writeDb({ r: db.r, error: message });
+      };
+      if (!opts.databaseTarget) return fail("databases relay is not available");
+      void opts.databaseTarget(db.sourceKey).then(
+        (target) => {
+          if (entry.done || entry.closed) return;
+          if (!target) return fail("source unavailable");
+          const sock = connect(target.port, target.host);
+          entry.socket = sock;
+          sock.once("connect", () => {
+            if (entry.done || entry.closed) return sock.destroy();
+            entry.opened = true;
+            writeDb({ r: db.r, ok: true });
+            for (const chunk of entry.pending) sock.write(chunk);
+            entry.pending = [];
+            entry.pendingBytes = 0;
+          });
+          sock.on("data", (chunk: Buffer | string) => {
+            if (entry.done || entry.closed || !entry.opened) return;
+            const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+            for (let i = 0; i < buf.length; i += DB_RELAY_CHUNK_BYTES) writeDb({ r: db.r, data: buf.subarray(i, i + DB_RELAY_CHUNK_BYTES).toString("base64") });
+          });
+          const finish = () => {
+            if (entry.done || entry.closed) return;
+            entry.done = true;
+            sideDbRelays.delete(db.r);
+            writeDb({ r: db.r, ...(entry.opened ? { close: true } : { error: "connection failed" }) });
+          };
+          sock.once("error", finish);
+          sock.once("close", finish);
+        },
+        () => fail("source unavailable"),
+      );
+      return;
+    }
+    const entry = sideDbRelays.get(db.r);
+    if (!entry || entry.done || entry.closed) return;
+    if (db.kind === "close") {
+      entry.closed = true;
+      entry.done = true;
+      sideDbRelays.delete(db.r);
+      entry.socket?.destroy();
+      return;
+    }
+    const buf = Buffer.from(db.data, "base64");
+    if (!buf.length) return;
+    if (entry.socket && !entry.socket.destroyed && entry.opened) {
+      entry.socket.write(buf);
+      return;
+    }
+    entry.pending.push(buf);
+    entry.pendingBytes += buf.length;
+    if (entry.pendingBytes > 1_000_000) {
+      entry.closed = true;
+      entry.done = true;
+      sideDbRelays.delete(db.r);
+      entry.socket?.destroy();
+      writeDb({ r: db.r, error: "relay buffer exceeded" });
+    }
+  };
   /** The pipe is over (EOF, error or missed heartbeats): its virtual connections close like a closed browser tab; sessions and terminals live on. */
   const end = () => {
     if (ended) return;
     ended = true;
     clearInterval(beat);
     sockets.forEach((s) => s.close());
+    for (const entry of sideDbRelays.values()) {
+      entry.closed = true;
+      entry.done = true;
+      entry.socket?.destroy();
+    }
+    sideDbRelays.clear();
     opts.input.destroy();
     opts.output.end();
     opts.onEnd?.();
   };
   lines(opts.input, (line) => {
-    let f: { c?: number; o?: unknown; t?: unknown; m?: unknown; x?: unknown; g?: number; git?: GitRunOptions; hb?: unknown; grace?: unknown; hello?: unknown };
+    let f: { c?: number; o?: unknown; t?: unknown; m?: unknown; x?: unknown; g?: number; git?: GitRunOptions; hb?: unknown; grace?: unknown; hello?: unknown; db?: unknown };
     try {
       f = JSON.parse(line);
     } catch {
@@ -2024,6 +2699,11 @@ export function runSide(opts: { ready?: { schema: Schema; version: string; build
         (r) => answer({ out: r.stdout.toString("base64"), err: r.stderr }),
         (e: Error & { stdout?: Buffer; stderr?: string; code?: string | number; killed?: boolean; signal?: string }) => answer({ out: (e.stdout ?? Buffer.alloc(0)).toString("base64"), err: e.stderr ?? "", error: { message: e.message, code: e.code, killed: !!e.killed, signal: e.signal } }),
       );
+      return;
+    }
+    if (f.db !== undefined) {
+      const db = parseHubDbFrame(f.db);
+      if (db) handleHubDb(db);
       return;
     }
     if (typeof f.c !== "number") return;

@@ -26,9 +26,9 @@ describe.skipIf(process.platform === "win32")("a Hub started by an attach", () =
       expect(existsSync(sock), err).toBe(true);
       const lines: string[] = [];
       const s = connect(sock).on("data", (b) => lines.push(String(b)));
-      s.write('{"hello":{"schema":[1,1]}}\n{"grace":1}\n');
+      s.write('{"hello":{"schema":[2,2]}}\n{"grace":1}\n');
       for (let i = 0; i < 50 && !lines.join("").includes("ready"); i++) await new Promise((r) => setTimeout(r, 100));
-      expect(lines.join("")).toMatch(/"ready":true.*"schema":\[1,1\].*"startedBy":"attach"/);
+      expect(lines.join("")).toMatch(/"ready":true.*"schema":\[2,2\].*"startedBy":"attach"/);
       s.end();
       expect(await exited).toBe(0);
       expect(existsSync(sock)).toBe(false);

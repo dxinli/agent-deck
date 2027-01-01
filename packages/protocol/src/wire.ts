@@ -99,7 +99,7 @@ export type DatabaseKind = (typeof DATABASE_KINDS)[number];
 export type DatabaseSourceKind = DatabaseKind | "other";
 /** One discovered Data source. Never carries credentials. */
 export type DatabaseSource = {
-  /** Stable identity key, e.g. `host:postgres:5432`. */
+  /** Stable identity key within its target machine, e.g. `host:postgres:5432`; the same key can exist on the Hub and on a Side (Hub endpoints scope it per Side). */
   key: string;
   kind: DatabaseSourceKind;
   /** The engine name when `kind` is `other`, e.g. `kafka`. */
@@ -135,10 +135,10 @@ export type DatabaseEndpointState =
   | { status: "allocated"; port: number; host: string; address: string; active?: boolean; error?: string }
   | { status: "unavailable"; reason: "tailscale_disabled" | "unreachable" | "unsupported" | "port_exhausted" | "error"; message: string };
 
-/** One Data source's stable endpoint information in `databases.list` (never a password). */
+/** One Data source's stable endpoint information in `databases.list` (never a password); `sourceKey` is the target's source key. */
 export type DatabaseSourceEndpoint = { sourceKey: string; state: DatabaseEndpointState };
 
-/** Machine/Projects scan state plus the endpoint assignments visible on this Hub. */
+/** Machine/Projects scan state of the target (this Hub or a Side) plus the Data endpoint assignments visible for it on this Hub (`endpoints` and `tailscale` are always the Hub's; a Side never exposes its own endpoints). */
 export type DatabasesListResult = {
   machine: DatabaseScanState;
   projects: DatabaseScanState;
@@ -146,7 +146,7 @@ export type DatabasesListResult = {
   tailscale?: { enabled: boolean; hostname?: string };
 };
 
-/** Structured connection descriptor for `databases.connection`; passwords only when explicitly requested. */
+/** Structured connection descriptor for `databases.connection`; passwords only when explicitly requested. `host`/`port` are the target on the owning machine; `endpoint` is always the Hub's Data endpoint (for a Side source the Hub relays bytes through the Side pipe). */
 export type DataSourceDescriptor = {
   sourceKey: string;
   kind: DatabaseSourceKind;
@@ -175,6 +175,7 @@ export type DataEndpointErrorCode =
 /**
  * Every client message carries a `reqId`; the daemon answers with a `reply` or an `error` with the same `reqId`.
  * `side`: the side (SideInfo.id) that handles it, on a daemon with sides; without it the daemon routes by session, terminal or path.
+ * For `databases.*` absent or `"local"` is this Hub and `side: <sideId>` targets that Side's sources while the Hub still owns and listens the Data endpoint.
  * TUI-only (ADR-0011): no SDK session, prompt, permission, question, model, usage, aside, discussion, back, worker or
  * handoff messages exist.
  */
@@ -184,8 +185,12 @@ export type ClientMessage = { reqId: string; side?: string } & (
   // once: a repeat with the same key on the same session is not sent again; it gets the first one's reply or error (a retry after a lost reply). Ignored by an older daemon.
   // cold (› "Cold cache"): absent = no check. "check" (the prompt box): by the setting `sessions.coldCacheCompact` an eligible prompt is held back and the reply carries `cold` (Ask), compacts in place first (Always) or goes as is (Never, not eligible). "compact": the user picked Compact and send. "send": the user picked Send. The reply of "check"/"compact" carries `compacted` when a compact ran or was refused; a refused or failed compact never loses the prompt.
   | { type: "fs.upload"; name: string; data: string; cwd?: string; sessionId?: string; draft?: string }
-  /** Stops the running turn; a no-op while idle. */
-  | { type: "session.list"; since?: string }
+  /**
+   * The session list of one target (ADR-0048). Absent or `"local"`: this Hub's own list (structure, order, version/delta as
+   * before). `side: <sideId>`: the Hub forwards it to that Side and returns only that Side's list. A list reply carries no
+   * Hub-wide discovery fields (`side.list` answers the configured Sides).
+   */
+  | { type: "session.list"; since?: string; side?: string }
   /** Every session ID this daemon has (live, or a transcript inside its roots), added project or not; the hub's lookup of an unlisted ID (GH-328), which names no ID. Reply SessionIdsResult. */
   | { type: "session.ids" }
   /** Adds a directory inside the roots to the known projects (kept across daemon restarts). */
@@ -256,6 +261,12 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "side.updateRemote"; side: string }
   /** Read-only look at a side (nothing is installed or started; the hub answers it, a side never sees it): reply `SideCheck`, error `unknown_side`. */
   | { type: "side.check"; side: string }
+  /** Lightweight status of the configured sides (this Hub first as `local`): reply `SideListResult`. */
+  | { type: "side.list" }
+  /** Remove a Configured Side from this Hub: clears saved, attached, runtime connections and cache; the Side's daemon, sessions, projects and data stay. Labels and project overrides stay. Reply `{}`; error `unknown_side`. */
+  | { type: "side.remove"; side: string }
+  /** Settings only (ADR-0048): discover Side candidates (WSL distros on a Windows Hub, running Linux Docker containers, ssh config hosts with Include) and run the read-only Side handshake on each. Reply `SideDiscoveryResult`; handshake failures, Self and duplicate-fingerprint candidates are already filtered / merged. Nothing is installed, started or written on any machine. */
+  | { type: "side.discover" }
   /** Add SSH host: writes a `Host` block for `ssh user@host -p N [-i key] [-J jump]` to the ssh config (alias defaults to the host name). Reply `SshAddResult`; error `bad_request` with the reason (bad command, alias exists, no ssh). Broadcasts nothing: the list is read again. */
   | { type: "ssh.add"; command: string; alias?: string }
   /** "Start with Agent Deck" (`start`: the hub starts the side with itself) and "Update automatically" (`update`) of a side; reply `{}`; error `unknown_side`, `bad_request`. */
@@ -291,8 +302,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   /** Image, SVG, video or audio file (extension allowlist): a URL that serves its bytes to this connection. */
   /** Image, SVG, video or audio file (extension allowlist): a URL that serves its bytes to this connection. With `hash` (and `cwd`): the file at that commit, `path` relative to the repository top as in git.fileAt, at most 32 MiB (a gitlink path: `bad_request` "Submodule: open its repository"; `exact` applies with `hash` only). A side's file or commit is served by the hub (bytes read with media.read). `sessionId`: a file outside the roots is served too when it lies in that session's uploads folder or Claude scratchpad (markdown images). */
   | { type: "fs.media"; path: string; cwd?: string; hash?: string; exact?: true; sessionId?: string }
-  /** Bytes of a media file, or of the file at a commit (`cwd` + `hash`, as fs.media): `length` at most 1 MiB, 0 for only size, mtime and type. The hub reads a side's media with it for GET /media. Reply MediaReadResult. */
-  | { type: "media.read"; path: string; cwd?: string; hash?: string; offset: number; length: number; exact?: true; sessionId?: string }
+  /** Bytes of a media file, or of the file at a commit (`cwd` + `hash`, as fs.media): `length` at most 1 MiB, 0 for only size, mtime and type. The hub reads a side's media with it for GET /media. `nonce` (Hub to Side only): a piece behind a media nonce this connection issued (e.g. `tui.image` / `tui.transcriptMedia`). Reply MediaReadResult. */
+  | { type: "media.read"; path?: string; nonce?: string; cwd?: string; hash?: string; offset: number; length: number; exact?: true; sessionId?: string }
   /** Bytes of a preview file (the page or a supporting file `key`) of a nonce this connection got from artifact.preview; `length` at most 1 MiB, 0 for only size and mtime. Hub to side only: from a browser, `bad_request`. The side checks the file with the rules of /artifact on every piece. Reply MediaReadResult; errors `unknown_nonce`, `not_found`. */
   | { type: "preview.read"; nonce: string; key: string; offset: number; length: number }
   /** Overwrites an existing file. Fails with `conflict` when `baseMtime` is given and the disk version differs. */
@@ -329,20 +340,21 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "fs.duplicate"; path: string }
   /** Replaces this connection's watched files; each change on disk sends `fs.changed`. */
   | { type: "fs.watch"; paths: string[] }
-  /** Starts the user's shell in a PTY in `cwd` (inside the roots). It runs until closed or its shell exits, across reconnects.
+  /** Starts the user's shell in a PTY in `cwd` (inside the roots of the owning machine). It runs until closed or its shell exits, across reconnects.
    *  `login`: `true` (the legacy Claude login, sent by older clients and kept for older daemons) or a CLI id whose
-   *  adapter runs its dedicated login terminal. */
-  | { type: "terminal.create"; cwd: string; cols: number; rows: number; login?: true | CliName }
-  /** The terminals running in `cwd`, oldest first. */
-  | { type: "terminal.list"; cwd: string }
-  /** Replies the scrollback, then streams `terminal.output` to this connection. Attaching again is a no-op for the stream. */
-  | { type: "terminal.attach"; terminalId: string }
-  /** Stops streaming that terminal to this connection; it keeps running. */
-  | { type: "terminal.detach"; terminalId: string }
-  | { type: "terminal.input"; terminalId: string; data: string }
-  | { type: "terminal.resize"; terminalId: string; cols: number; rows: number }
-  /** Kills the shell. */
-  | { type: "terminal.close"; terminalId: string }
+   *  adapter runs its dedicated login terminal. `side`: the explicit owning Side or `local` (ADR-0048); absent routes by `cwd`'s folder. */
+  | { type: "terminal.create"; cwd: string; cols: number; rows: number; login?: true | CliName; side?: string }
+  /** The terminals running in `cwd` on `side` (absent: routed by folder), oldest first. */
+  | { type: "terminal.list"; cwd: string; side?: string }
+  /** Replies the scrollback, then streams `terminal.output` to this connection. Attaching again is a no-op for the stream.
+   *  `side`: the explicit owning Side or `local` (ADR-0048); absent routes by the terminal's learned owner. */
+  | { type: "terminal.attach"; terminalId: string; side?: string }
+  /** Stops streaming that terminal to this connection; it keeps running. `side`: the explicit owning Side or `local`. */
+  | { type: "terminal.detach"; terminalId: string; side?: string }
+  | { type: "terminal.input"; terminalId: string; data: string; side?: string }
+  | { type: "terminal.resize"; terminalId: string; cols: number; rows: number; side?: string }
+  /** Kills the shell. `side`: the explicit owning Side or `local`. */
+  | { type: "terminal.close"; terminalId: string; side?: string }
   /**
    * Filesystem tab and HOME Terminal (ADR 0015): whole-machine for a Host-local browser, else the Side's roots only.
    * Every `machine.*` message names its Side explicitly (`side`) and never falls back to path routing; the Hub-to-Side
@@ -366,11 +378,11 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "machine.openExternal"; path: string; with: "reveal" | "default" | EditorId | "custom" }
   /** Hub to Side only: resolves `machine.openExternal`'s target under the connection's machine policy. Reply MachineOpenExternalTargetResult; errors as `machine.read`. */
   | { type: "machine.openExternalTarget"; path: string }
-  /** Lists Hub-local Data sources for the Databases page (Machine and Projects). Never returns passwords. */
+  /** Lists Data sources of the target (this Hub or a Side) for the Databases page (Machine and Projects; ADR-0048). Absent or `side: "local"` is this Hub; `side: <sideId>` asks that Side (and fails `unknown_side` / `side_not_ready` when it cannot answer). Never returns passwords; `endpoints` and `tailscale` are always the Hub's. Reply DatabasesListResult. */
   | { type: "databases.list" }
-  /** Describes how to connect to one Data source; allocates a Data endpoint on demand. Never returns a password unless explicitly requested. */
+  /** Describes how to connect to one Data source of the target and allocates a Hub Data endpoint on demand (for a Side source the Hub relays bytes through the Side pipe). Never returns a password unless explicitly requested. Reply DataSourceDescriptorResult; errors unknown_source, source_unreachable, tailscale_disabled, endpoint_allocation_failed, port_range_exhausted, unknown_side, side_not_ready. */
   | { type: "databases.connection"; sourceKey: string; includePassword?: boolean }
-  /** Removes a Data endpoint mapping and permanently retires its port; never touches the underlying service or Project files. */
+  /** Removes a Hub Data endpoint mapping for the target's source and permanently retires its port; never touches the underlying service, a Side source or Project files. Reply DatabaseForgetResult; errors unknown_source, endpoint_allocation_failed, unknown_side, side_not_ready. */
   | { type: "databases.forget"; sourceKey: string }
   /** Bounded search inside an explicitly selected directory (never `/`, never across nested mount points or links). */
   | { type: "machine.search"; cwd: string; query: string }
@@ -387,7 +399,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "machine.terminal.resize"; terminalId: string; cols: number; rows: number }
   | { type: "machine.terminal.close"; terminalId: string }
   /** TUI Session mode (docs/architecture/sessions.md): creates a tmux-hosted CLI TUI session in `cwd` (an allowlisted
-   * root, Hub machine only). `name`: the session's label; `resume`: "new" (a fresh CLI Session ID) or omitted; "last" is
+   * root of the owning daemon: the Hub or the Side that owns `cwd`; ADR-0048). `name`: the session's label; `resume`: "new" (a fresh CLI Session ID) or omitted; "last" is
    * `bad_request` until a per-project resume choice exists. `resumeSessionId`: resume that existing transcript into the
    * new TUI Session (the Resume action of an exited external terminal conversation), refused while another live CLI holds
    * it (`session_running`), when another TUI Session owns it (`session_owned`), when the conversation was deleted
@@ -673,6 +685,8 @@ export type PushPayload = {
   silent?: boolean;
   /** Only replaces an earlier notification (a request that settled); the desktop fallback shows nothing for it. */
   replace?: boolean;
+  /** The Side that owns the session this notification is about (ADR-0048); absent for the Hub's own sessions. */
+  side?: string;
 };
 
 /** One normalized event applied to a client view (seq-ordered, idempotent). */
@@ -681,24 +695,24 @@ export type Event = { type: "event"; sessionId: string; seq: number; part: Part 
 export type PosPart = { part: Part; pos: number };
 
 export type ServerMessage =
-  | { type: "reply"; reqId: string; result: unknown }
+  | { type: "reply"; reqId: string; result: unknown; side?: string }
   /** The first message on every connection: this daemon's persistent identity (`<config dir>/daemon-id`). A side daemon's hello is not relayed by the Hub. */
   | { type: "daemon_hello"; daemonId: string; logEpoch: string }
-  /** A watched file changed on disk; `path` as given in `fs.watch`, `mtime` 0 when it was deleted. */
-  | { type: "fs.changed"; path: string; mtime: number }
-  /** Sent to every connection after a rename, delete, project open or project remove, worktree create or remove, TUI state change: refetch `session.list`; `deleted`: drop that session. */
-  | { type: "sessions.changed"; deleted?: string }
+  /** A watched file changed on disk; `path` as given in `fs.watch`, `mtime` 0 when it was deleted. `side`: the Side that forwarded it (ADR-0048); absent on the Hub's own. */
+  | { type: "fs.changed"; path: string; mtime: number; side?: string }
+  /** Sent to every connection after a rename, delete, project open or project remove, worktree create or remove, TUI state change: refetch `session.list`; `deleted`: drop that session. `side`: the Side that forwarded it (ADR-0048). */
+  | { type: "sessions.changed"; deleted?: string; side?: string }
   /** One session's hits of a running `sessions.search`; `reqId` is the search request's. */
-  | ({ type: "sessions.search.result"; reqId: string } & SessionSearchHits)
+  | ({ type: "sessions.search.result"; reqId: string; side?: string } & SessionSearchHits)
   /** Progress of a running `project.clone` (`reqId` is the clone request's): `line` is git's last progress line, `phase` and `percent` when it names them. At most 5 per second. */
-  | { type: "project.clone.progress"; reqId: string; line: string; phase?: string; percent?: number }
-  /** Output of an attached terminal. */
-  | { type: "terminal.output"; terminalId: string; data: string }
+  | { type: "project.clone.progress"; reqId: string; line: string; phase?: string; percent?: number; side?: string }
+  /** Output of an attached terminal. `side`: the Side that forwarded it (ADR-0048); absent on the Hub's own. */
+  | { type: "terminal.output"; terminalId: string; data: string; side?: string }
   /** The terminal's shell exited (or it was closed); sent to every attached connection. The terminal is gone. */
-  | { type: "terminal.exit"; terminalId: string; exitCode: number }
+  | { type: "terminal.exit"; terminalId: string; exitCode: number; side?: string }
   /** A TUI terminal's pane geometry changed (another viewer resized the Attach PTY): the live terminal.output frames are
    *  laid out at `cols` x `rows`, so every attached view resizes its terminal grid to match before writing them. */
-  | { type: "terminal.geometry"; terminalId: string; cols: number; rows: number }
+  | { type: "terminal.geometry"; terminalId: string; cols: number; rows: number; side?: string }
   /** HOME Terminal output: the per-Side `home` Shell Terminal group (`terminalId` is a HOME terminal). */
   | { type: "machine.terminal.output"; terminalId: string; data: string }
   | { type: "machine.terminal.exit"; terminalId: string; exitCode: number }
@@ -707,17 +721,17 @@ export type ServerMessage =
    *  `rows`, followed by this connection's live terminal.output frames (also laid out at `cols` x `rows`). The client
    *  must size its terminal grid to `cols` x `rows` before writing `scrollback`: the snapshot uses absolute rows with
    *  autowrap off and is truncated in any other grid. */
-  | { type: "tui.attach.result"; reqId: string; sessionId: string; terminalId: string; scrollback: string; cols: number; rows: number }
-  /** The TUI session's state (R13). `attached`: this session has subscribers now (overlay badge only); `activity`: latest hook event summary; `hooks`: hook channel health; `hookTrust`: optional first-run hook-trust flag ("pending" when the CLI waits for the user to trust its hooks). */
-  | { type: "tui.state"; sessionId: string; state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown"; hookTrust?: "pending"; error?: string }
+  | { type: "tui.attach.result"; reqId: string; sessionId: string; terminalId: string; scrollback: string; cols: number; rows: number; side?: string }
+  /** The TUI session's state (R13). `attached`: this session has subscribers now (overlay badge only); `activity`: latest hook event summary; `hooks`: hook channel health; `hookTrust`: optional first-run hook-trust flag ("pending" when the CLI waits for the user to trust its hooks). `side`: the Side that forwarded it (ADR-0048). */
+  | { type: "tui.state"; sessionId: string; state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown"; hookTrust?: "pending"; error?: string; side?: string }
   /** A Permission Card from the PermissionRequest hook: read-only display. `permission.resolved` follows with the outcome. */
-  | { type: "permission"; sessionId: string; card: PermissionCard }
+  | { type: "permission"; sessionId: string; card: PermissionCard; side?: string }
   /** The outcome of one permission request: `decision` "allow", "deny" or "timeout". Closes the matching card. */
-  | { type: "permission.resolved"; sessionId: string; cardId: string; decision: "allow" | "deny" | "timeout" }
+  | { type: "permission.resolved"; sessionId: string; cardId: string; decision: "allow" | "deny" | "timeout"; side?: string }
   /** The session's Transcript file changed on disk (mtime or a new file): a client showing a transcript timeline refetches it (DESIGN section 9). */
-  | { type: "transcript.changed"; sessionId: string }
+  | { type: "transcript.changed"; sessionId: string; side?: string }
   /** To every connection of this daemon after `settings.set`. */
-  | { type: "settings_changed"; settings: Settings; jiraToken?: boolean; jiraTokens?: string[]; claudeAccounts?: ClaudeAccountInfo[]; codexAccounts?: CodexAccountInfo[] }
+  | { type: "settings_changed"; settings: Settings; jiraToken?: boolean; jiraTokens?: string[]; claudeAccounts?: ClaudeAccountInfo[]; codexAccounts?: CodexAccountInfo[]; side?: string }
   /** On connect: this daemon runs older code than is on disk. `note` says which. */
   | { type: "daemon_stale"; note: string }
   /** GH-518: the Hub's machine slept while a session ran; to every connection when found, the last one again to each new connection. */
@@ -731,7 +745,7 @@ export type ServerMessage =
   /** The update under way, to every connection; after an install failure `update_available` is sent again. */
   | ({ type: "update_state" } & UpdateState)
   /** `size`: bytes of the file, on an fs.read refusal (binary, not_utf8, too_large). */
-  | { type: "error"; reqId?: string; code: string; message: string; size?: number };
+  | { type: "error"; reqId?: string; code: string; message: string; size?: number; side?: string };
 
 /**
  * `installing`: npm runs. `waiting`: the restart waits for `waitingFor` busy sessions (running turn, pending input or running
@@ -852,27 +866,20 @@ export type WorkListResult = {
  * `.claude/worktrees/<name>` convention (unless that project or an ancestor was removed).
  * `sessions`: only sessions of those projects and of their worktrees inside the roots.
  * `recentProjects`: cwds with sessions that are not added, newest activity first: suggestions for the Open project dialog.
+ * Per target (ADR-0048): `session.list { side }` returns only that Side's sessions, projects, worktrees, recent projects and origins (or this Hub's for absent / `local`).
+ * Hub-wide discovery (`sides`, `docker`, `ssh`) is not part of this reply; `side.list` answers the configured Sides.
  */
 export type ListResult = {
   sessions: SessionListItem[];
   projects: string[];
   recentProjects: RecentProject[];
-  /** A daemon with sides (WSL distros, Docker containers): every side, this daemon's own ("local": Windows, Linux or macOS) first. Absent: no sides. */
-  sides?: SideInfo[];
-  /**
-   * A hub with the docker command: `ok` (a running Linux container exists), `empty` (the engine runs none) or `down` (the engine does not answer).
-   * Absent: no docker command, or a daemon without this field (the Docker kind then shows only when a Docker side is listed).
-   */
-  docker?: DockerState;
-  /** A hub with the ssh command: the SSH kind shows (and Add SSH host works) even with no host in the ssh config. */
-  ssh?: true;
-  /** Side of each listed project, recent project and session cwd that is not local. */
+  /** Side of each listed project, recent project and session cwd that is not local (on a Side's own list, its Side id). Absent: the Hub's own list. */
   cwdSides?: Record<string, string>;
   /** Git worktrees of each listed project that is in a git repository, the main worktree first. */
   worktrees?: Record<string, Worktree[]>;
   /**
    * Repository of each listed project that is in a git repository with an `origin` remote: host and path of the URL, lower case, without
- * scheme, user, credentials, port and `.git` (`github.com/acme/repo`). The sidebar groups the projects with one key.
+ * scheme, user, credentials, port and `.git` (`github.com/acme/repo`).
    * Absent: no such project, or an older daemon.
    */
   origins?: Record<string, string>;
@@ -934,6 +941,8 @@ export function worktreeNameError(name: string): string | undefined {
 export type SideInfo = {
   id: string;
   label: string;
+  /** This Hub's own hostname (only the local row); tooltip / subtitle of the local entry in selectors and status. */
+  hostname?: string;
   /** The Side's own machine facts (platform, HOME, canonical roots); absent for an older Side or one not ready. */
   machine?: MachineInfo;
   /** `reconnecting`: the pipe to the Hub of the Side dropped; that Hub keeps running and this hub attaches again. */
@@ -956,19 +965,48 @@ export type SideInfo = {
   mismatch?: { local: string; remote: string; localSchema: [number, number]; remoteSchema?: [number, number]; remoteOlder: boolean };
   /** `off` and the installed agent-deck is not this build: an update is needed (Update). */
   update?: true;
-  /** A saved side the hub does not list now (a Docker container that is not running); named for Settings and the sidebar. */
+  /** A Configured Side the hub does not list now (a Docker container that is not running); named for Settings. */
   missing?: true;
+  /** A Configured Side that cannot be used until a dependency is fixed (tmux or a supported CLI missing): stays in Settings only. */
+  blocked?: { reason: SideCheckReason; message: string };
 };
+/** Reply of `side.list`: the configured sides (this Hub's own `local` row first). */
+export type SideListResult = { sides: SideInfo[] };
 /** What a starting side is doing (`SideInfo.phase`, only while `state` is `starting`). `downloading`: the hub fetches bundle parts. */
 export type SidePhase = "downloading" | "packing" | "copying" | "installing" | "starting";
-/** The Docker engine as the hub sees it (`ListResult.docker`). */
+/** One way to reach a Side candidate: a WSL distro, Linux Docker container or SSH host alias. */
+export type SideCandidateKind = "wsl" | "docker" | "ssh";
+/** How one alias of a merged Side candidate is reached. */
+export type SideCandidateAlias = { id: string; kind: SideCandidateKind; name: string; label: string };
+/**
+ * A reachable machine found by Settings › Sides (ADR-0048): the read-only Side handshake passed and its machine fingerprint differs
+ * from this Hub's (not Self). Candidates sharing a machine fingerprint are merged into one entry with switchable aliases.
+ */
+export type SideCandidate = {
+  /** Side id of the primary alias (`wsl:<distro>`, `docker:<name>`, `ssh:<alias>`). */
+  id: string;
+  kind: SideCandidateKind;
+  name: string;
+  label: string;
+  /** Every alias to this machine (the primary one first); more than one when aliases / containers share the fingerprint. */
+  aliases: SideCandidateAlias[];
+  /** Irreversible digest of the machine identity (platform, hostname and stable machine id); the raw id is never sent. */
+  fingerprint: string;
+  platform: MachinePlatform;
+  hostname: string;
+  /** A running agent-deck found by the handshake; absent when none runs there. */
+  agentDeck?: { version: string; schema?: [number, number]; compatible: boolean };
+};
+/** Reply of `side.discover`: reachable, non-Self candidates, grouped by machine fingerprint. */
+export type SideDiscoveryResult = { candidates: SideCandidate[] };
+/** The Docker engine as the hub sees it (Settings discovery and saved Docker Side polling; not part of `ListResult`). */
 export type DockerState = "ok" | "down" | "empty";
 /** `side.start` setup mode: run only what is installed, install when needed (default), install again. */
 export type SideSetup = "never" | "needed" | "force";
 /** `running`/`starting`: the side is up (nothing was run); `installed`: this build is installed, or a schema-compatible Hub runs there (can start); `install`/`update`: setup is needed; `blocked`: see `reason`. */
 export type SideCheckVerdict = "running" | "starting" | "installed" | "install" | "update" | "blocked";
 /** Why a check is blocked. */
-export type SideCheckReason = "gone" | "not_running" | "unreachable" | "no_build" | "package_unreadable" | "node_missing" | "node_old" | "build_tools_missing" | "unpack_tools_missing" | "no_writable_path" | "npm_missing" | "windows_host" | "check_failed";
+export type SideCheckReason = "gone" | "not_running" | "unreachable" | "no_build" | "package_unreadable" | "tmux_missing" | "cli_missing" | "node_missing" | "node_old" | "build_tools_missing" | "unpack_tools_missing" | "no_writable_path" | "npm_missing" | "windows_host" | "check_failed";
 export type SideCheckFacts = {
   reachable: boolean;
   running?: boolean;
@@ -993,6 +1031,10 @@ export type SideCheckFacts = {
   bundled?: boolean;
   /** A live Hub there whose frame schema overlaps ours (GH-619): a start bridges through it, nothing is installed. */
   hub?: { version: string };
+  /** tmux on the Side (version line, e.g. "tmux 3.4"); absent when missing. */
+  tmux?: string;
+  /** Supported CLIs found on the Side, by CLI id, with their version line; a missing CLI is absent. */
+  clis?: Partial<Record<CliName, string>>;
 };
 /** Reply of `ssh.add`: the new SSH Side (`ssh:<alias>`), already in the list. */
 export type SshAddResult = { side: string };
@@ -1046,8 +1088,8 @@ export const CHUNK_BYTES = 1024 * 1024;
 /** Entries below the folder (none for a file or link); `more`: the count stopped at 10 000 entries or 2 s. */
 export type FsDeleteResult = { files: number; folders: number; more?: boolean };
 /** `title`: "Terminal N", the smallest N free in its cwd (a login terminal uses its CLI's title, e.g. "Codex login"). */
-/** `login`: runs a CLI's dedicated login terminal, not a shell; kept by `terminal.list`. */
-export type TerminalInfo = { id: string; title: string; login?: true };
+/** `login`: runs a CLI's dedicated login terminal, not a shell; kept by `terminal.list`. `side`: the Side that owns it (stamped by the Hub on a forwarded Side reply, ADR-0048); absent on the Hub's own. */
+export type TerminalInfo = { id: string; title: string; login?: true; side?: string };
 export type TerminalCreateResult = { terminal: TerminalInfo };
 export type TerminalListResult = { terminals: TerminalInfo[] };
 /** `buffer`: the last output (capped), to replay into a fresh view. */

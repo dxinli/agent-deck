@@ -4,10 +4,10 @@
   import PlusIcon from "@lucide/svelte/icons/plus";
   import XIcon from "@lucide/svelte/icons/x";
   import { untrack } from "svelte";
-  import type { CliName, TerminalCreateResult, TerminalInfo, TerminalListResult } from "@agent-deck/protocol";
+  import { LOCAL_SIDE, type CliName, type TerminalCreateResult, type TerminalInfo, type TerminalListResult } from "@agent-deck/protocol";
   import type { ConnectionStatus } from "@web/client.ts";
   import { withKey } from "@web/shortcuts.ts";
-  import { inputParts, storage } from "@web/terminal-panel-model.ts";
+  import { inputParts, storage, terminalOwnerKey } from "@web/terminal-panel-model.ts";
   import IconButton from "@/chrome/tabs-bar-icon-button.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import { keymap } from "@/lib/runes/keymap.svelte";
@@ -26,6 +26,10 @@
     /** app.conn.connectionEpoch: a socket open while `status` stayed "connected" still re-syncs the list and terminals. */
     connectionEpoch?: number;
     cwd: string;
+    /** Owning Side (ADR-0048): `local` is this Hub; a Side sends its id on every terminal request. */
+    side?: string;
+    /** False while the owning Side is offline: the list request names it so the daemon answers a clear error. */
+    sideReady?: boolean;
     onEmpty: () => void;
     /** Bumped by the New terminal shortcut; each bump adds a terminal. */
     newTick?: number;
@@ -48,30 +52,48 @@
     /** Add to chat (GH-710): the selected output as a prompt block goes to the prompt box. Without it the menus have no such action. */
     onSend?: (text: string) => void;
   }
-  let { client: clientProp, status: statusProp, connectionEpoch, cwd: cwdProp, onEmpty, newTick = 0, shown = true, focusReq = 0, quiet = false, ensure = false, onEnsured, onTerminals, login, onLoginStarted, run, onRunStarted, onSend }: Props = $props();
+  let { client: clientProp, status: statusProp, connectionEpoch, cwd: cwdProp, side: sideProp = LOCAL_SIDE, sideReady = true, onEmpty, newTick = 0, shown = true, focusReq = 0, quiet = false, ensure = false, onEnsured, onTerminals, login, onLoginStarted, run, onRunStarted, onSend }: Props = $props();
 
   // A prop read through a spread (`{...p}` of the shell) tracks everything the spread reads: these deriveds notify only when the value changes (else every notice would list the shells again and re-attach every terminal).
   const client = $derived(clientProp);
   const status = $derived(statusProp);
   const cwd = $derived(cwdProp);
+  const side = $derived(sideProp || LOCAL_SIDE);
+  const wireSide = $derived(side === LOCAL_SIDE ? {} : { side });
 
   const specOf = keymap();
   let terminals = $state.raw<TerminalInfo[]>([]);
   let activeId = $state<string>();
   let error = $state<string>();
-  let shownCwd = $state(untrack(() => cwd));
-  // The list of this cwd has been answered.
+  let shownKey = $state(untrack(() => terminalOwnerKey(side, cwd)));
+  // The list of this folder on this Side has been answered.
   let loaded = $state(false);
+  let reloadTick = $state(0);
+  let reattachTick = $state(0);
   $effect.pre(() => {
-    const c = cwd;
+    const k = terminalOwnerKey(side, cwd);
     untrack(() => {
-      if (c === shownCwd) return;
-      shownCwd = c;
+      if (k === shownKey) return;
+      shownKey = k;
       loaded = false;
       terminals = [];
       error = undefined;
     });
   });
+  // The owning Side came back online: re-list and re-attach the mounted shells.
+  let prevSideReady = untrack(() => sideReady);
+  $effect(() => {
+    const ready = sideReady;
+    untrack(() => {
+      if (ready && !prevSideReady) reattachTick += 1;
+      prevSideReady = ready;
+    });
+  });
+  const retry = () => {
+    error = undefined;
+    reloadTick += 1;
+    reattachTick += 1;
+  };
   // A tab selected with a click (or a new terminal) focuses its shell; one selected with the arrow keys keeps the focus.
   const focusShell = { current: untrack(() => !quiet) };
   // Bumped by a click on the tab already selected: its shell takes the focus again.
@@ -84,8 +106,9 @@
       // The size is fixed by the view's fit right after it attaches. `login: true` is the legacy Claude wire value an
       // older daemon accepts; newer daemons also accept the CLI id.
       const login: true | CliName | undefined = asLogin === undefined ? undefined : asLogin === "claude" ? true : asLogin;
-      const { terminal } = await client.request<TerminalCreateResult>({ type: "terminal.create", cwd, cols: 80, rows: 24, ...(login !== undefined && { login }) });
-      terminals = [...terminals, terminal];
+      const { terminal } = await client.request<TerminalCreateResult>({ type: "terminal.create", cwd, cols: 80, rows: 24, ...wireSide, ...(login !== undefined && { login }) });
+      // A re-list that raced the create already has this terminal: update it in place instead of adding a duplicate tab.
+      terminals = terminals.some((t) => t.id === terminal.id) ? terminals.map((t) => (t.id === terminal.id ? terminal : t)) : [...terminals, terminal];
       activeId = terminal.id;
     } catch (e) {
       error = (e as Error).message;
@@ -145,20 +168,27 @@
     const s = status;
     connectionEpoch; // every real socket open re-reads the list, even if status never left "connected"
     const dir = cwd;
+    const sd = side;
+    sideReady; // the owning Side going offline / back online re-reads the Side's list
+    reloadTick;
     if (s !== "connected") return;
     let stale = false;
-    untrack(() =>
-      c.request<TerminalListResult>({ type: "terminal.list", cwd: dir }).then(
+    untrack(() => {
+      const key = terminalOwnerKey(sd, dir);
+      c.request<TerminalListResult>({ type: "terminal.list", cwd: dir, ...(sd !== LOCAL_SIDE && { side: sd }) }).then(
         (r) => {
           if (stale) return;
-          terminals = r.terminals;
-          const has = (id?: string) => r.terminals.some((x) => x.id === id);
-          activeId = has(activeId) ? activeId : has(storage.get(dir)) ? storage.get(dir) : r.terminals[0]?.id;
+          const items = r.terminals ?? [];
+          terminals = items;
+          const has = (id?: string) => items.some((x) => x.id === id);
+          const saved = storage.get(key);
+          activeId = has(activeId) ? activeId : has(saved) ? saved : items[0]?.id;
           loaded = true;
+          error = undefined;
         },
         (e: Error) => !stale && e.message !== "disconnected" && (error = e.message),
-      ),
-    );
+      );
+    });
     return () => void (stale = true);
   });
 
@@ -194,7 +224,7 @@
     if (!r || !l) return;
     untrack(() => {
       if (!id) return createFirst(true);
-      for (const part of inputParts(`${r.command}\r`)) client.request({ type: "terminal.input", terminalId: id, data: part }).catch((e: Error) => e.message !== "disconnected" && (error = e.message));
+      for (const part of inputParts(`${r.command}\r`)) client.request({ type: "terminal.input", terminalId: id, data: part, ...wireSide }).catch((e: Error) => e.message !== "disconnected" && (error = e.message));
       onRunStarted?.();
     });
   });
@@ -208,13 +238,14 @@
   $effect(() => {
     const id = activeId;
     const ts = terminals;
-    const dir = shownCwd;
-    if (id && ts.some((x) => x.id === id)) storage.set(dir, id);
+    const key = shownKey;
+    if (id && ts.some((x) => x.id === id)) storage.set(key, id);
   });
 
   $effect(() => {
     const c = client;
-    return c.onTerminal((m) => m.type === "terminal.exit" && untrack(() => remove(m.terminalId)));
+    const sd = side;
+    return c.onTerminal((m) => m.type === "terminal.exit" && (m.side === undefined || m.side === sd) && untrack(() => remove(m.terminalId)));
   });
 
   const focusable = $derived(terminals.some((x) => x.id === activeId) ? activeId : terminals[0]?.id);
@@ -231,7 +262,7 @@
   };
 </script>
 
-<div class="flex min-h-0 flex-1 flex-col" data-testid="terminal" data-part="terminal">
+<div class="flex min-h-0 flex-1 flex-col" data-testid="terminal" data-part="terminal" data-side={side}>
   <!-- WAI-ARIA tabs like tabs-bar: one tab in the Tab order; arrows, Home and End select and focus. -->
   <!-- OpenCode terminal-panel-v2: tabs bar 52px, tab text 14px/500. -->
   <div class="flex h-13 shrink-0 items-center gap-1 border-b px-2 font-[500] text-[14px]">
@@ -253,7 +284,7 @@
             class="size-6 [&_svg]:size-3"
             onClick={() => {
               remove(tab.id);
-              client.request({ type: "terminal.close", terminalId: tab.id }).catch(() => {});
+              client.request({ type: "terminal.close", terminalId: tab.id, ...wireSide }).catch(() => {});
             }}
           >
             <XIcon />
@@ -266,9 +297,12 @@
     </IconButton>
   </div>
   {#if error}
-    <p role="alert" class="shrink-0 border-b px-3.5 py-1 text-destructive text-xs">{error}</p>
+    <div class="flex shrink-0 items-center gap-2 border-b px-3.5 py-1 text-xs">
+      <p role="alert" class="min-w-0 flex-1 truncate text-destructive" title={error}>{error}</p>
+      <button type="button" class="shrink-0 cursor-pointer rounded border px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground" onclick={retry} data-testid="terminal-retry">{t("files.retry")}</button>
+    </div>
   {/if}
   {#each terminals as tab (tab.id)}
-    <TerminalView {client} {status} {connectionEpoch} viewKey={tab.id} id={tab.id} title={tab.title} {cwd} {onSend} active={tab.id === activeId} {focusShell} {focusTick} onInputError={(m) => (error = m)} />
+    <TerminalView {client} {status} {connectionEpoch} viewKey={tab.id} id={tab.id} title={tab.title} {cwd} {side} {reattachTick} {onSend} active={tab.id === activeId} {focusShell} {focusTick} onInputError={(m) => (error = m)} onAttachError={(m) => (error = m)} />
   {/each}
 </div>

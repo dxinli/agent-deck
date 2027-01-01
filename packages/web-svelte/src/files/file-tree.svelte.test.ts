@@ -360,6 +360,18 @@ it("a failed delete shows the alert line; Dismiss removes it", async () => {
   expect(q("tree-op-error")).toBeNull();
 });
 
+it("a Side tree names its Side on fs.list, fs.search and fs.duplicate", async () => {
+  const t = await setup({ side: "wsl:Ubuntu" }, { "fs.search": { paths: ["src/app.ts"] }, "fs.duplicate": () => ({ path: "/p/README copy.md" }) });
+  expect(sent(t, "fs.list")[0]).toEqual({ type: "fs.list", path: "/p", side: "wsl:Ubuntu" });
+  await ctxMenu(t.row("/p/README.md"));
+  menuItem("duplicate").click();
+  await settle();
+  expect(sent(t, "fs.duplicate")).toEqual([{ type: "fs.duplicate", path: "/p/README.md", side: "wsl:Ubuntu" }]);
+  await typeInto(document.querySelector<HTMLInputElement>("input[type=search]")!, "app");
+  await wait(200);
+  expect(t.request).toHaveBeenCalledWith({ type: "fs.search", cwd: "/p", query: "app", side: "wsl:Ubuntu" });
+});
+
 it("Duplicate sends fs.duplicate and focuses the copy", async () => {
   const t = await setup({}, { "fs.duplicate": () => ({ path: "/p/README copy.md" }) });
   const base = t.request.getMockImplementation()!;

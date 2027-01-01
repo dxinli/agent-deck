@@ -132,26 +132,22 @@ describe("flat Session tabs", () => {
     expect.soft(tabIds(page.el), "tabs unchanged").toEqual([ID, S2, S3]);
   });
 
-  it("a merged project across Sides keeps the Side badge and Side name on Session tabs (GH-1051)", async () => {
+  it("session tabs keep their own project name; one origin is not merged across Sides (ADR-0048)", async () => {
     const rows = [row(ID, "/r/acme", "Local one"), row(S2, "/srv/acme-code", "Remote one")];
     await remount(rows, [ID, S2], {
       hash: `#${ID}`,
       extra: {
         origins: { "/r/acme": "github.com/o/acme", "/srv/acme-code": "github.com/o/acme" },
         cwdSides: { "/srv/acme-code": "ssh:box" },
-        sides: [
-          { id: "local", label: "Local", state: "ready" },
-          { id: "ssh:box", label: "Remote box", state: "ready" },
-        ],
       },
     });
     const tab = (id: string) => page.el.querySelector<HTMLElement>(`[data-tab-id="${id}"]`)!;
-    expect(tab(ID).querySelector('[data-testid="side-badge"]')?.textContent?.replace(/\s+/g, "")).toBe("Local");
-    expect(tab(ID).querySelector('[role="tab"]')!.getAttribute("aria-label")).toBe("Local one, Local");
-    expect(tab(S2).querySelector('[data-testid="side-badge"]')?.textContent?.replace(/\s+/g, "")).toBe("SSH");
-    expect(tab(S2).querySelector('[role="tab"]')!.getAttribute("aria-label")).toBe("Remote one, Remote box");
     expect(tab(ID).title).toContain("acme");
     expect(tab(ID).title).toContain("/r/acme");
+    expect(tab(S2).title).toContain("acme-code");
+    expect(tab(S2).title).toContain("/srv/acme-code");
+    expect(tab(ID).title).not.toContain("acme-code");
+    expect(tab(S2).title).not.toContain("/r/acme");
   });
 });
 

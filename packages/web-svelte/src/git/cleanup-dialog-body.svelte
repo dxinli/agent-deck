@@ -1,7 +1,7 @@
 <script lang="ts">
   import { SvelteSet } from "svelte/reactivity";
   import { untrack } from "svelte";
-  import type { SessionListItem, SessionState, Worktree, WorktreeCachedResult, WorktreeStatusResult } from "@agent-deck/protocol";
+  import { LOCAL_SIDE, type SessionListItem, type SessionState, type Worktree, type WorktreeCachedResult, type WorktreeStatusResult } from "@agent-deck/protocol";
   import type { Request } from "@web/client.ts";
   import { cleanupCandidates, cleanupItems, confirmLabel, defaultSelection, filterRows, rowLabel, rowSafety, runCleanup, summaryText, type CleanupResult, type CleanupScope, type Filter, type Row } from "@web/cleanup.ts";
   import { trapTab } from "@web/focus-trap.ts";
@@ -11,7 +11,6 @@
   import { projectName } from "@web/tabs.ts";
   import { Button } from "@/components/ui/button";
   import { DialogBackdrop, DialogDescription, DialogPopup, DialogPortal, DialogTitle } from "@/components/ui/dialog";
-  import { SideLabel, SideState } from "@/lib/context";
   import { t } from "@/lib/runes/i18n.svelte";
   import RowItem from "./cleanup-dialog-row-item.svelte";
 
@@ -19,6 +18,7 @@
 
   type Props = {
     scope: CleanupScope;
+    side?: string;
     list: SessionListItem[];
     worktrees: Record<string, Worktree[]>;
     state: (s: SessionListItem) => SessionState;
@@ -27,7 +27,8 @@
     onDone: (result: CleanupResult) => void;
     onRemoving: (path: string, on: boolean) => void;
   };
-  let { scope, list, worktrees, state: sessionState, request, onClose, onDone, onRemoving }: Props = $props();
+  let { scope, side = LOCAL_SIDE, list, worktrees, state: sessionState, request, onClose, onDone, onRemoving }: Props = $props();
+  const scoped = <T,>(m: Request) => request<T>(side !== LOCAL_SIDE ? ({ ...m, side } as Request) : m);
 
   type WorktreeRow = Extract<Row, { kind: "worktree" }>;
   const describe = (s: CleanupScope) => (s.kind === "all" ? t("sidebar.cl.allProjects") : s.kind === "project" ? projectName(s.cwd) : s.name);
@@ -48,21 +49,17 @@
   const now = Date.now();
 
   const repos = [...new Set(cands.worktrees.map((w) => w.project))];
-  // Several Sides in scope: rows show their Side icon; a fetch line names its Side when the repositories share a name.
-  const sideInfo = SideState.get().of;
-  const sideShort = SideLabel.get();
-  const multiSide = new Set(repos.map((r) => sideInfo(r)?.id)).size > 1;
-  const repoName = (repo: string) => {
-    const name = projectName(repo);
-    const short = sideShort(repo)?.short;
-    return short && repos.filter((r) => projectName(r) === name).length > 1 ? `${name} · ${short}` : name;
-  };
+  // The cleanup scope belongs to the current sidebar target (Hub or Side, ADR-0048): all repositories are on that target.
+  const repoName = (repo: string) => projectName(repo);
   let fetches = $state<Record<string, FetchState>>({});
   let clock = $state(Date.now());
   const fetched = $derived(Object.values(fetches).some((f) => f.state === "done"));
 
   $effect(() => {
-    const ask = request;
+    const req = request;
+    const sd = side;
+    // Read request/side before untrack: a new request function (App re-render) or Side re-runs the scan with a fresh id (GH-494).
+    const ask = <T,>(m: Request) => req<T>(sd !== LOCAL_SIDE ? ({ ...m, side: sd } as Request) : m);
     return untrack(() => {
       let live = true;
       // One scan id per run of this effect: the daemon queues its statuses behind the status bar and drops them on `worktree.cancel`, and keeps a cancelled id cancelled.
@@ -134,7 +131,7 @@
     const picked = ticked;
     // Every queued worktree shows Removing… in the sidebar from the start; each row clears when its own request ends.
     for (const r of picked) onRemoving(r.path, true);
-    const marked = (msg: Parameters<typeof request>[0]) => (msg.type === "worktree.remove" ? request(msg).finally(() => onRemoving(msg.path, false)) : request(msg));
+    const marked = (msg: Parameters<typeof request>[0]) => (msg.type === "worktree.remove" ? scoped(msg).finally(() => onRemoving(msg.path, false)) : scoped(msg));
     const items = cleanupItems(picked, new Set(picked.map((r) => r.key)), { deleteBranch: new Set(deleteBranch) }, marked as never);
     const r = await runCleanup(items, (done) => (progress = done));
     result = r;
@@ -226,7 +223,6 @@
                 {#each sec.rows as r (r.key)}
                   <RowItem
                     {r}
-                    sideIcon={multiSide}
                     ids={`${id}-${r.key}`}
                     {now}
                     on={isOn(r)}

@@ -11,8 +11,10 @@
   import type { FsReadResult, GitCommit, GitLogResult, HistoryEntry, HistoryListResult } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
   import { repoOfPath } from "@web/file-tree-model.ts";
+  import { withSide } from "@web/side-client.ts";
   import type { Key } from "@web/i18n.ts";
   import { cn } from "@web/lib/utils";
+  import { LOCAL_SIDE } from "@agent-deck/protocol";
   import { relPath, repoDir } from "@web/paths.ts";
   import type { RepoList } from "@web/repo-choice.ts";
   import { POPUP } from "@web/session-action.ts";
@@ -64,13 +66,16 @@
   interface Props {
     client: Client;
     cwd: string;
+    /** The Side of the active file (ADR 0048): its requests name it explicitly. */
+    side?: string;
     path: string | undefined;
     repos?: RepoList;
     stamp: string;
     dirty: boolean;
     mtime: number | undefined;
   }
-  let { client, cwd, path, repos, stamp, dirty, mtime }: Props = $props();
+  let { client: rawClient, cwd, side = LOCAL_SIDE, path, repos, stamp, dirty, mtime }: Props = $props();
+  const client = $derived(withSide(rawClient, side));
 
   let open = $state(loadOpen());
   let filter = $state<TimelineFilter>(loadFilter());
@@ -271,5 +276,5 @@
     onCancel={() => (dialog = undefined)}
     testId="timeline-delete"
   />
-  <ViewerDialog target={compare} {client} {cwd} onClose={() => (compare = undefined)} onOpenInEditor={noop} />
+  <ViewerDialog target={compare} {client} {cwd} {side} onClose={() => (compare = undefined)} onOpenInEditor={noop} />
 </section>

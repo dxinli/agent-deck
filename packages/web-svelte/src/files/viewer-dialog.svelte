@@ -1,7 +1,9 @@
 <script lang="ts">
   // Popup viewer: a modal dialog showing a file, a diff, a plan or the Changes view opened from the timeline or the palette
   //. Esc or Close closes it; focus is trapped and returns to the control that opened it.
+  import { LOCAL_SIDE } from "@agent-deck/protocol";
   import { trapTab } from "@web/focus-trap.ts";
+  import { withSide } from "@web/side-client.ts";
   import type { RepoList } from "@web/repo-choice.ts";
   import type { SessionView } from "@web/store.ts";
   import { shownPrompt } from "@/components/app/config-dialog.svelte";
@@ -15,6 +17,8 @@
     opener?: HTMLElement | null;
     client: Client;
     cwd: string;
+    /** The Side the viewer reads from (ADR 0048); absent: Hub-local. */
+    side?: string;
     view?: SessionView;
     sessionId?: string;
     /** `git.repos` of the pane's cwd (App); see ChangesPanel. */
@@ -29,7 +33,8 @@
     onOpenInEditor: (path: string, line?: number) => void;
   }
 
-  let { target, opener, client, cwd, view, sessionId, repos, ignoreSubmodules, project, generateGap, onClose, onOpenInEditor }: Props = $props();
+  let { target, opener, client: rawClient, cwd, side = LOCAL_SIDE, view, sessionId, repos, ignoreSubmodules, project, generateGap, onClose, onOpenInEditor }: Props = $props();
+  const client = $derived(withSide(rawClient, side));
 
   // Keep the last target while the close transition runs, so the content does not vanish first; same for the opener (App clears it with the target).
   let last: PopupTarget | undefined;

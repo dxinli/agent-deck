@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { sshError } from "../src/ssh-side.ts";
 import { sideTarget } from "../src/side-kinds.ts";
 import { createSides, wslSide, type SavedSide, type SideProcess } from "../src/sides.ts";
@@ -12,7 +12,7 @@ function proc(o: { ready?: boolean; code?: number; stderr?: string } = {}): Side
   const stderr = new PassThrough();
   const exit = new EventEmitter();
   setTimeout(() => {
-    if (o.ready !== false) stdout.write('{"ready":true,"schema":[1,1],"version":"1.0.0"}\n');
+    if (o.ready !== false) stdout.write('{"ready":true,"schema":[2,2],"version":"1.0.0"}\n');
     else (stderr.write(o.stderr ?? ""), setTimeout(() => exit.emit("exit", o.code ?? 255), 5));
   }, 5);
   return { stdin: new PassThrough(), stdout, stderr, kill: () => exit.emit("exit", 0), on: (e, l) => exit.on(e, l) };
@@ -36,7 +36,7 @@ describe("SSH Side in the registry", () => {
     sides.close();
   });
 
-  it("Start with Agent Deck on: saved, and the next Hub start connects and starts a Daemon by itself; off again forgets it", async () => {
+  it("Start with Agent Deck on: saved, and the next Hub start connects and starts a Daemon by itself; off keeps it configured but never starts a Hub", async () => {
     const { sides, saves } = registry(() => proc());
     expect(sides.prefs("ssh:box", { start: true })).toBe(true);
     expect(saves.at(-1)).toEqual([{ id: "ssh:box" }]);
@@ -45,8 +45,17 @@ describe("SSH Side in the registry", () => {
     await vi_waitFor(() => row(next.sides, "ssh:box").state === "ready");
     expect(row(next.sides, "ssh:box").autoStart).toBe(true);
     next.sides.prefs("ssh:box", { start: false });
-    expect(next.saves.at(-1)).toEqual([]);
+    expect(next.saves.at(-1)).toEqual([{ id: "ssh:box", start: false }]);
+    expect(row(next.sides, "ssh:box").autoStart).toBeUndefined();
+    expect(next.sides.list().map((x) => x.id)).toContain("ssh:box");
     next.sides.close();
+    // Off again: still configured, but the next Hub start does not start or attach it by itself.
+    const spawn = vi.fn(() => proc());
+    const off = registry(spawn, [{ id: "ssh:box", start: false }]);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(spawn).not.toHaveBeenCalled();
+    expect(row(off.sides, "ssh:box").state).toBe("off");
+    off.sides.close();
   });
 
   it("ssh ending with 255 before ready ends in error with the next step; host key and unreachable too", async () => {
@@ -76,6 +85,10 @@ describe("SSH Side: Add SSH host and updates", () => {
       },
     });
     expect(await sides.addSshHost("ssh box")).toBe("ssh:box");
+    // A new host is a Settings candidate until it is added: not in the normal list yet, but manageable.
+    expect(sides.list().map((x) => x.label)).not.toContain("SSH: box");
+    expect(sides.manageable("ssh:box")).toBe(true);
+    expect(sides.prefs("ssh:box", { start: true })).toBe(true);
     expect(sides.list().map((x) => x.label)).toContain("SSH: box");
     await expect(sides.addSshHost("ssh box")).rejects.toThrow("already exists");
     sides.close();

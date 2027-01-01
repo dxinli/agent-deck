@@ -6,6 +6,7 @@
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import { untrack } from "svelte";
   import {
+    LOCAL_SIDE,
     databaseDsn,
     dbxConnectionLink,
     type DatabaseEndpointState,
@@ -23,7 +24,9 @@
   import IconButton from "@/chrome/tabs-bar-icon-button.svelte";
   import type { Client } from "./databases.types.ts";
 
-  let { client, active }: { client: Client; active: boolean } = $props();
+  let { client, active, side = LOCAL_SIDE }: { client: Client; active: boolean; side?: string } = $props();
+  // The Tool view's page-level Side selector (ADR-0048): a Side asks for that Side's sources; 本机（Hub）keeps the Hub-local request.
+  const nodeSide = $derived(side && side !== LOCAL_SIDE ? side : undefined);
 
   type Phase = "idle" | "loading" | "ready" | "error";
   let phase = $state.raw<Phase>("idle");
@@ -37,6 +40,7 @@
   let forgetTarget = $state.raw<DatabaseSource>();
   let seq = 0;
   let wasActive = false;
+  let lastSide: string | undefined;
 
   const kindLabel: Record<DatabaseSourceKind, Key> = {
     postgres: "app.databases.kind.postgres",
@@ -115,10 +119,13 @@
   };
   const mobileBrowser = isMobileBrowser();
 
-  const connectionDescriptor = async (sourceKey: string, includePassword: boolean): Promise<DataSourceDescriptor> => {
-    const result = await client.request<DataSourceDescriptorResult>(
-      includePassword ? { type: "databases.connection", sourceKey, includePassword: true } : { type: "databases.connection", sourceKey },
-    );
+  const connectionDescriptor = async (sourceKey: string, includePassword: boolean, sideKey = nodeSide): Promise<DataSourceDescriptor> => {
+    const result = await client.request<DataSourceDescriptorResult>({
+      type: "databases.connection",
+      sourceKey,
+      ...(includePassword ? { includePassword: true } : {}),
+      ...(sideKey ? { side: sideKey } : {}),
+    });
     return result.descriptor;
   };
 
@@ -136,10 +143,11 @@
 
   const copyDsn = async (source: DatabaseSource, withPassword = false) => {
     if (busy) return;
+    const reqSide = nodeSide;
     busy = { key: source.key, action: withPassword ? "copy-password" : "copy" };
     actionNotice = undefined;
     try {
-      const descriptor = await connectionDescriptor(source.key, withPassword);
+      const descriptor = await connectionDescriptor(source.key, withPassword, reqSide);
       if (withPassword && descriptor.password === undefined) throw new Error(t("app.databases.endpoint.passwordUnavailable"));
       const dsn = databaseDsn({
         kind: descriptor.kind,
@@ -164,10 +172,11 @@
 
   const openInDbx = async (source: DatabaseSource, withPassword = false) => {
     if (busy) return;
+    const reqSide = nodeSide;
     busy = { key: source.key, action: withPassword ? "dbx-password" : "dbx" };
     actionNotice = undefined;
     try {
-      const descriptor = await connectionDescriptor(source.key, withPassword);
+      const descriptor = await connectionDescriptor(source.key, withPassword, reqSide);
       if (withPassword && descriptor.password === undefined) throw new Error(t("app.databases.endpoint.passwordUnavailable"));
       const link = dbxConnectionLink({
         kind: descriptor.kind,
@@ -200,10 +209,11 @@
   const confirmForget = async () => {
     const target = forgetTarget;
     if (!target) return;
+    const reqSide = nodeSide;
     forgetTarget = undefined;
     actionNotice = undefined;
     try {
-      await client.request({ type: "databases.forget", sourceKey: target.key });
+      await client.request({ type: "databases.forget", sourceKey: target.key, ...(reqSide ? { side: reqSide } : {}) });
     } catch (error) {
       actionNotice = { key: target.key, kind: "error", message: errorMessage(error, "app.databases.endpoint.forgetFailed") };
     } finally {
@@ -213,10 +223,11 @@
 
   const scan = async () => {
     const mine = ++seq;
+    const reqSide = nodeSide;
     phase = "loading";
     loadError = undefined;
     try {
-      const result = await client.request<DatabasesListResult>({ type: "databases.list" });
+      const result = await client.request<DatabasesListResult>({ type: "databases.list", ...(reqSide ? { side: reqSide } : {}) });
       if (mine !== seq) return;
       machine = result.machine;
       endpoints = Object.fromEntries((result.endpoints ?? []).map((entry) => [entry.sourceKey, entry.state]));
@@ -229,11 +240,26 @@
     }
   };
 
-  // One scan on each activation (open or return to the tab), never a timer.
+  // One scan on each activation (open or return to the tab) or Side selector change, never a timer.
   $effect(() => {
     const a = active;
+    const s = nodeSide;
     untrack(() => {
-      if (a && !wasActive) void scan();
+      const sideChanged = s !== lastSide;
+      lastSide = s;
+      if (sideChanged) {
+        seq += 1;
+        machine = undefined;
+        endpoints = {};
+        tailscale = undefined;
+        loadError = undefined;
+        actionNotice = undefined;
+        forgetTarget = undefined;
+        busy = undefined;
+        phase = "idle";
+        wasActive = false;
+      }
+      if (a && (!wasActive || sideChanged)) void scan();
       wasActive = a;
     });
   });

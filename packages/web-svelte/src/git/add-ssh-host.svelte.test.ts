@@ -1,37 +1,37 @@
 // @module-tag user-visible
-import type { SideInfo } from "@agent-deck/protocol";
+import { flushSync, mount, tick, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, click, key, q, render, settle, typeInto } from "./open-project-test-utils.svelte.ts";
+import AddSshHost from "./add-ssh-host.svelte";
 
-afterEach(cleanup);
-
-const local: SideInfo = { id: "local", label: "Linux", state: "ready" };
-const host = (alias: string): SideInfo => ({ id: `ssh:${alias}`, label: `SSH: ${alias}`, state: "off" });
-const sshChip = () => [...document.querySelectorAll<HTMLElement>('[data-testid="side-kind"]')].find((k) => k.textContent!.trim() === "SSH");
-const setup = async (o: { ssh?: boolean; onAddSshHost?: (c: string) => Promise<string>; sides?: SideInfo[] } = {}) => {
-  const props = await render({ list: async () => [], sides: o.sides ?? [local], ssh: o.ssh ?? true, onAddSshHost: o.onAddSshHost ?? (async () => "ssh:x") });
-  const openDialog = async () => (await click(sshChip()!), await click(q("add-ssh-host")));
-  const submit = async () => (q("add-ssh-host-form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })), await settle());
-  return { props, openDialog, submit };
+let app: ReturnType<typeof mount> | undefined;
+afterEach(() => {
+  if (app) unmount(app);
+  app = undefined;
+  document.body.innerHTML = "";
+});
+const settle = async (ms = 30) => (await tick(), await new Promise((r) => setTimeout(r, ms)), flushSync());
+const q = <T extends HTMLElement = HTMLElement>(id: string) => document.querySelector<T>(`[data-testid="${id}"]`);
+const click = async (el: Element | null) => (el!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })), await settle());
+const key = async (el: Element | null, k: string) => (el!.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })), await settle());
+const typeInto = async (el: HTMLInputElement | null, v: string) => {
+  el!.value = v;
+  el!.dispatchEvent(new Event("input", { bubbles: true }));
+  await settle();
 };
+const submit = async () => (q("add-ssh-host-form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })), await settle());
 
-describe("Add SSH host dialog in Open project", () => {
-  it("the SSH kind shows with no host in the config when the hub has ssh; its list has the Add SSH host button", async () => {
-    await setup();
-    expect(sshChip()).toBeDefined();
-    await click(sshChip()!);
-    expect(q("container-row")).toBeNull();
-    expect(q("add-ssh-host")!.textContent!.trim()).toBe("Add SSH host…");
-    expect(q("add-ssh-host-dialog")).toBeNull();
-  });
+async function render(o: { onAdd?: (c: string) => Promise<string>; onAdded?: (side: string) => void; focusAfterAdd?: () => HTMLElement | null } = {}) {
+  const target = document.createElement("div");
+  document.body.append(target);
+  app = mount(AddSshHost, { target, props: { onAdd: o.onAdd ?? (async () => "ssh:x"), ...(o.onAdded && { onAdded: o.onAdded }), ...(o.focusAfterAdd && { focusAfterAdd: o.focusAfterAdd }) } });
+  flushSync();
+  const openDialog = async () => (await click(q("add-ssh-host")), await settle());
+  return { openDialog, submit };
+}
 
-  it("a hub without ssh: no SSH kind", async () => {
-    await setup({ ssh: false });
-    expect(sshChip()).toBeUndefined();
-  });
-
+describe("Add SSH host dialog", () => {
   it("the button opens its own dialog: one input, nothing to add before a valid command, a preview of what was parsed", async () => {
-    const { openDialog } = await setup();
+    const { openDialog } = await render();
     await openDialog();
     expect(q("add-ssh-host-dialog")!.getAttribute("aria-modal")).toBe("true");
     expect(document.querySelectorAll('[data-testid="add-ssh-host-dialog"] input')).toHaveLength(1);
@@ -48,37 +48,46 @@ describe("Add SSH host dialog in Open project", () => {
   });
 
   it("targets are 44 px below md and the dialog is a full-height sheet below sm", async () => {
-    const { openDialog } = await setup();
+    const { openDialog } = await render();
     await openDialog();
     expect(q("add-ssh-host-dialog")!.className).toContain("max-sm:h-dvh");
     for (const id of ["add-ssh-host-submit", "add-ssh-host-cancel", "add-ssh-host-command"]) expect(q(id)!.className).toContain("max-md:h-11");
   });
 
-  it("Add sends the trimmed command, closes the dialog and the new host is the highlighted row of the list", async () => {
-    let props!: Awaited<ReturnType<typeof setup>>["props"];
-    const onAdd = vi.fn(async (_c: string) => ((props.sides = [local, host("a"), host("build.example.com")]), "ssh:build.example.com"));
-    const s = await setup({ onAddSshHost: onAdd, sides: [local, host("a")] });
-    props = s.props;
-    await s.openDialog();
+  it("Add sends the trimmed command, closes the dialog, calls onAdded and returns the focus to its button", async () => {
+    const onAdd = vi.fn(async (_c: string) => "ssh:build.example.com");
+    const onAdded = vi.fn();
+    const { openDialog, submit: doSubmit } = await render({ onAdd, onAdded });
+    await openDialog();
     await typeInto(q<HTMLInputElement>("add-ssh-host-command"), "  ssh dev@build.example.com -p 2222  ");
-    await s.submit();
+    await doSubmit();
     expect(onAdd.mock.calls).toEqual([["ssh dev@build.example.com -p 2222"]]);
+    expect(onAdded).toHaveBeenCalledWith("ssh:build.example.com");
     expect(q("add-ssh-host-dialog")).toBeNull();
     await settle(80);
-    const rows = [...document.querySelectorAll<HTMLElement>('[data-testid="container-row"]')];
-    expect(rows.map((x) => [x.textContent!.replace(/\s+/g, " ").trim(), x.getAttribute("aria-selected")])).toEqual([["a Not set up", "false"], ["build.example.com Not set up", "true"]]);
-    // The keys of the list (arrows, Enter) work at once: the focus is on the filter, not on the Add button.
-    expect(document.activeElement).toBe(q("container-filter"));
+    expect(document.activeElement).toBe(q("add-ssh-host"));
+  });
+
+  it("focusAfterAdd names where the focus goes after a successful Add", async () => {
+    const input = document.createElement("input");
+    document.body.append(input);
+    const onAdded = vi.fn();
+    const { openDialog, submit: doSubmit } = await render({ onAdded, focusAfterAdd: () => input });
+    await openDialog();
+    await typeInto(q<HTMLInputElement>("add-ssh-host-command"), "ssh box");
+    await doSubmit();
+    await settle(80);
+    expect(document.activeElement).toBe(input);
   });
 
   it("a refusal shows its reason inside the dialog and keeps the command for a retry; Cancel closes it", async () => {
     const onAdd = vi.fn(async (_c: string): Promise<string> => {
       throw new Error('The host "box" already exists in the ssh config. Pick another alias.');
     });
-    const { openDialog, submit } = await setup({ onAddSshHost: onAdd });
+    const { openDialog, submit: doSubmit } = await render({ onAdd });
     await openDialog();
     await typeInto(q<HTMLInputElement>("add-ssh-host-command"), "ssh box");
-    await submit();
+    await doSubmit();
     expect(document.querySelector('[data-testid="add-ssh-host-dialog"] [role="alert"]')!.textContent).toContain("already exists");
     expect(q<HTMLInputElement>("add-ssh-host-command")!.value).toBe("ssh box");
     await typeInto(q<HTMLInputElement>("add-ssh-host-command"), "ssh box2");
@@ -90,12 +99,11 @@ describe("Add SSH host dialog in Open project", () => {
   });
 
   it("Esc closes only the Add SSH host dialog and returns the focus to its button", async () => {
-    const { openDialog } = await setup();
+    const { openDialog } = await render();
     await openDialog();
     await key(q("add-ssh-host-command"), "Escape");
     await settle(100);
     expect(q("add-ssh-host-dialog")).toBeNull();
-    expect(q("open-project-dialog")).not.toBeNull();
     expect(document.activeElement).toBe(q("add-ssh-host"));
   });
 });

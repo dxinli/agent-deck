@@ -8,6 +8,8 @@
 
   type Props = {
     scope?: CleanupScope;
+    /** The Side owning the scope (ADR 0048): its worktree requests name it explicitly. */
+    side?: string;
     list: SessionListItem[];
     worktrees: Record<string, Worktree[]>;
     state: (s: SessionListItem) => SessionState;
@@ -18,12 +20,12 @@
     /** A worktree's removal starts / ends: the sidebar shows its row as Removing…. */
     onRemoving: (path: string, on: boolean) => void;
   };
-  let { scope, list, worktrees, state, request, onClose, onDone, onRemoving }: Props = $props();
+  let { scope, side, list, worktrees, state, request, onClose, onDone, onRemoving }: Props = $props();
 </script>
 
 <!-- Esc and an outside press close it like Cancel, also during a run: the run goes on and the app reports the result. -->
 <Dialog bind:open={() => scope !== undefined, (open) => !open && onClose()}>
   {#if scope}
-    <Body {scope} {list} {worktrees} {state} {request} {onClose} {onDone} {onRemoving} />
+    <Body {scope} {side} {list} {worktrees} {state} {request} {onClose} {onDone} {onRemoving} />
   {/if}
 </Dialog>

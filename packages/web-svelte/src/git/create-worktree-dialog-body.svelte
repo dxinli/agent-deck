@@ -26,6 +26,8 @@
     onJiraSettings: (own: boolean) => void;
   };
   let { project, side = LOCAL_SIDE, sideLabel, request, onClose, onCreated, onJiraSettings }: Props = $props();
+  /** Worktree requests name the Side of the project explicitly (ADR 0048); Hub-local keeps the plain message. */
+  const sideOf = <T extends { type: string }>(m: T): T => (side !== LOCAL_SIDE ? ({ ...m, side } as T) : m);
 
   type Create = { branch: string; base?: string } | { checkout: string };
   const INPUT = "h-8 w-full rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11";
@@ -67,11 +69,11 @@
       branches = r.branches;
       defaultBase = r.defaultBase;
     };
-    ask<WorktreeBranchesResult>({ type: "worktree.branches", cwd: at }).then(
+    ask<WorktreeBranchesResult>(sideOf({ type: "worktree.branches", cwd: at })).then(
       (r) => fetched || apply(r),
       (e: Error) => live && (error = e.message),
     );
-    ask<WorktreeBranchesResult>({ type: "worktree.branches", cwd: at, fetch: true })
+    ask<WorktreeBranchesResult>(sideOf({ type: "worktree.branches", cwd: at, fetch: true }))
       .then(
         (r) => {
           fetched = true;
@@ -109,7 +111,7 @@
       const paste = pasteOf(q);
       const text =
         paste.kind === "pr"
-          ? ask<PullRequestBranchesResult>({ type: "worktree.pr", cwd: at, url: paste.url }).then((r) => {
+          ? ask<PullRequestBranchesResult>(sideOf({ type: "worktree.pr", cwd: at, url: paste.url })).then((r) => {
               const key = r.branches.map(jiraKeyInBranch).find(Boolean);
               if (!key) throw new Error(r.branches.length ? t("sidebar.cw.prNoTicket", { number: r.number, branches: r.branches.join(", ") }) : t("sidebar.cw.prNoBranch", { number: r.number }));
               return key;
@@ -141,12 +143,12 @@
   const paste = $derived(pasteOf(filter));
   const prUrl = $derived(source === "branch" && paste.kind === "pr" ? paste.url : undefined);
   $effect(() => {
-    const [url, at] = [prUrl, project];
+    const [url, at, sd] = [prUrl, project, side];
     if (!url) return;
     let live = true;
     pr = { url };
     const timer = setTimeout(() => {
-      ask<PullRequestBranchesResult>({ type: "worktree.pr", cwd: at, url }).then(
+      ask<PullRequestBranchesResult>(sideOf({ type: "worktree.pr", cwd: at, url })).then(
         (result) => live && (pr = { url, result }),
         (e: Error) => live && (pr = { url, error: e.message }),
       );
@@ -189,7 +191,7 @@
     creating = true;
     error = undefined;
     try {
-      const r = await ask<WorktreeCreateResult>({ type: "worktree.create", cwd: project, ...req });
+      const r = await ask<WorktreeCreateResult>(sideOf({ type: "worktree.create", cwd: project, ...req }));
       onCreated(project, r);
     } catch (e) {
       error = (e as Error).message;

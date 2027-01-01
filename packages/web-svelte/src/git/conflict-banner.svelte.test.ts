@@ -12,13 +12,13 @@ afterEach(() => {
   forgetRemoteOps();
 });
 
-async function setup(operation: GitOperation, reply: unknown = { written: { output: "", refs: "s2" } }) {
+async function setup(operation: GitOperation, reply: unknown = { written: { output: "", refs: "s2" } }, o: { side?: string } = {}) {
   const sent: Record<string, unknown>[] = [];
   const client = { request: vi.fn((m: Record<string, unknown>) => (sent.push(m), Promise.resolve(reply))) } as unknown as ReturnType<typeof connect>;
   const onOpen = vi.fn();
   const onResolve = vi.fn();
   view?.unmount();
-  view = render(ConflictBanner, { client, cwd: "/p", operation, onOpen, onResolve });
+  view = render(ConflictBanner, { client, cwd: "/p", ...(o.side && { side: o.side }), operation, onOpen, onResolve });
   await settle();
   return { sent, onOpen, onResolve };
 }
@@ -78,4 +78,13 @@ it("kind conflict: title Unmerged files, button Mark resolved, prompt without a 
   await click(q("conflict-continue"));
   expect(m.sent).toEqual([{ type: "git.continue", cwd: "/p", kind: "conflict" }]);
   expect(remoteOpOf("/p").result?.text).toBe("Marked resolved");
+});
+
+it("a Side conflict sends git.continue and git.abort with its explicit Side", async () => {
+  const m = await setup({ kind: "rebase", conflicted: ["a.ts"] }, undefined, { side: "wsl:Ubuntu" });
+  await click(q("conflict-continue"));
+  expect(m.sent[0]).toMatchObject({ type: "git.continue", cwd: "/p", kind: "rebase", side: "wsl:Ubuntu" });
+  await click(q("conflict-abort"));
+  await click(q("conflict-abort-confirm"));
+  expect(m.sent.at(-1)).toMatchObject({ type: "git.abort", cwd: "/p", kind: "rebase", side: "wsl:Ubuntu" });
 });

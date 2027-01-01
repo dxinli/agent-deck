@@ -6,6 +6,7 @@
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import { untrack } from "svelte";
   import {
+    LOCAL_SIDE,
     databaseDsn,
     dbxConnectionLink,
     type DatabaseEndpointState,
@@ -26,7 +27,11 @@
   import { t } from "@/lib/runes/i18n.svelte";
   import type { Client } from "./databases.types.ts";
 
-  let { client, projectCwd, visible = false }: { client: Client; projectCwd?: string; visible?: boolean } = $props();
+  let { client, projectCwd, visible = false, side = LOCAL_SIDE }: { client: Client; projectCwd?: string; visible?: boolean; side?: string } = $props();
+  // Project Databases follows the current Session's Side (ADR-0048): the same path on the Hub and on a Side (or on two Sides) keeps separate cached results.
+  const nodeSide = $derived(side && side !== LOCAL_SIDE ? side : undefined);
+  const currentSide = $derived(nodeSide ?? LOCAL_SIDE);
+  const stateKey = (sideKey: string, proj: string) => `${sideKey}\u0000${proj}`;
 
   type Phase = "idle" | "loading" | "ready" | "error";
   type ProjectState = {
@@ -36,10 +41,10 @@
     tailscale?: DatabasesListResult["tailscale"];
     loadError?: string;
   };
-  // Results are kept per Project: a Project is scanned only on its first activation or its own Refresh.
+  // Results are kept per (Side, Project): each is scanned only on its first activation or its own Refresh.
   let states = $state.raw<Record<string, ProjectState>>({});
-  const setState = (proj: string, next: ProjectState) => void (states = { ...states, [proj]: next });
-  const current = $derived<ProjectState | undefined>(projectCwd ? states[projectCwd] : undefined);
+  const setState = (key: string, next: ProjectState) => void (states = { ...states, [key]: next });
+  const current = $derived<ProjectState | undefined>(projectCwd ? states[stateKey(currentSide, projectCwd)] : undefined);
   const phase = $derived<Phase>(current?.phase ?? "idle");
   const projects = $derived<DatabaseScanState | undefined>(current?.projects);
   const endpoints = $derived<Record<string, DatabaseEndpointState>>(current?.endpoints ?? {});
@@ -134,10 +139,13 @@
   };
   const mobileBrowser = isMobileBrowser();
 
-  const connectionDescriptor = async (sourceKey: string, includePassword: boolean): Promise<DataSourceDescriptor> => {
-    const result = await client.request<DataSourceDescriptorResult>(
-      includePassword ? { type: "databases.connection", sourceKey, includePassword: true } : { type: "databases.connection", sourceKey },
-    );
+  const connectionDescriptor = async (sourceKey: string, includePassword: boolean, sideKey = nodeSide): Promise<DataSourceDescriptor> => {
+    const result = await client.request<DataSourceDescriptorResult>({
+      type: "databases.connection",
+      sourceKey,
+      ...(includePassword ? { includePassword: true } : {}),
+      ...(sideKey ? { side: sideKey } : {}),
+    });
     return result.descriptor;
   };
 
@@ -154,22 +162,25 @@
   };
 
   const scan = async (proj: string) => {
-    const mine = (seqByProject[proj] ?? 0) + 1;
-    seqByProject[proj] = mine;
-    const prev = states[proj];
-    setState(proj, { ...(prev ?? {}), phase: "loading", loadError: undefined });
+    const sideKey = currentSide;
+    const reqSide = nodeSide;
+    const key = stateKey(sideKey, proj);
+    const mine = (seqByProject[key] ?? 0) + 1;
+    seqByProject[key] = mine;
+    const prev = states[key];
+    setState(key, { ...(prev ?? {}), phase: "loading", loadError: undefined });
     try {
-      const result = await client.request<DatabasesListResult>({ type: "databases.list" });
-      if (seqByProject[proj] !== mine) return;
-      setState(proj, {
+      const result = await client.request<DatabasesListResult>({ type: "databases.list", ...(reqSide ? { side: reqSide } : {}) });
+      if (seqByProject[key] !== mine) return;
+      setState(key, {
         phase: "ready",
         projects: result.projects,
         endpoints: Object.fromEntries((result.endpoints ?? []).map((entry) => [entry.sourceKey, entry.state])),
         tailscale: result.tailscale,
       });
     } catch (e) {
-      if (seqByProject[proj] !== mine) return;
-      setState(proj, { ...(states[proj] ?? {}), phase: "error", loadError: e instanceof Error ? e.message : String(e) });
+      if (seqByProject[key] !== mine) return;
+      setState(key, { ...(states[key] ?? {}), phase: "error", loadError: e instanceof Error ? e.message : String(e) });
     }
   };
 
@@ -177,27 +188,30 @@
     if (projectCwd) void scan(projectCwd);
   };
 
-  // A Project switch clears transient action feedback of the previous Project.
-  let shownProject: string | undefined;
+  // A Project switch or Side switch clears transient action feedback of the previous target.
+  let shownTarget: string | undefined;
   $effect(() => {
     const proj = projectCwd;
+    const key = proj ? stateKey(currentSide, proj) : undefined;
     untrack(() => {
-      if (proj === shownProject) return;
-      shownProject = proj;
+      if (key === shownTarget) return;
+      shownTarget = key;
       actionNotice = undefined;
       busy = undefined;
       forgetTarget = undefined;
     });
   });
 
-  // One scan the first time the pane is activated for a Project; hiding/showing or returning to the same Project uses its kept results.
+  // One scan the first time the pane is activated for a (Side, Project); hiding/showing or returning to the same one uses its kept results.
   $effect(() => {
     const v = visible;
     const proj = projectCwd;
+    const sideKey = currentSide;
     if (!v || !proj) return;
     untrack(() => {
-      if (scannedProjects.has(proj)) return;
-      scannedProjects.add(proj);
+      const key = stateKey(sideKey, proj);
+      if (scannedProjects.has(key)) return;
+      scannedProjects.add(key);
       void scan(proj);
     });
   });
@@ -205,10 +219,11 @@
   const copyDsn = async (source: DatabaseSource, withPassword = false) => {
     if (busy) return;
     const proj = projectCwd;
+    const reqSide = nodeSide;
     busy = { key: source.key, action: withPassword ? "copy-password" : "copy" };
     actionNotice = undefined;
     try {
-      const descriptor = await connectionDescriptor(source.key, withPassword);
+      const descriptor = await connectionDescriptor(source.key, withPassword, reqSide);
       if (withPassword && descriptor.password === undefined) throw new Error(t("app.databases.endpoint.passwordUnavailable"));
       const dsn = databaseDsn({
         kind: descriptor.kind,
@@ -234,10 +249,11 @@
   const openInDbx = async (source: DatabaseSource, withPassword = false) => {
     if (busy) return;
     const proj = projectCwd;
+    const reqSide = nodeSide;
     busy = { key: source.key, action: withPassword ? "dbx-password" : "dbx" };
     actionNotice = undefined;
     try {
-      const descriptor = await connectionDescriptor(source.key, withPassword);
+      const descriptor = await connectionDescriptor(source.key, withPassword, reqSide);
       if (withPassword && descriptor.password === undefined) throw new Error(t("app.databases.endpoint.passwordUnavailable"));
       const link = dbxConnectionLink({
         kind: descriptor.kind,
@@ -271,10 +287,11 @@
     const target = forgetTarget;
     if (!target) return;
     const proj = projectCwd;
+    const reqSide = nodeSide;
     forgetTarget = undefined;
     actionNotice = undefined;
     try {
-      await client.request({ type: "databases.forget", sourceKey: target.key });
+      await client.request({ type: "databases.forget", sourceKey: target.key, ...(reqSide ? { side: reqSide } : {}) });
     } catch (error) {
       actionNotice = { key: target.key, kind: "error", message: errorMessage(error, "app.databases.endpoint.forgetFailed") };
     } finally {

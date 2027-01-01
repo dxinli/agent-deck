@@ -60,8 +60,8 @@ export type ToolRender = { tool: { name: string; input: unknown; result: unknown
 
 /** Host to frame: the fields of each event. */
 export type Events = {
-  /** On the frame's load. `session`: "" in a renderer (no session). `view`: "" in a command handler or renderer. */
-  init: { addon: string; view: string; role: "pane" | "band" | "command" | "render"; session: string } & Theme;
+  /** On the frame's load. `session`: "" in a renderer (no session). `side`: the Side owning the current session (`"local"` for this Hub) or "" in a renderer. `cwd`: the session's folder or "" in a renderer. `view`: "" in a command handler or renderer. */
+  init: { addon: string; view: string; role: "pane" | "band" | "command" | "render"; session: string; side: string; cwd: string } & Theme;
   "theme.changed": Theme;
   /** New or changed parts, after the first `session.read`. */
   "session.parts": { parts: Part[] };

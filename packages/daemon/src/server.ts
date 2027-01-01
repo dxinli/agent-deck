@@ -37,7 +37,7 @@ import { claudeEnv, setClaudeToken, usesOauthToken } from "./claude-env.ts";
 import { externalProviders, hasExternalClaudeProvider, hasExternalCodexProvider } from "./external-provider.ts";
 import { defaultCliFor, historySettings, jiraSettings, projectOverrides } from "./project-overrides.ts";
 import { TEST_ARGS, TEST_TIMEOUT_MS, testOutcome } from "./claude-test.ts";
-import { createTerminals } from "./terminals.ts";
+import { createTerminals, type Terminals } from "./terminals.ts";
 import { createTuiManager, type TuiManager } from "./tui-session/manager.ts";
 import { createWorkflowService, type WorkflowService } from "./workflow.ts";
 import { invalidateWorkCacheCwd } from "./work-cache.ts";
@@ -66,7 +66,7 @@ import { serveStatic } from "./static.ts";
 import { machineFacts } from "./machine-facts.ts";
 import { createTranscriptStampCache, type Scanned } from "./session-scan.ts";
 import { resolveDatabasesEnvironment, resolveSourceTarget, type DatabasesEnvironment } from "./databases.ts";
-import { createDatabasesEndpointManager, isVisibleProjectSource } from "./databases-endpoints.ts";
+import { createDatabasesEndpointManager, isVisibleProjectSource, parseEndpointStoreKey } from "./databases-endpoints.ts";
 
 /**
  * What the connection handler and the keep-alive pinger use of a socket. Both a `ws` WebSocket and a side's SideSocket (sides.ts)
@@ -209,6 +209,8 @@ export function createDaemon(opts: {
   keepAwake?: KeepAwake;
   /** Test seam: the TUI Session manager (a fake stands in for tmux and the Attach PTY, C11). */
   tui?: TuiManager;
+  /** Test seam: the shell terminal manager (a fake stands in for node-pty). */
+  terminals?: Terminals;
   /** Test seam: the CLI adapter (default: the Claude Code adapter configured from projectsDir/claudeDir). */
   cliAdapter?: CliAdapter;
   /** Test seam: every CLI adapter, by id or list (default: Claude Code + Codex adapters). */
@@ -268,7 +270,7 @@ export function createDaemon(opts: {
   const appSettings = opts.appSettings ?? createSettings();
   const connections = new Set<Conn>();
   const lifecycle: DaemonLifecycle = opts.lifecycle ?? { stop: () => {}, restart: () => {}, managedBySystemd: false, launcher: false, attached: false };
-  const terminals = createTerminals();
+  const terminals = opts.terminals ?? createTerminals();
   const reposCache = createReposCache();
   const lastOpen = new Map<string, string[]>();
   const dropRepoCaches = () => (reposCache.clear(), clearSearchCache());
@@ -295,7 +297,12 @@ export function createDaemon(opts: {
   const databaseEndpoints = createDatabasesEndpointManager(databases, {
     tailscaleEnabled: databases.tailscaleEnabled,
     ...(databases.tailscaleHostname ? { tailscaleHostname: databases.tailscaleHostname } : {}),
-    resolveTarget: (sourceKey) => resolveSourceTarget(databases, allowedProjectCwds(), sourceKey),
+    resolveTarget: async (storeKey) => {
+      const parsed = parseEndpointStoreKey(storeKey);
+      if (parsed.side) return { side: parsed.side, sourceKey: parsed.sourceKey };
+      return resolveSourceTarget(databases, allowedProjectCwds(), parsed.sourceKey);
+    },
+    connectSide: (side, sourceKey, client) => (opts.sides ? opts.sides.connectDatabaseRelay(side, sourceKey, client) : Promise.reject(new Error("Sides are not configured"))),
     visibleSource: (sourceKey) => isVisibleProjectSource(sourceKey, allowedProjectCwds()),
   });
   const sessionCwd = (cwd: string) => (process.platform === "win32" && allowed(cwd)) || cwd;
@@ -1453,8 +1460,48 @@ export function createDaemon(opts: {
         return fail("open_failed", (err as Error).message);
       }
     };
+    /** The Side's `/media/<nonce>/<name>` URL of `tui.image` / `tui.transcriptMedia`, before the Hub re-signs it. */
+    const sideMediaUrl = (url: unknown): { nonce: string; name: string } | undefined => {
+      if (typeof url !== "string") return undefined;
+      const m = /^\/media\/([0-9a-f]{32})\/([^/?#]+)(?:\?[^#]*)?$/.exec(url);
+      if (!m) return undefined;
+      let name: string;
+      try {
+        name = decodeURIComponent(m[2]!);
+      } catch {
+        return undefined;
+      }
+      if (!name || name === "." || name === ".." || name.includes("/") || name.includes("\\") || name.includes("\0")) return undefined;
+      return { nonce: m[1]!, name: name.slice(0, 200) };
+    };
+    /** tui.image / tui.transcriptMedia of a Side: the Side resolves the image and issues its nonce URL; the Hub issues its own URL
+     *  and reads the bytes from the Side per GET (media.read with that nonce), so the browser only visits the Hub's /media. */
+    const sideTuiMedia = async (id: string, msg: Extract<ClientMessage, { type: "tui.image" | "tui.transcriptMedia" }>, call: (m: ClientMessage) => Promise<ServerMessage>): Promise<ServerMessage> => {
+      const bad = (message: string): ServerMessage => ({ type: "error", reqId: msg.reqId, code: "bad_side_reply", message });
+      const r = await call({ ...msg, reqId: "" } as ClientMessage);
+      if (r.type !== "reply") return { ...r, reqId: msg.reqId, ...(r.type === "error" && { side: id }) } as ServerMessage;
+      const raw = r.result as { url?: unknown; mime?: unknown } | null;
+      const u = raw && typeof raw === "object" ? sideMediaUrl(raw.url) : undefined;
+      if (!u || typeof raw?.mime !== "string" || !raw.mime.startsWith("image/") || raw.mime.length > 200) return bad("the side sent an unusable media reply");
+      const ask = (offset: number, length: number) => call({ type: "media.read", nonce: u.nonce, offset, length, reqId: "" } as ClientMessage);
+      const headMsg = await ask(0, 0);
+      if (headMsg.type !== "reply") return headMsg.type === "error" ? ({ ...headMsg, reqId: msg.reqId, side: id } as ServerMessage) : bad("the side sent no media for its URL");
+      const head = headMsg.result as MediaReadResult | null;
+      if (!head || typeof head !== "object" || typeof head.data !== "string" || !Number.isSafeInteger(head.size) || head.size < 0 || !Number.isFinite(head.mtime) || typeof head.mime !== "string") return bad("the side sent an unusable media size");
+      const mime = head.mime.startsWith("image/") ? head.mime : raw.mime;
+      const size = head.size;
+      const mtime = head.mtime;
+      const nonce = nonceFor(`tui-media\0${id}\0${u.nonce}`);
+      const read = async (offset: number, length: number) => {
+        const a = await ask(offset, length);
+        return a.type === "reply" ? (a.result as MediaReadResult) : undefined;
+      };
+      media.set(nonce, { src: { kind: "bytes", read, mime, name: u.name }, ws, used: Date.now() });
+      return { type: "reply", reqId: msg.reqId, side: id, result: { url: `/media/${nonce}/${encodeURIComponent(u.name)}?v=${mtime}`, mime, size, mtime } };
+    };
     /** fs.media of a side's file or commit: the side checks it (media.read, length 0); the hub issues its own URL and reads the bytes from the side per GET. */
-    const sideMedia = async (id: string, msg: Extract<ClientMessage, { type: "fs.media" }>, call: (m: ClientMessage) => Promise<ServerMessage>): Promise<ServerMessage> => {
+    const sideMedia = async (id: string, msg: Extract<ClientMessage, { type: "fs.media" | "tui.image" | "tui.transcriptMedia" }>, call: (m: ClientMessage) => Promise<ServerMessage>): Promise<ServerMessage> => {
+      if (msg.type === "tui.image" || msg.type === "tui.transcriptMedia") return sideTuiMedia(id, msg, call);
       const args = { path: msg.path, ...(typeof msg.sessionId === "string" && { sessionId: msg.sessionId }), ...(msg.hash !== undefined && { cwd: msg.cwd, hash: msg.hash, ...(msg.exact === true && { exact: true }) }) };
       const ask = (offset: number, length: number) => call({ type: "media.read", reqId: "", ...args, offset, length } as ClientMessage);
       const head = await ask(0, 0);
@@ -1498,7 +1545,6 @@ export function createDaemon(opts: {
         machineTrust,
         send: (m) => send(ws, m),
         local: (msg) => local(msg, (m) => send(ws, m)),
-        encodeList: (result, since) => listVersions.encode(result, since),
         localCall: (msg) =>
           new Promise<ServerMessage>((resolve) =>
             local(msg, resolve).catch((err) => (console.error("request handler failed:", err), resolve({ type: "error", reqId: msg.reqId, code: "internal_error", message: "request failed" }))),
@@ -1508,6 +1554,7 @@ export function createDaemon(opts: {
         media: sideMedia,
         page: sidePage,
         remoteApp: sideRemoteApp,
+        databaseEndpoints,
         mediaTimeoutMs: opts.sideCallTimeoutMs,
       });
     ws.on("message", (data) =>
@@ -1544,6 +1591,8 @@ export function createDaemon(opts: {
   http.on("close", () => (workflowService?.stop(), void stopEndpoints().catch(() => {}), clearInterval(sleepTimer), addons?.close(), opts.keepAwake?.close(), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), tui.close()));
   return Object.assign(http, {
     accept,
+    /** The actual target of a Discovered source on this daemon (Side database relay, ADR-0048): resolved per connection. */
+    databaseTarget: (sourceKey: string) => resolveSourceTarget(databases, allowedProjectCwds(), sourceKey),
     transcriptCaches: () => [],
     loadedSessions: () => [] as string[],
     /** Browser connections: the real WebSocket clients, not the virtual connections of attached Hubs. */

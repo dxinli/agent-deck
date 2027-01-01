@@ -13,6 +13,7 @@
   import {
     availableWorkflowActions,
     availableWorkflowRunActions,
+    LOCAL_SIDE,
     workListKey,
     workListKeyCwd,
     type ArtifactListResult,
@@ -33,6 +34,7 @@
   import type { SessionView } from "@web/store.ts";
   import { dirName, joinPath } from "@web/paths.ts";
   import type { WorkGraphNode } from "@web/work-graph.ts";
+  import { withSide } from "@web/side-client.ts";
   import { loadWorkFilter, loadWorkView, saveWorkFilter, saveWorkView, type WorkView } from "@web/work-state.ts";
   import { Button } from "@/components/ui/button";
   import type { Client } from "@/files/files-panel.types.ts";
@@ -46,7 +48,11 @@
   import { cacheDropCwd, cacheGet, cacheSet } from "./work-list-cache.ts";
   import { isScratchPath, ticketBadge, trackerText, workErrorText, workSpecKey } from "./work-display.ts";
 
-  let { client, cwd, sessionView, visible = true, onOpenSession }: { client: Client; cwd: string; sessionView?: SessionView; visible?: boolean; onOpenSession?: (sessionId: string, session?: SessionInfo) => void } = $props();
+  let { client: rawClient, cwd, side = LOCAL_SIDE, sessionView, visible = true, onOpenSession }: { client: Client; cwd: string; side?: string; sessionView?: SessionView; visible?: boolean; onOpenSession?: (sessionId: string, session?: SessionInfo) => void } = $props();
+  /** Every Work request names its Side explicitly (ADR 0048); the Hub-local pane keeps the plain client. */
+  const client = $derived(withSide(rawClient, side));
+  /** Workflow actions run on the Hub only (ADR-0046); a Side Work pane keeps reading Specs / Tickets / Artifacts. */
+  const localPane = $derived(side === LOCAL_SIDE);
 
   let filter = $state<WorkFilter>(loadWorkFilter());
   let viewMode = $state<WorkView>(loadWorkView());
@@ -119,13 +125,15 @@
     }
   }
   const specActions = (spec: WorkSpecSummary): WorkflowActionDef[] =>
-    availableWorkflowActions({
-      kind: "spec",
-      open: spec.status === "open",
-      map: isGithubMap(spec),
-      hasTickets: (spec.progress?.total ?? 0) > 0 || (result?.tickets.some((x) => x.parentKey === workSpecKey(spec)) ?? false),
-    });
-  const ticketActions = (ticket: WorkTicketSummary): WorkflowActionDef[] => availableWorkflowActions({ kind: "ticket", open: !ticket.completed });
+    localPane
+      ? availableWorkflowActions({
+          kind: "spec",
+          open: spec.status === "open",
+          map: isGithubMap(spec),
+          hasTickets: (spec.progress?.total ?? 0) > 0 || (result?.tickets.some((x) => x.parentKey === workSpecKey(spec)) ?? false),
+        })
+      : [];
+  const ticketActions = (ticket: WorkTicketSummary): WorkflowActionDef[] => (localPane ? availableWorkflowActions({ kind: "ticket", open: !ticket.completed }) : []);
   /** Same-session follow-up actions of a run, derived from the shared pure availability model. */
   const runActions = (run: WorkflowRunSummary): WorkflowInvokeActionId[] => availableWorkflowRunActions(run);
   const runsForSpec = (key: string) => runs.filter((run) => (run.target ? run.target.kind === "spec" && run.target.key === key : run.targetKey === key));
@@ -210,11 +218,27 @@
     );
   }
 
+  let lastWorkClient: Client | undefined;
   watch(
     () => [client, cwd, visible, filter],
     () => {
       const c = client;
       const cwdAt = cwd;
+      if (lastWorkClient !== c) {
+        lastWorkClient = c;
+        loadedKey = undefined;
+        revalidatedKey = undefined;
+        result = undefined;
+        artifacts = undefined;
+        loading = false;
+        listError = "";
+        expanded = {};
+        activeSpecKey = undefined;
+        activeTicketId = undefined;
+        activeSelection = undefined;
+        reqSeq += 1;
+        artSeq += 1;
+      }
       if (!cwdAt || !visible) return;
       const key = workListKey(cwdAt, filter);
       if (loadedKey !== key) {
@@ -597,14 +621,16 @@
         {/each}
       </div>
     {/if}
-    <Button
-      size="xs"
-      variant="outline"
-      class="max-md:h-11 pointer-coarse:h-11"
-      bind:ref={grillButton}
-      onclick={openGrill}
-      data-testid="work-grill-open"
-    >{t("app.work.grill.open")}</Button>
+    {#if localPane}
+      <Button
+        size="xs"
+        variant="outline"
+        class="max-md:h-11 pointer-coarse:h-11"
+        bind:ref={grillButton}
+        onclick={openGrill}
+        data-testid="work-grill-open"
+      >{t("app.work.grill.open")}</Button>
+    {/if}
     <span class="flex-1"></span>
     <Button
       size="icon-sm"
