@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { CLI_CAPABILITY_KEYS, type ServerMessage, type SessionListItem } from "@agent-deck/protocol";
 import { describe, expect, it, vi } from "vitest";
+import { createClaudeAdapter } from "../../src/cli/claude.ts";
 import { transcriptFile } from "../../src/transcript-reader.ts";
 import { createTuiManager, type TuiListener, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
 import type { TranscriptProbe } from "../../src/tui-session/transcript-probe.ts";
@@ -179,6 +180,42 @@ describe("tui.create sequence (DESIGN section 6.1)", () => {
     const { mgr } = setup({ allowed: () => undefined });
     const gone = await mgr.create({ cwd: "/etc", name: "demo" });
     expect(gone).toEqual({ code: "cwd_not_allowed", message: expect.any(String) });
+  });
+});
+
+describe("transcript cache cleanup on record deletion", () => {
+  it("drops the reader cache entry when a session is deleted and when an external transcript row is deleted", async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "tui-drop-"));
+    const dropped: (string | undefined)[] = [];
+    const adapter = createClaudeAdapter({ projectsDir, incrementalTranscripts: true });
+    const reader = adapter.transcript.reader!;
+    const cli = {
+      ...adapter,
+      transcript: {
+        ...adapter.transcript,
+        reader: {
+          ...reader,
+          drop: (file?: string) => {
+            dropped.push(file);
+            reader.drop(file);
+          },
+        },
+      },
+    };
+    const { mgr } = setup({ cli });
+    const created = await mgr.create({ cwd: REAL, name: "drop-me" });
+    const session = (created as { session: { id: string; cliSessionId: string } }).session;
+    const file = adapter.transcript.file(REAL, session.cliSessionId);
+    expect(file).toBeTruthy();
+    expect(await mgr.delete(session.id)).toBeUndefined();
+    expect(dropped).toContain(file);
+
+    const extId = "eeeeeeee-1111-4222-8333-444444444444";
+    const extFile = transcriptFile(projectsDir, REAL, extId);
+    mkdirSync(dirname(extFile), { recursive: true });
+    writeFileSync(extFile, JSON.stringify({ type: "user", uuid: "u1", cwd: REAL, message: { role: "user", content: "hi" } }) + "\n");
+    expect(await mgr.delete(extId)).toBeUndefined();
+    expect(dropped).toContain(extFile);
   });
 });
 

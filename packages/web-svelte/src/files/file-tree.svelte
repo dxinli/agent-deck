@@ -10,6 +10,7 @@
   import XIcon from "@lucide/svelte/icons/x";
   import { LOCAL_SIDE, type FsDeleteResult, type FsEntry, type FsListResult, type FsPathResult, type FsSearchResult, type GitRepo } from "@agent-deck/protocol";
   import { downloadBlob } from "@web/download.ts";
+  import { LatestRequest } from "@web/latest-request.ts";
   import { ancestors, dropPaths, moveFocus, movePaths, pathKey, repoFolders, repoIconText, repoOfPath, searchRows, sortEntries, typeAhead, visibleRows, type DirState, type Editing, type Row, type TreeModel } from "@web/file-tree-model.ts";
   import { downloadErrorText, nameSelection, opErrorText, treeMenuSections, type TreeCommand, type TreeMenuEntry, type TreeTarget } from "@web/file-tree-menu.ts";
   import type { Key } from "@web/i18n.ts";
@@ -118,6 +119,8 @@
   const MOVES_FOCUS = new Set<TreeCommand>(["open", "changes", "repoChanges", "repoGraph", "mention", "rename", "duplicate", "delete", "newFile", "newFolder"]);
 
   let model = $state.raw<TreeModel>({ dirs: {}, expanded: new Set() });
+  /** Per-folder latest-request guard for `fs.list` replies. */
+  const dirRequests = new LatestRequest();
   let query = $state("");
   let found = $state.raw<{ query: string; paths: string[] }>();
   let focused = $state<string>();
@@ -166,8 +169,11 @@
 
   async function list(dir: string) {
     model = { ...model, dirs: { ...model.dirs, [dir]: Array.isArray(model.dirs[dir]) ? model.dirs[dir]! : "loading" } };
+    // Only the newest list request for a folder may write its entries or error back.
+    const request = dirRequests.begin(dir);
     // The sort is inside the settled promise: a reply that cannot be read becomes the folder's error row.
     const got = await settle(client.request<FsListResult>({ type: "fs.list", path: dir, ...(side !== LOCAL_SIDE && { side }) }).then((r) => sortEntries(r.entries)));
+    if (!request.isCurrent()) return;
     const next: DirState = got.ok ? got.result : { error: got.err.message };
     model = { ...model, dirs: { ...model.dirs, [dir]: next } };
   }

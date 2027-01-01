@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { basename, isAbsolute, relative, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { isPromptImage, MAX_UPLOAD_BYTES } from "@agent-deck/protocol";
+import { parseSalvagedBase64 } from "./tui-hooks/transcript-stream.ts";
 
 const MIME_BY_EXT: Record<string, string> = {
   ".png": "image/png",
@@ -125,9 +126,19 @@ export function validateCodexImage(path: unknown, bases: string[]): CodexImageFi
   return checked.ok && checked.image.root ? { path: checked.image.path, root: checked.image.root, mime: checked.image.mime, size: checked.image.size } : undefined;
 }
 
-/** A validated `data:<image>;base64,<data>` URL's media type, base64 and decoded size, or undefined. */
-export function parseCodexImageDataUrl(src: unknown): { mime: string; base64: string; bytes: number } | undefined {
+/** A validated `data:<image>;base64,<data>` URL's media type, base64 and decoded size, or undefined. A salvaged
+ *  placeholder (from an over-limit line) reports `omitted: true` with the original decoded size and no payload. */
+export function parseCodexImageDataUrl(src: unknown): { mime: string; base64: string; bytes: number; omitted?: boolean } | undefined {
   if (typeof src !== "string") return undefined;
+  const salvaged = parseSalvagedBase64(src);
+  if (salvaged) {
+    const m = salvaged.prefix ? /^data:([^;,]+);base64,/.exec(salvaged.prefix) : null;
+    if (!m || !isPromptImage(m[1]!)) return undefined;
+    const payloadLength = Math.max(0, salvaged.length - m[0].length);
+    const bytes = Math.floor((payloadLength * 3) / 4);
+    if (bytes <= 0 || bytes > CODEX_IMAGE_MAX_BYTES) return undefined;
+    return { mime: m[1]!, base64: "", bytes, omitted: true };
+  }
   const m = IMAGE_DATA_URL.exec(src);
   if (!m || !isPromptImage(m[1]!)) return undefined;
   const bytes = Math.floor((m[2]!.length * 3) / 4);

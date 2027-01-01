@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import { readRolloutPrefix, streamRolloutJsonl } from "../src/codex-jsonl.ts";
+import { createJsonlLineSource } from "../src/tui-hooks/transcript-stream.ts";
 
 // Compressed Codex rollout input (GH-80): concatenated zstd frames, bounded decompressed bytes/line size, bounded
 // metadata prefix on rollout expansion, and corrupt-data fallback. Plain JSONL delegation stays covered by the
@@ -85,6 +86,37 @@ describe("compressed Codex rollout input", () => {
     const first = JSON.stringify({ type: "session_meta", payload: { id: "11111111-1111-4111-8111-111111111111" } });
     const file = tempFile(zstdCompressSync(Buffer.from(first + "\n")));
     expect(readRolloutPrefix(file, 1024)).toBe(first + "\n");
+  });
+
+  it("salvages a valid over-limit JSON line with bounded skeleton memory and drops corrupt over-limit lines", async () => {
+    const rows: unknown[] = [];
+    const source = createJsonlLineSource({ start: 0, maxLineBytes: 1024, sliceMs: 0, onRow: ({ row }) => { rows.push(row); } });
+    const blob = "A".repeat(64 * 1024);
+    await source.push(Buffer.from(JSON.stringify({ type: "user", text: "hello", blob }) + "\n"));
+    await source.push(Buffer.from("x".repeat(64 * 1024) + "\n"));
+    await source.push(Buffer.from(JSON.stringify({ type: "assistant", text: "after" }) + "\n"));
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ type: "user", text: "hello" });
+    expect(rows[1]).toMatchObject({ type: "assistant", text: "after" });
+    expect(JSON.stringify(rows[0]).length).toBeLessThan(4096);
+    expect(source.droppedOversized).toBe(1);
+  });
+
+  it("lets timers run while scanning an over-long line without a newline and recovers after the next newline", async () => {
+    const rows: unknown[] = [];
+    const source = createJsonlLineSource({ start: 0, maxLineBytes: 1024, sliceMs: 1, onRow: ({ row }) => { rows.push(row); } });
+    let timerRan = false;
+    const timer = setTimeout(() => {
+      timerRan = true;
+    }, 0);
+    const garbage = Buffer.from("x".repeat(2 * 1024 * 1024));
+    await source.push(garbage);
+    await new Promise((r) => setTimeout(r, 0));
+    clearTimeout(timer);
+    expect(timerRan).toBe(true);
+    await source.push(Buffer.from("\n" + JSON.stringify({ ok: true }) + "\n"));
+    expect(rows).toEqual([{ ok: true }]);
+    expect(source.droppedOversized).toBe(1);
   });
 
   it("degrades on corrupt compressed data instead of throwing from prefix reads or yielding rows", async () => {
