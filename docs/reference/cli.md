@@ -96,7 +96,7 @@ agent-deck bootstrap status [--json]      # 即时探活：逐项 ok/FAIL/warn/s
 agent-deck bootstrap uninstall [--json]   # 只移除 bootstrap 创建的东西
 ```
 
-- 配置 `<configDir>/bootstrap.json`（0600）：`version: 1`、`components`（`wsl`/`dockerDesktop`/`tailscale`/`sshd`/`agentDeck`，缺省全开）、`dockerAutoStart`（缺省 `false`）、可选的 `windows: { distro, wslUser, user }` 覆盖；缺省随文件缺失取默认值，首次 `install` 写入探测到的机器值。矛盾配置退出码 2。
+- 配置 `<configDir>/bootstrap.json`（0600）：`version: 1`、`components`（`wsl`/`dockerDesktop`/`tailscale`/`sshd`/`agentDeck`，缺省全开）、`dockerAutoStart`（缺省 `false`）、可选的 `windows: { distro, wslUser, user }` 覆盖；缺省随文件缺失取默认值，首次 `install` 写入探测到的机器值（WSL distro 取 `windows.distro`、`WSL_DISTRO_NAME`，缺失时用 `wslpath -w /`）。矛盾配置退出码 2。
 - `install` / `uninstall` 需要停掉或重启 daemon，必须从 agent-deck 之外的终端（Windows Terminal 的 WSL 或 SSH）运行；在 agent-deck 自己的终端里会被提前拒绝（否则停 daemon 会连当前终端和命令一起杀掉）。
 - `install` 先接管手工启动的 daemon（`daemon.stop` 优雅停，不杀 tmux），写 `~/.config/systemd/user/agent-deck.service`（参数取 Settings › Launcher + `--no-open`，`--tailscale` 时带 `tailscaled.service` 依赖和 120 秒有界等待）、启用 `tailscaled.service` / `ssh.service` 与 linger、生成 Windows 登录脚本并注册计划任务 `AgentDeckBootstrap`、按 `dockerAutoStart` 调整 Docker Desktop 设置，然后对必启项做有界等待（30 秒，Docker 放宽到 60 秒）；不健康退出码 1。
 - `status` 检查 `systemd`、`linger`、`tailscale`、`sshd`、`docker`、`agentDeck`、`windows.task`、`windows.autologin`（仅 warning）；必启项失败退出码 1，warning 不影响退出码。

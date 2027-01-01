@@ -145,6 +145,7 @@ function fakeExec(world: World, host: WindowsHost) {
       return ok();
     }
     if (cmd === "docker") return args[0] === "info" ? (world.dockerInfo ? ok("29.10.2\n") : fail("Cannot connect to the Docker daemon")) : ok();
+    if (cmd === "wslpath") return ok("\\\\wsl.localhost\\Ubuntu-24.04\\\n");
     if (cmd === host.dockerCliWsl) return world.dockerDesktop === "running" ? ok("Name Value\nStatus running\n") : fail("Status stopped\n");
     if (cmd === host.powershell) {
       const script = args[args.length - 1] ?? "";
@@ -530,6 +531,14 @@ describe("bootstrap install", () => {
     expect(text).toContain("wrote " + h.unitPath);
     expect(text).toContain("registered Windows logon task");
     expect(text).toContain("Startup chain is healthy.");
+  });
+
+  it("detects the WSL distro from wslpath when WSL_DISTRO_NAME is missing (e.g. SSH)", { tags: ["regression"] }, async () => {
+    const h = harness({ withConfig: false });
+    delete h.io.env.WSL_DISTRO_NAME;
+    const code = await runBootstrapCommand({ kind: "bootstrap", cmd: "install", json: true }, h.io);
+    expect(code).toBe(0);
+    expect(JSON.parse(readFileSync(join(h.dir, BOOTSTRAP_FILE), "utf8")).windows.distro).toBe("Ubuntu-24.04");
   });
 
   it("is idempotent: a second install with the same settings does not restart the active systemd daemon; dockerAutoStart is reconciled", async () => {

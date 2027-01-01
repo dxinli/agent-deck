@@ -85,7 +85,7 @@ agent-deck bootstrap uninstall         # 只撤销 bootstrap 自己创建的东�
 
 **前提：Windows 自动登录（一次性手工步骤）。** Windows 更新重启后会停在登录界面，Docker Desktop 与 Windows 计划任务都依赖用户会话。bootstrap 不碰密码，也不会自动开启自动登录：`agent-deck bootstrap status` 会把未开启的 `AutoAdminLogon` 报成 `[warn]`，`install` 也会提示。用 `netplwiz`（取消“要使用本计算机，用户必须输入用户名和密码”）或 Sysinternals Autologon 为 Windows 账户开启一次即可。
 
-**配置 `<configDir>/bootstrap.json`（0600，随 config 备份）。** 缺省全部组件开启；字段只有组件开关、Docker AutoStart 与可选的机器值覆盖（未写时自动探测：`WSL_DISTRO_NAME`、当前 WSL 用户、Windows `$env:USERNAME`）：
+**配置 `<configDir>/bootstrap.json`（0600，随 config 备份）。** 缺省全部组件开启；字段只有组件开关、Docker AutoStart 与可选的机器值覆盖（未写时自动探测：`WSL_DISTRO_NAME`，缺失时回退 `wslpath -w /`；当前 WSL 用户、Windows `$env:USERNAME`）：
 
 ```json
 {

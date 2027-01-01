@@ -192,6 +192,20 @@ async function resolveWindows(c: Ctx): Promise<{ host?: WindowsHost; error?: str
   }
 }
 
+/** `\\wsl.localhost\Ubuntu-24.04\` or `\\wsl$\Ubuntu-24.04\` -> the distro name. */
+export function distroFromWslUnc(output: string): string | undefined {
+  const line = output.trim().split(/\r?\n/)[0]?.trim() ?? "";
+  return /^\\\\wsl(?:\.localhost|\$)\\([^\\]+)/i.exec(line)?.[1];
+}
+
+/** `windows.distro`, else `WSL_DISTRO_NAME` (not set in SSH sessions), else `wslpath -w /` through Windows interop. */
+async function detectWslDistro(c: Ctx, stored: BootstrapConfig): Promise<string | undefined> {
+  const configured = stored.windows.distro ?? c.io.env.WSL_DISTRO_NAME;
+  if (configured || !c.isWsl) return configured;
+  const r = await c.exec("wslpath", ["-w", "/"], { timeoutMs: 5_000 });
+  return r.code === 0 ? distroFromWslUnc(r.stdout) : undefined;
+}
+
 function probeDepsOf(c: Ctx, config: BootstrapConfig, win: { host?: WindowsHost; error?: string }): ProbeDeps {
   const readDaemon = () => (c.io.readDaemon ?? readDaemonFile)(c.dir);
   const readToken = () =>
@@ -403,10 +417,10 @@ async function runInstall(cli: BootstrapCli, io: BootstrapIo): Promise<number> {
 
   const win = c.isWsl ? await resolveWindows(c) : {};
   const needTask = c.isWsl && (stored.components.wsl || stored.components.dockerDesktop);
-  const distro = stored.windows.distro ?? io.env.WSL_DISTRO_NAME;
+  const distro = await detectWslDistro(c, stored);
   const wslUser = stored.windows.wslUser ?? c.user;
   const windowsUser = stored.windows.user ?? win.host?.user;
-  if (c.isWsl && stored.components.wsl && !distro) throw new CtlError(2, "invalid_config", "cannot detect the WSL distro (WSL_DISTRO_NAME is empty); set windows.distro in bootstrap.json");
+  if (c.isWsl && stored.components.wsl && !distro) throw new CtlError(2, "invalid_config", "cannot detect the WSL distro (WSL_DISTRO_NAME is empty and wslpath gives no distro); set windows.distro in bootstrap.json");
   if (needTask && !win.host)
     throw new CtlError(1, "windows_unavailable", `cannot reach Windows from WSL${win.error ? `: ${win.error}` : ""}; bootstrap install needs Windows interop to register the logon task`);
   if (needTask && !windowsUser) throw new CtlError(2, "invalid_config", "cannot detect the Windows user; set windows.user in bootstrap.json");
