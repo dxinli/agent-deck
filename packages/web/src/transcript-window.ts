@@ -32,6 +32,22 @@ const finishTiming = (name: string, startMark: string, endMark: string): void =>
 
 /** Default number of loaded parts kept in memory before evicting far pages (numeric, configurable by the caller). */
 export const DEFAULT_MAX_LOADED_TRANSCRIPT_PARTS = 5000;
+/** Vite env variable overriding the loaded-parts budget when the caller passes no explicit option. */
+export const MAX_LOADED_TRANSCRIPT_PARTS_ENV = "VITE_MAX_LOADED_TRANSCRIPT_PARTS";
+
+/** Resolves the loaded-parts budget: explicit positive number > Vite env channel > default 5,000. */
+export function resolveMaxLoadedTranscriptParts(
+  explicit?: number,
+  env: Record<string, string | undefined> | undefined = import.meta.env as Record<string, string | undefined>,
+): number {
+  if (typeof explicit === "number" && Number.isFinite(explicit) && explicit >= 1) return Math.floor(explicit);
+  const raw = env?.[MAX_LOADED_TRANSCRIPT_PARTS_ENV];
+  if (typeof raw === "string" && raw.trim() !== "") {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 1) return Math.floor(parsed);
+  }
+  return DEFAULT_MAX_LOADED_TRANSCRIPT_PARTS;
+}
 /** Default coalescing window of visible Transcript refresh ticks (ADR-0053 §4: ≤100 ms). */
 export const DEFAULT_TRANSCRIPT_REFRESH_COALESCE_MS = 100;
 /** Default daemon page size (protocol `TUI_TRANSCRIPT_PARTS`); used only to split a merged tail into eviction chunks. */

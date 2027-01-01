@@ -26,6 +26,21 @@ export const hookTurnActive = (s: HookLiveState): boolean => s.turn === true || 
 /** Whether the Session is idle at its prompt (the one predicate for prompt gating and idle settlement). */
 export const hookIdleAtPrompt = (s: HookLiveState): boolean => s.live === "idle" && !hookTurnActive(s);
 
+/** Whether a CLI-turn is in flight (live `running` with an unsettled parent turn): the CLI's own idle status may settle it. */
+export const hookTurnRunning = (s: HookLiveState): boolean => s.live === "running" && hookTurnActive(s);
+
+/** Whether a running pane never established a turn (no-hook/legacy fallback): the idle timer may drop it to idle at its prompt. */
+export const hookIdleFallback = (s: HookLiveState): boolean => s.live === "running" && !hookTurnActive(s);
+
+/** The settled idle state of a finished or abandoned turn, keeping the stopped prompt guard when requested. */
+export const hookSettleIdle = (s: HookLiveState, rememberPrompt = false): HookLiveState => ({
+  ...s,
+  live: "idle",
+  turn: false,
+  activity: undefined,
+  ...(rememberPrompt && s.promptId !== undefined ? { stoppedPromptId: s.promptId } : {}),
+});
+
 /** A live state after the event, with its open card closed as `decision` first. */
 const transition = (prev: HookLiveState, decision: "allow" | "deny" | "timeout", patch: Omit<CliHookState, "card">, effect: CliHookEffect = {}): ReduceResult => {
   const { state, resolved } = closeOpenCard(prev, decision);

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Part } from "@agent-deck/protocol";
 import {
   DEFAULT_MAX_LOADED_TRANSCRIPT_PARTS,
+  MAX_LOADED_TRANSCRIPT_PARTS_ENV,
   appendTranscriptNewerPage,
   createTranscriptWindow,
   evictTranscriptWindow,
@@ -11,6 +12,7 @@ import {
   prependTranscriptOlderPage,
   replaceTranscriptAnchorPage,
   resetTranscriptWindow,
+  resolveMaxLoadedTranscriptParts,
   samePart,
   windowNewer,
   windowNewerTarget,
@@ -81,6 +83,14 @@ describe("mergeTranscriptParts", () => {
 describe("window defaults", () => {
   it("defaults the loaded parts window to 5,000", () => {
     expect(DEFAULT_MAX_LOADED_TRANSCRIPT_PARTS).toBe(5000);
+  });
+
+  it("reads a positive numeric maxLoadedTranscriptParts from the env channel, with explicit option and default precedence", () => {
+    expect(resolveMaxLoadedTranscriptParts()).toBe(5000);
+    expect(resolveMaxLoadedTranscriptParts(undefined, { [MAX_LOADED_TRANSCRIPT_PARTS_ENV]: "250" })).toBe(250);
+    expect(resolveMaxLoadedTranscriptParts(120, { [MAX_LOADED_TRANSCRIPT_PARTS_ENV]: "250" })).toBe(120);
+    expect(resolveMaxLoadedTranscriptParts(undefined, { [MAX_LOADED_TRANSCRIPT_PARTS_ENV]: "0" })).toBe(5000);
+    expect(resolveMaxLoadedTranscriptParts(undefined, { [MAX_LOADED_TRANSCRIPT_PARTS_ENV]: "nope" })).toBe(5000);
   });
 });
 

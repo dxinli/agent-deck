@@ -7,6 +7,8 @@
 //
 // Operations on the same key never overlap; operations on different keys run in parallel (no global lock).
 // `run` queues on a per-key Promise chain; `tryAcquire` answers the existing non-blocking lifecycle `busy` contract.
+// The manager's lifecycle actions use `tryAcquire` on purpose: a concurrent action on the same key must return `busy`
+// immediately (covered by the manager lifecycle tests) instead of waiting; `run` is for callers that need serialization.
 // Entries are deleted when idle, so the coordinator holds no per-session state after an operation settles.
 export type KeyedMutexKey = `tui:${string}` | `cli:${string}`;
 
