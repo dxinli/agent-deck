@@ -42,6 +42,12 @@ describe("PartWindow", () => {
     // A genuinely newer part at/after the watermark is still appended.
     w.add(text("p10"), 100);
     expect(w.slice(0, w.length).map((p) => p.id)).toEqual(["p7", "p8", "p9", "p10"]);
+    // Even without a source offset, a recently evicted id is not resurrected at the tail.
+    const noOffset = new PartWindow(2, Number.POSITIVE_INFINITY, 1);
+    for (const id of ["a", "b", "c"]) noOffset.add(text(id));
+    noOffset.add(text("a"));
+    expect(noOffset.slice(0, noOffset.length).map((p) => p.id)).toEqual(["b", "c"]);
+    expect(noOffset.length).toBe(2);
   });
 
   it("asks for a file rebuild when eviction emptied the retained window", () => {

@@ -32,6 +32,8 @@ export const WINDOW_HARD_MAX_BYTES = 16 * 1024 * 1024;
 const WINDOW_MIN_PARTS = TUI_TRANSCRIPT_PARTS_MAX;
 /** Dead head slots compacted once this many accumulate (keeps array growth bounded without shifting per add). */
 const COMPACT_AT = 128;
+/** Bounded memory of recently evicted ids: re-reading an evicted page cannot append its old parts back. */
+const EVICTED_IDS_MAX = 4096;
 
 /** Retained byte size of a value (UTF-8 string bytes plus shallow object overhead); bounds a window without stringifying. */
 export function valueBytes(v: unknown, depth = 0): number {
@@ -64,6 +66,7 @@ export class PartWindow {
   private head = 0;
   private index = new Map<string, number>();
   private seen = new Set<string>();
+  private readonly evictedIds = new Set<string>();
   /** Current retained byte accounting (see `partBytes`). */
   bytes = 0;
   /** Number of older parts (first emitted before the window) no longer held. */
@@ -97,7 +100,7 @@ export class PartWindow {
       return;
     }
     // An update to a part already evicted from the window stays outside it (dedupe keeps the first position).
-    if (this.seen.has(part.id)) return;
+    if (this.seen.has(part.id) || this.evictedIds.has(part.id)) return;
     if (offset !== undefined && this.evictedThrough !== undefined) {
       if (offset < this.evictedThrough) return;
       if (offset === this.evictedThrough && this.evictedAtBoundary.has(part.id)) return;
@@ -118,6 +121,8 @@ export class PartWindow {
     const offset = this.offsets[at];
     this.index.delete(part.id);
     this.seen.delete(part.id);
+    this.evictedIds.add(part.id);
+    while (this.evictedIds.size > EVICTED_IDS_MAX) this.evictedIds.delete(this.evictedIds.values().next().value!);
     this.bytes -= this.sizes[at]!;
     this.items[at] = undefined; // release the evicted part
     this.sizes[at] = 0;
