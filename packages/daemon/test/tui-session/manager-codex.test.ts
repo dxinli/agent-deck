@@ -90,11 +90,15 @@ const setup = (o: {
     claudeBin: () => process.execPath,
     versionRun: async () => ({ status: 0, stdout: "2.1.285 (Claude Code)\n", stderr: "" }),
   });
+  let codexClock = 0;
   const codex: CliAdapter = createCodexAdapter({
     codexHome,
     codexBin: () => o.codexBin ?? process.execPath,
     versionRun: async () => ({ status: 0, stdout: `${o.version ?? "codex-cli 0.179.0"}\n`, stderr: "" }),
     featuresRun: async () => ({ status: 0, stdout: o.features ?? "hooks stable true\n", stderr: "" }),
+    // Manager tests write rollouts right after a session starts; advance past the locate negative-cache window so the
+    // next poll performs a fresh tree walk (the codex adapter tests pin the 5s backoff itself with an injected clock).
+    now: () => (codexClock += 10_000),
   });
   const manager = createTuiManager({
     socket: join(dir, "tmux.sock"),
@@ -756,6 +760,31 @@ describe("Codex read-only transcript and titles (GH-53)", () => {
     // Bad paging is refused like the Claude reader.
     expect(await s.manager.transcript(session.id, { limit: 0 })).toMatchObject({ code: "bad_request" });
     expect(await s.manager.transcript(session.id, { before: "nope" })).toMatchObject({ code: "bad_request" });
+  });
+
+  it("re-reads the title only when the transcript or index fingerprint changes", async () => {
+    const s = setup();
+    const created = await s.manager.create({ cwd: s.cwd, name: basename(s.cwd) });
+    const session = createdSession(created);
+    const cliId = session.cliSessionId!;
+    writeRolloutAt(s.codexHome, "00-00-01", cliId, rolloutLines(cliId, s.cwd, "Codex prompt"));
+    await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === session.id)?.title).toBe("Codex prompt"));
+    const reader = s.codex.transcript.reader!;
+    const titleSpy = vi.spyOn(reader, "title");
+    await new Promise((r) => setTimeout(r, 80));
+    expect(titleSpy).not.toHaveBeenCalled();
+
+    const index = join(s.codexHome, "session_index.jsonl");
+    writeFileSync(index, JSON.stringify({ id: cliId, thread_name: "Indexed title" }) + "\n");
+    await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === session.id)?.title).toBe("Indexed title"));
+    expect(titleSpy).toHaveBeenCalledTimes(1);
+    titleSpy.mockClear();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(titleSpy).not.toHaveBeenCalled();
+
+    writeFileSync(index, JSON.stringify({ id: cliId, thread_name: "Indexed title renamed" }) + "\n");
+    await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === session.id)?.title).toBe("Indexed title renamed"));
+    expect(titleSpy).toHaveBeenCalledTimes(1);
   });
 
   it("serves a compressed .jsonl.zst rollout through the manager, adopts its title, and leaves the file untouched", async () => {

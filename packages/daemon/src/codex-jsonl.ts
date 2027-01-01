@@ -29,58 +29,113 @@ export type RolloutStreamOptions = {
   salvageOversized?: boolean;
 };
 
-/** Extra compressed input read past the decompressed cap: zstd frames/blocks carry a little overhead at ratio ~1. */
+/** Extra compressed input read past the decompressed cap: zstd frame/block headers and checksum fit easily. */
 const PREFIX_INPUT_SLACK = 64 * 1024;
+/** Maximum decompressed size of one zstd block (RFC 8878 Block_Maximum_Size). */
+const ZSTD_BLOCK_MAX_BYTES = 128 * 1024;
 /** zstd flush mode for truncated one-shot input; the libzstd enum value `ZSTD_e_flush` when the runtime exposes it. */
 const ZSTD_FLUSH = (zlib.constants as { ZSTD_e_flush?: number }).ZSTD_e_flush ?? 1;
 
-/** Decompresses a compressed prefix bounded to `maxBytes`; `undefined` on corrupt/unsupported data. */
-const decompressPrefix = (input: Buffer, maxBytes: number): Buffer | undefined => {
-  const decompress = zlib.zstdDecompressSync;
-  if (typeof decompress !== "function") return undefined;
-  const opts = { maxOutputLength: maxBytes, finishFlush: ZSTD_FLUSH };
-  try {
-    return decompress(input, opts);
-  } catch (e) {
-    if ((e as { code?: string }).code !== "ERR_BUFFER_TOO_LARGE") return undefined;
-    // The full prefix expands past the cap: binary-search the longest compressed prefix whose decompressed output
-    // still fits the cap. One-shot zstd emits output in completed internal chunks on truncated input, so the
-    // result stays bounded while still covering the rollout start (session_meta and the first user prompt).
-    let lo = 0;
-    let hi = input.length;
-    let best = Buffer.alloc(0);
-    while (lo < hi) {
-      const mid = lo + Math.ceil((hi - lo) / 2);
-      try {
-        best = decompress(input.subarray(0, mid), opts);
-        lo = mid;
-      } catch {
-        hi = mid - 1;
+type ZstdPrefixScan = {
+  blocks: number;
+  /** Offset just past the last complete block or complete frame (including checksum). */
+  end: number;
+  /** More input is needed to finish the current header/block/frame. */
+  needMore: boolean;
+  /** `maxBlocks` complete blocks were scanned; enough for the byte cap. */
+  limited: boolean;
+  invalid?: boolean;
+};
+
+/** Parses leading zstd frame/block headers until `maxBlocks` complete blocks across frames (or the buffer ends). */
+const scanZstdPrefix = (buf: Buffer, maxBlocks: number): ZstdPrefixScan => {
+  let pos = 0;
+  let blocks = 0;
+  let end = 0;
+  for (;;) {
+    if (blocks >= maxBlocks) return { blocks, end, needMore: false, limited: true };
+    if (pos + 4 > buf.length) return { blocks, end, needMore: true, limited: false };
+    const magic = buf.readUInt32LE(pos);
+    if ((magic & 0xfffffff0) === 0x184d2a50) return { blocks, end, needMore: false, limited: false, invalid: true };
+    if (magic !== 0xfd2fb528) return pos === 0 ? { blocks: 0, end: 0, needMore: false, limited: false, invalid: true } : { blocks, end, needMore: false, limited: false };
+    let p = pos + 4;
+    if (p >= buf.length) return { blocks, end, needMore: true, limited: false };
+    const fhd = buf[p++]!;
+    const fcsFlag = fhd >> 6;
+    const single = (fhd >> 5) & 1;
+    const checksum = (fhd >> 2) & 1;
+    const dictFlag = fhd & 3;
+    const headerEnd = p + (single ? 0 : 1) + [0, 1, 2, 4][dictFlag]! + [single ? 1 : 0, 2, 4, 8][fcsFlag]!;
+    if (buf.length < headerEnd) return { blocks, end, needMore: true, limited: false };
+    p = headerEnd;
+    let frameDone = false;
+    while (!frameDone) {
+      if (blocks >= maxBlocks) return { blocks, end, needMore: false, limited: true };
+      if (p + 3 > buf.length) return { blocks, end, needMore: true, limited: false };
+      const h = buf[p]! | (buf[p + 1]! << 8) | (buf[p + 2]! << 16);
+      const next = p + 3;
+      const type = (h >> 1) & 3;
+      if (type === 3) return { blocks, end, needMore: false, limited: false, invalid: true };
+      const size = type === 1 ? 1 : h >>> 3;
+      if (next + size > buf.length) return { blocks, end, needMore: true, limited: false };
+      p = next + size;
+      blocks++;
+      if (h & 1) {
+        const frameEnd = p + (checksum ? 4 : 0);
+        if (frameEnd > buf.length) return { blocks, end, needMore: true, limited: false };
+        end = frameEnd;
+        pos = frameEnd;
+        frameDone = true;
+      } else {
+        end = p;
       }
     }
-    return best;
   }
 };
 
+/** Reads the compressed rollout prefix in bounded chunks and decompresses only enough zstd blocks for `maxBytes`. */
 const readCompressedPrefix = (file: string, maxBytes: number): string | undefined => {
   if (typeof zlib.zstdDecompressSync !== "function") return undefined;
+  if (maxBytes <= 0) return "";
   let fd: number | undefined;
   try {
     const st = statSync(file);
     if (st.size <= 0) return "";
-    const cap = Math.min(st.size, Math.max(0, maxBytes + PREFIX_INPUT_SLACK));
-    if (cap <= 0) return "";
+    const inputCap = Math.min(st.size, maxBytes + ZSTD_BLOCK_MAX_BYTES + PREFIX_INPUT_SLACK);
+    if (inputCap <= 0) return "";
     fd = openSync(file, "r");
-    const buf = Buffer.allocUnsafe(cap);
-    let read = 0;
-    while (read < cap) {
-      const n = readSync(fd, buf, read, cap - read, read);
-      if (n <= 0) break;
-      read += n;
+    const buf = Buffer.allocUnsafe(inputCap);
+    let len = 0;
+    let eof = false;
+    let blockLimit = Math.max(1, Math.ceil(maxBytes / ZSTD_BLOCK_MAX_BYTES));
+    const refill = (): boolean => {
+      if (eof || len >= inputCap) return false;
+      const n = readSync(fd!, buf, len, Math.min(64 * 1024, inputCap - len), len);
+      if (n <= 0) {
+        eof = true;
+        return false;
+      }
+      len += n;
+      return true;
+    };
+    for (;;) {
+      const scan = scanZstdPrefix(buf.subarray(0, len), blockLimit);
+      if (scan.invalid) return undefined;
+      if (scan.needMore && !eof && len < inputCap && refill()) continue;
+      if (scan.blocks === 0 || scan.end <= 0) return "";
+      const cut = Math.min(scan.end, len);
+      const out = zlib.zstdDecompressSync(buf.subarray(0, cut), {
+        // Every zstd block expands to at most 128 KiB; the incremental limit keeps this bound for the prefix.
+        maxOutputLength: maxBytes + ZSTD_BLOCK_MAX_BYTES,
+        finishFlush: ZSTD_FLUSH,
+      });
+      if (out.length >= maxBytes) return out.subarray(0, maxBytes).toString("utf8");
+      // All available complete frames/blocks were scanned without reaching the byte cap: return the whole prefix.
+      if (scan.needMore) return out.toString("utf8");
+      // A bounded block limit whose blocks expanded less than the worst-case bound (small/concatenated frames):
+      // extend the block limit by the remaining byte budget and continue scanning the same buffer/file.
+      blockLimit += Math.max(1, Math.ceil((maxBytes - out.length) / ZSTD_BLOCK_MAX_BYTES));
     }
-    if (read <= 0) return "";
-    const out = decompressPrefix(buf.subarray(0, read), maxBytes);
-    return out === undefined ? undefined : out.toString("utf8");
   } catch {
     return undefined;
   } finally {
