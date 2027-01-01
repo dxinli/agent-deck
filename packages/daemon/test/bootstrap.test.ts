@@ -211,6 +211,7 @@ function harness(o: { world?: Partial<World>; config?: Partial<BootstrapConfig>;
     readSettings: () => o.launcher ?? LAUNCHER,
     pidAlive: (pid) => world.daemonAlive && pid === world.daemonPid,
     readDaemon: () => (world.daemonAlive ? { port: 4280, pid: world.daemonPid, version: "7.2.0", startedAt: "2026-12-30T00:00:00Z", ...(world.daemonManaged && { managedBy: "systemd" as const }) } : undefined),
+    readProcess: () => undefined,
     readToken: () => "tok",
     request: async (_port, _token, msg) => {
       requests.push({ type: msg.type });
@@ -531,6 +532,22 @@ describe("bootstrap install", () => {
     expect(text).toContain("wrote " + h.unitPath);
     expect(text).toContain("registered Windows logon task");
     expect(text).toContain("Startup chain is healthy.");
+  });
+
+  it("keeps --tailscale from the running manual daemon even when Settings › Launcher has it off", { tags: ["regression"] }, async () => {
+    const h = harness({
+      launcher: NO_TAILSCALE,
+      world: { unitActive: false, daemonManaged: false, daemonAlive: true, daemonPid: 111, taskState: "missing" },
+      withConfig: false,
+    });
+    h.io.readProcess = () => ({ argv: ["/usr/bin/node", "/opt/agent-deck/dist/cli.js", "--tailscale", "--no-open"], env: h.io.env });
+    const code = await runBootstrapCommand({ kind: "bootstrap", cmd: "install", json: false }, h.io);
+    expect(code).toBe(0);
+    const unit = readFileSync(h.unitPath, "utf8");
+    expect(unit).toContain("ExecStart=/usr/bin/node /opt/agent-deck/dist/launcher.js --tailscale --no-open");
+    expect(unit).toContain("After=network.target tailscaled.service");
+    expect(unit).toContain("ExecStartPre=" + join(h.dir, "bootstrap", "wait-tailscale.sh"));
+    expect(existsSync(join(h.dir, "bootstrap", "wait-tailscale.sh"))).toBe(true);
   });
 
   it("detects the WSL distro from wslpath when WSL_DISTRO_NAME is missing (e.g. SSH)", { tags: ["regression"] }, async () => {

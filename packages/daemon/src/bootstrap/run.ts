@@ -6,10 +6,10 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect as netConnect } from "node:net";
 import { homedir, release, userInfo } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { createSettings } from "../settings.ts";
 import type { Settings } from "@agent-deck/protocol";
-import type { BootstrapCli } from "../cli.ts";
+import { parseCli, type BootstrapCli, type Cli } from "../cli.ts";
 import { CtlError, pidAlive, probe, readToken as readTokenFile, request as defaultRequest, tokenPath } from "../ctl/connect.ts";
 import { readDaemonFile, type DaemonInfo } from "../ctl/daemon-file.ts";
 import { resolveLauncherPath } from "../ctl/lifecycle.ts";
@@ -46,6 +46,8 @@ export type BootstrapIo = {
   pidAlive?: (pid: number) => boolean;
   /** Tests: whether this process is a descendant of `pid` (default: walks the /proc parent chain). */
   isDescendantOf?: (pid: number) => boolean;
+  /** Tests: argv/env of a running daemon (default: /proc/<pid>/cmdline and environ). */
+  readProcess?: (info: DaemonInfo) => { argv: string[]; env?: NodeJS.ProcessEnv } | undefined;
   readToken?: () => string | undefined;
   request?: (port: number, token: string, msg: { type: string } & Record<string, unknown>, timeoutMs?: number) => Promise<unknown>;
   probeHttp?: (port: number, token: string) => Promise<void>;
@@ -162,6 +164,64 @@ function readText(path: string): string | undefined {
 function readLauncher(io: BootstrapIo): Settings["launcher"] {
   if (io.readSettings) return io.readSettings();
   return createSettings({ file: join(io.dir, "settings.json") }).get().launcher;
+}
+
+function readDaemonProcess(info: DaemonInfo): { argv: string[]; env?: NodeJS.ProcessEnv } | undefined {
+  let argv: string[];
+  try {
+    argv = readFileSync(`/proc/${info.pid}/cmdline`, "utf8").split("\0").filter(Boolean);
+  } catch {
+    return undefined;
+  }
+  let env: NodeJS.ProcessEnv | undefined;
+  try {
+    env = {};
+    for (const item of readFileSync(`/proc/${info.pid}/environ`, "utf8").split("\0")) {
+      const eq = item.indexOf("=");
+      if (eq > 0) env[item.slice(0, eq)] = item.slice(eq + 1);
+    }
+  } catch {
+    env = undefined;
+  }
+  return { argv, ...(env && { env }) };
+}
+
+/** The daemon flags after the node/script prefix (`daemon.json`'s `exec` when it matches, else the cli/main script). */
+function daemonFlagsOf(info: DaemonInfo, argv: string[]): string[] {
+  if (info.exec?.length && info.exec.every((v, i) => argv[i] === v)) return argv.slice(info.exec.length);
+  const script = argv.findIndex((a, i) => i > 0 && /(?:^|[\\/])(?:cli|main)\.(?:js|ts)$/.test(a));
+  return script >= 0 ? argv.slice(script + 1) : argv.slice(1);
+}
+
+/** Effective flags of a parsed daemon run, equivalent to `daemonArgsFromLauncher` but keeping `--hostname` and not pinning default roots. */
+function daemonArgsOfRun(cli: Extract<Cli, { kind: "run" }>, home: string): string[] {
+  const args: string[] = [];
+  if (cli.port !== 4280) args.push("--port", String(cli.port));
+  const defaultRoots = home.split(delimiter).filter(Boolean);
+  const rootsDefault = cli.roots.length === defaultRoots.length && cli.roots.every((r, i) => r === defaultRoots[i]);
+  if (cli.roots.length && !rootsDefault) args.push("--roots", cli.roots.join(delimiter));
+  if (cli.hostname) args.push("--hostname", cli.hostname);
+  if (cli.tailscale) args.push("--tailscale");
+  if (cli.lan) args.push("--lan");
+  if (cli.updateCheck === false) args.push("--no-update-check");
+  if (cli.osNotify === false) args.push("--no-os-notify");
+  args.push("--no-open");
+  return args;
+}
+
+/**
+ * Unit flags: a manual daemon being taken over keeps its effective runtime flags (a CLI flag or env of that start, e.g.
+ * `--tailscale`, over the saved Settings › Launcher values), so the handover never drops how it was actually reachable.
+ * A systemd-managed daemon (or no daemon) uses Settings › Launcher as the desired state for the next start.
+ */
+function daemonArgsOfCurrent(c: Ctx, saved: Settings["launcher"]): string[] {
+  const info = (c.io.readDaemon ?? readDaemonFile)(c.dir);
+  const alive = c.io.pidAlive ?? pidAlive;
+  if (!info || !alive(info.pid) || info.managedBy === "systemd" || info.startedBy === "attach") return daemonArgsFromLauncher(saved);
+  const proc = (c.io.readProcess ?? readDaemonProcess)(info);
+  if (!proc) return daemonArgsFromLauncher(saved);
+  const cli = parseCli(daemonFlagsOf(info, proc.argv), proc.env ?? c.env, c.home, saved);
+  return cli.kind === "run" ? daemonArgsOfRun(cli, c.home) : daemonArgsFromLauncher(saved);
 }
 
 function loadConfig(dir: string): { config: BootstrapConfig; exists: boolean } {
@@ -407,7 +467,7 @@ async function runInstall(cli: BootstrapCli, io: BootstrapIo): Promise<number> {
   const c = contextOf(io);
   assertSupported(c);
   const { config: stored, exists: configExists } = loadConfig(io.dir);
-  const daemonArgs = daemonArgsFromLauncher(readLauncher(io));
+  const daemonArgs = daemonArgsOfCurrent(c, readLauncher(io));
   validate(stored, daemonArgs);
   const unitPath = unitPathOf(c);
   const existingUnit = readText(unitPath);
@@ -466,7 +526,7 @@ async function runStatus(cli: BootstrapCli, io: BootstrapIo): Promise<number> {
   const c = contextOf(io);
   assertSupported(c);
   const { config } = loadConfig(io.dir);
-  const daemonArgs = daemonArgsFromLauncher(readLauncher(io));
+  const daemonArgs = daemonArgsOfCurrent(c, readLauncher(io));
   validate(config, daemonArgs);
   const win = c.isWsl ? await resolveWindows(c) : {};
   const checks = await collectChecks(probeDepsOf(c, config, win));
