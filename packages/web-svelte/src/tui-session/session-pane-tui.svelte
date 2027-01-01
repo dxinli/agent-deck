@@ -16,6 +16,7 @@
   import SessionPaneTuiTranscript from "./session-pane-tui-transcript.svelte";
   import SessionPaneTuiHeader from "./session-pane-tui-header.svelte";
   import TuiMobileKeys from "./tui-mobile-keys.svelte";
+  import type { TranscriptScrollState } from "./tui-transcript.svelte.ts";
 
   /** One TUI Session's pane (DESIGN sections 3/11): the shared xterm view with the TUI wire callbacks. The
    *  Attach PTY is addressed as tui:<sessionId>; replay and live frames are base64, decoded before xterm.write
@@ -41,6 +42,14 @@
     active: boolean;
     /** On screen; defaults to `active`. A split's other pane is visible without being focused (R12). */
     visible?: boolean;
+    /** Whether this tab may attach now (false for hidden tabs after a /tools round trip until first visible). */
+    attachEnabled?: boolean;
+    /** Controlled view mode from the workspace slice; omitted: component-local state. */
+    mode?: "tui" | "transcript";
+    onModeChange?: (mode: "tui" | "transcript") => void;
+    /** Saved Transcript reading position for this Session (in-memory slice). */
+    transcriptScroll?: TranscriptScrollState;
+    onTranscriptScroll?: (state: TranscriptScrollState) => void;
     /** Uploads a pasted/dropped file and answers its local path (the pane types it, or asks the daemon to attach it). */
     onUpload?: (file: File) => Promise<string>;
     /** The header's session menu action (lifecycle only; absent on an external row). */
@@ -48,7 +57,7 @@
     /** Below lg: opens the full-screen Pane sheet from the Session header. */
     onPanes?: () => void;
   }
-  let { id, s, client, status, connectionEpoch, tuiState, title, card, transcriptTick = 0, active, visible, onUpload, onHeaderAction, onPanes }: Props = $props();
+  let { id, s, client, status, connectionEpoch, tuiState, title, card, transcriptTick = 0, active, visible, attachEnabled = true, mode, onModeChange, transcriptScroll, onTranscriptScroll, onUpload, onHeaderAction, onPanes }: Props = $props();
   const termId = $derived(s.terminalId || tuiTerminalId(s.id));
   /** A terminal CLI outside agent-deck runs this conversation: no attachable PTY here, only the read-only transcript. */
   const external = $derived(!!s.external);
@@ -65,9 +74,14 @@
   const running = $derived(!external && !exited);
   const onScreen = $derived(visible ?? active);
   let error = $state<string | undefined>();
-  /** Two mutually exclusive views: the interactive terminal or the full read-only Transcript (the terminal unmounts
-   *  and detaches there; the tmux Session keeps running). */
-  let mode = $state<"tui" | "transcript">("tui");
+  /** Two mutually exclusive views: the interactive terminal or the full read-only Transcript. The terminal stays
+   *  mounted (hidden keepalive) in Transcript mode: no detach/dispose; Input/resize/focus/overlays gate on it being shown. */
+  let localMode = $state<"tui" | "transcript">("tui");
+  const viewMode = $derived(mode ?? localMode);
+  const changeMode = (next: "tui" | "transcript") => {
+    if (mode !== undefined) onModeChange?.(next);
+    else localMode = next;
+  };
   /** The Transcript's own context usage (when the CLI reports it only through the transcript) lifted to the Session header. */
   let transcriptContextUsage = $state<ContextUsage | undefined>();
   /** The latest context usage shared by the header and Transcript panel. Queried (tui.context) only while this pane is
@@ -304,7 +318,7 @@
   let ctrlLatched = $state(false);
   let termApi = $state<TerminalController>();
   const sendKey = (seq: string) => {
-    if (!active || status !== "connected") return;
+    if (!active || viewMode !== "tui" || status !== "connected") return;
     sendInput(seq);
   };
 </script>
@@ -324,8 +338,8 @@
   hooks={tuiState?.hooks}
   hookTrust={tuiState?.hookTrust}
   error={headerError}
-  {mode}
-  onModeChange={external ? undefined : (next) => (mode = next)}
+  mode={viewMode}
+  onModeChange={external ? undefined : changeMode}
   target={headerTarget}
   onAction={onHeaderAction}
   {external}
@@ -359,15 +373,22 @@
       <p class="shrink-0 border-b bg-muted/40 px-3 py-2 text-sm text-muted-foreground" data-testid="tui-external-notice">{t("tui.externalNotice")}</p>
     {/if}
     <div class="min-h-0 flex-1">
-      <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} cwd={s.cwd} poll={external} visible={onScreen} {contextUsage} onContextUsage={(u) => (transcriptContextUsage = u)} />
+      <SessionPaneTuiTranscript
+        {client}
+        sessionId={s.id}
+        tick={transcriptTick}
+        cwd={s.cwd}
+        poll={external}
+        visible={onScreen}
+        {contextUsage}
+        onContextUsage={(u) => (transcriptContextUsage = u)}
+        savedScroll={transcriptScroll}
+        onScrollStateChange={onTranscriptScroll}
+      />
     </div>
   </div>
-{:else if mode === "transcript"}
-  <div class="flex min-h-0 flex-1 flex-col" data-testid="tui-transcript-mode">
-    <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} cwd={s.cwd} poll={external} visible={onScreen} {contextUsage} onContextUsage={(u) => (transcriptContextUsage = u)} />
-  </div>
 {:else}
-  <div class="relative flex min-h-0 flex-1">
+  <div class:hidden={viewMode === "transcript"} class="relative flex min-h-0 flex-1">
     <div class="flex min-w-0 flex-1 flex-col" role="presentation" onpastecapture={onpaste} {ondragover} {ondrop}>
       <TerminalView
         {status}
@@ -375,9 +396,9 @@
         viewKey={s.id}
         title={s.cwd}
         cwd={s.cwd}
-        active={!!active}
-        visible={onScreen}
-        enabled={running}
+        active={!!active && viewMode === "tui"}
+        visible={onScreen && viewMode === "tui"}
+        enabled={running && attachEnabled}
         focusShell={{ current: true }}
         focusTick={0}
         attached={tuiState?.attached}
@@ -410,4 +431,20 @@
       {/if}
     </div>
   </div>
+  {#if viewMode === "transcript"}
+    <div class="flex min-h-0 flex-1 flex-col" data-testid="tui-transcript-mode">
+      <SessionPaneTuiTranscript
+        {client}
+        sessionId={s.id}
+        tick={transcriptTick}
+        cwd={s.cwd}
+        poll={external}
+        visible={onScreen && viewMode === "transcript"}
+        {contextUsage}
+        onContextUsage={(u) => (transcriptContextUsage = u)}
+        savedScroll={transcriptScroll}
+        onScrollStateChange={onTranscriptScroll}
+      />
+    </div>
+  {/if}
 {/if}

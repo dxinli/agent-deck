@@ -131,6 +131,18 @@ describe("VirtualTimeline", () => {
     expect(reachBottom).toHaveBeenCalled();
     expect(active).toHaveBeenCalledWith("p20");
   });
+  it("restores a saved unpinned anchor once and reports bottom-follow state changes", async () => {
+    const states: { anchor?: string; pinned: boolean }[] = [];
+    const { log } = mountTimeline({ restore: { key: "p10", pinned: false }, onScrollStateChange: (s: { anchor?: string; pinned: boolean }) => states.push(s) });
+    await settle();
+    expect(log.scrollTop).toBeGreaterThan(0);
+    expect(states.at(-1)).toMatchObject({ anchor: "p10", pinned: false });
+    log.scrollTop = 2200;
+    log.dispatchEvent(new Event("scroll"));
+    await settle();
+    expect(states.at(-1)).toMatchObject({ pinned: true });
+  });
+
   it("keeps the visible anchor in place when an oldest prefix is evicted", async () => {
     const props = $state({
       items: Array.from({ length: 30 }, (_, i) => ({ id: `p${i + 1}` })),

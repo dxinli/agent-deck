@@ -11,7 +11,7 @@ import { NEW_TAB, type TabSnapshot, type TabSnapshotMap, loadTabSnapshots, openF
 import { type WorkspaceEffect, createWorkspaceLayout, loadWorkspace } from "@web/workspace-layout.ts";
 import { minWidth } from "@/lib/runes/layout.svelte";
 import { t } from "@/lib/runes/i18n.svelte";
-import type { App, WsSlice } from "./app-types.ts";
+import type { App, SessionViewMode, TranscriptScrollState, WsSlice } from "./app-types.ts";
 import { watch } from "./runes.svelte.ts";
 
 /** A notification new-window URL may carry the owning Side (?side=...): apply it before the workspace loads and clean the URL. */
@@ -76,6 +76,58 @@ export function createWs(app: App): WsSlice {
   });
   let scrollKeys = $state.raw<Record<string, number>>({});
   let refocus: string | undefined;
+  // In-memory per-session view state kept across the /tools workspace unmount (never in localStorage).
+  let sessionModes = $state.raw<Record<string, SessionViewMode>>({});
+  function sessionMode(id: string): SessionViewMode {
+    return sessionModes[id] ?? "tui";
+  }
+  function setSessionMode(id: string, mode: SessionViewMode) {
+    if (mode === "tui") {
+      if (!(id in sessionModes)) return;
+      const { [id]: _gone, ...rest } = sessionModes;
+      sessionModes = rest;
+      return;
+    }
+    if (sessionModes[id] === mode) return;
+    sessionModes = { ...sessionModes, [id]: mode };
+  }
+  let transcriptScrolls = $state.raw<Record<string, TranscriptScrollState>>({});
+  function transcriptScrollOf(id: string): TranscriptScrollState | undefined {
+    return transcriptScrolls[id];
+  }
+  function saveTranscriptScroll(id: string, state: TranscriptScrollState) {
+    const prev = transcriptScrolls[id];
+    if (prev && prev.pinned === state.pinned && prev.anchor === state.anchor) return;
+    transcriptScrolls = { ...transcriptScrolls, [id]: state.anchor !== undefined ? { anchor: state.anchor, pinned: state.pinned } : { pinned: state.pinned } };
+  }
+  const EMPTY_DIRS: ReadonlySet<string> = new Set();
+  let fileTreeExpanded = $state.raw<Record<string, ReadonlySet<string>>>({});
+  function fileTreeExpandedOf(key: string): ReadonlySet<string> {
+    return fileTreeExpanded[key] ?? EMPTY_DIRS;
+  }
+  function saveFileTreeExpanded(key: string, dirs: ReadonlySet<string>) {
+    const prev = fileTreeExpanded[key];
+    if (prev && prev.size === dirs.size && [...dirs].every((d) => prev.has(d))) return;
+    fileTreeExpanded = { ...fileTreeExpanded, [key]: new Set(dirs) };
+  }
+  // Returning from /tools: only visible Session tabs attach immediately; hidden tabs stay gated until first visibility.
+  let attachPending = $state.raw<ReadonlySet<string>>(new Set());
+  watch(
+    () => !!app.route?.tool,
+    () => {
+      if (!app.route?.tool) return;
+      attachPending = new Set(lay.tabs.filter((id) => id !== NEW_TAB));
+    },
+  );
+  function sessionAttachAllowed(id: string, onScreen: boolean): boolean {
+    return onScreen || !attachPending.has(id);
+  }
+  function noteSessionVisible(id: string): void {
+    if (!attachPending.has(id)) return;
+    const next = new Set(attachPending);
+    next.delete(id);
+    attachPending = next;
+  }
 
   const tabs = $derived(lay.tabs);
   const activeId = $derived(lay.active);
@@ -419,6 +471,14 @@ export function createWs(app: App): WsSlice {
     set refocus(v) {
       refocus = v;
     },
+    sessionAttachAllowed,
+    noteSessionVisible,
+    sessionMode,
+    setSessionMode,
+    transcriptScrollOf,
+    saveTranscriptScroll,
+    fileTreeExpandedOf,
+    saveFileTreeExpanded,
     open,
     openFrom,
     syncSideForSession,

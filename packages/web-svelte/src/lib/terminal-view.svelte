@@ -277,7 +277,7 @@
     thumb = undefined;
   };
   const onImageMove = (e: PointerEvent) => {
-    if (!imageSrc || e.pointerType === "touch") return;
+    if (!imageSrc || !shown || e.pointerType === "touch") return;
     const hit = imageAtPoint(e.clientX, e.clientY);
     if (!hit) {
       if (hoveredImage) hoveredImage = undefined;
@@ -309,13 +309,13 @@
     if (url) lightbox = { n, url };
   };
   const onImagePointerDown = (e: PointerEvent) => {
-    if (e.button !== 0 || !imageSrc) return;
+    if (!shown || e.button !== 0 || !imageSrc) return;
     pointerDown = { x: e.clientX, y: e.clientY, hadSel: !!term?.t.hasSelection() };
   };
   const onImageClick = (e: MouseEvent) => {
     const down = pointerDown;
     pointerDown = undefined;
-    if (!imageSrc || !down || e.button !== 0) return;
+    if (!shown || !imageSrc || !down || e.button !== 0) return;
     if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
     // A drag that selected text is not a click on the placeholder.
     if (!down.hadSel && term?.t.hasSelection()) return;
@@ -934,7 +934,14 @@
     if (!v) return;
     untrack(() => {
       if (on && hasImages && terminalBoxVisible(v.t, box)) scheduleImageBoxes();
-      else clearImageBoxes();
+      else {
+        clearImageBoxes();
+        if (!on) {
+          // A hidden terminal (inactive tab or the Transcript view's keepalive terminal) clears hover overlays too.
+          hoveredImage = undefined;
+          clearThumb();
+        }
+      }
     });
   });
 

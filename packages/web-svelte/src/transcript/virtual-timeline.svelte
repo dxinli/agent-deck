@@ -34,6 +34,10 @@
     onActiveMarker?: (key: string | undefined) => void;
     /** Key of the item at the viewport top (or the newest item while pinned to the bottom), for the bounded transcript window. */
     onViewportAnchor?: (key: string | undefined) => void;
+    /** Reports the current reading position (top visible anchor, or the newest item while pinned; bottom-follow state). */
+    onScrollStateChange?: (state: { anchor?: string; pinned: boolean }) => void;
+    /** Restores a saved reading position once: pinned follows the bottom; `{ key, pinned: false }` opens at that item. */
+    restore?: { key?: string; pinned: boolean } | undefined;
     /** Item key briefly highlighted (a Turn navigator jump). */
     highlightKey?: string;
     /** A detached window has newer pages (`newer` cursor): the jump button loads them instead of scrolling the window. */
@@ -56,7 +60,7 @@
    * exist; the caller guards repeated calls. Prepended items keep the view in place (`anchorTo: "end"`). `loadingOlder` shows the overlay.
    * `onJump`: runs after "Jump to latest" is activated; the button turns inert at the bottom, so the caller moves the focus.
    */
-  let { items, itemKey, renderItem, footer, reveal, sticky, onJump, onReachTop, loadingOlder, onReachBottom, loadingNewer, markerKeys, onActiveMarker, onViewportAnchor, highlightKey, hasNewer, onJumpLatest, endSeq }: Props = $props();
+  let { items, itemKey, renderItem, footer, reveal, sticky, onJump, onReachTop, loadingOlder, onReachBottom, loadingNewer, markerKeys, onActiveMarker, onViewportAnchor, onScrollStateChange, restore, highlightKey, hasNewer, onJumpLatest, endSeq }: Props = $props();
 
   /** A text field that opens the on-screen keyboard on a touch screen. */
   const typesText = (el: EventTarget | null) =>
@@ -69,8 +73,10 @@
   // Own state from scroll events, not the virtualizer's followOnAppend: that misses appends that arrive before the
   // scroll event of the previous follow (event log replay), and its scrollToEnd keeps re-aiming at the end for up to
   // 5 s while items get measured, pulling back a user who scrolls up.
-  let pinned = $state(true);
-  let pin = true;
+  const initialRestore = untrack(() => restore);
+  let pin = initialRestore?.pinned !== false;
+  let pinned = $state(pin);
+  let restoring = initialRestore?.pinned === false && !!initialRestore.key;
   let offset = 0;
   // A hidden tab (zero size) keeps its position and gets it back when shown again; hidden until the first layout.
   let hidden = true;
@@ -86,7 +92,7 @@
   /** `user`: caused by a scroll event (the caller may retry a failed page then, not on every layout pass). */
   const reachTop = (user = false) => {
     const el = scrollEl;
-    if (el && !hidden && el.clientHeight && el.scrollTop < el.clientHeight * TOP_THRESHOLD) onReachTop?.(user);
+    if (!restoring && el && !hidden && el.clientHeight && el.scrollTop < el.clientHeight * TOP_THRESHOLD) onReachTop?.(user);
   };
 
   type V = Virtualizer<HTMLDivElement, HTMLDivElement>;
@@ -218,19 +224,23 @@
   };
 
   let lastViewportAnchor: string | undefined;
+  let lastReportedPinned: boolean | undefined;
   let lastAnchorKeyForLayout: string | undefined;
   let lastAnchorDelta = 0;
   const reportAnchor = () => {
-    if (!onViewportAnchor || !v?.measurementsCache || !items.length) return;
+    if (restoring || (!onViewportAnchor && !onScrollStateChange) || !v?.measurementsCache || !items.length) return;
     const top = scrollEl?.scrollTop ?? 0;
     const idx = pinned ? items.length - 1 : visibleAnchorIndex(v.measurementsCache, Math.min(items.length, v.measurementsCache.length), top, items.length);
     const key = idx >= 0 && items[idx] ? itemKey(items[idx]!) : undefined;
     const m = idx >= 0 ? v.measurementsCache[idx] : undefined;
     lastAnchorKeyForLayout = key;
     lastAnchorDelta = !pinned && m ? top - m.start : 0;
-    if (key !== lastViewportAnchor) {
+    if (key !== lastViewportAnchor || pinned !== lastReportedPinned) {
+      const anchorChanged = key !== lastViewportAnchor;
       lastViewportAnchor = key;
-      onViewportAnchor(key);
+      lastReportedPinned = pinned;
+      if (anchorChanged) onViewportAnchor?.(key);
+      onScrollStateChange?.({ ...(key !== undefined && { anchor: key }), pinned });
     }
   };
   // Evicting oldest pages removes a prefix above the viewport: keep the visible anchor item at the same visual offset
@@ -350,9 +360,11 @@
   $effect(() => {
     void [rev, items, scrollEl, pinned, markerKeys];
     untrack(() => {
-      if (!scrollEl || hidden) return;
-      reachBottom();
-      reportActive();
+      if (!scrollEl) return;
+      if (!hidden) {
+        reachBottom();
+        reportActive();
+      }
       reportAnchor();
     });
   });
@@ -392,6 +404,48 @@
       const go = () => reveal === r && v.scrollToIndex(i, { align: "start" });
       if (v.scrollElement) go();
       else void tick().then(go);
+    });
+  });
+  // Restores a saved reading position once (after /tools or a view remount): unpinned opens at the saved top item;
+  // pinned keeps bottom-follow semantics. Scroll reporting waits until the restore scroll has settled.
+  let restoredFor: unknown;
+  $effect(() => {
+    const r = restore;
+    if (!r || r === restoredFor) return;
+    untrack(() => {
+      restoredFor = r;
+      if (r.pinned !== false) {
+        setPinned(true);
+        return;
+      }
+      if (!r.key) return;
+      setPinned(false);
+      restoring = true;
+      const go = () => {
+        if (restoredFor !== r || !v) return false;
+        const i = items.findIndex((item) => itemKey(item) === r.key);
+        if (i < 0) {
+          restoring = false;
+          return false;
+        }
+        padding = 0;
+        v.options.scrollPaddingStart = 0;
+        const el = scrollEl;
+        const m = v.measurementsCache?.[i];
+        if (el && m) {
+          el.scrollTop = Math.max(0, m.start);
+          offset = el.scrollTop;
+          markAppScroll(el);
+        } else v.scrollToIndex(i, { align: "start" });
+        void tick().then(() => {
+          if (restoredFor !== r) return;
+          restoring = false;
+          untrack(() => reportAnchor());
+        });
+        return true;
+      };
+      if (v?.scrollElement && go()) return;
+      void tick().then(go);
     });
   });
 

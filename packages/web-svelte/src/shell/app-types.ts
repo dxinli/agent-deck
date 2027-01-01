@@ -30,6 +30,10 @@ import type { ToolOpen, ToolQuery, ToolTrigger, ToolView } from "@web/tool-route
 import type { Readable } from "@web/open-path.ts";
 import type { TabSnapshot } from "@web/tabs.ts";
 import type { DirectoryPickerOption } from "@web/resume-directory.ts";
+import type { TranscriptScrollState } from "@/tui-session/tui-transcript.svelte.ts";
+
+export type { TranscriptScrollState };
+export type SessionViewMode = "tui" | "transcript";
 
 export type Client = ReturnType<typeof connect>;
 export type WorkspaceStore = ReturnType<typeof createWorkspaceLayout>;
@@ -145,6 +149,19 @@ export interface WsSlice {
   tabRetained(id: string): boolean;
   scrollKeys: Record<string, number>; bumpScroll(id: string): void;
   refocus: string | undefined;
+  /** Whether this Session tab may attach now (hidden tabs stay gated after a /tools round trip until first visible). */
+  sessionAttachAllowed(id: string, onScreen: boolean): boolean;
+  /** Notes that this Session tab first became visible (clears its lazy-attach gate after /tools). */
+  noteSessionVisible(id: string): void;
+  /** In-memory view mode of a Session tab (survives the /tools workspace unmount). */
+  sessionMode(id: string): SessionViewMode;
+  setSessionMode(id: string, mode: SessionViewMode): void;
+  /** In-memory Transcript reading position of a Session (top visible anchor + bottom-follow state). */
+  transcriptScrollOf(id: string): TranscriptScrollState | undefined;
+  saveTranscriptScroll(id: string, state: TranscriptScrollState): void;
+  /** In-memory Files tree expanded folders for a Session/panel scope. */
+  fileTreeExpandedOf(key: string): ReadonlySet<string>;
+  saveFileTreeExpanded(key: string, dirs: ReadonlySet<string>): void;
   open(id: string | undefined, keepHash?: boolean): void; openUi(id: string | undefined): void; afterOpen(before: string | undefined): void;
   /** Opens from a session entry (sidebar, deep link, notification, palette): also switches the sidebar Side selector to the session's side. */
   openFrom(id: string | undefined, opts?: { side?: string; keepHash?: boolean }): void;
