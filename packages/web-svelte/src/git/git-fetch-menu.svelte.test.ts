@@ -22,16 +22,17 @@ const INFO = {
 function mount(head: string | undefined, info: Record<string, unknown> = INFO) {
   const request = vi.fn(async () => ({ branch: info }));
   const client = { request, onFsChanged: () => () => {} } as never;
+  const onRun = vi.fn();
   view = render(FetchMenu as never, {
     client,
     cwd: "/p",
     busy: false,
     notGit: false,
-    onRun: vi.fn(),
+    onRun,
     branches: ["refs/heads/main", "refs/heads/feature", "refs/remotes/origin/main"],
     ...(head && { head }),
   });
-  return { request };
+  return { request, onRun };
 }
 
 it("Fetch has no refresh icon in front of its label", async () => {
@@ -94,4 +95,54 @@ it("Create merge request uses GitLab's label; a blocked entry is disabled with i
   } finally {
     open.mockRestore();
   }
+});
+
+const DIVERGED = {
+  ...INFO,
+  upstream: "origin/main",
+  upstreamHash: "b".repeat(40),
+  pullRebase: ["-c", "core.fsmonitor=false", "pull", "--no-recurse-submodules", "--rebase", "origin", "refs/heads/main"],
+  pullMerge: ["-c", "core.fsmonitor=false", "pull", "--no-recurse-submodules", "--no-rebase", "--no-edit", "origin", "refs/heads/main"],
+};
+
+it("a branch with upstream offers explicit rebase and merge pull entries, then sends the chosen strategy", async () => {
+  const { onRun } = mount("refs/heads/main", DIVERGED);
+  await settle();
+  await click(q("graph-fetch-menu"));
+  await vi.waitFor(() => expect(q("branch-pull-rebase")).not.toBeNull());
+  expect(q("branch-pull-rebase")!.textContent!.replace(/\s+/g, " ").trim()).toBe("Rebase main onto origin/main…");
+  expect(q("branch-pull-merge")!.textContent!.replace(/\s+/g, " ").trim()).toBe("Merge origin/main into main…");
+  await click(q("branch-pull-rebase"));
+  await vi.waitFor(() => expect(q("git-pull-rebase-dialog")).not.toBeNull());
+  expect(q("git-pull-rebase-dialog")!.textContent).toContain("Rebase main onto origin/main?");
+  expect(q("git-command")!.textContent).toContain("pull --no-recurse-submodules --rebase origin refs/heads/main");
+  await click(q("git-pull-rebase-confirm"));
+  expect(onRun.mock.calls[0]![0]).toMatchObject({
+    type: "git.pull",
+    ref: "refs/heads/main",
+    local: INFO.local,
+    strategy: "rebase",
+    tracking: DIVERGED.upstreamHash,
+    argv: DIVERGED.pullRebase,
+  });
+});
+
+it("the merge upstream pull entry confirms the merge command and sends the merge strategy", async () => {
+  const { onRun } = mount("refs/heads/main", DIVERGED);
+  await settle();
+  await click(q("graph-fetch-menu"));
+  await vi.waitFor(() => expect(q("branch-pull-merge")).not.toBeNull());
+  await click(q("branch-pull-merge"));
+  await vi.waitFor(() => expect(q("git-pull-merge-dialog")).not.toBeNull());
+  expect(q("git-pull-merge-dialog")!.textContent).toContain("Merge origin/main into main?");
+  expect(q("git-command")!.textContent).toContain("pull --no-recurse-submodules --no-rebase --no-edit origin refs/heads/main");
+  await click(q("git-pull-merge-confirm"));
+  expect(onRun.mock.calls[0]![0]).toMatchObject({
+    type: "git.pull",
+    ref: "refs/heads/main",
+    local: INFO.local,
+    strategy: "merge",
+    tracking: DIVERGED.upstreamHash,
+    argv: DIVERGED.pullMerge,
+  });
 });

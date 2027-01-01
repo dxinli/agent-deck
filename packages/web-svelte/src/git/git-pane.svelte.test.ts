@@ -419,6 +419,19 @@ const fetchAndReload = async (c: ReturnType<typeof fake>) => {
   expect(logs(c).at(-1)).toMatchObject({ fresh: true });
 };
 
+it("shows a git operation result once, in the detail area for Current changes and for a selected commit", async () => {
+  const c = fake();
+  await mount(c);
+  await fetchAndReload(c);
+  const results = () => [...document.querySelectorAll<HTMLElement>('[data-testid="graph-remote-result"], [data-testid="changes-op-result"]')];
+  await vi.waitFor(() => expect(results()).toHaveLength(1));
+  expect(q("git-detail")!.contains(results()[0]!)).toBe(true);
+  await click(rowEls().find((r) => r.dataset.hash === hash(45)));
+  await flush();
+  expect(results()).toHaveLength(1);
+  expect(q("git-detail")!.contains(results()[0]!)).toBe(true);
+});
+
 it("a Side Git pane sends git.log/status/diff/stashList/commit with its explicit Side", async () => {
   const c = fake();
   await mount(c, { side: "wsl:Ubuntu" });

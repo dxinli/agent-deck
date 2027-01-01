@@ -434,7 +434,6 @@
     </Button>
   </div>
   <span role="status" class="sr-only">{op ?? ""}</span>
-  <GitOpResult cwd={gitCwd} />
   {#if !notGit}
     <StashSection {client} cwd={gitCwd} {exact} {repoName} version={reload} busy={!!op} onRun={runRemote} open={stashOpen} pushAsk={stashAsk} />
   {/if}
@@ -507,8 +506,9 @@
       }}
     ></div>
 
-    <!-- Detail area: Current changes (workspace view) or a read-only commit. -->
+    <!-- Detail area: Current changes (workspace view) or a read-only commit; one shared operation result above both. -->
     <div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" data-testid="git-detail" data-selection={selection.kind}>
+      <GitOpResult cwd={gitCwd} />
       <div class={cn("flex min-h-0 min-w-0 flex-1 flex-col", selection.kind !== "changes" && "hidden")} data-testid="git-current-changes-detail">
         {#key sessionId ?? "new"}
           <ChangesPanel

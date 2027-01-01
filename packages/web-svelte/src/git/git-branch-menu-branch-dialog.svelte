@@ -29,6 +29,24 @@
     }
     if (d.kind === "pull")
       return onRun({ type: "git.pull", cwd, ...(exact && { exact: true as const }), ref: info.ref, local: info.local, argv: info.pull ?? [], ...(info.upstreamHash && { tracking: info.upstreamHash }) }, t("sidebar.git.pulled", { target: of(x) }), t("sidebar.git.pulling", { target: of(x) }));
+    if (d.kind === "pullRebase" || d.kind === "pullMerge") {
+      const rebase = d.kind === "pullRebase";
+      const upstream = info.upstream ?? "";
+      return onRun(
+        {
+          type: "git.pull",
+          cwd,
+          ...(exact && { exact: true as const }),
+          ref: info.ref,
+          local: info.local,
+          argv: (rebase ? info.pullRebase : info.pullMerge) ?? [],
+          strategy: rebase ? "rebase" : "merge",
+          ...(info.upstreamHash && { tracking: info.upstreamHash }),
+        },
+        t(rebase ? "sidebar.git.pullRebaseDone" : "sidebar.git.pullMergeDone", { branch: of(x), upstream: of(upstream) }),
+        t(rebase ? "sidebar.git.pullRebaseRunning" : "sidebar.git.pullMergeRunning", { branch: of(x), upstream: of(upstream) }),
+      );
+    }
     const force = d.kind === "force";
     onRun(
       { type: "git.push", cwd, ...(exact && { exact: true as const }), ref: info.ref, local: info.local, argv: (force ? info.forcePush : info.push) ?? [], ...(force && { lease: info.trackingHash }), ...(info.trackingHash && { tracking: info.trackingHash }) },
@@ -36,7 +54,7 @@
       t("sidebar.git.pushing", { target: of(x) }),
     );
   };
-  const argv = $derived(dialog && { push: dialog.info.push, force: dialog.info.forcePush, pull: dialog.info.pull, merge: dialog.info.merge, rebase: dialog.info.rebase }[dialog.kind]);
+  const argv = $derived(dialog && ({ push: dialog.info.push, force: dialog.info.forcePush, pull: dialog.info.pull, pullRebase: dialog.info.pullRebase, pullMerge: dialog.info.pullMerge, merge: dialog.info.merge, rebase: dialog.info.rebase } as Record<Kind, string[] | undefined>)[dialog.kind]);
   const i = $derived(dialog?.info);
   const x = $derived(i ? name(i.ref) : "");
   const target = $derived(i?.tracking ? i.tracking.replace(/^refs\/remotes\//, "") : i?.remote);
@@ -50,6 +68,8 @@
     if (dialog.kind === "force")
       return `${t("sidebar.git.forceText", { remoteHash: short7(i.trackingHash), localHash: short7(i.local), commits: commits(i.behind ?? 0, t) })}${lands}${i.isDefault ? ` ${t("sidebar.git.defaultBranch")}` : ""}${ownerSentence(i, t)}`;
     if (dialog.kind === "push") return t(i.ahead !== undefined ? "sidebar.git.pushTextCounts" : "sidebar.git.pushText", { localHash: short7(i.local), ahead: commits(i.ahead ?? 0, t), behind: i.behind ?? 0 }) + lands + ownerSentence(i, t);
+    if (dialog.kind === "pullRebase" || dialog.kind === "pullMerge")
+      return t(dialog.kind === "pullRebase" ? "sidebar.git.pullRebaseText" : "sidebar.git.pullMergeText", { branch: x, upstream: i.upstream ?? "" });
     // Pull is unavailable from another worktree, so its text covers both cases left.
     return t(i.checkedOut ? "sidebar.git.pullDiverge" : "sidebar.git.pullNotCheckedOut", { upstream: i.upstream ?? "" });
   });
@@ -57,10 +77,30 @@
     if (!i || !dialog) return "";
     if (dialog.kind === "merge" || dialog.kind === "rebase") return t(dialog.kind === "merge" ? "sidebar.git.titleMerge" : "sidebar.git.titleRebase", { branch: x, current: cur });
     if (dialog.kind === "pull") return t("sidebar.git.titlePull", { branch: x });
+    if (dialog.kind === "pullRebase" || dialog.kind === "pullMerge")
+      return t(dialog.kind === "pullRebase" ? "sidebar.git.titlePullRebase" : "sidebar.git.titlePullMerge", { branch: x, upstream: i.upstream ?? "" });
     return t(dialog.kind === "force" ? "sidebar.git.titleForce" : "sidebar.git.titlePush", { branch: x, remote: i.remote ?? "" });
   });
-  const confirm = $derived(t(dialog?.kind === "force" ? "sidebar.git.forcePush" : dialog?.kind === "pull" ? "sidebar.git.pull" : dialog?.kind === "merge" ? "sidebar.git.merge" : dialog?.kind === "rebase" ? "sidebar.git.rebase" : "sidebar.git.push"));
-  const testId = $derived(dialog?.kind === "force" ? "git-force-push" : dialog?.kind === "pull" ? "git-pull" : dialog?.kind === "merge" ? "git-merge" : dialog?.kind === "rebase" ? "git-rebase" : "git-push");
+  const confirm = $derived(
+    t(
+      dialog?.kind === "force" ? "sidebar.git.forcePush"
+      : dialog?.kind === "pull" ? "sidebar.git.pull"
+      : dialog?.kind === "pullRebase" ? "sidebar.git.rebase"
+      : dialog?.kind === "pullMerge" ? "sidebar.git.merge"
+      : dialog?.kind === "merge" ? "sidebar.git.merge"
+      : dialog?.kind === "rebase" ? "sidebar.git.rebase"
+      : "sidebar.git.push",
+    ),
+  );
+  const testId = $derived(
+    dialog?.kind === "force" ? "git-force-push"
+    : dialog?.kind === "pull" ? "git-pull"
+    : dialog?.kind === "pullRebase" ? "git-pull-rebase"
+    : dialog?.kind === "pullMerge" ? "git-pull-merge"
+    : dialog?.kind === "merge" ? "git-merge"
+    : dialog?.kind === "rebase" ? "git-rebase"
+    : "git-push",
+  );
 </script>
 
 <ConfirmDialog open={!!dialog} {title} description={text} {confirm} destructive={dialog?.kind === "force"} onConfirm={run} onCancel={onClose} {testId}>

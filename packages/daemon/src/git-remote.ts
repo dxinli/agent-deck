@@ -287,11 +287,18 @@ export async function branchInfo(top: string, ref: string, env: NodeJS.ProcessEn
       if (trackingHash) info.forcePush = [...PUSH, `--force-with-lease=${remoteRef}:${trackingHash}`, remote, spec];
       else why.forcePush = `No ${remote}/${remoteRef.replace(/^refs\/heads\//, "")} yet: fetch first`;
     }
-    if (!upstream) why.pull = "No upstream branch";
-    else if (upRemote === "." || !upRemote || !upRef) why.pull = "The upstream is a local branch: pull in a terminal";
-    else if (info.checkedOut === "here") info.pull = [...HARDEN, "pull", "--no-recurse-submodules", "--no-rebase", "--ff-only", upRemote, upRef];
-    else if (info.checkedOut) why.pull = `Checked out in ${info.checkedOut}: pull there`;
-    else info.pull = [...HARDEN, "fetch", "--no-recurse-submodules", upRemote, `${upRef}:${ref}`];
+    const pullBlocked = (msg: string) => void (why.pull = why.pullRebase = why.pullMerge = msg);
+    if (!upstream) pullBlocked("No upstream branch");
+    else if (upRemote === "." || !upRemote || !upRef) pullBlocked("The upstream is a local branch: pull in a terminal");
+    else if (info.checkedOut === "here") {
+      info.pull = [...HARDEN, "pull", "--no-recurse-submodules", "--no-rebase", "--ff-only", upRemote, upRef];
+      info.pullRebase = [...HARDEN, "pull", "--no-recurse-submodules", "--rebase", upRemote, upRef];
+      info.pullMerge = [...HARDEN, "pull", "--no-recurse-submodules", "--no-rebase", "--no-edit", upRemote, upRef];
+    } else if (info.checkedOut) pullBlocked(`Checked out in ${info.checkedOut}: pull there`);
+    else {
+      info.pull = [...HARDEN, "fetch", "--no-recurse-submodules", upRemote, `${upRef}:${ref}`];
+      why.pullRebase = why.pullMerge = "Not checked out here: rebase or merge in its worktree";
+    }
     // Pull request entry: browser page of the host, for a local branch pushed to its remote and not the remote's default branch.
     const remoteUrl = info.remote ? urls?.get(info.remote) : undefined;
     const page = remoteUrl ? pullRequestPageOf(remoteUrl, headBranch, defaultBranch, pullRequestTemplate) : undefined;
@@ -335,12 +342,13 @@ export async function gitBranch(cwd: string, ref: string, o: RemoteOptions & { p
 }
 
 /** `argv`: the command the dialog showed; the daemon runs only what it computes again to the same words. */
-type Write = { ref: string; local: string; argv: string[]; lease?: string; tracking?: string } & RemoteOptions;
+type Write = { ref: string; local: string; argv: string[]; lease?: string; tracking?: string; strategy?: "ff" | "rebase" | "merge" } & RemoteOptions;
 async function writeOp(cwd: string, o: Write, verb: "push" | "pull"): Promise<RemoteResult | null> {
   const ref = branchRef(o.ref);
   if (!hex(o.local)) throw new WorktreeError("bad_request", "Bad commit");
   if (o.lease !== undefined && !hex(o.lease)) throw new WorktreeError("bad_request", "Bad lease");
   if (o.tracking !== undefined && !hex(o.tracking)) throw new WorktreeError("bad_request", "Bad tracking");
+  if (verb === "pull" && o.strategy !== undefined && o.strategy !== "ff" && o.strategy !== "rebase" && o.strategy !== "merge") throw new WorktreeError("bad_request", "Bad pull strategy");
   if (!Array.isArray(o.argv) || o.argv.length > 64 || !o.argv.every((a) => typeof a === "string")) throw new WorktreeError("bad_request", "Missing command");
   const top = await topIn(cwd, o.allowed);
   if (!top) return null;
@@ -368,8 +376,10 @@ async function writeOp(cwd: string, o: Write, verb: "push" | "pull"): Promise<Re
         argv = info.push;
       }
     } else {
-      if (!info.pull) throw new WorktreeError("bad_request", info.why?.pull ?? "Pull is not available");
-      argv = info.pull;
+      const key = o.strategy === "rebase" ? "pullRebase" : o.strategy === "merge" ? "pullMerge" : "pull";
+      const pullArgv = info[key];
+      if (!pullArgv) throw new WorktreeError("bad_request", info.why?.[key] ?? "Pull is not available");
+      argv = pullArgv;
       // Both variants end with `<remote> <ref>`.
       remote = argv.at(-2);
     }
