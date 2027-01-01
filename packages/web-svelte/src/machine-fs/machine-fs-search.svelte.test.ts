@@ -409,3 +409,84 @@ it("5d. Replace in a read-only folder is refused by the model: no machine.replac
   expect(q("machine-fs-replace-confirm")).toBeNull();
   expect(q("machine-fs-replace-error")!.textContent).toBe(en("app.filesystem.searchDisabledReadOnly"));
 });
+
+it("6. Editing the draft while a preview is in flight cancels the model preview; the stale reply is ignored and buttons follow repl.phase", { tags: ["regression"] }, async () => {
+  let releaseDry: (() => void) | undefined;
+  const dryGate = new Promise<void>((resolve) => (releaseDry = resolve));
+  const { calls } = await openSearch({
+    handle: (m) => (m.type === "machine.replace" && m.dryRun ? dryGate.then(() => dryResult(m)) : undefined),
+  });
+
+  await search("needle");
+  await type("machine-fs-replace-input", "pin");
+  await clickEl(q("machine-fs-preview-replace")!);
+
+  // Previewing phase: the button is disabled and there is no error.
+  expect(replacesOf(calls)).toHaveLength(1);
+  expect(q<HTMLButtonElement>("machine-fs-preview-replace")!.disabled).toBe(true);
+  expect(q("machine-fs-replace-error")).toBeNull();
+
+  // An explicit draft edit during previewing returns the model to editing; the disabled state follows
+  // repl.phase rather than a leftover parallel busy flag.
+  await type("machine-fs-replace-input", "pong");
+  expect(q<HTMLButtonElement>("machine-fs-preview-replace")!.disabled).toBe(false);
+  expect(q("machine-fs-replace-error")).toBeNull();
+
+  // The stale dry-run completion is ignored by the model's key check.
+  releaseDry?.();
+  await tick();
+  expect(q("machine-fs-replace-preview")).toBeNull();
+  expect(q("machine-fs-replace-confirm")).toBeNull();
+  expect(q("machine-fs-replace-error")).toBeNull();
+  expect(q<HTMLButtonElement>("machine-fs-preview-replace")!.disabled).toBe(false);
+});
+
+it("6b. A stale preview failure does not show an error after the draft changed", { tags: ["regression"] }, async () => {
+  let rejectDry: ((e: unknown) => void) | undefined;
+  const dryGate = new Promise<never>((_, reject) => (rejectDry = reject));
+  await openSearch({
+    handle: (m) => (m.type === "machine.replace" && m.dryRun ? dryGate : undefined),
+  });
+
+  await search("needle");
+  await type("machine-fs-replace-input", "pin");
+  await clickEl(q("machine-fs-preview-replace")!);
+  await type("machine-fs-replace-input", "pong");
+  rejectDry?.(Object.assign(new Error("changed on disk"), { code: "conflict" }));
+  await tick();
+
+  expect(q("machine-fs-replace-error")).toBeNull();
+  expect(q("machine-fs-replace-preview")).toBeNull();
+  expect(q<HTMLButtonElement>("machine-fs-preview-replace")!.disabled).toBe(false);
+});
+
+it("6c. Editing the draft while an apply is in flight leaves the applying phase in control of the buttons", { tags: ["regression"] }, async () => {
+  let releaseApply: (() => void) | undefined;
+  const applyGate = new Promise<void>((resolve) => (releaseApply = resolve));
+  const { calls, onApplied } = await openSearch({
+    handle: (m) => (m.type === "machine.replace" && !m.dryRun ? applyGate.then(() => APPLIED) : undefined),
+  });
+
+  await search("needle");
+  await type("machine-fs-replace-input", "pin");
+  await clickEl(q("machine-fs-preview-replace")!);
+  await clickEl(q("machine-fs-replace-confirm")!);
+
+  const cancel = [...q("machine-fs-replace-preview")!.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent!.trim() === en("sidebar.cancel"))!;
+  expect(q<HTMLButtonElement>("machine-fs-replace-confirm")!.disabled).toBe(true);
+  expect(q<HTMLButtonElement>("machine-fs-preview-replace")!.disabled).toBe(true);
+  expect(cancel.disabled).toBe(true);
+
+  // Editing the replacement during applying does not disturb the model's applying phase; disabled states stay
+  // derived from the model phase.
+  await type("machine-fs-replace-input", "pong");
+  expect(q<HTMLButtonElement>("machine-fs-replace-confirm")!.disabled).toBe(true);
+  expect(q<HTMLButtonElement>("machine-fs-preview-replace")!.disabled).toBe(true);
+  expect(q("machine-fs-replace-error")).toBeNull();
+
+  releaseApply?.();
+  await tick();
+  expect(onApplied).toHaveBeenCalledTimes(1);
+  expect(q("machine-fs-replace-error")).toBeNull();
+  expect(replacesOf(calls).filter((m) => m.dryRun === false)).toHaveLength(1);
+});
