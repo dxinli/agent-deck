@@ -77,9 +77,13 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
   const flush = () => flushMaster(master, writeMaster, schedule);
   let pty: IPty | undefined;
   let source: FifoSource | undefined;
-  let fifoRetried = false;
-  let respawned = false;
-  let closed = false;
+  /** The runtime lifecycle phase (ADR-0051 §3): open while tmux owns the session, exited only after a confirmed
+   *  tmux/Driver exit, closed once close() tore the Attach PTY and FIFO down. */
+  type RuntimePhase = "open" | "exited" | "closed";
+  /** One output channel's phase: its single automatic retry is tracked explicitly; an exhausted/failed retry with a
+   *  live tmux pane enters `degraded` (the channel is rebuilt on the next client re-attach) instead of falsely exiting. */
+  type ChannelPhase = "live" | "recovering" | "live-retried" | "degraded";
+  const state: { phase: RuntimePhase; pty: ChannelPhase; fifo: ChannelPhase } = { phase: "open", pty: "live", fifo: "live" };
   const listeners = new Set<Listener>();
   // The pane size the live stream is laid out for: a respawn reuses it so tmux does not snap back to the initial size.
   let cols = TUI_INITIAL_COLS;
@@ -112,24 +116,35 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
 
   const seedRing = onChunk;
 
-  const respawn = async () => {
-    // close() killed the Attach PTY itself: its exit is not a failure to respawn (the tmux session keeps running).
-    if (closed) return;
-    if (respawned) return (outputExited(), void 0);
-    respawned = true;
+  /** Confirms tmux pane/Driver liveness: only an explicit false is a confirmed exit; a probe failure is unconfirmed and
+   *  degrades instead of falsely marking a live session exited (ADR-0051 §3). */
+  const probeAlive = async (): Promise<boolean> => {
+    if (!o.hasSession) return true;
     try {
-      if (!(await o.hasSession?.(o.tmuxName) ?? true)) return outputExited();
+      return await o.hasSession(o.tmuxName);
     } catch {
-      return outputExited();
+      return true;
     }
-    tuiLog("pty.respawn", { session: o.sessionId });
-    startAttachPty();
   };
 
-  /** The Attach PTY's unexpected end: one respawn while tmux holds the session, then exited (Q2, A6). */
-  const onAttachExit = (code: number | undefined) => {
-    tuiWarn("pty.exit", { session: o.sessionId, code: code ?? "unknown" });
-    void respawn();
+  const enterExited = (reason: string) => {
+    if (state.phase !== "open") return;
+    state.phase = "exited";
+    tuiWarn("runtime.exited", { session: o.sessionId, reason });
+    o.onState?.("exited");
+  };
+
+  /** The retry budget is spent for one channel: query tmux/Driver liveness first. Alive enters the degraded
+   *  output-channel phase (no onState("exited"), listeners stay attached; a re-attach re-runs the repair/rebuild); only
+   *  a confirmed exit enters `exited`. Never kills tmux. */
+  const degradeOrExit = async (channel: "pty" | "fifo", reason: string) => {
+    if (state.phase !== "open") return;
+    const alive = await probeAlive();
+    if (state.phase !== "open") return;
+    if (!alive) return enterExited(`${channel}_${reason}`);
+    if (channel === "pty") state.pty = "degraded";
+    else state.fifo = "degraded";
+    tuiWarn(`${channel}.degraded`, { session: o.sessionId, reason });
   };
 
   const startAttachPty = () => {
@@ -154,9 +169,37 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
     });
   };
 
-  const outputExited = () => {
-    o.onState?.("exited");
+  /** Probes liveness and rebuilds the Attach PTY (first respawn or degraded-channel rebuild on re-attach). */
+  const restorePty = async (event: "pty.respawn" | "pty.rebuild") => {
+    const alive = await probeAlive();
+    if (state.phase !== "open") return;
+    if (!alive) return enterExited(event);
+    try {
+      tuiLog(event, { session: o.sessionId });
+      startAttachPty();
+      state.pty = "live-retried";
+    } catch {
+      state.pty = "degraded";
+      tuiWarn("pty.degraded", { session: o.sessionId, reason: "spawn_failed" });
+    }
   };
+
+  /** The Attach PTY's unexpected end: one respawn while tmux holds the session; once that budget is spent tmux/Driver
+   *  liveness decides degraded vs a confirmed exit (Q2, A6, ADR-0051 §3). */
+  function onAttachExit(code: number | undefined) {
+    // close() killed the Attach PTY itself: its exit is not a failure to respawn (the tmux session keeps running).
+    if (state.phase !== "open") return;
+    tuiWarn("pty.exit", { session: o.sessionId, code: code ?? "unknown" });
+    if (state.pty === "recovering") return; // a respawn/rebuild is already in flight (duplicate exit callback)
+    if (state.pty === "live") {
+      state.pty = "recovering";
+      void restorePty("pty.respawn");
+      return;
+    }
+    // live-retried (one-shot respawn spent) or degraded: liveness decides, never an immediate false exited.
+    state.pty = "recovering";
+    void degradeOrExit("pty", "respawn_exhausted");
+  }
 
   /** One FIFO reader; `start` opens `<fifoPath>` and streams it into the ring. */
   const startFifo = () => {
@@ -164,30 +207,53 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
     source.start(onChunk, (why) => onFifoEnd(why));
   };
 
-  /** FIFO loss (A6): re-establish the writer once and re-open the reader; a second loss is the session's exit. */
-  const onFifoEnd = (why: string) => {
-    if (closed) return;
-    source?.stop();
-    source = undefined;
-    if (fifoRetried) {
-      tuiWarn("fifo.lost", { session: o.sessionId, reason: why, fatal: true });
-      outputExited();
+  /** Re-establish the pipe-pane writer and re-open the reader; a failed repair is an exhausted retry: liveness decides. */
+  async function repairAndRestartFifo() {
+    try {
+      await o.repairFifo?.();
+    } catch {
+      if (state.phase !== "open") return;
+      tuiWarn("fifo.reconnect_failed", { session: o.sessionId });
+      await degradeOrExit("fifo", "repair_failed");
       return;
     }
-    fifoRetried = true;
-    tuiWarn("fifo.reconnect", { session: o.sessionId, reason: why });
-    void (async () => {
-      try {
-        await o.repairFifo?.();
-      } catch {
-        if (!closed) {
-          tuiWarn("fifo.reconnect_failed", { session: o.sessionId });
-          outputExited();
-        }
-        return;
-      }
-      if (!closed) startFifo();
-    })();
+    if (state.phase !== "open") return;
+    state.fifo = "live-retried";
+    startFifo();
+  }
+
+  /** FIFO loss (A6): re-establish the writer once and re-open the reader; a second loss (or failed repair) queries
+   *  liveness instead of immediately declaring the session exited (ADR-0051 §3). */
+  function onFifoEnd(why: string) {
+    if (state.phase !== "open") return;
+    source?.stop();
+    source = undefined;
+    if (state.fifo === "recovering") return; // a repair/liveness probe is already in flight
+    if (state.fifo === "live") {
+      state.fifo = "recovering";
+      tuiWarn("fifo.reconnect", { session: o.sessionId, reason: why });
+      void repairAndRestartFifo();
+      return;
+    }
+    // live-retried (one-shot repair spent) or degraded: liveness decides, never an immediate false exited.
+    state.fifo = "recovering";
+    tuiWarn("fifo.lost", { session: o.sessionId, reason: why, fatal: false });
+    void degradeOrExit("fifo", "lost");
+  }
+
+  /** Rebuilds a degraded output channel on the next client re-attach: the listener stays registered and gets the ring
+   *  snapshot, while the Attach PTY respawn / FIFO repair re-run in the background (ADR-0051 §3). */
+  const rebuildDegraded = () => {
+    if (state.phase !== "open") return;
+    if (state.pty === "degraded") {
+      state.pty = "recovering";
+      void restorePty("pty.rebuild");
+    }
+    if (state.fifo === "degraded") {
+      state.fifo = "recovering";
+      tuiLog("fifo.rebuild", { session: o.sessionId });
+      void repairAndRestartFifo();
+    }
   };
 
   return {
@@ -199,9 +265,11 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
     attach(onOutput, backlog, onResize) {
       const l: Listener = { onOutput, backlog, onResize };
       listeners.add(l);
+      rebuildDegraded();
       return { scrollback: ring.snapshot().toString("base64"), cols, rows, detach: () => void listeners.delete(l) };
     },
     write(data) {
+      rebuildDegraded();
       if (!open(master)) return "unknown_terminal";
       const chunk = Buffer.from(data);
       const queued = queuedBytes(master);
@@ -211,6 +279,7 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
       if (master.pending.length === 1 && !flush()) return "write_failed";
     },
     resize(nextCols, nextRows) {
+      rebuildDegraded();
       if (!open(master) || !pty) return;
       pty.resize(nextCols, nextRows);
       if (nextCols === cols && nextRows === rows) return;
@@ -228,7 +297,7 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
       return modeTracker.enabled();
     },
     close() {
-      closed = true;
+      state.phase = "closed";
       source?.stop();
       source = undefined;
       stopQueue(master);

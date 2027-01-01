@@ -5,7 +5,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { quote } from "../../src/tui-session/quote.ts";
-import { createTmuxAdapter, tmuxConf, tmuxMissingMessage, TMUX_CONF, TMUX_SESSION_OPTS, type TmuxError, type TmuxRunner } from "../../src/tui-session/tmux.ts";
+import {
+  createSpawnRunner,
+  createTmuxAdapter,
+  tmuxConf,
+  tmuxMissingMessage,
+  TMUX_CONF,
+  TMUX_RUN_MAX_BUFFER_BYTES,
+  TMUX_RUN_TIMEOUT_MS,
+  TMUX_SESSION_OPTS,
+  type TmuxError,
+  type TmuxRunner,
+} from "../../src/tui-session/tmux.ts";
 import { claudeStartCommand as startCommand } from "../../src/cli/claude.ts";
 
 
@@ -238,23 +249,90 @@ describe("tmux server config and session options (DESIGN section 7)", () => {
       const a = createTmuxAdapter({ socket: "/state/tmux.sock", configFile: file, run });
       await a.ensureConfig();
       expect(readFileSync(file, "utf8")).toBe(tmuxConf("tmux 3.5"));
-      const base = ["tmux", "-S", "/state/tmux.sock", "-f", file, "set", "-g"];
-      expect(calls).toContainEqual([...base, "extended-keys", "on"]);
-      expect(calls).toContainEqual([...base, "extended-keys-format", "csi-u"]);
+      const setCalls = calls.filter((c) => c.includes("set"));
+      expect(setCalls).toHaveLength(1);
+      expect(setCalls[0]!.slice(5)).toEqual(["set", "-g", "extended-keys", "on", ";", "set", "-g", "extended-keys-format", "csi-u"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it("attachArgv is the full argv under the Attach PTY, setSessionOptions one set call", async () => {
+  it("ensureConfig skips redundant tmux set calls when the config file is unchanged", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tui-conf-skip-"));
+    try {
+      const file = join(dir, "tmux.conf");
+      const calls: string[][] = [];
+      const run: TmuxRunner = async (argv) => {
+        calls.push(argv);
+        return argv[1] === "-V" ? { status: 0, stdout: "tmux 3.5\n", stderr: "" } : { status: 0, stdout: "", stderr: "" };
+      };
+      const a = createTmuxAdapter({ socket: "/state/tmux.sock", configFile: file, run });
+      await a.ensureConfig();
+      expect(calls.filter((c) => c.includes("set"))).toHaveLength(1);
+      const before = calls.length;
+      await a.ensureConfig();
+      expect(calls.length).toBe(before); // the file content is unchanged: no rewrite and no redundant `set` call
+      writeFileSync(file, "set -g status\n");
+      await a.ensureConfig();
+      expect(calls.filter((c) => c.includes("set"))).toHaveLength(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("attachArgv is the full argv under the Attach PTY, setSessionOptions is one chained set call", async () => {
     const r = recording();
     const a = setup(r.run);
     expect(a.attachArgv("adeck_1")).toEqual(["tmux", "-S", "/state/tmux.sock", "-f", "/conf/tmux.conf", "attach-session", "-t", "adeck_1"]);
     await a.setSessionOptions("adeck_1");
-    // One option per set call, in the DESIGN's order (tmux rejects several options in one invocation).
-    expect(r.calls.filter((c) => c.includes("set"))).toEqual(
-      TMUX_SESSION_OPTS.reduce<string[][]>((acc, k, i) => (i % 2 === 0 ? (acc.push(["tmux", "-S", "/state/tmux.sock", "-f", "/conf/tmux.conf", "set", "-g", k, TMUX_SESSION_OPTS[i + 1]!]), acc) : acc), []),
-    );
+    const expected: string[] = [];
+    for (let i = 0; i < TMUX_SESSION_OPTS.length; i += 2) {
+      if (i > 0) expected.push(";");
+      expected.push("set", "-g", TMUX_SESSION_OPTS[i]!, TMUX_SESSION_OPTS[i + 1]!);
+    }
+    // One tmux invocation with `;`-separated set commands: every target option/value/scope stays equivalent.
+    expect(r.calls.filter((c) => c.includes("set"))).toEqual([["tmux", "-S", "/state/tmux.sock", "-f", "/conf/tmux.conf", ...expected]]);
+  });
+});
+
+describe("default tmux child runner guards", () => {
+  it("has a 5 s default timeout and an explicit output buffer cap", () => {
+    expect(TMUX_RUN_TIMEOUT_MS).toBe(5_000);
+    expect(TMUX_RUN_MAX_BUFFER_BYTES).toBeGreaterThan(0);
+  });
+
+  it("kills a hung tmux child at its timeout and resolves a failed run", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tmux-runner-timeout-"));
+    try {
+      const pidFile = join(dir, "pid");
+      const runner = createSpawnRunner({ timeoutMs: 500 });
+      const pending = runner([process.execPath, "-e", `require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`]);
+      let pid = 0;
+      await vi.waitFor(() => {
+        pid = Number(readFileSync(pidFile, "utf8"));
+        expect(pid).toBeGreaterThan(0);
+      });
+      const res = await pending;
+      expect(res.status).toBe(1);
+      expect(res.stderr).toContain("timed out");
+      await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow());
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("kills a child whose output exceeds maxBuffer and resolves a failed run", async () => {
+    const runner = createSpawnRunner({ maxBufferBytes: 256 });
+    const res = await runner([process.execPath, "-e", "process.stdout.write('x'.repeat(100000)); setInterval(() => {}, 1000);"]);
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain("exceeded");
+    expect(Buffer.byteLength(res.stdout)).toBeLessThanOrEqual(256);
+  });
+
+  it("keeps normal short output and exit status intact under the default cap", async () => {
+    const runner = createSpawnRunner();
+    const res = await runner([process.execPath, "-e", "process.stdout.write('hello')"]);
+    expect(res).toEqual({ status: 0, stdout: "hello", stderr: "" });
   });
 });
 

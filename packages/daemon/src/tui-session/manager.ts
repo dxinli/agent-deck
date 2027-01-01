@@ -107,6 +107,10 @@ export type TuiRecord = {
   runtime?: TuiRuntime;
   listeners: Map<object, TuiListener>;
   poll?: NodeJS.Timeout;
+  /** Single-flight guard for the 500 ms pane exit poll: a tick skips while the previous round's `inspect` is in flight. */
+  pollInFlight?: object;
+  /** Single-flight guard for this record's 1 s transcript/discovery/idle round: ticks skip until it settles. */
+  transcriptPollInFlight?: object;
   /** Consecutive polls that saw a dead pane whose exit status was not readable yet (a signal-killed pane never reports one). */
   deadNoCode?: number;
   /** M2 runtime base state (`running`/`needs_input`/`idle`) and its one display-only card; never persisted. */
@@ -890,9 +894,13 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     transcriptPoll = setInterval(() => {
       for (const rec of records.values()) {
         if (outwardStateOf(rec.phase) !== "running" || !rec.runtime) continue;
-        void discoverOnce(rec);
-        void settleTurnIfCliIdle(rec);
-        void checkTranscript(rec);
+        // Per-record single-flight: a slow discovery/transcript read must not stack another round on every tick.
+        if (rec.transcriptPollInFlight) continue;
+        const token = {};
+        rec.transcriptPollInFlight = token;
+        void Promise.allSettled([discoverOnce(rec), settleTurnIfCliIdle(rec), checkTranscript(rec)]).then(() => {
+          if (rec.transcriptPollInFlight === token) rec.transcriptPollInFlight = undefined;
+        });
       }
     }, o.transcriptPollMs ?? 1_000);
     transcriptPoll.unref?.();
@@ -1097,13 +1105,24 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       cwd: runtimeCwdOf(rec),
       fifoPath: fifo,
       ring: new TuiRingBuffer(o.ringBytes ?? TUI_RING_BUFFER_BYTES),
-      hasSession: (n) => adapter.hasSession(n),
+      // Liveness for the runtime's retry-exhaustion check: the tmux session must exist AND its pane's Driver must not
+      // be dead (remain-on-exit keeps the session after the CLI process exits). A failed pane read is unconfirmed and
+      // stays alive so a probe hiccup never falsely marks a running session exited; the 500 ms pane poll still wins.
+      hasSession: async (n) => {
+        if (!(await adapter.hasSession(n))) return false;
+        try {
+          return !(await adapter.inspect(n)).dead;
+        } catch {
+          return true;
+        }
+      },
       // A6: the runtime reconnects a lost FIFO once; the manager re-establishes the pipe-pane writer that closed with it.
       repairFifo: async () => {
         await ensureFifo(fifo);
         await adapter.runPipePane(tmuxNameOf(rec.sessionId), fifo);
       },
-      // A second Attach PTY death, tmux still alive: exited, and the pane poll stops (it is done).
+      // Only a confirmed tmux/Driver exit transitions the runtime to exited (pipe exhaustion with a live pane degrades
+      // inside the runtime and stops here); the pane poll stops with markExited.
       onState: (state) => {
         if (state === "exited") markExited(rec);
       },
@@ -1147,6 +1166,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   const clearTimers = (rec: TuiRecord) => {
     clearInterval(rec.poll);
     rec.poll = undefined;
+    rec.pollInFlight = undefined;
+    rec.transcriptPollInFlight = undefined;
     clearTimeout(rec.hookExitTimer);
     clearTimeout(rec.hookHealthTimer);
     clearTimeout(rec.idleTimer);
@@ -1445,9 +1466,14 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   };
 
   const pollExit = async (rec: TuiRecord) => {
-    if (rec.phase === "exited") return;
+    const isExited = () => rec.phase === "exited";
+    if (closed || isExited() || rec.pollInFlight) return;
+    // Per-record single-flight: a slow inspect must not let the 500 ms interval stack overlapping probes.
+    const token = {};
+    rec.pollInFlight = token;
     try {
       const info = await adapter.inspect(tmuxNameOf(rec.sessionId));
+      if (closed || isExited()) return;
       if (info.dead) {
         // pane_dead_status is empty right at the exit (seen once) but a signal-killed pane never reports one ("80 24 1"):
         // wait a couple of polls for a code, then record the exit with an unknown code rather than never exiting.
@@ -1460,8 +1486,11 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         markExited(rec, code);
       } else rec.deadNoCode = 0;
     } catch {
+      if (closed || isExited()) return;
       // A gone tmux server answers like a dead pane: mark it exited too.
       markExited(rec);
+    } finally {
+      if (rec.pollInFlight === token) rec.pollInFlight = undefined;
     }
   };
 
