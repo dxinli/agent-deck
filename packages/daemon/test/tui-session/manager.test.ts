@@ -204,7 +204,7 @@ describe("transcript cache cleanup on record deletion", () => {
     };
     const { mgr } = setup({ cli });
     const created = await mgr.create({ cwd: REAL, name: "drop-me" });
-    const session = created.session as { id: string; cliSessionId: string };
+    const session = (created as { session: { id: string; cliSessionId: string } }).session;
     const file = adapter.transcript.file(REAL, session.cliSessionId);
     expect(file).toBeTruthy();
     expect(await mgr.delete(session.id)).toBeUndefined();
