@@ -306,7 +306,7 @@ describe("unified Tool view page", () => {
     expect.soft(sideSelect(), "Side selector shown even with only this machine").not.toBeNull();
     expect.soft(sideSelect()?.value, "selected Side label").toBe("local");
     expect.soft(sideSelect()?.getAttribute("title"), "local hostname hint").toContain("hubbox");
-    expect.soft([...sideSelect()!.querySelectorAll("option")].map((o) => [o.value, o.textContent]), "local Side list option").toEqual([["local", "This machine (Hub)"]]);
+    expect.soft([...sideSelect()!.querySelectorAll("option")].map((o) => [o.value, o.textContent]), "local Side list option").toEqual([["local", "Hub"]]);
     expect.soft(view.querySelectorAll('[data-testid="tool-view-side-select"], [data-testid="tool-view-side-label"]'), "one page-level Side selector").toHaveLength(1);
     expect.soft(
       view.querySelectorAll('[data-testid="machine-fs-side-select"], [data-testid="machine-fs-side"], [data-testid="home-terminal-side-select"], [data-testid="home-terminal-side"]'),
@@ -609,8 +609,11 @@ describe("one Side at a time, switching preserves each Side's state", () => {
     await chooseSide(WSL);
     await vi.waitFor(() => expect(visibleMachineFs()?.dataset.side).toBe(WSL), { timeout: 3000 });
     expect.soft(visibleMachineFs()?.dataset.side, "WSL selected").toBe(WSL);
-    expect.soft([...sideSelect()!.querySelectorAll("option")].map((o) => o.value), "selector grouped options").toEqual(["local", WSL]);
-    expect.soft([...sideSelect()!.querySelectorAll("optgroup")].map((g) => g.label), "local and Sides are grouped apart").toEqual(["This machine", "Sides"]);
+    expect.soft([...sideSelect()!.querySelectorAll("option")].map((o) => [o.value, o.textContent]), "shared Side list options").toEqual([
+      ["local", "Hub"],
+      [WSL, "WSL: Ubuntu"],
+    ]);
+    expect.soft(sideSelect()!.querySelectorAll("optgroup"), "flat Side list, no optgroups").toHaveLength(0);
 
     // Offline: only this machine stays in the normal selector and the view falls back to it (Settings keeps Retry).
     replies["session.list"] = { sessions: [], projects: [] };
@@ -642,7 +645,7 @@ describe("one Side at a time, switching preserves each Side's state", () => {
     await mount({ sides: [localSide(), side(WSL, "WSL: Ubuntu")] });
     await click(toolsButton());
     await vi.waitFor(() => expect(visibleMachineFs()).not.toBeNull(), { timeout: 3000 });
-    expect.soft(sideSelect()?.getAttribute("title"), "selected Side tooltip with hostname").toContain("This machine (Hub) · hubbox");
+    expect.soft(sideSelect()?.getAttribute("title"), "selected Side tooltip with hostname").toContain("Hub · hubbox");
     expect.soft(q('[data-testid="tool-view-manage-sides"]'), "no Manage Sides button in the Tools header").toBeNull();
   });
 });

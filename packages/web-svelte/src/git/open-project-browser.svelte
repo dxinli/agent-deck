@@ -136,8 +136,8 @@
   const scrollTo = (i: number) => (el: HTMLElement) => void (i === selected && el.scrollIntoView?.({ block: "nearest" }));
 </script>
 
-<div class="px-1.5">
-  <label class="relative flex items-center">
+<div class="flex items-center gap-1.5 px-1.5">
+  <label class="relative flex min-w-0 flex-1 items-center">
     <SearchIcon class="pointer-events-none absolute left-3 size-4 text-faint" aria-hidden="true" />
     <input
       bind:this={input}
@@ -157,7 +157,23 @@
       data-testid="folder-input"
     />
   </label>
+  {#if !footer}
+    <Button
+      size="sm"
+      disabled={!dir || busy}
+      onclick={() => dir && pick(dir)}
+      data-testid="open-folder"
+      aria-label={dir ? t("sidebar.op.openNamed", { name: baseName(dir) }) : t("sidebar.op.open")}
+      title={dir ? t("sidebar.op.openNamed", { name: baseName(dir) }) : t("sidebar.op.open")}
+      class="h-9 shrink-0 max-md:h-11"
+    >
+      {t("sidebar.op.open")}
+    </Button>
+  {/if}
 </div>
+{#if error}
+  <p class="max-h-[min(6rem,20dvh)] select-text overflow-y-auto px-4 pt-1.5 text-destructive text-sm [overflow-wrap:anywhere]" role="alert">{error}</p>
+{/if}
 <div class={cn("flex flex-1 flex-col overflow-y-auto px-1.5 pt-1.5 pb-2", footer ? "min-h-16" : "min-h-30")} inert={locked || undefined}>
   <ul id="folder-list" role="listbox" aria-label={t("sidebar.op.recentAndFolders")} class="flex flex-col gap-px" data-testid="folder-list">
     {#each rows as row, i (`${row.recent ? "recent" : "folder"}:${row.path}`)}
@@ -217,13 +233,4 @@
 {@render hint?.(value)}
 {#if footer}
   {@render footer(dir)}
-{:else}
-  <div class="flex items-center gap-2 border-t px-4 py-2">
-    <p class={cn("min-w-0 flex-1 text-sm", error ? "max-h-[min(6rem,20dvh)] select-text overflow-y-auto [overflow-wrap:anywhere]" : "truncate")} role={error ? "alert" : undefined}>
-      {#if error}<span class="text-destructive">{error}</span>{:else}<span class="text-muted-foreground">{dir}</span>{/if}
-    </p>
-    <Button size="sm" disabled={!dir || busy} onclick={() => dir && pick(dir)} data-testid="open-folder" class="max-md:h-11">
-      {dir ? t("sidebar.op.openNamed", { name: baseName(dir) }) : t("sidebar.op.open")}
-    </Button>
-  </div>
 {/if}

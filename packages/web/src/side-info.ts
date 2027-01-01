@@ -5,7 +5,7 @@ import { t } from "./i18n.ts";
 
 /** The side lookups of a session list: `sides` absent or only local = one side. */
 /** `names`: the custom name and icon per side id (GH-515); a custom name replaces both `label` and `short`. */
-/** The local Hub's own title: never its OS name (ADR-0048: it is not a Side). */
+/** The local Hub's title in Side lists: concise "Hub"; tooltips add the hostname (ADR-0048: it is not a Side). */
 export const localSideTitle = () => t("side.localHub");
 /** The local Hub and the ready Configured Sides: the only targets of normal selectors (Open Project, Tool view, cross-Side copy). */
 export const usableSides = (sides: SideInfo[] | undefined): SideInfo[] => (sides ?? []).filter((s) => s.id === LOCAL_SIDE || (s.state === "ready" && !s.blocked && !s.missing));
@@ -67,7 +67,7 @@ export function sideStatus(side: SideInfo | undefined): SideStatus | undefined {
   return side.update ? { text: t("side.needsUpdate"), action: "update" } : { text: t("side.notRunning"), action: "retry" };
 }
 
-/** The side's name in lists: the local Hub is always "This machine (Hub)"; a Side uses the custom name (GH-515), else its own label. */
+/** The side's name in lists: the local Hub is "Hub"; a Side uses the custom name (GH-515), else its own label. */
 export const sideTitle = (s: SideInfo, names: Record<string, Label>) => (s.id === LOCAL_SIDE ? localSideTitle() : ((Object.hasOwn(names, s.id) ? names[s.id]?.name : undefined) ?? s.label));
 
 /** The daemon's own side is Windows: drive-letter paths are local, POSIX paths belong to another side. */

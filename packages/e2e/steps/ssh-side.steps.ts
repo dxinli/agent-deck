@@ -1,7 +1,7 @@
 // SSH Side acceptance (GH-546): see features/ssh-side.feature. POSIX with docker and the ssh tools only.
 import { expect } from "@playwright/test";
 import { REMOTE_PROJECT } from "../support/ssh-host.ts";
-import { closeSettings, ensureSshSide, openApp, openProject, openProjectOnKind } from "../support/flow.ts";
+import { closeSettings, ensureSshSide, openApp, openProjectOnSide } from "../support/flow.ts";
 import { openPaneOnPage, openSettings, pickPane } from "../support/ui.ts";
 import { Given, Then, When } from "./fixtures.ts";
 import { endsWithPath } from "../support/css.ts";
@@ -18,7 +18,7 @@ When("I add the SSH Side {string} in Settings", async ({ page, daemon }, alias: 
 When("I open the SSH Side project folder", async ({ page }) => {
   // Settings › Sides is the only place to add / check / install a Side (ADR-0048); Open project only picks ready Configured Sides.
   await closeSettings(page);
-  await openProjectOnKind(page, "SSH", REMOTE_PROJECT);
+  await openProjectOnSide(page, "SSH: e2e-ok", REMOTE_PROJECT);
 });
 
 Then("the sidebar shows the project under the side {string}", async ({ page }, label: string) => {

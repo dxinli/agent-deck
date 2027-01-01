@@ -281,14 +281,14 @@ describe("sidebar Side selector and target isolation (ADR-0048)", () => {
   const listBySide = (m: { side?: string }) => (m.side === "wsl:Ubuntu" ? { sessions: [sideItem], projects: ["/srv/ubuntu"] } : { sessions: [session], projects: ["/p/demo"] });
   const select = () => q<HTMLSelectElement>('[data-testid="sidebar-side-select"]')!;
 
-  it("offers This machine (Hub) and ready Configured Sides only; defaults to local and sends no side for the Hub list", async () => {
+  it("offers Hub and ready Configured Sides only; defaults to local and sends no side for the Hub list", async () => {
     replies["side.list"] = { sides: [localSide, wslSide, offSide, blockedSide] };
     replies["session.list"] = listBySide;
     await mountPage();
     expect(select().value).toBe("local");
     expect([...select().options].map((o) => o.value)).toEqual(["local", "wsl:Ubuntu"]);
-    expect([...select().options].map((o) => o.textContent?.trim())).toEqual(["This machine (Hub)", "WSL: Ubuntu"]);
-    expect(select().getAttribute("title")).toContain("This machine (Hub)");
+    expect([...select().options].map((o) => o.textContent?.trim())).toEqual(["Hub", "WSL: Ubuntu"]);
+    expect(select().getAttribute("title")).toContain("Hub");
     expect(select().getAttribute("title")).toContain("hubbox");
     const last = sent.filter((m) => m.type === "session.list").at(-1)!;
     expect("side" in last).toBe(false);

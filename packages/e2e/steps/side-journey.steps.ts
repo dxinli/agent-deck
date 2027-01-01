@@ -2,7 +2,7 @@
 // Shared flows live in support/flow.ts; the shared Settings row / project side steps live in ssh-side.steps.ts.
 import { expect } from "@playwright/test";
 import { REMOTE_PROJECT } from "../support/ssh-host.ts";
-import { ensureSshSide, openAddSidePanel, openProjectOnKind, prepareTuiSession } from "../support/flow.ts";
+import { ensureSshSide, openAddSidePanel, openProjectOnSide, prepareTuiSession } from "../support/flow.ts";
 import { cssStr } from "../support/css.ts";
 import { Given, Then, When } from "./fixtures.ts";
 
@@ -94,7 +94,7 @@ When("I start a new TUI session on this machine", async ({ page, project }) => {
 });
 
 When("I open the scratch project on this machine", async ({ page, project }) => {
-  await openProjectOnKind(page, "This machine (Hub)", project.path);
+  await openProjectOnSide(page, "Hub", project.path);
 });
 
 When("I open the Side session from the sidebar", async ({ page }) => {

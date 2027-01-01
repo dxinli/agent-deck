@@ -19,7 +19,7 @@ Feature: Side setup, session lifecycle and per-Side isolation
   Scenario: A Side session runs on the Side, the sidebar is isolated per Side and a Hub-local session still works
     Given a throwaway SSH host
     And the SSH Side "e2e-ok" is added and running
-    Then the sidebar Side selector offers "This machine (Hub)" and "SSH: e2e-ok"
+    Then the sidebar Side selector offers "Hub" and "SSH: e2e-ok"
     When I open the SSH Side project folder
     Then the sidebar Side selector is set to "SSH: e2e-ok"
     And the sidebar shows the SSH project "/root/e2e-proj"
@@ -29,7 +29,7 @@ Feature: Side setup, session lifecycle and per-Side isolation
     Then the terminal shows "agent-deck-e2e-side-cli: ping"
     And the sidebar lists a session under "/root/e2e-proj"
     And I capture "side-session"
-    When I switch the sidebar Side selector to "This machine (Hub)"
+    When I switch the sidebar Side selector to "Hub"
     Then the sidebar does not show the SSH project "/root/e2e-proj"
     When I open the scratch project on this machine
     And I start a new TUI session on this machine

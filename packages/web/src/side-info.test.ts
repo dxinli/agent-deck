@@ -20,7 +20,7 @@ it("maps a /mnt drive folder to its Windows path", () => {
 it("labels cwds only when there is more than one side", () => {
   const sides = [{ id: "local", label: "Windows", state: "ready" as const }, { id: "wsl:Ubuntu", label: "WSL: Ubuntu", state: "ready" as const }];
   const l = sideLookup(sides, { "/home/me/p": "wsl:Ubuntu" });
-  expect([l.label("/home/me/p"), l.label("C:\\p")]).toEqual(["WSL: Ubuntu", "This machine (Hub)"]);
+  expect([l.label("/home/me/p"), l.label("C:\\p")]).toEqual(["WSL: Ubuntu", "Hub"]);
   expect([l.badge("/home/me/p")?.short, l.badge("C:\\p")?.short]).toEqual(["WSL", "Hub"]);
   const two = sideLookup([...sides, { id: "wsl:Debian", label: "WSL: Debian", state: "off" }], { "/home/me/p": "wsl:Ubuntu" });
   expect(two.badge("/home/me/p")).toEqual({ label: "WSL: Ubuntu", short: "Ubuntu" });
@@ -119,8 +119,8 @@ it("a custom side name replaces label and short, the icon is returned, the Windo
   const l = sideLookup(sides, cwds, { "wsl:Ubuntu": { name: "Dev box", icon: "🐧" }, local: { icon: "💻" } });
   expect(l.badge("/home/me/p")).toEqual({ label: "Dev box", short: "Dev box", icon: "🐧" });
   expect(l.label("/home/me/p")).toBe("Dev box");
-  expect(l.badge("C:\\p")).toEqual({ label: "This machine (Hub)", short: "Hub", icon: "💻" });
-  expect(sideLookup(sides, cwds).badge("C:\\p")).toEqual({ label: "This machine (Hub)", short: "Hub" });
+  expect(l.badge("C:\\p")).toEqual({ label: "Hub", short: "Hub", icon: "💻" });
+  expect(sideLookup(sides, cwds).badge("C:\\p")).toEqual({ label: "Hub", short: "Hub" });
   expect(sideTitle(sides[1]!, { "wsl:Ubuntu": { name: "Dev box" } })).toBe("Dev box");
   expect(sideTitle(sides[1]!, {})).toBe("WSL: Ubuntu");
   expect(sideNameOf(sides[1]!, { "wsl:Ubuntu": { name: "Dev box" } })).toBe("Dev box");
@@ -142,7 +142,7 @@ it("looks up titles and badges by Side id, including unknown ids", () => {
   const one = sideLookup([local], {}, names);
   expect(one.labelOf("local")).toBeUndefined();
   expect(one.badgeOf("local")).toBeUndefined();
-  expect(one.titleOf("local")).toBe("This machine (Hub)");
+  expect(one.titleOf("local")).toBe("Hub");
   expect(one.titleOf("missing")).toBeUndefined();
   expect(one.ofId("local")?.id).toBe("local");
 

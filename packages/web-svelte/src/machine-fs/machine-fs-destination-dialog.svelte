@@ -5,16 +5,17 @@
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import FolderIcon from "@lucide/svelte/icons/folder";
   import { untrack } from "svelte";
-  import { LOCAL_SIDE, type FsPathResult, type MachineEntry, type MachineInfoResult, type MachineListResult, type SideInfo } from "@agent-deck/protocol";
+  import type { FsPathResult, MachineEntry, MachineInfoResult, MachineListResult, SideInfo } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
   import { trapTab } from "@web/focus-trap.ts";
   import { isInsideMachineView } from "@web/machine-fs-model.ts";
   import { baseName } from "@web/paths.ts";
-  import { askSettings } from "@web/settings-group.ts";
-  import { usableSides } from "@web/side-info.ts";
+  import { sideTitle, usableSides } from "@web/side-info.ts";
+  import SideList from "@/components/app/side-list.svelte";
   import ConfirmDialog from "@/components/app/session-actions-confirm-dialog.svelte";
   import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogDescription, AlertDialogPopup, AlertDialogPortal, AlertDialogTitle } from "@/components/ui/alert-dialog";
   import { Button } from "@/components/ui/button";
+  import { labels } from "@/lib/runes/labels.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import type { Client } from "./machine-fs.types";
   import { ft } from "./i18n";
@@ -42,11 +43,9 @@
     onClose: () => void;
     onDone: (result: { from: string; to: string }) => void;
     onMounts?: (paths: string[]) => void;
-    /** Opens Settings › Sides; default asks the app to open it at the Sides group. */
-    onManageSides?: () => void;
   };
 
-  let { open, client, side, info, source, mode, initialPath, sides, onClose, onDone, onMounts, onManageSides }: Props = $props();
+  let { open, client, side, info, source, mode, initialPath, sides, onClose, onDone, onMounts }: Props = $props();
 
   let path = $state.raw<Location>(null);
   let entries = $state.raw<MachineEntry[]>([]);
@@ -79,15 +78,10 @@
   const targetPath = $derived(path !== null && viewInfo ? destinationPath(path, source) : undefined);
   const canChoose = $derived(path !== null && !loading && !busy && !failure && !!viewInfo && (!problem || (problem === "target_exists" && mode === "copy")));
   const choices = $derived(usableSides(sides));
-  const sideName = (id: string) => (id === LOCAL_SIDE ? t("side.localHub") : (choices.find((s) => s.id === id)?.label ?? id));
-  const sideHint = (id: string) => {
-    const host = id === LOCAL_SIDE ? choices.find((s) => s.id === LOCAL_SIDE)?.hostname : undefined;
-    return host ? `${sideName(id)} · ${host}` : sideName(id);
-  };
-  const manage = () => {
-    if (onManageSides) onManageSides();
-    else askSettings("sides");
-    onClose();
+  const names = $derived(labels().current.sides);
+  const sideName = (id: string) => {
+    const s = choices.find((x) => x.id === id);
+    return s ? sideTitle(s, names) : id;
   };
 
   function startFor(i: MachineInfoResult): Location {
@@ -233,30 +227,9 @@
         {#if canCrossSide}
           <div class="flex items-center gap-1.5">
             <label class="flex min-w-0 flex-1 items-center gap-2 text-xs">
-              <span class="text-muted-foreground">{ft("app.filesystem.destSide")}</span>
-              <select
-                class="h-7 min-w-0 flex-1 cursor-pointer truncate rounded-md border bg-background px-1.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                aria-label={ft("app.filesystem.destSide")}
-                title={sideHint(targetSide)}
-                value={targetSide}
-                disabled={busy}
-                onchange={(e) => void pickSide(e.currentTarget.value)}
-                data-testid="machine-fs-destination-side"
-              >
-                {#each choices as s (s.id)}
-                  <option value={s.id}>{s.id === LOCAL_SIDE ? t("side.localHub") : s.label}</option>
-                {/each}
-              </select>
+              <span class="shrink-0 text-muted-foreground">{ft("app.filesystem.destSide")}</span>
+              <SideList sides={choices} value={targetSide} onChange={(id) => void pickSide(id)} ariaLabel={ft("app.filesystem.destSide")} testId="machine-fs-destination-side" disabled={busy} class="min-w-0 flex-1" />
             </label>
-            <button type="button" disabled={busy} onclick={manage} class="h-7 shrink-0 rounded-md border px-2 text-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring max-md:h-11" data-testid="machine-fs-destination-manage-sides">
-              {t("settings.sides.manage")}
-            </button>
-          </div>
-        {:else if mode === "copy" && sides !== undefined}
-          <div class="flex justify-end">
-            <button type="button" disabled={busy} onclick={manage} class="h-7 shrink-0 rounded-md border px-2 text-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring max-md:h-11" data-testid="machine-fs-destination-manage-sides">
-              {t("settings.sides.manage")}
-            </button>
           </div>
         {/if}
         {#if crossSide}

@@ -80,7 +80,6 @@ export default {
   "settings.sides.updateLabel": "Tự động cập nhật {name}",
   "settings.sides.needsStart": "Cần bật Tự khởi động",
   "settings.sides.hint": "Tự khởi động kết nối môi trường mỗi lần Agent Deck khởi động và khởi động Agent Deck ở đó nếu chưa có; tắt vẫn giữ cấu hình nhưng chỉ thử lại hoặc nối lại thủ công. Tự cập nhật chỉ cài bản Agent Deck mới từ gói; npm không bao giờ chạy trong môi trường. Gỡ bỏ chỉ xóa bản ghi và kết nối của Hub này: daemon, phiên, dự án và dữ liệu ở đó vẫn còn, nhãn và ghi đè dự án được giữ lại.",
-  "settings.sides.manage": "Quản lý môi trường…",
   "settings.sides.remove": "Gỡ bỏ môi trường",
   "settings.sides.removeLabel": "Gỡ {name} khỏi Hub này",
   "settings.sides.addSide": "Thêm môi trường",
@@ -446,7 +445,7 @@ export default {
   "side.dockerDown": "Docker không chạy. Hãy khởi động Docker rồi mở lại hộp thoại này.",
   "side.dockerEmpty": "Không có container đang chạy. Hãy khởi động một container rồi mở lại hộp thoại này.",
   "side.local": "Máy này",
-  "side.localHub": "Máy này (Hub)",
+  "side.localHub": "Hub",
   "side.hubShort": "Hub",
 
   // keep-awake-button.tsx, keep-awake.ts
