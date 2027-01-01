@@ -1,23 +1,21 @@
-// Q1/Q2 budget harness for the terminal-first fork (M5, ADR-0009, A3; ADR-0050). Not part of `npm test` or the Cucumber suite:
-//   npm run test:perf -- [--quick] [--runs 3 --duration-min 10 --latency-ms 15 --keys 40 --label tailscale --baseline <file> --out <dir>]
-//   npx tsx packages/e2e/perf/tui-budgets.ts [--self-check]
-// It starts its own daemon in a child process (throwaway XDG/CLAUDE dirs, unique loopback port, private tmux socket) so the
-// harness and TCP proxy do not occupy the daemon event loop, runs the fake TUI (`fake-tui.mjs` via AGENT_DECK_CLAUDE_BIN:
-// never the real claude, C11), opens Chromium/Playwright, and measures:
-//   key-to-echo p50/p95 (keydown -> the echo painted), output-to-paint p50/p95 (frame received -> painted),
-//   reconnect (network down -> connected and a new frame), replay first screen (navigation -> terminal painted),
-//   and, with --duration-min > 0, browser forced-GC heap / daemon RSS / child-process RSS over that load at 24x80 @ 30 fps.
-// Extras (always): one 8 MiB burst, a 390x844 phone viewport, and three concurrent 24x80 @ 30 fps sessions.
-// CDP `Network.emulateNetworkConditions` adds --latency-ms per hop; the measured request RTT is reported (30-50 ms is
-// Tailscale-class). `--quick` runs one run and a 1-minute memory trace; `--baseline <file>` compares key p95 metrics
-// against a previous report (a >10% regression exits 1; >5% warns); `--out <dir>` writes the report (default
-// `.vitest/perf/<label>/`, ignored by git); `--self-check` checks the gate logic including an injected regression.
+// Performance budget harness (ADR-0009, ADR-0050, ADR-0054). Not part of `npm test` or Playwright BDD; local only.
+// One-command entry: `npm run test:perf -- [--suite all|a|b|c|d|e|tui|workbench|sides] [--quick] [--runs 3] [--duration-min 10]
+//   [--baseline <file>] [--write-baseline <file>] [--out <dir>] [--label <name>] [--web-root <dir>] [--self-check]
+//   [--inject-regression]`
+// It dispatches all five journeys: (a) this file's TUI budgets worker (key-to-echo/output-to-paint, reconnect, replay, 24x80 @
+// 30 fps memory window, 8 MiB burst, 390x844 phone viewport, 3 concurrent sessions); (b)(c)(d) the workbench benchmark in
+// `reconnect-burst.ts` (12 Session tabs/Split view/panels, 5,000-Part Transcript scroll/append, 10 Tool view round trips);
+// (e) the multi-Side benchmark in `reconnect-burst.ts` (Hub child + 3 loopback Side children via createDaemon/createSides/
+// runSide, hook fanout, browser WS broadcast accounting, RTT p95, direct Side loopback perf.report).
+// Defaults: 3 runs (median), 10-minute (a) memory window; `--quick` = 1 run, 1-minute (a) window, short loops. `--baseline`
+// applies the unified gates (relative >10% fails, >5% warns; memory rounds 6-10 mean vs 1-5 <=10% and not monotonic; no
+// sustained >50ms long tasks). Exit codes: 0 pass, 1 any gate failure, 2 harness/preflight/self-check/child error.
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, connect as tcpConnect, type Socket } from "node:net";
 import { cpus, homedir, tmpdir, totalmem } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser } from "@playwright/test";
@@ -26,39 +24,29 @@ import WebSocket from "ws";
 
 const repo = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 const here = fileURLToPath(new URL(".", import.meta.url));
-const argv = process.argv.slice(2);
-const arg = (name: string, d: string) => (argv.includes(`--${name}`) ? argv[argv.indexOf(`--${name}`) + 1]! : d);
-const quick = argv.includes("--quick");
-const opt = {
-  quick,
-  runs: Number(arg("runs", quick ? "1" : "3")),
-  durationMin: Number(arg("duration-min", quick ? "1" : "10")),
-  latencyMs: Number(arg("latency-ms", "15")),
-  keys: Number(arg("keys", "40")),
-  label: arg("label", "run"),
-  outDir: resolve(arg("out", "") || join(repo, ".vitest/perf", arg("label", "run"))),
-  baseline: arg("baseline", ""),
-  webRoot: resolve(arg("web-root", "") || join(repo, "packages/web-svelte/dist")),
-  selfCheck: argv.includes("--self-check"),
-};
+const scriptPath = fileURLToPath(import.meta.url);
+const isMain = !!process.argv[1] && resolve(process.argv[1]) === scriptPath;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const MB = 2 ** 20;
+const round = (n: number) => Math.round(n * 10) / 10;
 
-// --- baseline gate --------------------------------------------------------------------------------------------------------
-type GateCheck = { metric: string; baseline: number; current: number; ratio: number; status: "ok" | "warn" | "fail" };
-type GateResult = { status: "PASS" | "FAIL"; checks: GateCheck[]; failures: GateCheck[]; warnings: GateCheck[] };
-const GATE_METRICS: readonly { label: string; path: readonly string[] }[] = [
-  { label: "key->echo p95", path: ["budgets", "median", "keyToEchoP95"] },
-  { label: "key->echo under load p95", path: ["budgets", "median", "keyToEchoUnderLoadP95"] },
-  { label: "key->echo painted p95", path: ["budgets", "median", "keyToEchoPaintedP95"] },
-  { label: "output->paint p95", path: ["budgets", "median", "outputToPaintP95"] },
-  { label: "reconnect worst", path: ["reconnect", "worstFromOfflineMs"] },
-  { label: "replay first screen worst", path: ["replay", "worstAttachToFirstScreenMs"] },
-  { label: "burst elapsed", path: ["extras", "burst", "elapsedMs"] },
-  { label: "phone output->paint p95", path: ["extras", "phone", "outputToPaintP95"] },
-];
+export type GateCheck = { metric: string; baseline: number; current: number; ratio: number; status: "ok" | "warn" | "fail" };
+export type GateResult = { status: "PASS" | "FAIL"; checks: GateCheck[]; failures: GateCheck[]; warnings: GateCheck[] };
+export type MetricMap = Record<string, number>;
+export type MemoryWindowCheck = { metric: string; firstFiveAvg: number; lastFiveAvg: number; growthPct: number; monotonic: boolean; status: "ok" | "fail" };
+export type MemoryGateResult = { status: "PASS" | "FAIL"; rounds: number; keys: string[]; checks: MemoryWindowCheck[]; failures: string[] };
+export type LongTaskPhaseInput = { name: string; durations: number[] };
+export type LongTaskGateResult = {
+  status: "PASS" | "FAIL" | "WARN";
+  phases: { name: string; count: number; maxMs: number }[];
+  total: number;
+  maxMs: number;
+  failures: string[];
+  warnings: string[];
+  sustained: boolean;
+};
 
-const numberAt = (value: unknown, path: readonly string[]): number | undefined => {
+export const numberAt = (value: unknown, path: readonly string[]): number | undefined => {
   let cur: unknown = value;
   for (const key of path) {
     if (!cur || typeof cur !== "object") return undefined;
@@ -67,32 +55,313 @@ const numberAt = (value: unknown, path: readonly string[]): number | undefined =
   return typeof cur === "number" && Number.isFinite(cur) ? cur : undefined;
 };
 
-/** Compare the current report against a baseline report: >10% regression fails, >5% warns. Missing baseline metrics are skipped. */
-function compareGate(current: unknown, baseline: unknown): GateResult {
+/** Extract the flat metric map of a report/baseline (supports the legacy suite-a report shape as fallback). */
+export function metricsOf(value: unknown): MetricMap {
+  const out: MetricMap = {};
+  if (!value || typeof value !== "object") return out;
+  const m = (value as { metrics?: unknown }).metrics;
+  if (m && typeof m === "object") {
+    for (const [k, v] of Object.entries(m as Record<string, unknown>)) if (typeof v === "number" && Number.isFinite(v)) out[k] = v;
+    return out;
+  }
+  const legacy: [string, readonly string[]][] = [
+    ["a.keyToEchoP95", ["budgets", "median", "keyToEchoP95"]],
+    ["a.keyToEchoUnderLoadP95", ["budgets", "median", "keyToEchoUnderLoadP95"]],
+    ["a.keyToEchoPaintedP95", ["budgets", "median", "keyToEchoPaintedP95"]],
+    ["a.outputToPaintP95", ["budgets", "median", "outputToPaintP95"]],
+    ["a.reconnectWorst", ["reconnect", "worstFromOfflineMs"]],
+    ["a.replayWorst", ["replay", "worstAttachToFirstScreenMs"]],
+    ["a.burstElapsed", ["extras", "burst", "elapsedMs"]],
+    ["a.phoneOutputToPaintP95", ["extras", "phone", "outputToPaintP95"]],
+  ];
+  for (const [key, path] of legacy) {
+    const v = numberAt(value, path);
+    if (v !== undefined) out[key] = v;
+  }
+  return out;
+}
+
+/** Compare current metrics against baseline metrics: >10% regression fails, >5% warns. Missing baseline metrics are skipped; a missing current metric for an existing baseline metric fails. */
+export function compareGate(current: unknown, baseline: unknown, activeSuites?: Iterable<string>): GateResult {
+  const curMap = metricsOf(current);
+  const baseMap = metricsOf(baseline);
+  const active = activeSuites ? new Set(activeSuites) : undefined;
   const checks: GateCheck[] = [];
-  for (const metric of GATE_METRICS) {
-    const base = numberAt(baseline, metric.path);
-    if (base === undefined || base <= 0) continue;
-    const cur = numberAt(current, metric.path);
-    if (cur === undefined) {
-      checks.push({ metric: metric.label, baseline: base, current: Number.NaN, ratio: Number.POSITIVE_INFINITY, status: "fail" });
+  for (const key of Object.keys(baseMap).sort()) {
+    if (active && !active.has(key.split(".")[0]!)) continue;
+    const base = baseMap[key]!;
+    if (!(base > 0)) continue;
+    const cur = curMap[key];
+    if (cur === undefined || !Number.isFinite(cur)) {
+      checks.push({ metric: key, baseline: base, current: Number.NaN, ratio: Number.POSITIVE_INFINITY, status: "fail" });
       continue;
     }
     const ratio = cur / base;
-    checks.push({ metric: metric.label, baseline: base, current: cur, ratio, status: ratio > 1.1 ? "fail" : ratio > 1.05 ? "warn" : "ok" });
+    checks.push({ metric: key, baseline: base, current: cur, ratio, status: ratio > 1.1 ? "fail" : ratio > 1.05 ? "warn" : "ok" });
   }
   const failures = checks.filter((c) => c.status === "fail");
   const warnings = checks.filter((c) => c.status === "warn");
   return { status: failures.length ? "FAIL" : "PASS", checks, failures, warnings };
 }
 
-function loadBaseline(file: string): unknown {
+/** Memory bound gate (ADR-0050 §4): exactly 10 rounds; rounds 6-10 mean vs 1-5 mean <= +10% and must not climb monotonically. */
+export function memoryWindowGate(rounds: readonly Record<string, unknown>[], keys: readonly string[]): MemoryGateResult {
+  const checks: MemoryWindowCheck[] = [];
+  const failures: string[] = [];
+  if (rounds.length !== 10) {
+    failures.push(`expected exactly 10 memory rounds, got ${rounds.length}`);
+    return { status: "FAIL", rounds: rounds.length, keys: [...keys], checks, failures };
+  }
+  for (const key of keys) {
+    const vals = rounds.map((r) => r[key]);
+    if (vals.some((v) => typeof v !== "number" || !Number.isFinite(v))) {
+      failures.push(`${key} is missing or non-finite in a memory round`);
+      checks.push({ metric: key, firstFiveAvg: Number.NaN, lastFiveAvg: Number.NaN, growthPct: Number.NaN, monotonic: false, status: "fail" });
+      continue;
+    }
+    const values = vals as number[];
+    const first = values.slice(0, 5);
+    const last = values.slice(5, 10);
+    const firstAvg = first.reduce((a, b) => a + b, 0) / first.length;
+    const lastAvg = last.reduce((a, b) => a + b, 0) / last.length;
+    const growthPct = firstAvg === 0 ? (lastAvg === 0 ? 0 : Number.POSITIVE_INFINITY) : ((lastAvg - firstAvg) / firstAvg) * 100;
+    // "Not monotonic": climbing every round (strictly higher than the previous round) is a monotonic climb; a flat or
+    // fluctuating sequence is not a per-round climb (the 6-10 vs 1-5 growth check above still bounds slow growth).
+    const monotonic = values.every((v, i) => i === 0 || v > values[i - 1]!);
+    const failed = growthPct > 10 || monotonic;
+    checks.push({ metric: key, firstFiveAvg: round(firstAvg), lastFiveAvg: round(lastAvg), growthPct: Number.isFinite(growthPct) ? round(growthPct) : growthPct, monotonic, status: failed ? "fail" : "ok" });
+    if (growthPct > 10) failures.push(`${key} 6-10 avg grew ${Number.isFinite(growthPct) ? round(growthPct) : growthPct}% > 10%`);
+    if (monotonic) failures.push(`${key} rose monotonically across rounds`);
+  }
+  return { status: failures.length ? "FAIL" : "PASS", rounds: rounds.length, keys: [...keys], checks, failures };
+}
+
+/** Long task gate: sustained >50ms long tasks fail (>=2 in one phase, or present in two consecutive phases); an isolated one warns. */
+export function longTaskGate(phases: readonly LongTaskPhaseInput[]): LongTaskGateResult {
+  const outPhases = phases.map((p) => {
+    const long = p.durations.filter((d) => typeof d === "number" && Number.isFinite(d) && d > 50);
+    return { name: p.name, count: long.length, maxMs: locMax(long) };
+  });
+  const failures: string[] = [];
+  const warnings: string[] = [];
+  const failedPhases = new Set<number>();
+  for (let i = 0; i < outPhases.length; i++) {
+    const p = outPhases[i]!;
+    if (p.count >= 2) {
+      failures.push(`${p.name} had ${p.count} >50ms long tasks (sustained)`);
+      failedPhases.add(i);
+    }
+  }
+  for (let i = 1; i < outPhases.length; i++) {
+    if (outPhases[i - 1]!.count > 0 && outPhases[i]!.count > 0) {
+      failures.push(`>50ms long task in consecutive phases ${outPhases[i - 1]!.name} and ${outPhases[i]!.name}`);
+      failedPhases.add(i - 1);
+      failedPhases.add(i);
+    }
+  }
+  for (let i = 0; i < outPhases.length; i++) {
+    const p = outPhases[i]!;
+    if (p.count === 1 && !failedPhases.has(i)) warnings.push(`isolated >50ms long task in ${p.name} (${p.maxMs} ms) requires attribution`);
+  }
+  const total = outPhases.reduce((a, p) => a + p.count, 0);
+  const maxMs = outPhases.reduce((a, p) => Math.max(a, p.maxMs), 0);
+  return { status: failures.length ? "FAIL" : warnings.length ? "WARN" : "PASS", phases: outPhases, total, maxMs: round(maxMs), failures, warnings, sustained: failures.length > 0 };
+}
+function locMax(a: readonly number[]): number {
+  return a.length ? Math.max(...a) : 0;
+}
+
+/** Pure gate self-check: relative >10% fails / >5% warns; memory window growth/monotonic; sustained long tasks. */
+export function selfCheck(): number {
+  const base = { metrics: { "a.keyToEchoP95": 10, "a.outputToPaintP95": 5, "e.rtt.sessionListSideP95": 20 } };
+  const same = { metrics: { ...base.metrics } };
+  const pass = compareGate(same, base, ["a", "e"]);
+  if (pass.status !== "PASS" || pass.failures.length || pass.warnings.length) {
+    console.error("self-check failed: identical metrics did not pass cleanly", pass);
+    return 1;
+  }
+  const regressed = { metrics: { ...base.metrics, "a.keyToEchoP95": 11.1 } };
+  const fail = compareGate(regressed, base, ["a", "e"]);
+  if (fail.status !== "FAIL" || fail.failures.length !== 1 || fail.failures[0]?.metric !== "a.keyToEchoP95") {
+    console.error("self-check failed: injected >10% regression did not fail the gate", fail);
+    return 1;
+  }
+  const warned = { metrics: { ...base.metrics, "a.keyToEchoP95": 10.7 } };
+  const warn = compareGate(warned, base, ["a", "e"]);
+  if (warn.status !== "PASS" || warn.warnings.length !== 1 || warn.warnings[0]?.metric !== "a.keyToEchoP95") {
+    console.error("self-check failed: 7% regression did not warn", warn);
+    return 1;
+  }
+  const missing = { metrics: { "a.outputToPaintP95": 5, "e.rtt.sessionListSideP95": 20 } };
+  const missingFail = compareGate(missing, base, ["a", "e"]);
+  if (missingFail.status !== "FAIL" || missingFail.failures.length !== 1) {
+    console.error("self-check failed: missing current metric did not fail", missingFail);
+    return 1;
+  }
+  const skipped = compareGate({ metrics: { "a.keyToEchoP95": 9, "a.other": 1 } }, { metrics: { "a.other": 1 } });
+  if (skipped.status !== "PASS" || skipped.checks.length !== 1) {
+    console.error("self-check failed: missing baseline metric was not skipped", skipped);
+    return 1;
+  }
+  const memBase = Array.from({ length: 10 }, (_, i) => ({ x: 100 + (i % 2) }));
+  if (memoryWindowGate(memBase, ["x"]).status !== "PASS") {
+    console.error("self-check failed: stable memory window did not pass");
+    return 1;
+  }
+  const memGrow = Array.from({ length: 10 }, (_, i) => ({ x: i < 5 ? 100 : 111 }));
+  const memGrowGate = memoryWindowGate(memGrow, ["x"]);
+  if (memGrowGate.status !== "FAIL" || !memGrowGate.failures.some((f) => f.includes("> 10%"))) {
+    console.error("self-check failed: 11% memory window growth did not fail", memGrowGate);
+    return 1;
+  }
+  // Strictly rising but only ~5% overall: the monotonic-climb rule must still fail it.
+  const memMono = Array.from({ length: 10 }, (_, i) => ({ x: 100 + i * 0.5 }));
+  const memMonoGate = memoryWindowGate(memMono, ["x"]);
+  if (memMonoGate.status !== "FAIL" || !memMonoGate.failures.some((f) => f.includes("monotonically"))) {
+    console.error("self-check failed: monotonic memory growth <=10% did not fail", memMonoGate);
+    return 1;
+  }
+  const ltPass = longTaskGate([
+    { name: "p1", durations: [10, 30] },
+    { name: "p2", durations: [] },
+  ]);
+  if (ltPass.status !== "PASS") {
+    console.error("self-check failed: <50ms tasks did not pass", ltPass);
+    return 1;
+  }
+  const ltWarn = longTaskGate([
+    { name: "p1", durations: [] },
+    { name: "p2", durations: [61] },
+    { name: "p3", durations: [] },
+  ]);
+  if (ltWarn.status !== "WARN" || ltWarn.sustained) {
+    console.error("self-check failed: isolated >50ms task did not warn", ltWarn);
+    return 1;
+  }
+  const ltSustained = longTaskGate([{ name: "p1", durations: [60, 55] }]);
+  if (ltSustained.status !== "FAIL" || !ltSustained.sustained) {
+    console.error("self-check failed: >=2 >50ms tasks in one phase did not fail", ltSustained);
+    return 1;
+  }
+  const ltConsecutive = longTaskGate([
+    { name: "p1", durations: [60] },
+    { name: "p2", durations: [55] },
+    { name: "p3", durations: [] },
+  ]);
+  if (ltConsecutive.status !== "FAIL" || !ltConsecutive.sustained) {
+    console.error("self-check failed: >50ms tasks in consecutive phases did not fail", ltConsecutive);
+    return 1;
+  }
+  console.log("self-check: PASS (relative 11% fails / 7% warns / missing current fails / missing baseline skipped; memory 6-10 vs 1-5 +11% fails, monotonic <=10% fails, stable passes; long task isolated warns, sustained and consecutive fail)");
+  return 0;
+}
+
+/** Environment metadata (no hostname, home path, token or address); recorded with every report and baseline. */
+export function collectEnvMeta(): Record<string, unknown> {
+  const read = (p: string): string | undefined => {
+    try {
+      return readFileSync(p, "utf8").trim();
+    } catch {
+      return undefined;
+    }
+  };
+  const cgroup = (name: "cpu.max" | "memory.max"): string | undefined => {
+    let path = "/";
+    try {
+      const line = read("/proc/self/cgroup")?.split("\n").find((l) => l.startsWith("0::"));
+      if (line) path = (line.slice(3).trim() || "/").replace(/^\//, "");
+    } catch {}
+    const base = "/sys/fs/cgroup";
+    return read(join(base, path, name)) ?? read(join(base, name));
+  };
+  let distro: string | undefined;
+  for (const line of (read("/etc/os-release") ?? "").split("\n")) if (line.startsWith("PRETTY_NAME=")) distro = line.slice("PRETTY_NAME=".length).replace(/^"|"$/g, "");
+  const versionOf = (cmd: string, args: string[]): string | undefined => {
+    try {
+      return execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim().split("\n")[0];
+    } catch {
+      return undefined;
+    }
+  };
+  return {
+    platform: process.platform,
+    kernel: read("/proc/sys/kernel/osrelease") ?? versionOf("uname", ["-r"]),
+    distro,
+    wsl: existsSync("/proc/sys/fs/binfmt_misc/WSLInterop") || existsSync("/proc/sys/fs/binfmt_misc/WSLInterop-late"),
+    cpu: cpus()[0]?.model ?? "unknown",
+    cores: cpus().length,
+    ramGB: round(totalmem() / 2 ** 30),
+    cgroupCpuMax: cgroup("cpu.max") ?? null,
+    cgroupMemoryMax: cgroup("memory.max") ?? null,
+    node: process.version,
+    v8: process.versions.v8,
+    tmux: versionOf("tmux", ["-V"]) ?? null,
+    git: versionOf("git", ["--version"]) ?? null,
+  };
+}
+
+/** Resolve an installed Playwright Chromium build when the pinned revision is absent (no machine path in reports). */
+export function findChromiumPath(): string | undefined {
+  const roots = [process.env.PLAYWRIGHT_BROWSERS_PATH, join(homedir(), ".cache", "ms-playwright")].filter((p): p is string => !!p);
+  const candidates: string[] = [];
+  for (const root of roots) {
+    try {
+      for (const dir of readdirSync(root)) {
+        if (!dir.startsWith("chromium-")) continue;
+        for (const rel of ["chrome-linux64/chrome", "chrome-linux/chrome", "chrome-mac/Chromium.app/Contents/MacOS/Chromium"]) {
+          const candidate = join(root, dir, rel);
+          if (existsSync(candidate)) candidates.push(candidate);
+        }
+      }
+    } catch {}
+  }
+  return candidates.sort().at(-1);
+}
+
+function argValue(argv: readonly string[], name: string): string | undefined {
+  const i = argv.indexOf(`--${name}`);
+  if (i >= 0) return argv[i + 1];
+  const eq = argv.find((a) => a.startsWith(`--${name}=`));
+  return eq?.slice(name.length + 3);
+}
+function hasFlag(argv: readonly string[], name: string): boolean {
+  return argv.includes(`--${name}`);
+}
+
+type SuiteAOptions = {
+  quick: boolean;
+  runs: number;
+  durationMin: number;
+  latencyMs: number;
+  keys: number;
+  label: string;
+  outDir: string;
+  baseline: string;
+  webRoot: string;
+};
+
+function parseSuiteAOptions(argv: readonly string[]): SuiteAOptions {
+  const quick = hasFlag(argv, "quick");
+  return {
+    quick,
+    runs: Number(argValue(argv, "runs") ?? (quick ? "1" : "3")),
+    durationMin: Number(argValue(argv, "duration-min") ?? (quick ? "1" : "10")),
+    latencyMs: Number(argValue(argv, "latency-ms") ?? "15"),
+    keys: Number(argValue(argv, "keys") ?? "40"),
+    label: argValue(argv, "label") ?? "run",
+    outDir: resolve(argValue(argv, "out") ?? join(repo, ".vitest/perf", argValue(argv, "label") ?? "run")),
+    baseline: argValue(argv, "baseline") ?? "",
+    webRoot: resolve(argValue(argv, "web-root") ?? join(repo, "packages/web-svelte/dist")),
+  };
+}
+
+export function loadBaseline(file: string): unknown {
   const parsed: unknown = JSON.parse(readFileSync(resolve(file), "utf8"));
   if (!parsed || typeof parsed !== "object") throw new Error(`baseline report is not a JSON object: ${file}`);
   return parsed;
 }
 
-function printGate(gate: GateResult): void {
+export function printGate(gate: GateResult): void {
   for (const c of gate.checks) {
     const tag = c.status === "fail" ? "FAIL" : c.status === "warn" ? "WARN" : "ok";
     const ratio = Number.isFinite(c.ratio) ? `${c.ratio.toFixed(3)}x` : "missing";
@@ -101,37 +370,6 @@ function printGate(gate: GateResult): void {
   console.log(`gate: ${gate.status} (${gate.failures.length} failed, ${gate.warnings.length} warned)`);
 }
 
-/** Gate self-check: unchanged report passes; an injected 11% p95 regression fails; a 7% one warns. */
-function selfCheck(): number {
-  const baseline = {
-    budgets: { median: { keyToEchoP95: 10, keyToEchoUnderLoadP95: 10, keyToEchoPaintedP95: 10, outputToPaintP95: 5 } },
-    reconnect: { worstFromOfflineMs: 100 },
-    replay: { worstAttachToFirstScreenMs: 100 },
-    extras: { burst: { elapsedMs: 1000 }, phone: { outputToPaintP95: 5 } },
-  };
-  const same = structuredClone(baseline);
-  const pass = compareGate(same, baseline);
-  if (pass.status !== "PASS" || pass.failures.length || pass.warnings.length) {
-    console.error("self-check failed: identical report did not pass cleanly", pass);
-    return 1;
-  }
-  const regressed = structuredClone(baseline);
-  regressed.budgets.median.keyToEchoP95 = 11.1;
-  const fail = compareGate(regressed, baseline);
-  if (fail.status !== "FAIL" || fail.failures.length !== 1 || fail.failures[0]?.metric !== "key->echo p95") {
-    console.error("self-check failed: injected >10% regression did not fail the gate", fail);
-    return 1;
-  }
-  const warned = structuredClone(baseline);
-  warned.budgets.median.keyToEchoP95 = 10.7;
-  const warn = compareGate(warned, baseline);
-  if (warn.status !== "PASS" || warn.warnings.length !== 1 || warn.warnings[0]?.metric !== "key->echo p95") {
-    console.error("self-check failed: 7% regression did not warn", warn);
-    return 1;
-  }
-  console.log("self-check: PASS (identical report passes, injected 11% regression fails, 7% regression warns)");
-  return 0;
-}
 
 // --- daemon child process and RSS helpers --------------------------------------------------------------------------------
 type DaemonProcessStats = { rss: number; heapUsed: number; heapTotal: number };
@@ -370,9 +608,8 @@ function killMarked(marker: string): void {
   }
 }
 
-// --- main harness -------------------------------------------------------------------------------------------------------
-async function main(): Promise<number> {
-  if (opt.selfCheck) return selfCheck();
+// --- suite (a) worker harness -------------------------------------------------------------------------------------------
+async function runSuiteA(opt: SuiteAOptions): Promise<number> {
   const baseline = opt.baseline ? loadBaseline(opt.baseline) : undefined;
   if (!existsSync(join(opt.webRoot, "index.html"))) throw new Error(`web build not found at ${opt.webRoot}; run npm run build first`);
   const token = randomBytes(32).toString("base64url");
@@ -711,8 +948,10 @@ async function main(): Promise<number> {
         keyToSend: { n: keyToSend.length, p95: round(pct(keyToSend, 0.95)) },
         keyToEchoPainted: { n: keyToEchoPainted.length, p95: round(pct(keyToEchoPainted, 0.95)) },
         outputToPaint: { n: outputToPaint.length, p50: round(pct(outputToPaint, 0.5)), p95: round(pct(outputToPaint, 0.95)), max: round(Math.max(0, ...outputToPaint)) },
+        raw: { keyToEcho, keyToEchoPainted, outputToPaint },
         longTasks: p.lt.length,
         longTaskMax: round(Math.max(0, ...p.lt)),
+        longTaskDurations: p.lt.slice(),
         frames: p.recv.filter((f) => f.text.includes("TICK ")).length,
         echoes: p.recv.filter((f) => f.text.includes("ECHO:")).length,
         keyEvents: p.key.length,
@@ -752,79 +991,100 @@ async function main(): Promise<number> {
     // --- run the budgets ----------------------------------------------------------------------------------------------------
     const harnessEcho = await echoRoundTrip();
     console.log(`calibration: harness input->echo p50 ${harnessEcho.median} ms (same path without the browser)`);
-    const runs: (Awaited<ReturnType<typeof collect>> & { keyToEchoUnderLoad: { p50: number; p95: number }; keyToSendUnderLoad: { p95: number } })[] = [];
+    const longTaskPhases: LongTaskPhaseInput[] = [];
+    const pooled = { keyToEcho: [] as number[], keyToEchoUnderLoad: [] as number[], keyToEchoPainted: [] as number[], outputToPaint: [] as number[] };
+    const runs: Record<string, any>[] = [];
     for (let i = 1; i <= opt.runs; i++) {
       await sleep(500);
       // Q1 key-to-echo without the 30 fps redraw load, then the same keys under it (the load's effect is reported too).
-      const idle = await collect(true);
+      const { raw: idleRaw, ...idleFull } = await collect(true);
       await sleep(300);
-      const load = await collect(false);
+      const { raw: loadRaw, ...loadFull } = await collect(false);
+      pooled.keyToEcho.push(...idleRaw.keyToEcho);
+      pooled.keyToEchoUnderLoad.push(...loadRaw.keyToEcho);
+      pooled.keyToEchoPainted.push(...loadRaw.keyToEchoPainted);
+      pooled.outputToPaint.push(...loadRaw.outputToPaint);
+      longTaskPhases.push({ name: `run ${i} key-to-echo idle`, durations: idleFull.longTaskDurations });
+      longTaskPhases.push({ name: `run ${i} key-to-echo under load`, durations: loadFull.longTaskDurations });
       const r = {
-        ...idle,
-        keyToEchoUnderLoad: { p50: load.keyToEcho.p50, p95: load.keyToEcho.p95 },
-        keyToSendUnderLoad: { p95: load.keyToSend.p95 },
-        outputToPaint: load.outputToPaint,
-        longTasks: idle.longTasks + load.longTasks,
-        longTaskMax: Math.max(idle.longTaskMax, load.longTaskMax),
-        frames: load.frames,
-        idleFrames: idle.frames,
-        bytes: idle.bytes + load.bytes,
+        ...idleFull,
+        keyToEchoUnderLoad: { p50: loadFull.keyToEcho.p50, p95: loadFull.keyToEcho.p95 },
+        keyToSendUnderLoad: { p95: loadFull.keyToSend.p95 },
+        outputToPaint: loadFull.outputToPaint,
+        longTasks: idleFull.longTasks + loadFull.longTasks,
+        longTaskMax: Math.max(idleFull.longTaskMax, loadFull.longTaskMax),
+        frames: loadFull.frames,
+        idleFrames: idleFull.frames,
+        bytes: idleFull.bytes + loadFull.bytes,
       };
       runs.push(r);
       console.log(
         `run ${i}: key->echo p95 ${r.keyToEcho.p95} ms (n ${r.keyToEcho.n}; key->send ${r.keyToSend.p95}; idle frames ${r.idleFrames}; under 30 fps ${r.keyToEchoUnderLoad.p95}; keys ${r.keyEvents}, inputs ${r.inputs}, echoes ${r.echoes}), output->paint p95 ${r.outputToPaint.p95} ms (n ${r.outputToPaint.n}), long tasks ${r.longTasks}`,
       );
     }
-    const med = (pick: (r: (typeof runs)[number]) => number) => round(median(runs.map(pick)));
+    const med = (pick: (r: Record<string, any>) => number) => round(median(runs.map(pick)));
+    // Pool the raw samples across the internal runs: 3x the samples gives a much steadier p95 than a median of three
+    // 90-sample p95s (ADR-0050 3-run median is applied by the dispatcher across fresh worker runs).
     const summary = {
-      keyToEchoP50: med((r) => r.keyToEcho.p50),
-      keyToEchoP95: med((r) => r.keyToEcho.p95),
-      keyToEchoUnderLoadP95: med((r) => r.keyToEchoUnderLoad.p95),
-      keyToEchoPaintedP95: med((r) => r.keyToEchoPainted.p95),
-      outputToPaintP50: med((r) => r.outputToPaint.p50),
-      outputToPaintP95: med((r) => r.outputToPaint.p95),
+      keyToEchoP50: round(pct(pooled.keyToEcho, 0.5)),
+      keyToEchoP95: round(pct(pooled.keyToEcho, 0.95)),
+      keyToEchoUnderLoadP95: round(pct(pooled.keyToEchoUnderLoad, 0.95)),
+      keyToEchoPaintedP95: round(pct(pooled.keyToEchoPainted, 0.95)),
+      outputToPaintP50: round(pct(pooled.outputToPaint, 0.5)),
+      outputToPaintP95: round(pct(pooled.outputToPaint, 0.95)),
       longTasks: med((r) => r.longTasks),
       longTaskMax: med((r) => r.longTaskMax),
     };
 
     const reconnects: { fromOfflineMs: number; wallMs: number }[] = [];
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 5; i++) {
       await sleep(800);
       const r = await reconnect();
       reconnects.push(r);
       console.log(`reconnect ${i + 1}: ${r.fromOfflineMs} ms until connected + new frame (${r.wallMs} ms including the 400 ms cut)`);
     }
+    const reconnectMedian = round(median(reconnects.map((r) => r.fromOfflineMs)));
+    const reconnectWorst = round(Math.max(...reconnects.map((r) => r.fromOfflineMs)));
     // `proxy.cut()` destroys every proxied connection, the harness's own included: open a fresh one for the extras below.
     harness.ws.close();
     harness = await connectHarness();
     harnessWs = harness.ws;
     const replays: { attachToFirstScreenMs: number; navigationToFirstScreenMs: number }[] = [];
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 5; i++) {
       await sleep(500);
       const r = await replay();
       replays.push(r);
       console.log(`replay ${i + 1}: attach-to-first-screen ${r.attachToFirstScreenMs} ms (navigation total ${r.navigationToFirstScreenMs} ms)`);
       await sleep(800);
     }
+    const replayMedian = round(median(replays.map((r) => r.attachToFirstScreenMs)));
+    const replayWorst = round(Math.max(...replays.map((r) => r.attachToFirstScreenMs)));
 
-    // --- Q2: 24x80 @ 30 fps memory trace ------------------------------------------------------------------------------------
-    type Sample = { atMs: number; rssMB: number; daemonRssMB: number; daemonHeapMB: number; childrenRssMB: number; heapMB: number; nodes: number; listeners: number; ticks: number; bytes: number; longTasks: number; longTaskMax: number };
-    let memory: { samples: Sample[]; growthPct: number; rssGrowthPct: number; daemonHeapGrowthPct: number; childrenRssGrowthPct: number; verdict: string; durationMin: number } | undefined;
+    // --- Q2: 24x80 @ 30 fps memory trace: exactly 10 rounds (ADR-0050 §4) ------------------------------------------------
+    type Sample = { round: number; atMs: number; rssMB: number; daemonRssMB: number; daemonHeapMB: number; childrenRssMB: number; heapMB: number; nodes: number; listeners: number; ticks: number; bytes: number; longTasks: number; longTaskMax: number; longTaskDurations: number[] };
+    let memory: { rounds: Sample[]; checks: MemoryWindowCheck[]; failures: string[]; verdict: string; durationMin: number; phase: string } | undefined;
     if (opt.durationMin > 0) {
-      console.log(`memory: ${opt.durationMin} min at 24x80 @ 30 fps...`);
+      console.log(`memory: ${opt.durationMin} min at 24x80 @ 30 fps (10 rounds)...`);
+      // Small warm-up so JIT/startup settle before round 1, while still sampling the full load period.
+      await sleep(1500);
       await reset();
-      const samples: Sample[] = [];
+      const rounds: Sample[] = [];
       const start = performance.now();
+      const intervalMs = Math.max(1000, Math.round((opt.durationMin * 60_000) / 10));
       let seenBytes = 0;
-      while (performance.now() - start < opt.durationMin * 60_000) {
-        await sleep(15_000);
+      let seenLong = 0;
+      for (let r = 0; r < 10; r++) {
+        await sleep(intervalMs);
         const p = await perf();
         // Every comparison point forces GC before reading heapUsed: browser HeapProfiler.collectGarbage, daemon --expose-gc.
         const m = await metrics();
         const ds = await daemonHandle.stats();
         const childrenKB = childrenRssKb(run, daemonPid);
         const daemonRssMB = round(ds.rss / MB);
-        samples.push({
+        const newLong = p.lt.slice(seenLong);
+        seenLong = p.lt.length;
+        rounds.push({
+          round: r + 1,
           atMs: Math.round(performance.now() - start),
           rssMB: daemonRssMB,
           daemonRssMB,
@@ -837,32 +1097,25 @@ async function main(): Promise<number> {
           bytes: p.bytes,
           longTasks: p.lt.length,
           longTaskMax: round(Math.max(0, ...p.lt)),
+          longTaskDurations: newLong,
         });
-        const lastSample = samples.at(-1)!;
-        console.log(`  +${Math.round(lastSample.atMs / 1000)}s daemon RSS ${lastSample.daemonRssMB} MB heap ${lastSample.daemonHeapMB} MB; children RSS ${lastSample.childrenRssMB} MB; page heap ${lastSample.heapMB} MB nodes ${lastSample.nodes} long ${lastSample.longTasks}`);
+        longTaskPhases.push({ name: `memory round ${r + 1}`, durations: newLong });
+        const lastSample = rounds.at(-1)!;
+        console.log(`  round ${r + 1} +${Math.round(lastSample.atMs / 1000)}s daemon RSS ${lastSample.daemonRssMB} MB heap ${lastSample.daemonHeapMB} MB; children RSS ${lastSample.childrenRssMB} MB; page heap ${lastSample.heapMB} MB nodes ${lastSample.nodes} long ${newLong.length}`);
         // The fake writes continuously; a static tick count would mean the pane stopped.
         if (p.bytes === seenBytes) console.warn("  no new output in the last interval");
         seenBytes = p.bytes;
       }
-      // Compare the steady state after the first minute with the end (startup/JIT settles in the first interval).
-      const baseSample = samples.find((s) => s.atMs >= 60_000) ?? samples[0]!;
-      const last = samples.at(-1)!;
-      const growth = (k: "heapMB" | "daemonRssMB" | "daemonHeapMB" | "childrenRssMB") => (baseSample[k] ? ((last[k] - baseSample[k]) / baseSample[k]) * 100 : 0);
-      const heapGrowth = growth("heapMB");
-      const daemonRssGrowth = growth("daemonRssMB");
-      const daemonHeapGrowth = growth("daemonHeapMB");
-      const childrenRssGrowth = growth("childrenRssMB");
-      const bounded = heapGrowth <= 10 && daemonRssGrowth <= 10 && daemonHeapGrowth <= 10;
+      const memGate = memoryWindowGate(rounds as unknown as Record<string, unknown>[], ["daemonRssMB", "daemonHeapMB", "heapMB"]);
       memory = {
-        samples,
-        growthPct: round(heapGrowth),
-        rssGrowthPct: round(daemonRssGrowth),
-        daemonHeapGrowthPct: round(daemonHeapGrowth),
-        childrenRssGrowthPct: round(childrenRssGrowth),
-        verdict: bounded ? "PASS (forced-GC heap and daemon RSS growth <= 10%)" : "FAIL (forced-GC heap or daemon RSS growth > 10%)",
+        rounds,
+        checks: memGate.checks,
+        failures: memGate.failures,
+        verdict: memGate.status === "PASS" ? "PASS (10-round window: 6-10 vs 1-5 <= 10% and not monotonic)" : `FAIL (${memGate.failures.join("; ")})`,
         durationMin: opt.durationMin,
+        phase: "24x80 30fps load",
       };
-      console.log(`memory: page heap ${baseSample.heapMB} -> ${last.heapMB} MB (${round(heapGrowth)}%), daemon heap ${baseSample.daemonHeapMB} -> ${last.daemonHeapMB} MB (${round(daemonHeapGrowth)}%), daemon RSS ${baseSample.daemonRssMB} -> ${last.daemonRssMB} MB (${round(daemonRssGrowth)}%), children RSS ${baseSample.childrenRssMB} -> ${last.childrenRssMB} MB (${round(childrenRssGrowth)}%) => ${memory.verdict}`);
+      console.log(`memory: ${memory.verdict} (daemon RSS ${memGate.checks.find((c) => c.metric === "daemonRssMB")?.growthPct}%, daemon heap ${memGate.checks.find((c) => c.metric === "daemonHeapMB")?.growthPct}%, page heap ${memGate.checks.find((c) => c.metric === "heapMB")?.growthPct}%)`);
     }
 
     // --- B2 additions: 8 MiB burst, 390x844 phone viewport, 3 concurrent sessions ---------------------------------------------
@@ -908,6 +1161,7 @@ async function main(): Promise<number> {
         complete: rawBytes >= BURST_BYTES,
         longTasks: p.lt.length,
         longTaskMax: round(Math.max(0, ...p.lt)),
+        longTaskDurations: p.lt.slice(),
         replayTailRecovered: replayTail,
       };
     };
@@ -921,7 +1175,7 @@ async function main(): Promise<number> {
         "({ overflow: document.documentElement.scrollWidth - window.innerWidth, view: document.querySelector('[data-testid=\"terminal-view\"]')?.getBoundingClientRect().width ?? -1 })",
       )) as { overflow: number; view: number };
       await reset();
-      await sleep(2_000);
+      await sleep(3_000);
       const p = await perf();
       const paintById = new Map(p.paint.map((f) => [f.id, f]));
       const outputToPaint = p.recv.filter((f) => f.text.includes("TICK ")).flatMap((f) => (paintById.has(f.id) ? [paintById.get(f.id)!.t - f.t] : []));
@@ -935,6 +1189,7 @@ async function main(): Promise<number> {
         outputToPaintP95: round(pct(outputToPaint, 0.95)),
         frames: p.recv.filter((f) => f.text.includes("TICK ")).length,
         longTasks: p.lt.length,
+        longTaskDurations: p.lt.slice(),
       };
     };
 
@@ -988,8 +1243,10 @@ async function main(): Promise<number> {
     };
 
     const burst = await burstRun();
+    longTaskPhases.push({ name: "burst", durations: burst.longTaskDurations });
     console.log(`burst: ${burst.receivedMiB} MiB of ${burst.requestedMiB} MiB in ${burst.elapsedMs} ms (${burst.mibPerSecond} MiB/s, ${burst.deliveredPct}%), complete ${burst.complete}, replay tail ${burst.replayTailRecovered}`);
     const phone = await phoneRun();
+    longTaskPhases.push({ name: "phone", durations: phone.longTaskDurations });
     console.log(`phone 390x844: overflow ${phone.horizontalOverflowPx}px, terminal ${phone.terminalWidthPx}px, output->paint p95 ${phone.outputToPaintP95} ms, ${phone.frames} frames`);
     const concurrent = await concurrentRun();
     console.log(`concurrent: ${concurrent.sessions} sessions, ${concurrent.aggregateFps} fps aggregate (${concurrent.perSessionFps}/session), daemon RSS +${concurrent.daemonRssGrowthMB} MB (${concurrent.daemonRssMB} MB), child processes RSS ${concurrent.childrenRssMB} MB (+${concurrent.childrenRssGrowthMB} MB), max long task ${concurrent.longTaskMax} ms`);
@@ -1005,45 +1262,52 @@ async function main(): Promise<number> {
       page: { heapMB: round(finalMetrics.heapMB), nodes: finalMetrics.nodes, listeners: finalMetrics.listeners },
     };
     const lastPerf = await perf();
+    const longTaskGateResult = longTaskGate(longTaskPhases);
+    const metricMap: MetricMap = {
+      "a.keyToEchoP95": summary.keyToEchoP95,
+      "a.keyToEchoUnderLoadP95": summary.keyToEchoUnderLoadP95,
+      "a.keyToEchoPaintedP95": summary.keyToEchoPaintedP95,
+      "a.outputToPaintP95": summary.outputToPaintP95,
+      "a.reconnectMedian": reconnectMedian,
+      "a.replayMedian": replayMedian,
+      "a.burstElapsed": burst.elapsedMs,
+      "a.phoneOutputToPaintP95": phone.outputToPaintP95,
+    };
     const report = {
       label: opt.label,
       date: new Date().toISOString(),
-      hardware: {
-        os: `${process.platform} ${process.release.name} ${process.version}`,
-        kernel: execFileSync("uname", ["-r"], { encoding: "utf8" }).trim(),
-        cpu: cpus()[0]?.model ?? "unknown",
-        cores: cpus().length,
-        ramGB: Math.round((totalmem() / 2 ** 30) * 10) / 10,
-        wsl: existsSync("/proc/sys/fs/binfmt_misc/WSLInterop") || existsSync("/proc/sys/fs/binfmt_misc/WSLInterop-late"),
-      },
-      browser: { version: browser.version(), executable: installedChromium ?? "playwright default" },
+      hardware: collectEnvMeta(),
+      browser: { version: browser.version(), executable: installedChromium ? "system chromium" : "playwright default" },
       network: { requestedLatencyMs: opt.latencyMs, measuredRequestRttMs: measuredRtt, harnessInputToEchoMs: harnessEcho, note: "one-way latency in the TCP proxy (Tailscale-class path); the measured request RTT is the figure to compare with 30-50 ms" },
       loads: {
         tui: "24x80, 30 fps full-frame redraw (fake-tui.mjs), one session",
         extras: "one 8 MiB burst; three concurrent 24x80 @ 30 fps sessions; a 390x844 phone viewport",
       },
-      /** The regression gate's baseline: this committed synthetic harness (there is no pre-M5 session-area baseline). */
-      baseline: "synthetic harness (packages/e2e/perf/tui-budgets.ts); a >10% regression of the session-area p95 against these numbers blocks a merge",
       budgets: { runs, median: summary },
       extras: { burst, phone, concurrent },
-      reconnect: { runs: reconnects, worstFromOfflineMs: round(Math.max(...reconnects.map((r) => r.fromOfflineMs))) },
-      replay: { runs: replays, worstAttachToFirstScreenMs: round(Math.max(...replays.map((r) => r.attachToFirstScreenMs))) },
+      reconnect: { runs: reconnects, worstFromOfflineMs: reconnectWorst, medianFromOfflineMs: reconnectMedian },
+      replay: { runs: replays, worstAttachToFirstScreenMs: replayWorst, medianAttachToFirstScreenMs: replayMedian },
       memory,
+      memoryWindow: memory ? { rounds: memory.rounds, checks: memory.checks, status: memory.failures.length ? "FAIL" : "PASS", failures: memory.failures } : undefined,
+      longTasks: { a: longTaskGateResult },
       processes,
       session: { id: sessionId, frames: lastPerf.recv.filter((f) => f.text.includes("TICK ")).length, bytes: lastPerf.bytes },
+      metrics: metricMap,
     };
     let gate: GateResult | undefined;
     let exitCode = 0;
     if (baseline) {
-      gate = compareGate(report, baseline);
+      gate = compareGate(report, baseline, ["a"]);
       printGate(gate);
       if (gate.status === "FAIL") exitCode = 1;
     }
-    if (memory && memory.verdict.startsWith("FAIL")) exitCode = 1;
+    if (memory && memory.failures.length) exitCode = 1;
+    if (longTaskGateResult.status === "FAIL") exitCode = 1;
+    for (const w of longTaskGateResult.warnings) console.warn(`longtask WARN: ${w}`);
     mkdirSync(opt.outDir, { recursive: true });
     const reportPath = join(opt.outDir, `tui-budgets-${opt.label}.json`);
     writeFileSync(reportPath, JSON.stringify({ ...report, ...(gate ? { gate } : {}) }, null, 2));
-    console.log(`\nsummary (${opt.label}): key->echo p95 ${summary.keyToEchoP95} ms, output->paint p95 ${summary.outputToPaintP95} ms, reconnect worst ${report.reconnect.worstFromOfflineMs} ms, replay worst ${report.replay.worstAttachToFirstScreenMs} ms, measured RTT ${measuredRtt.median} ms, daemon RSS ${processes.daemon.rssMB} MB, children RSS ${processes.children.rssMB} MB`);
+    console.log(`\nsummary (${opt.label}): key->echo p95 ${summary.keyToEchoP95} ms, output->paint p95 ${summary.outputToPaintP95} ms, reconnect median ${reconnectMedian} ms (worst ${reconnectWorst}), replay median ${replayMedian} ms (worst ${replayWorst}), measured RTT ${measuredRtt.median} ms, daemon RSS ${processes.daemon.rssMB} MB, children RSS ${processes.children.rssMB} MB, longTasks ${longTaskGateResult.status}`);
     console.log(`report: ${reportPath}`);
     return exitCode;
   } finally {
@@ -1071,10 +1335,508 @@ async function main(): Promise<number> {
   }
 }
 
-main().then(
-  (code) => process.exit(code),
-  (err) => {
-    console.error(err);
-    process.exit(1);
-  },
-);
+// --- one-command dispatcher (suites a-e, 3-run medians, unified gates, baseline) ------------------------------------------
+type SuiteName = "a" | "b" | "c" | "d" | "e";
+const ALL_SUITES: SuiteName[] = ["a", "b", "c", "d", "e"];
+
+function parseSuites(argv: readonly string[]): SuiteName[] {
+  const raw: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a === "--suite") {
+      const v = argv[i + 1];
+      if (v === undefined) throw new Error("--suite needs a value");
+      raw.push(v);
+      i++;
+    } else if (a.startsWith("--suite=")) raw.push(a.slice("--suite=".length));
+  }
+  if (!raw.length) return [...ALL_SUITES];
+  const set = new Set<SuiteName>();
+  for (const group of raw.join(",").split(",")) {
+    const token = group.trim().toLowerCase();
+    if (!token) continue;
+    if (token === "all") ALL_SUITES.forEach((s) => set.add(s));
+    else if (token === "tui" || token === "a") set.add("a");
+    else if (token === "workbench") (["b", "c", "d"] as SuiteName[]).forEach((s) => set.add(s));
+    else if (token === "sides" || token === "e") set.add("e");
+    else if (token === "b" || token === "c" || token === "d") set.add(token);
+    else throw new Error(`unknown suite: ${token}`);
+  }
+  if (!set.size) throw new Error("no suites selected");
+  return ALL_SUITES.filter((s) => set.has(s));
+}
+
+function medianOf(values: number[]): number {
+  const a = values.filter((v) => Number.isFinite(v)).sort((x, y) => x - y);
+  if (!a.length) return Number.NaN;
+  const mid = Math.floor(a.length / 2);
+  return a.length % 2 ? a[mid]! : (a[mid - 1]! + a[mid]!) / 2;
+}
+
+async function runChild(script: string, args: string[], capture = false): Promise<{ code: number | null; signal: string | null; stdout: string; stderr: string }> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const proc = spawn(process.execPath, ["--import", "tsx", script, ...args], {
+      cwd: repo,
+      env: process.env,
+      stdio: capture ? ["ignore", "pipe", "pipe"] : "inherit",
+    });
+    let stdout = "";
+    let stderr = "";
+    if (capture) {
+      proc.stdout?.on("data", (d) => (stdout += String(d)));
+      proc.stderr?.on("data", (d) => (stderr += String(d)));
+    }
+    proc.once("error", rejectPromise);
+    proc.once("exit", (code, signal) => resolvePromise({ code, signal, stdout, stderr }));
+  });
+}
+
+async function fixtureSelfCheck(seed: number): Promise<number> {
+  const args = [join(here, "synthetic-workload.mjs"), "--self-check", "--seed", String(seed)];
+  const r = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolvePromise, rejectPromise) => {
+    const proc = spawn(process.execPath, args, { cwd: repo, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    proc.stdout.on("data", (d) => (stdout += String(d)));
+    proc.stderr.on("data", (d) => (stderr += String(d)));
+    proc.once("error", rejectPromise);
+    proc.once("exit", (code) => resolvePromise({ code, stdout, stderr }));
+  });
+  if (r.code !== 0) {
+    console.error(`preflight: synthetic workload self-check failed (exit ${r.code})\n${r.stdout}${r.stderr}`);
+    return 2;
+  }
+  try {
+    const parsed = JSON.parse(r.stdout) as { ok?: boolean; digest?: string };
+    if (parsed.ok !== true) {
+      console.error(`preflight: synthetic workload self-check did not report ok: ${r.stdout}`);
+      return 2;
+    }
+    console.log(`preflight: synthetic workload deterministic self-check PASS (seed ${seed}, digest ${parsed.digest?.slice(0, 12)}…)`);
+  } catch {
+    console.log("preflight: synthetic workload deterministic self-check PASS");
+  }
+  return 0;
+}
+
+const MEMORY_KEYS: Record<SuiteName, string[]> = {
+  a: ["daemonRssMB", "daemonHeapMB", "heapMB"],
+  b: ["browserHeapMB", "daemonRssMB", "daemonHeapMB"],
+  c: ["browserHeapMB", "daemonRssMB", "daemonHeapMB"],
+  d: ["browserHeapMB", "daemonRssMB", "daemonHeapMB"],
+  e: ["hubRssMB", "hubHeapMB", "sidesRssSumMB", "sidesHeapSumMB", "browserHeapMB"],
+};
+
+type MemoryWindowReport = {
+  status: "PASS" | "FAIL";
+  rounds: Record<string, unknown>[];
+  checks?: MemoryWindowCheck[];
+  failures: string[];
+  runs?: MemoryWindowReport[];
+};
+
+type LongTaskReport = {
+  status: "PASS" | "FAIL" | "WARN";
+  phases?: { name: string; count: number; maxMs: number }[];
+  total?: number;
+  maxMs?: number;
+  failures: string[];
+  warnings: string[];
+  sustained?: boolean;
+  runs?: LongTaskReport[];
+};
+
+function representativeRounds(runs: Record<string, unknown>[][]): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  const len = Math.max(...runs.map((r) => r.length), 0);
+  for (let i = 0; i < len; i++) {
+    const row: Record<string, unknown> = { round: i + 1 };
+    const keys = new Set<string>();
+    for (const run of runs) for (const k of Object.keys(run[i] ?? {})) if (typeof (run[i] as Record<string, unknown>)[k] === "number") keys.add(k);
+    for (const k of keys) {
+      if (k === "round") continue;
+      const vals = runs.map((run) => (run[i] as Record<string, unknown> | undefined)?.[k]).filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+      row[k] = round(medianOf(vals));
+    }
+    out.push(row);
+  }
+  return out;
+}
+
+function aggregateMemorySuite(suite: SuiteName, runReports: Record<string, unknown>[]): MemoryWindowReport | undefined {
+  const perRun = runReports.map((r) => {
+    const memory = (r.memory as Record<string, MemoryWindowReport | undefined> | undefined)?.[suite];
+    if (memory) return memory;
+    // Suite a worker reports its window under memoryWindow.
+    const mw = r.memoryWindow as MemoryWindowReport | undefined;
+    if (suite === "a" && mw) return mw;
+    return undefined;
+  });
+  const present = perRun.filter((x): x is MemoryWindowReport => !!x);
+  if (!present.length) return undefined;
+  const rounds = representativeRounds(present.map((p) => p.rounds ?? []));
+  const repGate = memoryWindowGate(rounds, MEMORY_KEYS[suite]);
+  const failures: string[] = [];
+  present.forEach((p, i) => {
+    for (const f of p.failures ?? []) failures.push(present.length > 1 ? `run ${i + 1}: ${f}` : f);
+  });
+  const status = present.some((p) => p.status === "FAIL") || repGate.status === "FAIL" ? "FAIL" : "PASS";
+  return { status, rounds, checks: repGate.checks, failures, runs: present };
+}
+
+function aggregateLongTasksSuite(suite: SuiteName, runReports: Record<string, unknown>[]): LongTaskReport | undefined {
+  const perRun = runReports.map((r) => (r.longTasks as Record<string, LongTaskReport | undefined> | undefined)?.[suite]).filter((x): x is LongTaskReport => !!x);
+  if (!perRun.length) return undefined;
+  const status = perRun.some((p) => p.status === "FAIL") ? "FAIL" : perRun.some((p) => p.status === "WARN") ? "WARN" : "PASS";
+  const failures: string[] = [];
+  const warnings: string[] = [];
+  perRun.forEach((p, i) => {
+    for (const f of p.failures ?? []) failures.push(perRun.length > 1 ? `run ${i + 1}: ${f}` : f);
+    for (const w of p.warnings ?? []) warnings.push(perRun.length > 1 ? `run ${i + 1}: ${w}` : w);
+  });
+  const first = perRun[0]!;
+  return {
+    status,
+    phases: first.phases,
+    total: perRun.reduce((a, p) => a + (p.total ?? 0), 0),
+    maxMs: Math.max(...perRun.map((p) => p.maxMs ?? 0)),
+    failures,
+    warnings,
+    sustained: status === "FAIL",
+    runs: perRun,
+  };
+}
+
+function aggregateWorkerRuns(runReports: Record<string, unknown>[], suites: SuiteName[]): { metrics: MetricMap; memory: Record<string, MemoryWindowReport>; longTasks: Record<string, LongTaskReport>; details: Record<string, unknown> } {
+  const metrics: MetricMap = {};
+  const active = new Set<string>(suites);
+  if (suites.some((s) => s === "b" || s === "c" || s === "d")) active.add("api");
+  const keys = new Set<string>();
+  for (const r of runReports) for (const k of Object.keys(metricsOf(r))) if (active.has(k.split(".")[0]!)) keys.add(k);
+  for (const key of [...keys].sort()) {
+    const vals = runReports.map((r) => metricsOf(r)[key]).filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+    if (vals.length === runReports.length) metrics[key] = Math.round(medianOf(vals) * 100) / 100;
+  }
+  const memory: Record<string, MemoryWindowReport> = {};
+  const longTasks: Record<string, LongTaskReport> = {};
+  const details: Record<string, unknown> = {};
+  for (const suite of suites) {
+    const mem = aggregateMemorySuite(suite, runReports);
+    if (mem) memory[suite] = mem;
+    const lt = aggregateLongTasksSuite(suite, runReports);
+    if (lt) longTasks[suite] = lt;
+    if (suite === "b") details.b = runReports.map((r) => r.journeyB).filter(Boolean);
+    else if (suite === "c") details.c = runReports.map((r) => r.journeyC).filter(Boolean);
+    else if (suite === "d") details.d = runReports.map((r) => r.journeyD).filter(Boolean);
+    else if (suite === "e") details.e = runReports.map((r) => ({ topology: r.topology, broadcast: r.broadcast, rtt: r.rtt, daemons: r.daemons, hookChain: r.hookChain, memoryRounds: r.memoryRounds }));
+  }
+  return { metrics, memory, longTasks, details };
+}
+
+type DispatcherOptions = {
+  suites: SuiteName[];
+  quick: boolean;
+  runs: number;
+  durationMin: number;
+  latencyMs: number;
+  keys: number;
+  seed: number;
+  kbps: number;
+  label: string;
+  outDir: string;
+  baseline: string;
+  writeBaseline: string;
+  webRoot: string;
+  selfCheck: boolean;
+  injectRegression: boolean;
+};
+
+const KNOWN_FLAGS = new Set(["suite", "quick", "runs", "duration-min", "latency-ms", "keys", "seed", "kbps", "label", "out", "baseline", "write-baseline", "save-baseline", "web-root", "self-check", "inject-regression", "worker", "help"]);
+const BOOL_FLAGS = new Set(["quick", "self-check", "inject-regression", "help"]);
+
+function parseDispatcherOptions(argv: readonly string[]): DispatcherOptions | { help: true } {
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (!a.startsWith("--")) throw new Error(`unexpected argument: ${a}`);
+    const name = a.slice(2).split("=")[0]!;
+    if (!KNOWN_FLAGS.has(name)) throw new Error(`unknown flag: --${name}`);
+    if (!BOOL_FLAGS.has(name) && !a.includes("=") && argv[i + 1] === undefined) throw new Error(`flag --${name} needs a value`);
+    if (!BOOL_FLAGS.has(name) && !a.includes("=")) i++;
+  }
+  if (hasFlag(argv, "help")) return { help: true };
+  const quick = hasFlag(argv, "quick");
+  const label = argValue(argv, "label") ?? "run";
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..*$/, "Z");
+  return {
+    suites: parseSuites(argv),
+    quick,
+    runs: Number(argValue(argv, "runs") ?? (quick ? "1" : "3")),
+    durationMin: Number(argValue(argv, "duration-min") ?? (quick ? "1" : "10")),
+    latencyMs: Number(argValue(argv, "latency-ms") ?? "15"),
+    keys: Number(argValue(argv, "keys") ?? "40"),
+    seed: Number(argValue(argv, "seed") ?? "219"),
+    kbps: Number(argValue(argv, "kbps") ?? "0"),
+    label,
+    outDir: resolve(argValue(argv, "out") ?? join(repo, ".vitest/perf", `${label}-${stamp}`)),
+    baseline: argValue(argv, "baseline") ?? "",
+    writeBaseline: argValue(argv, "write-baseline") ?? argValue(argv, "save-baseline") ?? "",
+    webRoot: resolve(argValue(argv, "web-root") ?? join(repo, "packages/web-svelte/dist")),
+    selfCheck: hasFlag(argv, "self-check"),
+    injectRegression: hasFlag(argv, "inject-regression"),
+  };
+}
+
+function mergeBaseline(existing: unknown, current: Record<string, unknown>): Record<string, unknown> {
+  const e = existing && typeof existing === "object" ? (existing as Record<string, unknown>) : {};
+  const suites = new Set<string>([...(Array.isArray(e.suites) ? (e.suites as string[]) : []), ...((current.suites as string[] | undefined) ?? [])]);
+  const currentSuites = new Set<string>((current.suites as string[] | undefined) ?? []);
+  const mergeMap = (prev: unknown, cur: unknown, prunePrefixes = false): Record<string, unknown> => {
+    const out: Record<string, unknown> = { ...(prev && typeof prev === "object" ? (prev as Record<string, unknown>) : {}) };
+    if (prunePrefixes) for (const k of Object.keys(out)) if (currentSuites.has(k.split(".")[0]!)) delete out[k];
+    if (cur && typeof cur === "object") Object.assign(out, cur as Record<string, unknown>);
+    return out;
+  };
+  return {
+    schema: 1,
+    meta: current.meta ?? e.meta ?? {},
+    suites: ALL_SUITES.filter((s) => suites.has(s)),
+    metrics: mergeMap(e.metrics, current.metrics, true),
+    memory: mergeMap(e.memory, current.memory),
+    longTasks: mergeMap(e.longTasks, current.longTasks),
+  };
+}
+
+async function dispatcherMain(argv: readonly string[]): Promise<number> {
+  let opt: DispatcherOptions | { help: true };
+  try {
+    opt = parseDispatcherOptions(argv);
+  } catch (err) {
+    console.error(`test:perf: ${(err as Error).message}`);
+    return 2;
+  }
+  if ("help" in opt) {
+    console.log("usage: npm run test:perf -- [--suite all|a|b|c|d|e|tui|workbench|sides] [--quick] [--runs 3] [--duration-min 10] [--baseline <file>] [--write-baseline <file>] [--out <dir>] [--label <name>] [--web-root <dir>] [--self-check]");
+    return 0;
+  }
+  if (opt.selfCheck) {
+    const gate = selfCheck();
+    if (gate !== 0) return 1;
+    const fixture = await fixtureSelfCheck(opt.seed);
+    if (fixture !== 0) return fixture;
+    return 0;
+  }
+  if (!Number.isFinite(opt.runs) || opt.runs < 1 || !Number.isFinite(opt.durationMin) || opt.durationMin <= 0 || !Number.isFinite(opt.seed)) {
+    console.error("test:perf: --runs >= 1 and --duration-min > 0 and a numeric --seed are required");
+    return 2;
+  }
+  if (!existsSync(join(opt.webRoot, "index.html"))) {
+    console.error(`test:perf: web build not found at ${opt.webRoot}; run npm run build first`);
+    return 2;
+  }
+  const gateSelf = selfCheck();
+  if (gateSelf !== 0) return 2;
+  const fixture = await fixtureSelfCheck(opt.seed);
+  if (fixture !== 0) return fixture;
+  const baseline = opt.baseline ? loadBaseline(opt.baseline) : undefined;
+  const requestedRuns = opt.quick ? 1 : Math.max(1, Math.round(opt.runs));
+  const rawDir = join(opt.outDir, "raw");
+  mkdirSync(rawDir, { recursive: true });
+  const metrics: MetricMap = {};
+  const memory: Record<string, MemoryWindowReport> = {};
+  const longTasks: Record<string, LongTaskReport> = {};
+  const details: Record<string, unknown> = {};
+  const runsData: Record<string, unknown> = {};
+  let browserVersion: string | undefined;
+  const collectBrowser = (r: Record<string, unknown>) => {
+    const b = r.browser as { version?: unknown } | undefined;
+    if (typeof b?.version === "string" && !browserVersion) browserVersion = b.version;
+  };
+  const failChild = (what: string, r: { code: number | null; signal: string | null }) => {
+    console.error(`test:perf: ${what} failed (exit ${r.code}, signal ${r.signal})`);
+  };
+  // --- suite (a), run in its own worker process; its internal --runs loop makes the 3-run median and samples one 10-round memory window ---
+  if (opt.suites.includes("a")) {
+    const label = `${opt.label}-a`;
+    const out = join(rawDir, "a");
+    const args = [
+      "--worker", "a", "--runs", String(requestedRuns), "--duration-min", String(opt.durationMin),
+      "--latency-ms", String(opt.latencyMs), "--keys", String(opt.keys), "--label", label, "--out", out, "--web-root", opt.webRoot,
+      ...(opt.quick ? ["--quick"] : []),
+    ];
+    const r = await runChild(scriptPath, args);
+    if (r.code !== 0 && r.code !== 1) {
+      failChild("suite a worker", r);
+      return 2;
+    }
+    const reportPath = join(out, `tui-budgets-${label}.json`);
+    if (!existsSync(reportPath)) {
+      console.error(`test:perf: suite a worker produced no report at ${reportPath}`);
+      return 2;
+    }
+    const report = JSON.parse(readFileSync(reportPath, "utf8")) as Record<string, unknown>;
+    collectBrowser(report);
+    Object.assign(metrics, Object.fromEntries(Object.entries(metricsOf(report)).filter(([k]) => k.startsWith("a."))));
+    const mem = aggregateMemorySuite("a", [report]);
+    if (mem) memory.a = mem;
+    const lt = aggregateLongTasksSuite("a", [report]);
+    if (lt) longTasks.a = lt;
+    details.a = report;
+    runsData.a = report;
+  }
+  // --- suites (b)(c)(d): fresh workbench topology per run, median across the run reports ---
+  const bcd = opt.suites.filter((s): s is "b" | "c" | "d" => s === "b" || s === "c" || s === "d");
+  if (bcd.length) {
+    const reports: Record<string, unknown>[] = [];
+    for (let i = 1; i <= requestedRuns; i++) {
+      const label = `${opt.label}-bcd-${i}`;
+      const out = join(rawDir, `bcd-${i}`);
+      const args = ["--suite", bcd.join(","), "--label", label, "--out", out, "--web-root", opt.webRoot, "--seed", String(opt.seed), "--kbps", String(opt.kbps), ...(opt.quick ? ["--quick"] : [])];
+      console.log(`\n=== suite ${bcd.join("+")} run ${i}/${requestedRuns} ===`);
+      const r = await runChild(join(here, "reconnect-burst.ts"), args);
+      if (r.code !== 0 && r.code !== 1) {
+        failChild(`suite ${bcd.join("+")} run ${i}`, r);
+        return 2;
+      }
+      const reportPath = join(out, `workbench-${label}.json`);
+      if (!existsSync(reportPath)) {
+        console.error(`test:perf: suite ${bcd.join("+")} run ${i} produced no report at ${reportPath}`);
+        return 2;
+      }
+      const report = JSON.parse(readFileSync(reportPath, "utf8")) as Record<string, unknown>;
+      collectBrowser(report);
+      reports.push(report);
+    }
+    const agg = aggregateWorkerRuns(reports, bcd);
+    Object.assign(metrics, agg.metrics);
+    Object.assign(memory, agg.memory);
+    Object.assign(longTasks, agg.longTasks);
+    Object.assign(details, agg.details);
+    for (const s of bcd) runsData[s] = reports.map((r) => (s === "b" ? r.journeyB : s === "c" ? r.journeyC : r.journeyD));
+  }
+  // --- suite (e): fresh Hub + 3 local Side topology per run ---
+  if (opt.suites.includes("e")) {
+    const reports: Record<string, unknown>[] = [];
+    for (let i = 1; i <= requestedRuns; i++) {
+      const label = `${opt.label}-e-${i}`;
+      const out = join(rawDir, `e-${i}`);
+      const args = ["--suite", "e", "--label", label, "--out", out, "--web-root", opt.webRoot, "--seed", String(opt.seed), ...(opt.quick ? ["--quick"] : [])];
+      console.log(`\n=== suite e run ${i}/${requestedRuns} ===`);
+      const r = await runChild(join(here, "reconnect-burst.ts"), args);
+      if (r.code !== 0 && r.code !== 1) {
+        failChild(`suite e run ${i}`, r);
+        return 2;
+      }
+      const reportPath = join(out, `sides-${label}.json`);
+      if (!existsSync(reportPath)) {
+        console.error(`test:perf: suite e run ${i} produced no report at ${reportPath}`);
+        return 2;
+      }
+      const report = JSON.parse(readFileSync(reportPath, "utf8")) as Record<string, unknown>;
+      collectBrowser(report);
+      reports.push(report);
+    }
+    const agg = aggregateWorkerRuns(reports, ["e"]);
+    Object.assign(metrics, agg.metrics);
+    Object.assign(memory, agg.memory);
+    Object.assign(longTasks, agg.longTasks);
+    Object.assign(details, agg.details);
+    runsData.e = reports.map((r) => ({ topology: r.topology, broadcast: r.broadcast, rtt: r.rtt, daemons: r.daemons, hookChain: r.hookChain }));
+  }
+
+  const env = collectEnvMeta();
+  const meta = {
+    label: opt.label,
+    date: new Date().toISOString(),
+    env,
+    browser: browserVersion ? { version: browserVersion } : undefined,
+    flags: {
+      suites: opt.suites,
+      quick: opt.quick,
+      runs: requestedRuns,
+      durationMin: opt.durationMin,
+      latencyMs: opt.latencyMs,
+      keys: opt.keys,
+      seed: opt.seed,
+      kbps: opt.kbps,
+      webRoot: opt.webRoot === join(repo, "packages/web-svelte/dist") ? "packages/web-svelte/dist" : "custom",
+    },
+  };
+  if (opt.injectRegression) {
+    const baseMetrics = baseline ? metricsOf(baseline) : {};
+    const key = Object.keys(metrics).sort().find((k) => metrics[k]! > 0 && baseMetrics[k]! > 0) ?? Object.keys(metrics).sort()[0];
+    if (key) metrics[key] = baseMetrics[key]! > 0 ? Math.round(baseMetrics[key]! * 1.11 * 100) / 100 : Math.round(metrics[key]! * 1.11 * 100) / 100;
+  }
+  const report: Record<string, unknown> = {
+    schema: 1,
+    meta,
+    ...meta,
+    suites: opt.suites,
+    runs: requestedRuns,
+    metrics,
+    memory,
+    longTasks,
+    details,
+    runsData,
+    ...(opt.injectRegression ? { injectedRegression: true } : {}),
+  };
+  let exitCode = 0;
+  let gate: GateResult | undefined;
+  if (baseline) {
+    const active = new Set<string>(opt.suites);
+    if (opt.suites.some((s) => s === "b" || s === "c" || s === "d")) active.add("api");
+    gate = compareGate(report, baseline, active);
+    printGate(gate);
+    if (gate.status === "FAIL") exitCode = 1;
+  }
+  for (const suite of opt.suites) {
+    const mem = memory[suite];
+    if (mem) {
+      console.log(`memory gate ${mem.status}: ${suite} (${mem.rounds.length} rounds)${mem.failures.length ? ` ${mem.failures.join("; ")}` : ""}`);
+      if (mem.status === "FAIL") exitCode = 1;
+    }
+    const lt = longTasks[suite];
+    if (lt) {
+      for (const w of lt.warnings ?? []) console.warn(`longtask WARN (${suite}): ${w}`);
+      console.log(`longtask gate ${lt.status}: ${suite} (long tasks >50ms ${lt.total ?? 0}, max ${lt.maxMs ?? 0} ms)${lt.failures.length ? ` ${lt.failures.join("; ")}` : ""}`);
+      if (lt.status === "FAIL") exitCode = 1;
+    }
+  }
+  mkdirSync(opt.outDir, { recursive: true });
+  const reportPath = join(opt.outDir, "report.json");
+  writeFileSync(reportPath, JSON.stringify({ ...report, ...(gate ? { gate } : {}) }, null, 2));
+  if (opt.writeBaseline) {
+    const baselinePath = resolve(opt.writeBaseline);
+    const existing = existsSync(baselinePath) ? loadBaseline(baselinePath) : undefined;
+    const merged = mergeBaseline(existing, { ...report, metrics, memory, longTasks });
+    mkdirSync(dirname(baselinePath), { recursive: true });
+    writeFileSync(baselinePath, JSON.stringify(merged, null, 2));
+    console.log(`baseline written: ${baselinePath} (suites: ${(merged.suites as string[]).join(",")})`);
+  }
+  console.log(`\ntest:perf ${exitCode === 0 ? "PASS" : "FAIL"}: suites ${opt.suites.join(",")}, runs ${requestedRuns}${opt.quick ? " (quick)" : ""}${gate ? `, baseline gate ${gate.status}` : ""}, metrics ${Object.keys(metrics).length}`);
+  console.log(`report: ${reportPath}`);
+  return exitCode;
+}
+
+async function mainEntry(): Promise<number> {
+  const argv = process.argv.slice(2);
+  if (hasFlag(argv, "worker")) {
+    const worker = argValue(argv, "worker");
+    if (worker !== "a") {
+      console.error(`test:perf: unknown worker: ${String(worker)}`);
+      return 2;
+    }
+    const opt = parseSuiteAOptions(argv);
+    return runSuiteA(opt);
+  }
+  return dispatcherMain(argv);
+}
+
+if (isMain) {
+  mainEntry().then(
+    (code) => process.exit(code),
+    (err) => {
+      console.error(err);
+      process.exit(2);
+    },
+  );
+}

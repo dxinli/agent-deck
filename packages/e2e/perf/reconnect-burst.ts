@@ -1,18 +1,21 @@
-// Workbench integration benchmark (ADR-0050): TUI-only journeys (b)(c)(d) over the real daemon, real tmux/fake TUI,
-// real built web app and a real browser through a rate-limiting / cuttable TCP proxy. Not part of `npm test` or the
-// Cucumber suite (needs `npm run build`, tmux, Chromium, git; a run takes well under a minute):
-//   npx tsx packages/e2e/perf/reconnect-burst.ts [--quick] [--seed 219 --label workbench --out <dir> --baseline <file> --web-root <dir> --kbps 0]
+// Workbench + multi-Side integration benchmark (ADR-0050, ADR-0054): TUI-only journeys (b)(c)(d) over the real daemon,
+// real tmux/fake TUI, real built web app and a real browser through a rate-limiting / cuttable TCP proxy, plus journey (e)
+// (Hub child + 3 loopback Side children through the createDaemon/createSides/runSide seam, no real SSH/Docker).
+// Not part of `npm test` or Playwright BDD (needs `npm run build`, tmux, Chromium, git):
+//   npx tsx packages/e2e/perf/reconnect-burst.ts [--suite b,c,d|e|all] [--quick] [--seed 219 --label workbench --out <dir> --baseline <file> --web-root <dir> --kbps 0]
 // Fixtures are fixed-seed deterministic (synthetic-workload.mjs): a 50 MiB / 5,000 Part JSONL Transcript, a git
 // Repository with 2,000 changed files and an adapter-contract Hook Event sequence posted by fake-tui.mjs's hook mode.
-// Covers journey (b): 12 Session tabs, Split view, Side/Bottom panel open/close under three concurrent high-throughput
-// TUI Sessions + hook broadcasts; journey (c): long Transcript initial load, scrolling older pages and streamed append;
-// journey (d): 10 workspace <-> Tool view round trips with recovery time and forced-GC memory-window comparison.
-// Reports long tasks, WS message/byte classes per second, panel/API latency p95, recovery latency and memory windows
-// to `.vitest/perf/<label>/workbench-<label>.json` (git-ignored); exits 1 on gate/memory failure, 2 on a missed
-// hook/broadcast verification, and 1 on any harness error. `--baseline <file>` compares key p95 metrics (>10% fails).
+// Covers (b): 12 Session tabs, Split view, Side/Bottom panel open/close under three concurrent high-throughput TUI Sessions
+// + hook broadcasts; (c): long Transcript initial load, scrolling older pages and streamed append; (d): 10 workspace <->
+// Tool view round trips with recovery time and forced-GC memory-window comparison; (e): Hub + 3 ready local Sides producing
+// session and Hook Event fanout, browser WS broadcast frames/bytes accounting, list/panel RTT p95 and each daemon's own
+// perf.report (Side reports read directly over their loopback WebSocket; HUB routing class unchanged).
+// Reports to `<out>/workbench-<label>.json` (suites bcd) or `<out>/sides-<label>.json` (suite e); exits 1 on gate/memory/
+// long-task failure, 2 on a missed hook/broadcast verification or harness error, 0 otherwise. `--baseline <file>` applies the
+// unified relative >10% gate (and memory/long-task gates never depend on a baseline).
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer, connect as tcpConnect, type Socket } from "node:net";
 import { cpus, homedir, tmpdir, totalmem } from "node:os";
 import { join, resolve } from "node:path";
@@ -22,11 +25,61 @@ import { chromium, type Browser } from "@playwright/test";
 import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@agent-deck/protocol";
 import WebSocket from "ws";
 
+import {
+  collectEnvMeta,
+  compareGate,
+  loadBaseline,
+  longTaskGate,
+  memoryWindowGate,
+  metricsOf,
+  numberAt,
+  printGate,
+  type GateResult,
+  type LongTaskGateResult,
+  type LongTaskPhaseInput,
+  type MemoryWindowCheck,
+  type MetricMap,
+} from "./tui-budgets.ts";
+
 const repoRoot = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 const here = fileURLToPath(new URL(".", import.meta.url));
 const argv = process.argv.slice(2);
-const arg = (name: string, d: string) => (argv.includes(`--${name}`) ? argv[argv.indexOf(`--${name}`) + 1]! : d);
+const arg = (name: string, d: string) => {
+  const i = argv.indexOf(`--${name}`);
+  if (i >= 0 && argv[i + 1] !== undefined) return argv[i + 1]!;
+  const eq = argv.find((a) => a.startsWith(`--${name}=`));
+  return eq ? eq.slice(name.length + 3) : d;
+};
 const quick = argv.includes("--quick");
+let suiteError: string | undefined;
+function parseReconnectSuites(raw: readonly string[]): Set<"b" | "c" | "d" | "e"> {
+  const vals: string[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const a = raw[i]!;
+    if (a === "--suite") {
+      const v = raw[i + 1];
+      if (v === undefined) throw new Error("--suite needs a value");
+      vals.push(v);
+      i++;
+    } else if (a.startsWith("--suite=")) vals.push(a.slice("--suite=".length));
+  }
+  if (!vals.length) return new Set(["b", "c", "d"]);
+  const out = new Set<"b" | "c" | "d" | "e">();
+  for (const token of vals.join(",").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean)) {
+    if (token === "all") (["b", "c", "d", "e"] as const).forEach((s) => out.add(s));
+    else if (token === "workbench") (["b", "c", "d"] as const).forEach((s) => out.add(s));
+    else if (token === "sides" || token === "e") out.add("e");
+    else if (token === "b" || token === "c" || token === "d") out.add(token);
+    else throw new Error(`unknown suite: ${token}`);
+  }
+  return out;
+}
+let suites: Set<"b" | "c" | "d" | "e"> = new Set();
+try {
+  suites = parseReconnectSuites(argv);
+} catch (err) {
+  suiteError = (err as Error).message;
+}
 const opt = {
   quick,
   seed: Number(arg("seed", "219")),
@@ -35,6 +88,7 @@ const opt = {
   baseline: arg("baseline", ""),
   webRoot: resolve(arg("web-root", "") || join(repoRoot, "packages/web-svelte/dist")),
   kbps: Number(arg("kbps", "0")),
+  suites,
 };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const MB = 2 ** 20;
@@ -49,55 +103,7 @@ const summarize = (samples: number[]): LatencySummary => ({
   max: round(samples.length ? Math.max(...samples) : NaN),
 });
 
-// --- baseline gate ------------------------------------------------------------------------------------------------------
-type GateCheck = { metric: string; baseline: number; current: number; ratio: number; status: "ok" | "warn" | "fail" };
-type GateResult = { status: "PASS" | "FAIL"; checks: GateCheck[]; failures: GateCheck[]; warnings: GateCheck[] };
-const GATE_METRICS: readonly { label: string; path: readonly string[] }[] = [
-  { label: "journey b tab switch p95", path: ["journeyB", "tabs", "switchMsP95"] },
-  { label: "journey c initial transcript load", path: ["journeyC", "initialLoadMs"] },
-  { label: "journey c scroll frame interval p95", path: ["journeyC", "scroll", "frameIntervalP95"] },
-  { label: "journey c append render p95", path: ["journeyC", "append", "renderMsP95"] },
-  { label: "journey d recovery p95", path: ["journeyD", "recovery", "p95Ms"] },
-  { label: "api worst p95", path: ["api", "overallP95"] },
-];
-const numberAt = (value: unknown, path: readonly string[]): number | undefined => {
-  let cur: unknown = value;
-  for (const key of path) {
-    if (!cur || typeof cur !== "object") return undefined;
-    cur = (cur as Record<string, unknown>)[key];
-  }
-  return typeof cur === "number" && Number.isFinite(cur) && cur >= 0 ? cur : undefined;
-};
-function compareGate(current: unknown, baseline: unknown): GateResult {
-  const checks: GateCheck[] = [];
-  for (const metric of GATE_METRICS) {
-    const base = numberAt(baseline, metric.path);
-    if (base === undefined || base <= 0) continue;
-    const cur = numberAt(current, metric.path);
-    if (cur === undefined) {
-      checks.push({ metric: metric.label, baseline: base, current: Number.NaN, ratio: Number.POSITIVE_INFINITY, status: "fail" });
-      continue;
-    }
-    const ratio = cur / base;
-    checks.push({ metric: metric.label, baseline: base, current: cur, ratio, status: ratio > 1.1 ? "fail" : ratio > 1.05 ? "warn" : "ok" });
-  }
-  const failures = checks.filter((c) => c.status === "fail");
-  const warnings = checks.filter((c) => c.status === "warn");
-  return { status: failures.length ? "FAIL" : "PASS", checks, failures, warnings };
-}
-function loadBaseline(file: string): unknown {
-  const parsed: unknown = JSON.parse(readFileSync(resolve(file), "utf8"));
-  if (!parsed || typeof parsed !== "object") throw new Error(`baseline report is not a JSON object: ${file}`);
-  return parsed;
-}
-function printGate(gate: GateResult): void {
-  for (const c of gate.checks) {
-    const tag = c.status === "fail" ? "FAIL" : c.status === "warn" ? "WARN" : "ok";
-    const ratio = Number.isFinite(c.ratio) ? `${c.ratio.toFixed(3)}x` : "missing";
-    console.log(`gate ${tag}: ${c.metric} baseline ${c.baseline} current ${Number.isFinite(c.current) ? c.current : "missing"} (${ratio})`);
-  }
-  console.log(`gate: ${gate.status} (${gate.failures.length} failed, ${gate.warnings.length} warned)`);
-}
+// --- shared gate helpers are imported from tui-budgets.ts (one rule set for all suites) --------------------------------
 
 // --- synthetic workload module ------------------------------------------------------------------------------------------
 type TranscriptFixture = { file: string; id: string; cwd: string; parts: number; rows: number; bytes: number; sha256: string; firstUuid: string; lastUuid: string; nextIndex: number };
@@ -115,9 +121,9 @@ type DaemonProcessStats = { rss: number; heapUsed: number; heapTotal: number };
 type DaemonHandle = { pid: number; port: number; stats(): Promise<DaemonProcessStats>; close(): Promise<void> };
 type DaemonMessage = { type: "ready"; port: number; pid: number } | { type: "stats"; id: number; rss: number; heapUsed: number; heapTotal: number };
 
-async function startDaemon(env: NodeJS.ProcessEnv): Promise<DaemonHandle> {
+async function startDaemon(env: NodeJS.ProcessEnv, scriptOverride?: string, readyTimeoutMs = 30_000): Promise<DaemonHandle> {
   const serverUrl = new URL("../../daemon/src/server.ts", import.meta.url).href;
-  const script = `
+  const script = scriptOverride ?? `
 import { createDaemon } from ${JSON.stringify(serverUrl)};
 const daemon = createDaemon({
   webRoot: process.env.AGENT_DECK_PERF_WEB_ROOT,
@@ -203,9 +209,9 @@ process.on("message", async (msg) => {
   const readyTimer = setTimeout(() => {
     if (!readySettled) {
       readySettled = true;
-      readyReject(new Error("daemon child did not become ready in 30 s"));
+      readyReject(new Error(`daemon child did not become ready in ${Math.round(readyTimeoutMs / 1000)} s`));
     }
-  }, 30_000);
+  }, readyTimeoutMs);
   let info: { port: number; pid: number };
   try {
     info = await ready;
@@ -342,6 +348,105 @@ function killMarked(marker: string): void {
       process.kill(pid, "SIGKILL");
     } catch {}
   }
+}
+
+function markedChildrenRssKb(marker: string, exclude: Set<number>): number {
+  if (!existsSync("/proc")) return 0;
+  let total = 0;
+  for (const pid of markedPids(marker)) {
+    if (exclude.has(pid)) continue;
+    total += readRssKb(pid) ?? 0;
+  }
+  return total;
+}
+
+type SideWsInfo = { port: number; token: string; pid: number };
+type SideStatsInfo = { pid: number; at: number; rss: number; heapUsed: number; heapTotal: number };
+
+async function readJsonWhenReady<T>(file: string, timeoutMs: number): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  let lastErr = "not ready";
+  while (Date.now() < deadline) {
+    try {
+      return JSON.parse(readFileSync(file, "utf8")) as T;
+    } catch (err) {
+      lastErr = (err as Error).message;
+    }
+    await sleep(50);
+  }
+  throw new Error(`timed out waiting for ${file.split("/").pop() ?? "file"}: ${lastErr}`);
+}
+
+async function requestSideStats(stateDir: string): Promise<SideStatsInfo> {
+  const ws = await readJsonWhenReady<SideWsInfo>(join(stateDir, "ws.json"), 10_000);
+  const statsFile = join(stateDir, "stats.json");
+  try {
+    unlinkSync(statsFile);
+  } catch {}
+  process.kill(ws.pid, "SIGUSR2");
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline) {
+    try {
+      const stats = JSON.parse(readFileSync(statsFile, "utf8")) as SideStatsInfo;
+      if (stats.pid === ws.pid && Number.isFinite(stats.rss) && Number.isFinite(stats.heapUsed)) return stats;
+    } catch {}
+    await sleep(30);
+  }
+  throw new Error("side stats request timed out");
+}
+
+function sideRpc(ws: SideWsInfo, msg: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const sock = new WebSocket(`ws://127.0.0.1:${ws.port}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}${ws.token}`], { origin: `http://127.0.0.1:${ws.port}` });
+    let settled = false;
+    const timer = setTimeout(() => done(() => rejectPromise(new Error("side rpc timed out"))), 15_000);
+    function done(fn: () => void) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        sock.close();
+      } catch {}
+      fn();
+    }
+    const reqId = "side-rpc";
+    sock.once("open", () => sock.send(JSON.stringify({ ...msg, reqId })));
+    sock.on("message", (d) => {
+      try {
+        const m = JSON.parse(String(d)) as Record<string, unknown>;
+        if (m.reqId === reqId) done(() => resolvePromise(m));
+      } catch {}
+    });
+    sock.once("error", (e) => done(() => rejectPromise(e as Error)));
+  });
+}
+
+function payloadTextOf(p: unknown): string {
+  return typeof p === "string" ? p : Buffer.isBuffer(p) ? p.toString("utf8") : String(p);
+}
+
+function perfSummary(raw: unknown): Record<string, unknown> {
+  const d = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const handlers = (d.handlers && typeof d.handlers === "object" ? d.handlers : {}) as Record<string, { p95?: unknown } | undefined>;
+  const handlerP95s = Object.values(handlers)
+    .map((h) => h?.p95)
+    .filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+  const memory = Array.isArray(d.memory) ? (d.memory as unknown[]) : [];
+  return {
+    pid: d.pid,
+    monitor: d.monitor,
+    eld: d.eld ?? null,
+    elu: typeof d.elu === "number" ? d.elu : 0,
+    handlers,
+    queue: d.queue ?? {},
+    spans: d.spans ?? {},
+    children: d.children ?? {},
+    memoryLast: memory.length ? memory.at(-1) : null,
+    memorySamples: memory.length,
+    worst: Array.isArray(d.worst) ? (d.worst as unknown[]).slice(0, 5) : [],
+    cost: d.cost ?? null,
+    ...(handlerP95s.length ? { handlerMaxP95: Math.max(...handlerP95s) } : {}),
+  };
 }
 
 function findChromium(): string | undefined {
@@ -553,8 +658,8 @@ type MemorySample = {
   childrenRssMB: number;
 };
 
-// --- main -------------------------------------------------------------------------------------------------------------
-async function main(): Promise<number> {
+// --- workbench journeys (b)(c)(d) -------------------------------------------------------------------------------------
+async function runWorkbenchSuite(): Promise<number> {
   if (!existsSync(join(opt.webRoot, "index.html"))) throw new Error(`web build not found at ${opt.webRoot}; run npm run build first`);
   const baseline = opt.baseline ? loadBaseline(opt.baseline) : undefined;
   const token = randomBytes(32).toString("base64url");
@@ -837,7 +942,7 @@ async function main(): Promise<number> {
       while (Date.now() < end) {
         const ok = await page.evaluate(expression).catch(() => false);
         if (ok) return;
-        await sleep(25);
+        await sleep(5);
       }
       throw new Error(`timed out after ${timeoutMs} ms: ${what}`);
     };
@@ -845,7 +950,7 @@ async function main(): Promise<number> {
       const end = Date.now() + timeoutMs;
       while (Date.now() < end) {
         if (fn()) return;
-        await sleep(25);
+        await sleep(5);
       }
       throw new Error(`timed out after ${timeoutMs} ms: ${what}`);
     };
@@ -853,12 +958,13 @@ async function main(): Promise<number> {
       const end = Date.now() + timeoutMs;
       while (Date.now() < end) {
         if (fn()) return true;
-        await sleep(25);
+        await sleep(5);
       }
       return false;
     };
     const pagePerf = () => page.evaluate("window.__wbperf") as Promise<PagePerf>;
     const resetPagePerf = () => page.evaluate("(() => { const p = window.__wbperf; p.lt.length = 0; p.frames.length = 0; p.lastFrame = 0; p.terminalFrames = 0; p.terminalBytes = 0; })()");
+    const takeWbLongTasks = () => page.evaluate("window.__wbperf.lt.splice(0)") as Promise<number[]>;
     const startFrames = () => page.evaluate("(() => { const p = window.__wbperf; p.frames.length = 0; p.lastFrame = 0; p.frameOn = true; })()");
     const stopFrames = () => page.evaluate("(() => { window.__wbperf.frameOn = false; })()");
     const metrics = async () => {
@@ -967,7 +1073,7 @@ async function main(): Promise<number> {
       const deadline = Date.now() + 10_000;
       while (Date.now() < deadline) {
         if ((await sidePanelVisible()) === open) return performance.now() - t0;
-        await sleep(25);
+        await sleep(5);
       }
       throw new Error(`side panel did not ${open ? "open" : "close"}`);
     };
@@ -981,6 +1087,12 @@ async function main(): Promise<number> {
         .slice(0, limit)
         .map(([cls, v]) => ({ class: cls, n: v.n, b: v.b }));
 
+    let journeyB: any;
+    let journeyC: any;
+    let journeyD: any;
+    const memoryReports: Record<string, { status: "PASS" | "FAIL"; rounds: Record<string, unknown>[]; checks: MemoryWindowCheck[]; failures: string[] }> = {};
+    const longTaskReports: Record<string, LongTaskGateResult> = {};
+    if (opt.suites.has("b")) {
     // --- journey (b): 12 Session tab switches + Split view + Side/Bottom panels under 3 high-output sessions ----------
     await ensureNoSplit();
     await resetPagePerf();
@@ -988,7 +1100,7 @@ async function main(): Promise<number> {
     await startFrames();
     const bStart = performance.now();
     const switchSamples: number[] = [];
-    const tabRounds = opt.quick ? 1 : 2;
+    const tabRounds = opt.quick ? 1 : 3;
     for (let r = 0; r < tabRounds; r++) for (const id of sessionIds) switchSamples.push(await switchTab(id));
     const activeForSplit = sessionIds[1] ?? sessionIds[0]!;
     await switchTab(activeForSplit);
@@ -1038,7 +1150,7 @@ async function main(): Promise<number> {
     const bPerf = await pagePerf();
     const bDurationSec = (performance.now() - bStart) / 1000;
     const bTraffic = traffic;
-    const journeyB = {
+    journeyB = {
       durationSec: round(bDurationSec),
       tabs: {
         rounds: tabRounds,
@@ -1073,7 +1185,28 @@ async function main(): Promise<number> {
     console.log(
       `journey b: ${switchSamples.length} tab switches p95 ${journeyB.tabs.switchMsP95} ms, split ${journeyB.split.splitMs} ms, side/bottom ${journeyB.panels.sideOpenMs}/${journeyB.panels.bottomOpenMs} ms, WS ${journeyB.ws.msgsPerSec} msg/s ${(journeyB.ws.bytesPerSec / 1024).toFixed(0)} KB/s, long tasks ${journeyB.longTasks.n} (max ${journeyB.longTasks.maxMs} ms), resync ${journeyB.reconnect.resyncMs} ms`,
     );
+    // 10 memory rounds under the same 3-session + hook load (one switch cycle per round).
+    const bMemoryRounds: Record<string, unknown>[] = [];
+    const bLongPhases: LongTaskPhaseInput[] = [{ name: "journey b core", durations: bPerf.lt.slice() }];
+    await page.evaluate("(() => { const p = window.__wbperf; p.lt.length = 0; })()");
+    for (let r = 1; r <= 10; r++) {
+      await switchTab(sessionIds[(r + 1) % sessionIds.length]!);
+      await sleep(opt.quick ? 40 : 80);
+      const mem = await sampleMemory(`b-round-${r}`);
+      const lt = await takeWbLongTasks();
+      bMemoryRounds.push({ round: r, browserHeapMB: mem.browserHeapMB, browserNodes: mem.browserNodes, browserListeners: mem.browserListeners, daemonRssMB: mem.daemonRssMB, daemonHeapMB: mem.daemonHeapMB, childrenRssMB: mem.childrenRssMB, longTaskDurations: lt });
+      bLongPhases.push({ name: `b round ${r}`, durations: lt });
+      await page.evaluate("(() => { const p = window.__wbperf; p.lt.length = 0; })()");
+    }
+    const bMemGate = memoryWindowGate(bMemoryRounds, ["browserHeapMB", "daemonRssMB", "daemonHeapMB"]);
+    memoryReports.b = { status: bMemGate.status, rounds: bMemoryRounds, checks: bMemGate.checks, failures: bMemGate.failures };
+    longTaskReports.b = longTaskGate(bLongPhases);
+    journeyB.memory = memoryReports.b;
+    journeyB.longTasksGate = longTaskReports.b;
+    console.log(`journey b memory: ${bMemGate.status} (${bMemGate.failures.join("; ") || "ok"}); long tasks ${longTaskReports.b.status}`);
+    }
 
+    if (opt.suites.has("c")) {
     // --- journey (c): long Transcript initial load, scrolling older pages, streaming append ---------------------------
     await ensureSidePanel(false).catch(() => {});
     await switchTab(longSessionId);
@@ -1091,7 +1224,7 @@ async function main(): Promise<number> {
     await resetPagePerf();
     traffic = emptyTraffic();
     await startFrames();
-    const scrollPages = opt.quick ? 3 : 6;
+    const scrollPages = opt.quick ? 3 : 10;
     const olderPageSamples: number[] = [];
     for (let i = 0; i < scrollPages; i++) {
       const beforeOlder = traffic.transcriptOlderReplies;
@@ -1131,16 +1264,19 @@ async function main(): Promise<number> {
       const changeTimes = observed.transcriptChangedBySession.get(longSessionId) ?? [];
       const changedAt = changeTimes.find((t) => t >= tAppend);
       const broadcastMs = changed && changedAt !== undefined ? changedAt - tAppend : NaN;
+      // Render latency is measured from the transcript.changed broadcast to the DOM marker: the daemon's transcript
+      // poll delay is reported separately as broadcastMs and does not masquerade as browser render work.
+      const tRender = performance.now();
       await scrollTranscriptBottom();
       await waitFor(`(() => { const el = document.querySelector('[data-testid="tui-transcript-panel"]'); return !!el && (el.textContent || '').includes(${JSON.stringify(marker)}); })()`, 20_000, `appended part rendered: ${marker}`);
-      const renderMs = performance.now() - tAppend;
+      const renderMs = performance.now() - tRender;
       appendResults.push({ index: cursor.startIndex - appended.rows, marker, broadcastMs: round(broadcastMs), renderMs: round(renderMs) });
       await sleep(650);
     }
     await stopFrames();
     const cAppendPerf = await pagePerf();
     const memoryAfterAppend = await sampleMemory("after-append");
-    const journeyC = {
+    journeyC = {
       initialLoadMs: round(initialLoadMs),
       scroll: {
         pages: scrollPages,
@@ -1167,6 +1303,29 @@ async function main(): Promise<number> {
     console.log(
       `journey c: initial load ${journeyC.initialLoadMs} ms, scroll ${journeyC.scroll.pages} older pages frame p95 ${journeyC.scroll.frameIntervalP95} ms, append render p95 ${journeyC.append.renderMsP95} ms, browser heap ${memoryBeforeC.browserHeapMB} -> ${memoryAfterAppend.browserHeapMB} MB (GC), daemon RSS ${memoryBeforeC.daemonRssMB} -> ${memoryAfterAppend.daemonRssMB} MB`,
     );
+    // 10 memory rounds on the loaded long Transcript (scroll between positions; forced GC each round).
+    const cMemoryRounds: Record<string, unknown>[] = [];
+    const cLongPhases: LongTaskPhaseInput[] = [
+      { name: "journey c scroll", durations: cScrollPerf.lt.slice() },
+      { name: "journey c append", durations: cAppendPerf.lt.slice() },
+    ];
+    await page.evaluate("(() => { const p = window.__wbperf; p.lt.length = 0; })()");
+    for (let r = 1; r <= 10; r++) {
+      await page.evaluate(`(() => { const el = document.querySelector('[data-testid="tui-transcript-panel"] [role="log"]'); if (el) { el.scrollTop = Math.round(${r % 2 === 0 ? 0.25 : 0.75} * el.scrollHeight); el.dispatchEvent(new Event("scroll")); } })()`);
+      await sleep(opt.quick ? 40 : 80);
+      const mem = await sampleMemory(`c-round-${r}`);
+      const lt = await takeWbLongTasks();
+      cMemoryRounds.push({ round: r, browserHeapMB: mem.browserHeapMB, browserNodes: mem.browserNodes, browserListeners: mem.browserListeners, daemonRssMB: mem.daemonRssMB, daemonHeapMB: mem.daemonHeapMB, childrenRssMB: mem.childrenRssMB, longTaskDurations: lt });
+      cLongPhases.push({ name: `c round ${r}`, durations: lt });
+      await page.evaluate("(() => { const p = window.__wbperf; p.lt.length = 0; })()");
+    }
+    const cMemGate = memoryWindowGate(cMemoryRounds, ["browserHeapMB", "daemonRssMB", "daemonHeapMB"]);
+    memoryReports.c = { status: cMemGate.status, rounds: cMemoryRounds, checks: cMemGate.checks, failures: cMemGate.failures };
+    longTaskReports.c = longTaskGate(cLongPhases);
+    journeyC.memory = memoryReports.c;
+    journeyC.longTasksGate = longTaskReports.c;
+    console.log(`journey c memory: ${cMemGate.status} (${cMemGate.failures.join("; ") || "ok"}); long tasks ${longTaskReports.c.status}`);
+    }
 
     // --- API latency measurements over the harness WS (direct daemon) -------------------------------------------------
     const apiSamples: Record<string, number[]> = {};
@@ -1222,6 +1381,7 @@ async function main(): Promise<number> {
     };
     console.log(`api p95: ${Object.entries(apiSummary).map(([k, v]) => `${k} ${v.p95}ms (n ${v.n})`).join(", ")}`);
 
+    if (opt.suites.has("d")) {
     // --- journey (d): 10 workspace <-> Tool view round trips + memory windows ------------------------------------------
     await ensureSidePanel(false).catch(() => {});
     const terminalSessionId = sessionIds[1] ?? sessionIds[0]!;
@@ -1232,8 +1392,10 @@ async function main(): Promise<number> {
       "terminal session ready for tool view rounds",
     );
     const toolRounds = 10;
-    const dRounds: { round: number; openMs: number; recoveryMs: number; browserHeapMB: number; browserNodes: number; browserListeners: number; daemonRssMB: number; daemonHeapMB: number; childrenRssMB: number }[] = [];
+    const dRounds: { round: number; openMs: number; recoveryMs: number; browserHeapMB: number; browserNodes: number; browserListeners: number; daemonRssMB: number; daemonHeapMB: number; childrenRssMB: number; longTaskDurations: number[] }[] = [];
     const recoverySamples: number[] = [];
+    const dLongPhases: LongTaskPhaseInput[] = [];
+    await page.evaluate("(() => { const p = window.__wbperf; p.lt.length = 0; })()");
     for (let r = 1; r <= toolRounds; r++) {
       const tOpen = performance.now();
       await page.locator('[data-testid="tools-toggle"]').click({ timeout: 10_000 });
@@ -1251,6 +1413,7 @@ async function main(): Promise<number> {
       recoverySamples.push(recoveryMs);
       await sleep(opt.quick ? 120 : 250);
       const mem = await sampleMemory(`round-${r}`);
+      const lt = await takeWbLongTasks();
       dRounds.push({
         round: r,
         openMs: round(openMs),
@@ -1261,57 +1424,62 @@ async function main(): Promise<number> {
         daemonRssMB: mem.daemonRssMB,
         daemonHeapMB: mem.daemonHeapMB,
         childrenRssMB: mem.childrenRssMB,
+        longTaskDurations: lt,
       });
+      dLongPhases.push({ name: `d round ${r}`, durations: lt });
+      await page.evaluate("(() => { const p = window.__wbperf; p.lt.length = 0; })()");
     }
-    const windowKeys = ["browserHeapMB", "browserNodes", "browserListeners", "daemonRssMB", "daemonHeapMB", "childrenRssMB"] as const;
-    const windowCompare: Record<string, { firstFiveAvg: number; lastFiveAvg: number; growthPct: number; monotonic: boolean; monotonicStrict: boolean }> = {};
-    for (const key of windowKeys) {
-      const first = dRounds.slice(0, 5).map((r) => r[key]);
-      const last = dRounds.slice(5, 10).map((r) => r[key]);
-      const firstAvg = avg(first);
-      const lastAvg = avg(last);
-      const growthPct = firstAvg === 0 ? 0 : ((lastAvg - firstAvg) / firstAvg) * 100;
-      const isCount = key === "browserNodes" || key === "browserListeners";
-      // RSS allocation noise is page-granular: a consecutive rise smaller than 0.5% of the first window
-      // (minimum 0.1 MiB) is not a monotonic climb; the strict all-rising result is kept in the report too.
-      const tolerance = isCount ? 0 : Math.max(0.1, firstAvg * 0.005);
-      const monotonicStrict = dRounds.every((r, i) => i === 0 || r[key] > dRounds[i - 1]![key]);
-      const monotonic = dRounds.every((r, i) => i === 0 || r[key] - dRounds[i - 1]![key] > tolerance);
-      windowCompare[key] = { firstFiveAvg: round(firstAvg), lastFiveAvg: round(lastAvg), growthPct: round(growthPct), monotonic, monotonicStrict };
-    }
-    const memoryFailures: string[] = [];
-    for (const key of ["browserHeapMB", "daemonHeapMB", "daemonRssMB"] as const) {
-      const c = windowCompare[key]!;
-      if (c.growthPct > 10) memoryFailures.push(`${key} 6-10 avg grew ${c.growthPct}% > 10%`);
-      if (c.monotonic) memoryFailures.push(`${key} rose monotonically across rounds`);
-    }
-    const journeyD = {
+    const dMemGate = memoryWindowGate(dRounds as unknown as Record<string, unknown>[], ["browserHeapMB", "daemonRssMB", "daemonHeapMB"]);
+    const windowCompare: Record<string, { firstFiveAvg: number; lastFiveAvg: number; growthPct: number; monotonic: boolean }> = {};
+    for (const c of dMemGate.checks) windowCompare[c.metric] = { firstFiveAvg: c.firstFiveAvg, lastFiveAvg: c.lastFiveAvg, growthPct: c.growthPct, monotonic: c.monotonic };
+    const memoryFailures = dMemGate.failures;
+    const dLongGate = longTaskGate(dLongPhases);
+    memoryReports.d = { status: dMemGate.status, rounds: dRounds as unknown as Record<string, unknown>[], checks: dMemGate.checks, failures: dMemGate.failures };
+    longTaskReports.d = dLongGate;
+    journeyD = {
       rounds: dRounds,
       recovery: { p50Ms: round(pct(recoverySamples, 0.5)), p95Ms: round(pct(recoverySamples, 0.95)), maxMs: round(Math.max(...recoverySamples)) },
       memoryWindow: windowCompare,
-      verdict: memoryFailures.length ? "FAIL" : "PASS",
+      verdict: dMemGate.status,
       failures: memoryFailures,
+      longTasksGate: dLongGate,
     };
     console.log(
-      `journey d: ${toolRounds} round trips recovery p95 ${journeyD.recovery.p95Ms} ms; memory window ${journeyD.verdict}${memoryFailures.length ? `: ${memoryFailures.join("; ")}` : ""} (browser heap ${windowCompare.browserHeapMB!.growthPct}%, daemon heap ${windowCompare.daemonHeapMB!.growthPct}%, daemon RSS ${windowCompare.daemonRssMB!.growthPct}%)`,
+      `journey d: ${toolRounds} round trips recovery p95 ${journeyD.recovery.p95Ms} ms; memory window ${journeyD.verdict}${memoryFailures.length ? `: ${memoryFailures.join("; ")}` : ""} (browser heap ${windowCompare.browserHeapMB?.growthPct}%, daemon heap ${windowCompare.daemonHeapMB?.growthPct}%, daemon RSS ${windowCompare.daemonRssMB?.growthPct}%); long tasks ${dLongGate.status}`,
     );
+    }
 
     // --- report, gate, exit code --------------------------------------------------------------------------------------
     const finalMemory = await sampleMemory("final");
     const lastPerf = await pagePerf();
     const lifecycle = { creates: sessionIds.length, attachRequests: observed.attachRequests, detachRequests: observed.detachRequests };
+    const needsDetach = opt.suites.has("c") || opt.suites.has("d");
+    if (lifecycle.creates < 12 || lifecycle.attachRequests < 12 || (needsDetach && lifecycle.detachRequests === 0)) {
+      verificationErrors.push(`TUI lifecycle messages incomplete: ${JSON.stringify(lifecycle)}`);
+    }
+    const metricMap: MetricMap = {};
+    const putMetric = (key: string, value: number | undefined) => {
+      if (typeof value === "number" && Number.isFinite(value)) metricMap[key] = Math.round(value * 100) / 100;
+    };
+    if (journeyB) {
+      putMetric("b.tabSwitchP95", journeyB.tabs?.switchMsP95);
+      putMetric("b.frameIntervalP95", journeyB.frames?.p95);
+    }
+    if (journeyC) {
+      putMetric("c.initialLoadMs", journeyC.initialLoadMs);
+      putMetric("c.scrollFrameIntervalP95", journeyC.scroll?.frameIntervalP95);
+      putMetric("c.appendRenderP95", journeyC.append?.renderMsP95);
+    }
+    if (journeyD) {
+      putMetric("d.recoveryP95", journeyD.recovery?.p95Ms);
+    }
+    putMetric("api.overallP95", api.overallP95);
     const report = {
       label: opt.label,
       date: new Date().toISOString(),
       quick: opt.quick,
-      hardware: {
-        os: `${process.platform} ${process.release.name} ${process.version}`,
-        kernel: execFileSync("uname", ["-r"], { encoding: "utf8" }).trim(),
-        cpu: cpus()[0]?.model ?? "unknown",
-        cores: cpus().length,
-        ramGB: Math.round((totalmem() / 2 ** 30) * 10) / 10,
-        wsl: existsSync("/proc/sys/fs/binfmt_misc/WSLInterop") || existsSync("/proc/sys/fs/binfmt_misc/WSLInterop-late"),
-      },
+      suites: [...opt.suites],
+      hardware: collectEnvMeta(),
       browser: { version: browser.version(), executable: installedChromium ? "system chromium" : "playwright default" },
       fixtures: {
         seed: opt.seed,
@@ -1332,30 +1500,37 @@ async function main(): Promise<number> {
       hookChain,
       lifecycle,
       api,
-      journeyB,
-      journeyC,
-      journeyD,
+      ...(journeyB ? { journeyB } : {}),
+      ...(journeyC ? { journeyC } : {}),
+      ...(journeyD ? { journeyD } : {}),
       processes: { final: finalMemory },
       page: { lastTerminalFrames: lastPerf.terminalFrames, errorCount: pageErrors.length },
       verificationErrors,
+      metrics: metricMap,
+      memory: memoryReports,
+      longTasks: longTaskReports,
     };
     let gate: GateResult | undefined;
-    let exitCode = verificationErrors.length ? 2 : 0;
+    let gateFailed = Object.values(memoryReports).some((m) => m.status === "FAIL") || Object.values(longTaskReports).some((l) => l.status === "FAIL");
     if (baseline) {
-      gate = compareGate(report, baseline);
+      const active = new Set<string>(opt.suites);
+      active.add("api");
+      gate = compareGate(report, baseline, active);
       printGate(gate);
-      if (gate.status === "FAIL") exitCode = 1;
+      if (gate.status === "FAIL") gateFailed = true;
     }
-    if (journeyD.verdict === "FAIL") exitCode = 1;
-    if (lifecycle.creates < 12 || lifecycle.attachRequests < 12 || lifecycle.detachRequests === 0) {
-      verificationErrors.push(`TUI lifecycle messages incomplete: ${JSON.stringify(lifecycle)}`);
-      exitCode = 2;
-    }
+    for (const w of Object.values(longTaskReports).flatMap((l) => l.warnings)) console.warn(`longtask WARN: ${w}`);
     if (pageErrors.length && !verificationErrors.length) console.warn(`page errors (${pageErrors.length}): ${pageErrors.slice(0, 3).join(" | ")}`);
+    const exitCode = verificationErrors.length ? 2 : gateFailed ? 1 : 0;
     mkdirSync(opt.outDir, { recursive: true });
     const reportPath = join(opt.outDir, `workbench-${opt.label}.json`);
     writeFileSync(reportPath, JSON.stringify({ ...report, ...(gate ? { gate } : {}) }, null, 2));
-    console.log(`\nsummary (${opt.label}): b switch p95 ${journeyB.tabs.switchMsP95} ms / long tasks ${journeyB.longTasks.n}; c load ${journeyC.initialLoadMs} ms / append p95 ${journeyC.append.renderMsP95} ms; d recovery p95 ${journeyD.recovery.p95Ms} ms / memory ${journeyD.verdict}; api p95 ${api.overallP95} ms; hook chain ${hookChain.verified ? "ok" : "MISSING"}`);
+    const parts: string[] = [];
+    if (journeyB) parts.push(`b switch p95 ${journeyB.tabs.switchMsP95} ms / long tasks ${journeyB.longTasks.n}`);
+    if (journeyC) parts.push(`c load ${journeyC.initialLoadMs} ms / append p95 ${journeyC.append.renderMsP95} ms`);
+    if (journeyD) parts.push(`d recovery p95 ${journeyD.recovery.p95Ms} ms / memory ${journeyD.verdict}`);
+    parts.push(`api p95 ${api.overallP95} ms`, `hook chain ${hookChain.verified ? "ok" : "MISSING"}`);
+    console.log(`\nsummary (${opt.label}): ${parts.join("; ")}`);
     console.log(`report: ${reportPath}`);
     if (verificationErrors.length) console.error(`verification failed (${verificationErrors.length}): ${verificationErrors.join(" | ")}`);
     return exitCode;
@@ -1384,10 +1559,630 @@ async function main(): Promise<number> {
   }
 }
 
+// --- journey (e): Hub child + 3 local Side children on loopback (createDaemon/createSides/runSide) -----------------------
+async function runSidesSuite(): Promise<number> {
+  if (!existsSync(join(opt.webRoot, "index.html"))) throw new Error(`web build not found at ${opt.webRoot}; run npm run build first`);
+  const baseline = opt.baseline ? loadBaseline(opt.baseline) : undefined;
+  const workload = (await import(new URL("./synthetic-workload.mjs", import.meta.url).href)) as WorkloadModule;
+  const hubToken = randomBytes(32).toString("base64url");
+  const sideTokens = [0, 1, 2].map(() => randomBytes(32).toString("base64url"));
+  const hookIntervalMs = 250;
+  let runDir: string | undefined;
+  let browser: Browser | undefined;
+  let hub: DaemonHandle | undefined;
+  let harnessWs: WebSocket | undefined;
+  const verificationErrors: string[] = [];
+  try {
+    runDir = mkdtempSync(join(tmpdir(), "adeck-sides-"));
+    const run = runDir;
+    const sideIds = ["wsl:perf-side-1", "wsl:perf-side-2", "wsl:perf-side-3"];
+    const hubDir = join(run, "hub");
+    const hubProject = join(hubDir, "project");
+    const hubState = join(hubDir, "state");
+    const sideDirs = [1, 2, 3].map((i) => join(run, `side-${i}`));
+    const sideProjects = sideDirs.map((d) => join(d, "project"));
+    const sideStates = sideDirs.map((d) => join(d, "state"));
+    for (const d of [join(hubDir, "xdg", "agent-deck"), join(hubDir, "cache"), join(hubDir, "claude"), join(hubDir, "codex"), join(hubDir, "pi"), hubState, hubProject]) mkdirSync(d, { recursive: true });
+    for (const d of sideDirs) for (const sub of ["xdg/agent-deck", "cache", "claude", "codex", "pi", "state", "project"]) mkdirSync(join(d, sub), { recursive: true });
+    writeFileSync(join(hubProject, "README.md"), "# Hub project for the multi-Side perf benchmark\n");
+
+    // Deterministic fixtures per Side: 2,000-change git Repository + short Transcript (resumed so transcript panel RTT reads parts).
+    const hubTranscript = workload.writeTranscriptFixture({ projectsDir: join(hubDir, "claude", "projects"), cwd: hubProject, seed: opt.seed + 10, parts: 16, targetBytes: 48 * 1024 });
+    const sideTranscripts = sideProjects.map((cwd, i) => workload.writeTranscriptFixture({ projectsDir: join(sideDirs[i]!, "claude", "projects"), cwd, seed: opt.seed + i, parts: 24, targetBytes: 64 * 1024 }));
+    for (let i = 0; i < 3; i++) workload.createSyntheticRepo({ dir: sideProjects[i]!, seed: opt.seed + i, changedFiles: 2000 });
+
+    const fakeTui = join(here, "fake-tui.mjs");
+    const wrapper = join(run, "fake-tui.sh");
+    writeFileSync(wrapper, `#!/bin/sh\nexport FAKE_TUI_FPS=30\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(fakeTui)} "$@" --fake-hook --fake-hook-seed=${opt.seed} --fake-hook-interval-ms=${hookIntervalMs}\n`);
+    chmodSync(wrapper, 0o755);
+
+    const serverUrl = new URL("../../daemon/src/server.ts", import.meta.url).href;
+    const sidesUrl = new URL("../../daemon/src/sides.ts", import.meta.url).href;
+    const sideFrameUrl = new URL("../../daemon/src/side-frame.ts", import.meta.url).href;
+    const gitRunnerUrl = new URL("../../daemon/src/git-runner.ts", import.meta.url).href;
+    const sideScript = `
+import { writeFileSync, renameSync } from "node:fs";
+import { createDaemon } from ${JSON.stringify(serverUrl)};
+import { runSide } from ${JSON.stringify(sidesUrl)};
+import { SIDE_SCHEMA } from ${JSON.stringify(sideFrameUrl)};
+import { runGit } from ${JSON.stringify(gitRunnerUrl)};
+console.log = console.info = console.debug = (...a) => console.error(...a);
+const stateDir = process.env.AGENT_DECK_PERF_SIDE_STATE;
+const wsFile = stateDir + "/ws.json";
+const statsFile = stateDir + "/stats.json";
+const daemon = createDaemon({
+  webRoot: process.env.AGENT_DECK_PERF_WEB_ROOT,
+  token: process.env.AGENT_DECK_PERF_SIDE_TOKEN,
+  roots: [process.env.AGENT_DECK_PERF_SIDE_PROJECT],
+  privateDir: stateDir,
+});
+await new Promise((resolve) => daemon.listen(0, "127.0.0.1", resolve));
+const address = daemon.address();
+if (!address || typeof address === "string") throw new Error("side daemon did not bind a port");
+writeFileSync(wsFile, JSON.stringify({ port: address.port, token: process.env.AGENT_DECK_PERF_SIDE_TOKEN, pid: process.pid }));
+process.on("SIGUSR2", () => {
+  if (typeof globalThis.gc === "function") globalThis.gc();
+  setImmediate(() => {
+    if (typeof globalThis.gc === "function") globalThis.gc();
+    const m = process.memoryUsage();
+    const tmp = statsFile + ".tmp";
+    writeFileSync(tmp, JSON.stringify({ pid: process.pid, at: Date.now(), rss: m.rss, heapUsed: m.heapUsed, heapTotal: m.heapTotal }));
+    try { renameSync(tmp, statsFile); } catch {}
+  });
+});
+let shutting = false;
+let side;
+const finish = async () => {
+  if (shutting) return;
+  shutting = true;
+  try { side?.end(); } catch {}
+  try { await daemon.close(); } catch {}
+  process.exit(0);
+};
+side = runSide({ input: process.stdin, output: process.stdout, accept: daemon.accept, git: runGit, heartbeatMs: 5000, ready: { schema: SIDE_SCHEMA, version: "perf", startedBy: "attach" }, onEnd: () => void finish() });
+process.on("SIGTERM", () => void finish());
+process.on("SIGINT", () => void finish());
+`;
+    const hubScript = `
+import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { createDaemon } from ${JSON.stringify(serverUrl)};
+import { createSides, wslSide } from ${JSON.stringify(sidesUrl)};
+const sideScript = ${JSON.stringify(sideScript)};
+const runDir = process.env.AGENT_DECK_PERF_RUN;
+const repoDir = process.env.AGENT_DECK_PERF_REPO;
+const tokens = JSON.parse(process.env.AGENT_DECK_PERF_SIDE_TOKENS || "[]");
+const targets = ["wsl:perf-side-1", "wsl:perf-side-2", "wsl:perf-side-3"];
+const mkEnv = (i) => {
+  const dir = runDir + "/side-" + i;
+  const env = {
+    ...process.env,
+    XDG_CONFIG_HOME: dir + "/xdg",
+    XDG_CACHE_HOME: dir + "/cache",
+    CLAUDE_CONFIG_DIR: dir + "/claude",
+    CODEX_HOME: dir + "/codex",
+    PI_CODING_AGENT_DIR: dir + "/pi",
+    AGENT_DECK_OPEN: "0",
+    AGENT_DECK_PERF_RUN: runDir,
+    AGENT_DECK_PERF_WEB_ROOT: process.env.AGENT_DECK_PERF_WEB_ROOT,
+    AGENT_DECK_PERF_SIDE_TOKEN: tokens[i - 1],
+    AGENT_DECK_PERF_SIDE_STATE: dir + "/state",
+    AGENT_DECK_PERF_SIDE_PROJECT: dir + "/project",
+  };
+  delete env.ANTHROPIC_API_KEY;
+  delete env.ANTHROPIC_AUTH_TOKEN;
+  delete env.CLAUDE_CODE_OAUTH_TOKEN;
+  return env;
+};
+const sides = createSides({
+  targets: targets.map((id) => wslSide(id.slice(4))),
+  spawn: (id) => {
+    const i = Number(id.slice("wsl:perf-side-".length));
+    const proc = spawn(process.execPath, ["--expose-gc", "--import", "tsx", "--input-type=module", "-e", sideScript], { cwd: repoDir, env: mkEnv(i), stdio: ["pipe", "pipe", "pipe"] });
+    proc.stderr?.on("data", (d) => { if (process.env.PERF_DEBUG) process.stderr.write("[side" + i + "] " + String(d)); });
+    return { stdin: proc.stdin, stdout: proc.stdout, stderr: proc.stderr, kill: () => { try { proc.kill("SIGTERM"); } catch {} }, on: (ev, l) => { if (ev === "exit") proc.once("exit", (code) => l(code)); } };
+  },
+  localLabel: "Hub",
+  localHostname: "perf-hub",
+  version: "perf",
+  key: () => "perf",
+  saved: targets.map((id) => ({ id, update: false })),
+  save: () => {},
+  attached: { read: () => [], write: () => {} },
+  onPush: () => {},
+  heartbeatMs: 5000,
+  discoverMs: 0,
+  posixLocal: true,
+  localDirs: [process.env.AGENT_DECK_PERF_HUB_PROJECT, process.env.AGENT_DECK_PERF_HUB_STATE],
+});
+const daemon = createDaemon({
+  webRoot: process.env.AGENT_DECK_PERF_WEB_ROOT,
+  token: process.env.AGENT_DECK_PERF_TOKEN,
+  roots: [process.env.AGENT_DECK_PERF_HUB_PROJECT],
+  privateDir: process.env.AGENT_DECK_PERF_HUB_STATE,
+  sides,
+});
+await new Promise((resolve) => daemon.listen(0, "127.0.0.1", resolve));
+const address = daemon.address();
+if (!address || typeof address === "string") throw new Error("hub daemon did not bind a port");
+writeFileSync(process.env.AGENT_DECK_PERF_HUB_STATE + "/ws.json", JSON.stringify({ port: address.port, token: process.env.AGENT_DECK_PERF_TOKEN, pid: process.pid }));
+let closing = false;
+const close = async () => {
+  if (closing) return;
+  closing = true;
+  try { sides.close(); } catch {}
+  try { await daemon.close(); } catch {}
+  process.exit(0);
+};
+process.on("SIGTERM", () => void close());
+process.on("SIGINT", () => void close());
+process.on("message", async (msg) => {
+  if (!msg || typeof msg !== "object") return;
+  if (msg.type === "stats") {
+    if (typeof globalThis.gc === "function") { globalThis.gc(); await new Promise((r) => setImmediate(r)); globalThis.gc(); }
+    const m = process.memoryUsage();
+    process.send?.({ type: "stats", id: msg.id, rss: m.rss, heapUsed: m.heapUsed, heapTotal: m.heapTotal });
+  } else if (msg.type === "close") await close();
+});
+try {
+  await Promise.all(targets.map((id) => sides.start(id, "never")));
+} catch (err) {
+  console.error("side start failed:", err);
+  try { sides.close(); } catch {}
+  try { await daemon.close(); } catch {}
+  process.exit(1);
+}
+if (process.send) process.send({ type: "ready", port: address.port, pid: process.pid });
+`;
+    const hubEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      XDG_CONFIG_HOME: join(hubDir, "xdg"),
+      XDG_CACHE_HOME: join(hubDir, "cache"),
+      CLAUDE_CONFIG_DIR: join(hubDir, "claude"),
+      CODEX_HOME: join(hubDir, "codex"),
+      PI_CODING_AGENT_DIR: join(hubDir, "pi"),
+      AGENT_DECK_OPEN: "0",
+      AGENT_DECK_CLAUDE_BIN: wrapper,
+      AGENT_DECK_PERF_RUN: run,
+      AGENT_DECK_PERF_REPO: repoRoot,
+      AGENT_DECK_PERF_WEB_ROOT: opt.webRoot,
+      AGENT_DECK_PERF_TOKEN: hubToken,
+      AGENT_DECK_PERF_HUB_PROJECT: hubProject,
+      AGENT_DECK_PERF_HUB_STATE: hubState,
+      AGENT_DECK_PERF_SIDE_TOKENS: JSON.stringify(sideTokens),
+    };
+    delete hubEnv.ANTHROPIC_API_KEY;
+    delete hubEnv.ANTHROPIC_AUTH_TOKEN;
+    delete hubEnv.CLAUDE_CODE_OAUTH_TOKEN;
+    const hubHandle = await startDaemon(hubEnv, hubScript, 60_000);
+    hub = hubHandle;
+    const hubPort = hubHandle.port;
+    const hubBase = `http://127.0.0.1:${hubPort}`;
+    const sideWs = await Promise.all(sideStates.map((d) => readJsonWhenReady<SideWsInfo>(join(d, "ws.json"), 10_000)));
+    console.log(`sides: hub child ${hubHandle.pid} on 127.0.0.1:${hubPort}, side children ${sideWs.map((w) => w.pid).join(",")}`);
+
+    // --- raw harness WS to the Hub (setup + RTT probes) ---------------------------------------------------------------
+    const connectHarness = async (): Promise<Harness> => {
+      const ws = new WebSocket(`ws://127.0.0.1:${hubPort}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}${hubToken}`], { origin: hubBase });
+      await new Promise<void>((r, j) => (ws.once("open", r), ws.once("error", j)));
+      const pending = new Map<string, { resolve: (r: HarnessReply) => void; timer: NodeJS.Timeout }>();
+      let seq = 0;
+      ws.on("message", (data) => {
+        const raw = String(data);
+        const bytes = Buffer.byteLength(raw);
+        let m: WireReply;
+        try {
+          m = JSON.parse(raw) as WireReply;
+        } catch {
+          return;
+        }
+        if (typeof m.reqId === "string") {
+          const p = pending.get(m.reqId);
+          if (p) {
+            clearTimeout(p.timer);
+            pending.delete(m.reqId);
+            p.resolve({ ok: m.type === "reply", result: m.result, code: m.code, message: m.message, ms: 0, bytes });
+          }
+        }
+      });
+      const request = <T = unknown>(msg: Record<string, unknown>): Promise<HarnessReply<T>> =>
+        new Promise<HarnessReply<T>>((resolvePromise) => {
+          if (ws.readyState !== WebSocket.OPEN) return resolvePromise({ ok: false, code: "disconnected", message: "harness socket is not open", ms: 0, bytes: 0 });
+          const reqId = `e-${++seq}`;
+          const t0 = performance.now();
+          const timer = setTimeout(() => {
+            pending.delete(reqId);
+            resolvePromise({ ok: false, code: "timeout", message: `request timed out: ${String(msg.type)}`, ms: performance.now() - t0, bytes: 0 });
+          }, 90_000);
+          pending.set(reqId, {
+            resolve: (r) => resolvePromise({ ...r, result: r.result as T | undefined, ms: performance.now() - t0 }),
+            timer,
+          });
+          ws.send(JSON.stringify({ ...msg, reqId }));
+        });
+      return { ws, request, close: () => ws.close() };
+    };
+    const harness = await connectHarness();
+    harnessWs = harness.ws;
+    const call = <T = Record<string, unknown>>(msg: Record<string, unknown>) => harness.request<T>(msg);
+    const must = async <T = Record<string, unknown>>(msg: Record<string, unknown>): Promise<T> => {
+      const r = await call<T>(msg);
+      if (!r.ok) throw new Error(`${String(msg.type)} failed: ${r.code ?? "error"} ${r.message ?? ""}`);
+      return (r.result ?? ({} as T)) as T;
+    };
+    await must({ type: "project.open", cwd: hubProject });
+    const hubCreated = await must<{ session?: SessionSummary }>({ type: "tui.create", name: "sides-hub", cwd: hubProject, resumeSessionId: hubTranscript.id });
+    const hubSessionId = hubCreated.session?.id;
+    if (!hubSessionId) throw new Error("hub local tui.create returned no session");
+    const sideSessionIds: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const created = await call<{ session?: SessionSummary }>({ type: "tui.create", name: `sides-${i + 1}`, cwd: sideProjects[i]!, side: sideIds[i]!, resumeSessionId: sideTranscripts[i]!.id });
+      if (!created.ok || !created.result?.session?.id) throw new Error(`side ${sideIds[i]} tui.create failed: ${created.code ?? "error"} ${created.message ?? ""}`);
+      sideSessionIds.push(created.result.session.id);
+      // Pull the per-target list through the Hub so sides.sessionSide claims the session before events are asserted.
+      const list = await call({ type: "session.list", since: "", side: sideIds[i]! });
+      if (!list.ok) throw new Error(`side ${sideIds[i]} session.list failed: ${list.code ?? "error"}`);
+    }
+
+    // --- browser page connected to the Hub: WS accounting + long tasks + forced-GC heap -------------------------------
+    type Bucket = { n: number; b: number };
+    type ETraffic = {
+      downFrames: number;
+      downBytes: number;
+      upFrames: number;
+      upBytes: number;
+      broadcastFrames: number;
+      broadcastBytes: number;
+      byType: Record<string, Bucket>;
+      bySide: Record<string, Bucket>;
+      replies: Record<string, Bucket>;
+      upByType: Record<string, Bucket>;
+    };
+    const emptyTraffic = (): ETraffic => ({ downFrames: 0, downBytes: 0, upFrames: 0, upBytes: 0, broadcastFrames: 0, broadcastBytes: 0, byType: {}, bySide: {}, replies: {}, upByType: {} });
+    const traffic: ETraffic = emptyTraffic();
+    const resetTraffic = () => Object.assign(traffic, emptyTraffic());
+    const addBucket = (map: Record<string, Bucket>, key: string, bytes: number) => {
+      const b = (map[key] ??= { n: 0, b: 0 });
+      b.n++;
+      b.b += bytes;
+    };
+    const installedChromium = findChromium();
+    browser = await chromium.launch({ headless: true, ...(installedChromium ? { executablePath: installedChromium } : {}) });
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await context.addInitScript(
+      `(() => { try { localStorage.setItem("agent-deck.token", ${JSON.stringify(hubToken)}); localStorage.setItem("agent-deck.tabs", ${JSON.stringify(JSON.stringify([hubSessionId]))}); localStorage.removeItem("agent-deck.split"); localStorage.removeItem("agent-deck.sidePanelOpen"); localStorage.removeItem("agent-deck.terminalOpen"); } catch {} })();`,
+    );
+    await context.addInitScript(
+      `(() => { const p = (window.__eperf = { lt: [] }); try { new PerformanceObserver((l) => { for (const e of l.getEntries()) { if (p.lt.length < 4000) p.lt.push(e.duration); } }).observe({ type: "longtask", buffered: true }); } catch {} })();`,
+    );
+    const page = await context.newPage();
+    const pageErrors: string[] = [];
+    page.on("pageerror", (e) => {
+      if (pageErrors.length < 20) pageErrors.push(String(e));
+    });
+    page.on("websocket", (w) => {
+      w.on("framesent", (f) => {
+        const raw = payloadTextOf(f.payload);
+        const b = Buffer.byteLength(raw);
+        traffic.upFrames++;
+        traffic.upBytes += b;
+        try {
+          const m = JSON.parse(raw) as Record<string, unknown>;
+          addBucket(traffic.upByType, typeof m.type === "string" ? m.type : "unknown", b);
+        } catch {}
+      });
+      w.on("framereceived", (f) => {
+        const raw = payloadTextOf(f.payload);
+        const b = Buffer.byteLength(raw);
+        traffic.downFrames++;
+        traffic.downBytes += b;
+        let m: Record<string, unknown>;
+        try {
+          m = JSON.parse(raw) as Record<string, unknown>;
+        } catch {
+          addBucket(traffic.replies, "unparsed", b);
+          return;
+        }
+        const type = typeof m.type === "string" ? m.type : "unknown";
+        if (typeof m.reqId === "string") {
+          addBucket(traffic.replies, type === "error" ? "error" : `reply ${type}`, b);
+          return;
+        }
+        traffic.broadcastFrames++;
+        traffic.broadcastBytes += b;
+        addBucket(traffic.byType, type, b);
+        addBucket(traffic.bySide, typeof m.side === "string" ? m.side : "local", b);
+      });
+    });
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Performance.enable");
+    await cdp.send("HeapProfiler.enable").catch(() => {});
+    const waitFor = async (expression: string, timeoutMs = 15_000, what = expression) => {
+      const end = Date.now() + timeoutMs;
+      while (Date.now() < end) {
+        const ok = await page.evaluate(expression).catch(() => false);
+        if (ok) return;
+        await sleep(5);
+      }
+      throw new Error(`timed out after ${timeoutMs} ms: ${what}`);
+    };
+    const waitUntil = async (fn: () => boolean, timeoutMs: number, what: string) => {
+      const end = Date.now() + timeoutMs;
+      while (Date.now() < end) {
+        if (fn()) return;
+        await sleep(5);
+      }
+      throw new Error(`timed out after ${timeoutMs} ms: ${what}`);
+    };
+    await page.goto(`${hubBase}/#${hubSessionId}`, { waitUntil: "domcontentloaded", timeout: 60_000 });
+    await waitFor(`document.querySelector('[data-testid="connection-status"]')?.getAttribute('data-status') === 'connected'`, 30_000, "hub page connected");
+    await waitFor(`(() => { const rows = document.querySelector('[data-testid="terminal-view"] .xterm-rows'); return !!rows && /READY|TICK /.test(rows.textContent || ''); })()`, 30_000, "hub terminal painted");
+    // Wait for the synthetic Hook Event chain to fan out from the Hub and all three Sides before resetting counters.
+    await waitUntil(
+      () => sideIds.every((id) => (traffic.bySide[id]?.n ?? 0) > 0) && (traffic.bySide["local"]?.n ?? 0) > 0 && (traffic.byType["tui.state"]?.n ?? 0) > 0,
+      30_000,
+      "multi-side hook broadcasts",
+    );
+
+    const browserMetrics = async () => {
+      await cdp.send("HeapProfiler.collectGarbage").catch(() => {});
+      await sleep(20);
+      await cdp.send("HeapProfiler.collectGarbage").catch(() => {});
+      const m: Record<string, number> = {};
+      for (const x of (await cdp.send("Performance.getMetrics")).metrics) m[x.name] = x.value;
+      return { heapMB: (m.JSHeapUsedSize ?? 0) / MB, nodes: m.Nodes ?? 0, listeners: m.JSEventListeners ?? 0 };
+    };
+
+    // Reset daemon perf monitors before the measured window (Hub via harness; each Side directly on its loopback WS).
+    await must({ type: "perf.clear" });
+    for (const ws of sideWs) {
+      const reply = await sideRpc(ws, { type: "perf.clear" });
+      if (reply.type !== "reply") throw new Error(`side perf.clear failed: ${String(reply.code ?? reply.type)}`);
+    }
+    await sleep(800);
+    resetTraffic();
+    await page.evaluate("window.__eperf.lt.length = 0");
+
+    const rttNames = ["session.list local", "session.list side", "fs.list side", "git.status side", "work.list side", "databases.list side", "tui.transcript side", "tui.transcriptPrompts side"];
+    const rttSamples: Record<string, number[]> = Object.fromEntries(rttNames.map((n) => [n, []]));
+    const recordRtt = async (name: string, msg: Record<string, unknown>) => {
+      const r = await call(msg);
+      if (!r.ok) throw new Error(`${name} request failed: ${r.code ?? "error"} ${r.message ?? ""}`);
+      rttSamples[name]!.push(r.ms);
+    };
+    const rounds: Record<string, unknown>[] = [];
+    const roundIntervalMs = 1100;
+    const measureStart = performance.now();
+    for (let r = 1; r <= 10; r++) {
+      const roundStart = performance.now();
+      // Fast requests get 30 samples per round (n=300 across 10 rounds) so their p95 is not dominated by scheduling jitter.
+      for (let k = 0; k < 30; k++) {
+        const idx = (r + k) % 3;
+        const sideId = sideIds[idx]!;
+        const sideProject = sideProjects[idx]!;
+        const sideSession = sideSessionIds[idx]!;
+        await recordRtt("session.list local", { type: "session.list", since: "" });
+        await recordRtt("session.list side", { type: "session.list", since: "", side: sideId });
+        await recordRtt("fs.list side", { type: "fs.list", path: sideProject, side: sideId });
+        await recordRtt("work.list side", { type: "work.list", cwd: sideProject, side: sideId });
+        await recordRtt("tui.transcript side", { type: "tui.transcript", sessionId: sideSession, limit: 100 });
+        await recordRtt("tui.transcriptPrompts side", { type: "tui.transcriptPrompts", sessionId: sideSession });
+      }
+      // Slower panel requests keep n=30 per type across the 10 rounds (3 per round, rotating the Side).
+      for (let k = 0; k < 3; k++) {
+        const idx = (r + k) % 3;
+        const sideId = sideIds[idx]!;
+        const sideProject = sideProjects[idx]!;
+        await recordRtt("git.status side", { type: "git.status", cwd: sideProject, side: sideId });
+        await recordRtt("databases.list side", { type: "databases.list", side: sideId });
+      }
+      const elapsed = performance.now() - roundStart;
+      if (elapsed < roundIntervalMs) await sleep(roundIntervalMs - elapsed);
+      const hubStats = await hubHandle.stats();
+      const sideStats = await Promise.all(sideStates.map((d) => requestSideStats(d)));
+      const bm = await browserMetrics();
+      const exclude = new Set<number>([hubHandle.pid, ...sideWs.map((w) => w.pid)]);
+      const childrenKb = markedChildrenRssKb(run, exclude);
+      const lt = (await page.evaluate("window.__eperf.lt.splice(0)")) as number[];
+      const sidesRss = sideStats.map((s) => round(s.rss / MB));
+      const sidesHeap = sideStats.map((s) => round(s.heapUsed / MB));
+      const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
+      const row = {
+        round: r,
+        atMs: Math.round(performance.now() - measureStart),
+        hubRssMB: round(hubStats.rss / MB),
+        hubHeapMB: round(hubStats.heapUsed / MB),
+        sidesRss,
+        sidesHeap,
+        sidesRssSumMB: round(sum(sidesRss)),
+        sidesHeapSumMB: round(sum(sidesHeap)),
+        browserHeapMB: round(bm.heapMB),
+        browserNodes: bm.nodes,
+        browserListeners: bm.listeners,
+        childrenRssMB: round(childrenKb / 1024),
+        longTasks: lt,
+        longTaskMax: round(Math.max(0, ...lt)),
+      };
+      rounds.push(row);
+      console.log(`  e round ${r}: hub RSS ${row.hubRssMB} MB heap ${row.hubHeapMB} MB; sides RSS sum ${row.sidesRssSumMB} MB heap ${row.sidesHeapSumMB} MB; browser heap ${row.browserHeapMB} MB; long ${lt.length}`);
+    }
+    const windowSec = round((performance.now() - measureStart) / 1000);
+
+    // Snapshots after the measured window.
+    const hubPerfReply = await call<{ daemon?: unknown }>({ type: "perf.report" });
+    if (!hubPerfReply.ok) throw new Error(`hub perf.report failed: ${hubPerfReply.code ?? "error"}`);
+    const hubPerfRaw = (hubPerfReply.result as { daemon?: unknown } | undefined)?.daemon;
+    const sidePerfRaw: unknown[] = [];
+    for (const ws of sideWs) {
+      const rep = await sideRpc(ws, { type: "perf.report" });
+      if (rep.type !== "reply") throw new Error(`side perf.report failed: ${String(rep.code ?? rep.type)}`);
+      sidePerfRaw.push((rep.result as { daemon?: unknown } | undefined)?.daemon);
+    }
+    const last = rounds.at(-1) as Record<string, unknown>;
+    const hubPerf = perfSummary(hubPerfRaw);
+    const sidePerf = sidePerfRaw.map((raw, i) => ({
+      side: `perf-side-${i + 1}`,
+      ...perfSummary(raw),
+      rssMB: (last.sidesRss as number[])[i],
+      heapMB: (last.sidesHeap as number[])[i],
+    }));
+    const rttSummary: Record<string, LatencySummary> = {};
+    for (const name of rttNames) rttSummary[name] = summarize(rttSamples[name]!);
+    const broadcast = {
+      windowSec,
+      frames: traffic.broadcastFrames,
+      bytes: traffic.broadcastBytes,
+      byType: traffic.byType,
+      bySide: traffic.bySide,
+      allDown: { frames: traffic.downFrames, bytes: traffic.downBytes },
+      up: { frames: traffic.upFrames, bytes: traffic.upBytes, byType: traffic.upByType },
+      replies: traffic.replies,
+    };
+    const hookChain = {
+      verified:
+        sideIds.every((id) => (traffic.bySide[id]?.n ?? 0) > 0) &&
+        (traffic.bySide["local"]?.n ?? 0) > 0 &&
+        (traffic.byType["tui.state"]?.n ?? 0) > 0 &&
+        (traffic.byType["transcript.changed"]?.n ?? 0) > 0 &&
+        (traffic.byType["sessions.changed"]?.n ?? 0) > 0,
+      tuiState: traffic.byType["tui.state"]?.n ?? 0,
+      transcriptChanged: traffic.byType["transcript.changed"]?.n ?? 0,
+      sessionsChanged: traffic.byType["sessions.changed"]?.n ?? 0,
+      terminalOutput: traffic.byType["terminal.output"]?.n ?? 0,
+      bySide: Object.fromEntries([...sideIds, "local"].map((k) => [k, traffic.bySide[k]?.n ?? 0])),
+    };
+    if (!hookChain.verified) verificationErrors.push(`multi-side hook fanout missing: ${JSON.stringify(hookChain)}`);
+    const memGate = memoryWindowGate(rounds, ["hubRssMB", "hubHeapMB", "sidesRssSumMB", "sidesHeapSumMB", "browserHeapMB"]);
+    const ltGate = longTaskGate(rounds.map((row, i) => ({ name: `e round ${i + 1}`, durations: (row.longTasks as number[]) ?? [] })));
+    const metricMap: MetricMap = {};
+    const putMetric = (key: string, value: unknown) => {
+      if (typeof value === "number" && Number.isFinite(value)) metricMap[key] = Math.round(value * 100) / 100;
+    };
+    putMetric("e.broadcastFrames", broadcast.frames);
+    putMetric("e.broadcastBytes", broadcast.bytes);
+    const rttKeys: Record<string, string> = {
+      "session.list local": "e.rtt.sessionListLocalP95",
+      "session.list side": "e.rtt.sessionListSideP95",
+      "fs.list side": "e.rtt.fsListSideP95",
+      "git.status side": "e.rtt.gitStatusSideP95",
+      "work.list side": "e.rtt.workListSideP95",
+      "databases.list side": "e.rtt.databasesListSideP95",
+      "tui.transcript side": "e.rtt.tuiTranscriptSideP95",
+      "tui.transcriptPrompts side": "e.rtt.tuiTranscriptPromptsSideP95",
+    };
+    // Gate the key list/panel RTT p95 types; sub-2ms loopback types stay in rtt.byType and the baseline table but
+    // cannot be compared at a 10% ratio on a shared VM.
+    const gatedRtt = new Set(["session.list local", "session.list side", "git.status side", "databases.list side"]);
+    for (const [name, key] of Object.entries(rttKeys)) if (gatedRtt.has(name)) putMetric(key, rttSummary[name]?.p95);
+    const eld = hubPerf.eld as { excessP95?: unknown } | null | undefined;
+    putMetric("e.hubEldExcessP95", typeof eld?.excessP95 === "number" ? eld.excessP95 : 0);
+    putMetric("e.hubRssMB", last.hubRssMB);
+    putMetric("e.sidesRssSumMB", last.sidesRssSumMB);
+    const memory = {
+      e: {
+        status: memGate.status,
+        rounds,
+        checks: memGate.checks,
+        failures: memGate.failures,
+      },
+    };
+    const longTasks = { e: ltGate };
+    const report = {
+      label: opt.label,
+      date: new Date().toISOString(),
+      quick: opt.quick,
+      suites: ["e"],
+      hardware: collectEnvMeta(),
+      browser: { version: browser.version(), executable: installedChromium ? "system chromium" : "playwright default" },
+      topology: { hubSides: 3, sideIds: sideIds.map((_, i) => `perf-side-${i + 1}`), browserPages: 1, harnessSockets: 1, hubWsClients: 2, loopback: true, realSshOrDocker: false },
+      loads: {
+        hubSessions: 1,
+        sideSessions: 3,
+        hookMode: true,
+        hookIntervalMs,
+        rounds: 10,
+        roundIntervalMs,
+        repoChangedFiles: 2000,
+        note: "fixed-seed synthetic workload; local Side children via createDaemon/createSides/runSide on loopback; no real SSH/Docker",
+      },
+      broadcast,
+      rtt: { byType: rttSummary },
+      daemons: {
+        hub: { ...hubPerf, rssMB: last.hubRssMB, heapMB: last.hubHeapMB },
+        sides: sidePerf,
+      },
+      hookChain,
+      memoryRounds: rounds,
+      memory,
+      longTasks,
+      metrics: metricMap,
+      verificationErrors,
+      page: { longTaskTotal: rounds.reduce((a, row) => a + ((row.longTasks as number[])?.length ?? 0), 0), errorCount: pageErrors.length },
+    };
+    let gate: GateResult | undefined;
+    let gateFailed = memGate.status === "FAIL" || ltGate.status === "FAIL";
+    if (baseline) {
+      gate = compareGate(report, baseline, ["e"]);
+      printGate(gate);
+      if (gate.status === "FAIL") gateFailed = true;
+    }
+    for (const w of ltGate.warnings) console.warn(`longtask WARN: ${w}`);
+    if (pageErrors.length && !verificationErrors.length) console.warn(`page errors (${pageErrors.length}): ${pageErrors.slice(0, 3).join(" | ")}`);
+    const exitCode = verificationErrors.length ? 2 : gateFailed ? 1 : 0;
+    mkdirSync(opt.outDir, { recursive: true });
+    const reportPath = join(opt.outDir, `sides-${opt.label}.json`);
+    writeFileSync(reportPath, JSON.stringify({ ...report, ...(gate ? { gate } : {}) }, null, 2));
+    console.log(
+      `\nsummary (${opt.label}): broadcast ${broadcast.frames} frames / ${(broadcast.bytes / 1024).toFixed(1)} KB in ${windowSec}s; RTT p95 ${rttNames.map((n) => `${n} ${rttSummary[n]!.p95}`).join(", ")}; hub RSS ${last.hubRssMB} MB heap ${last.hubHeapMB} MB; sides RSS sum ${last.sidesRssSumMB} MB; memory ${memGate.status}; long tasks ${ltGate.status}; hook chain ${hookChain.verified ? "ok" : "MISSING"}`,
+    );
+    console.log(`report: ${reportPath}`);
+    if (verificationErrors.length) console.error(`verification failed (${verificationErrors.length}): ${verificationErrors.join(" | ")}`);
+    return exitCode;
+  } finally {
+    try {
+      await browser?.close();
+    } catch {}
+    try {
+      harnessWs?.close();
+    } catch {}
+    try {
+      await hub?.close();
+    } catch {}
+    if (runDir) {
+      const dir = runDir;
+      for (const socket of [join(dir, "hub", "state", "tmux.sock"), ...([1, 2, 3] as const).map((i) => join(dir, `side-${i}`, "state", "tmux.sock"))]) {
+        try {
+          execFileSync("tmux", ["-S", socket, "kill-server"], { stdio: "ignore" });
+        } catch {}
+      }
+      try {
+        killMarked(dir);
+      } catch {}
+      await sleep(100);
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch {}
+    }
+  }
+}
+
+// --- main entry ---------------------------------------------------------------------------------------------------------
+async function main(): Promise<number> {
+  if (suiteError) {
+    console.error(`reconnect-burst: ${suiteError}`);
+    return 2;
+  }
+  const wantWorkbench = opt.suites.has("b") || opt.suites.has("c") || opt.suites.has("d");
+  let exitCode = 0;
+  if (wantWorkbench) exitCode = Math.max(exitCode, await runWorkbenchSuite());
+  if (opt.suites.has("e")) exitCode = Math.max(exitCode, await runSidesSuite());
+  return exitCode;
+}
+
 main().then(
   (code) => process.exit(code),
   (err) => {
     console.error(err);
-    process.exit(1);
+    process.exit(2);
   },
 );
