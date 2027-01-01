@@ -250,7 +250,7 @@ Work pane 里由用户触发的一个 skill 动作：选定 CLI 与调用句，�
 _Avoid_: skill button, job, task, step
 
 **Workflow run**:
-由 **Workflow action** 发起并被 Daemon 监控的 TUI Session，绑定目标（Spec、Ticket 或无目标）。元数据保存在 Session 记录上，状态由 Session 状态与 Work 列表派生，不解析 Transcript。有预期产物的 run（`to-spec` → 新 Spec；`to-tickets` → 该 Spec 名下的 Ticket）在产物未出现且 Session 为 `needs_input` 或 `idle` 时是**暂停**的，Work pane 显示进入会话的入口；产物出现即完成，但不自动关闭 Session；Session 在产物出现前退出时显示已退出，并提供重启旧 Session（调用现有 `tui.restart`）与打开会话的入口。`implement-spec` / `implement` 不判产物，状态跟随 Session，run 行保留到 Session 删除。同一 Spec 或 Ticket 同时至多一个活跃 run（不限动作）；Grilling 不占 Spec 目标，可多个并行。Grill 启动的 run 在同一 Session 里连续提供 `to-spec` 和 `to-tickets`（Matt 主流程步骤 1–3 不中断上下文）；open Spec 的 `to-tickets` 在存在同链活跃 run 时打开它，否则新起 Session。
+由 **Workflow action** 发起并被 Daemon 监控的 TUI Session，绑定目标（Spec、Ticket 或无目标）。元数据保存在 Session 记录上，状态由 Session 状态与 Work 列表派生，不解析 Transcript。有预期产物的 run（`to-spec` → 新 Spec；`to-tickets` → 该 Spec 名下的 Ticket）在产物未出现且 Session 为 `needs_input` 或 `idle` 时是**暂停**的，Work pane 显示进入会话的入口；产物出现即完成，但不自动关闭 Session；Session 在产物出现前退出时显示已退出，并提供重启旧 Session（调用现有 `tui.restart`）与打开会话的入口。`implement-spec` / `implement` 不判产物，状态跟随 Session，run 行保留到 Session 删除。同一 Spec 或 Ticket 同时至多一个活跃 run（不限动作）；Grilling 不占 Spec 目标，可多个并行。Grill 启动的 run 在同一 Session 里连续提供 `to-spec` 和 `to-tickets`（Matt 主流程步骤 1–3 不中断上下文）；open Spec 的 `to-tickets` 在存在同链活跃 run 时复用该 Session 发送 `/to-tickets <ref>` 在当前 `/to-spec` 会话继续（会话忙碌或已发起时只打开、不重复发送），否则新起 Session。
 _Avoid_: job, task, workflow instance, pipeline
 
 **Grilling**:

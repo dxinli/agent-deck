@@ -1003,9 +1003,7 @@ describe("Grilling same-session chain: to-spec -> to-tickets", () => {
     expect(s.runsChanged.at(-1)?.runs.find((r) => r.sessionId === id)).toMatchObject({ linkedSpecKey: "scratch:login-flow", stage: "to-tickets" });
     expect(s.tui.workflows.get(id)?.baseline).toEqual({ specKeys: ["scratch:legacy"] });
 
-    // While the linked chain is active, the Spec row's to-tickets action and any other action reuse the existing Session without sending a duplicate prompt.
-    const specRow = await s.service.action({ cwd: s.cwd, action: "to-tickets", target: { kind: "spec", key: "scratch:login-flow" } });
-    expect(specRow).toMatchObject({ ok: true, result: { reused: true, session: { id } } });
+    // While the linked chain is active, other actions reuse the existing Session without sending a prompt.
     const crossAction = await s.service.action({ cwd: s.cwd, action: "implement-spec", target: { kind: "spec", key: "scratch:login-flow" } });
     expect(crossAction).toMatchObject({ ok: true, result: { reused: true, session: { id } } });
     expect(s.tui.created).toHaveLength(2);
@@ -1048,6 +1046,46 @@ describe("Grilling same-session chain: to-spec -> to-tickets", () => {
     expect(afterTicket.find((r) => r.sessionId === id)).toMatchObject({ status: "complete", sessionState: "idle" });
     expect(s.tui.rows.get(id)!.state).toBe("idle");
     expect(s.runsChanged.at(-1)?.runs.find((r) => r.sessionId === id)?.status).toBe("complete");
+  });
+
+  it("continues a linked Grilling chain from the Spec row's to-tickets action in the same Session when idle", async () => {
+    const s = setup();
+    localDoc(s.cwd);
+    scratchSpec(s.cwd, "legacy");
+    const id = await grillRunId(s);
+    await s.service.action({ cwd: s.cwd, action: "to-spec", target: { kind: "grilling", sessionId: id } });
+    scratchSpec(s.cwd, "login-flow");
+    await s.service.check(s.cwd, { refresh: "local" });
+
+    // While the chain Session is busy, the Spec row action only reuses/opens it and does not send a prompt.
+    s.tui.setState(id, "needs_input");
+    const busy = await s.service.action({ cwd: s.cwd, action: "to-tickets", target: { kind: "spec", key: "scratch:login-flow" } });
+    expect(busy).toMatchObject({ ok: true, result: { reused: true, session: { id } } });
+    expect(s.tui.prompts).toEqual([{ sessionId: id, prompt: "/to-spec" }]);
+    s.tui.setState(id, "idle");
+
+    // Once idle, the Spec row action continues /to-tickets in the same /to-spec Session and baselines its Tickets.
+    s.runsChanged.length = 0;
+    const specRow = await s.service.action({ cwd: s.cwd, action: "to-tickets", target: { kind: "spec", key: "scratch:login-flow" } });
+    expect(specRow.ok).toBe(true);
+    if (!specRow.ok) return;
+    expect(specRow.result).toMatchObject({
+      reused: true,
+      session: { id },
+      run: { sessionId: id, action: "grill-with-docs", stage: "to-tickets", expected: "new-ticket", status: "waiting", actions: [], sessionState: "idle" },
+    });
+    expect(s.tui.created).toHaveLength(1);
+    expect(s.tui.prompts).toEqual([
+      { sessionId: id, prompt: "/to-spec" },
+      { sessionId: id, prompt: "/to-tickets .scratch/login-flow/spec.md" },
+    ]);
+    expect(s.tui.workflows.get(id)).toMatchObject({ stage: "to-tickets", expected: "new-ticket", linkedSpecKey: "scratch:login-flow", baseline: { ticketIds: [] } });
+    expect(s.runsChanged.at(-1)?.runs.find((r) => r.sessionId === id)).toMatchObject({ expected: "new-ticket", status: "waiting", actions: [] });
+
+    // Clicking again while to-tickets is already running opens the same Session without another prompt.
+    const again = await s.service.action({ cwd: s.cwd, action: "to-tickets", target: { kind: "spec", key: "scratch:login-flow" } });
+    expect(again).toMatchObject({ ok: true, result: { reused: true, session: { id } } });
+    expect(s.tui.prompts).toHaveLength(2);
   });
 
   it("runs the GitHub chain end-to-end: baselines GitHub Specs, links the highest new issue id and completes on a new sub-issue", async () => {
