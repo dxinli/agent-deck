@@ -158,7 +158,7 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
   const seedRing = onChunk;
 
   /** Applies the latest size of the trailing window and tells every subscriber once. */
-  const applyPendingResize = () => {
+  const applyPendingResize = (notify = true) => {
     resizeTimer = undefined;
     const next = pendingResize;
     pendingResize = undefined;
@@ -167,7 +167,7 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
     if (next.cols === cols && next.rows === rows) return;
     cols = next.cols;
     rows = next.rows;
-    for (const l of listeners) if (!l.suspended) l.onResize?.(cols, rows);
+    if (notify) for (const l of listeners) if (!l.suspended) l.onResize?.(cols, rows);
   };
 
   /** Confirms tmux pane/Driver liveness: only an explicit false is a confirmed exit; a probe failure is unconfirmed and
@@ -337,7 +337,7 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
       if (state.phase !== "open" || !open(master) || !pty) return;
       pendingResize = { cols: nextCols, rows: nextRows };
       if (resizeTimer !== undefined) return;
-      resizeTimer = schedule(applyPendingResize, RESIZE_TRAILING_MS);
+      resizeTimer = schedule(() => applyPendingResize(), RESIZE_TRAILING_MS);
     },
     geometry() {
       return { cols, rows };
@@ -349,11 +349,14 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
       return modeTracker.enabled();
     },
     close() {
-      state.phase = "closed";
       if (resizeTimer !== undefined) {
         clear(resizeTimer);
         resizeTimer = undefined;
       }
+      // Flush the trailing window's latest size to the Attach PTY before tearing it down (the last size must not be
+      // dropped on close); no listener fan-out once the runtime is being disposed.
+      applyPendingResize(false);
+      state.phase = "closed";
       pendingResize = undefined;
       source?.stop();
       source = undefined;

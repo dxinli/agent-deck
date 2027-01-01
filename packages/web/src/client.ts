@@ -168,7 +168,10 @@ export function connect(opts: {
 }) {
   const url = opts.url ?? `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
   const fsListeners = new Set<(m: FsChanged) => void>();
+  /** Listeners registered without a terminal (global: exit/any-terminal callers). */
   const terminalListeners = new Set<(m: TerminalMessage) => void>();
+  /** Listeners indexed by their terminal (registered with `onTerminal(l, terminalId)`); empty sets are deleted. */
+  const terminalListenersByTerminal = new Map<string, Set<(m: TerminalMessage) => void>>();
   const tuiListeners = new Set<(m: TuiMessage) => void>();
   const workflowRunsListeners = new Set<(m: WorkflowRunsMessage) => void>();
   const machineTerminalListeners = new Set<(m: MachineTerminalMessage) => void>();
@@ -282,7 +285,12 @@ export function connect(opts: {
   function dispatch(m: ServerMessage): boolean {
     if (m.type === "daemon_hello") return announce?.({ daemonId: m.daemonId, logEpoch: m.logEpoch }), false;
     if (m.type === "fs.changed") return queueFsChanged(m), false;
-    if (m.type === "terminal.output" || m.type === "terminal.exit" || m.type === "terminal.geometry") return terminalListeners.forEach((l) => l(m)), false;
+    if (m.type === "terminal.output" || m.type === "terminal.exit" || m.type === "terminal.geometry") {
+      for (const l of [...terminalListeners]) l(m);
+      const indexed = terminalListenersByTerminal.get(m.terminalId);
+      if (indexed) for (const l of [...indexed]) l(m);
+      return false;
+    }
     if (m.type === "tui.state" || m.type === "permission" || m.type === "permission.resolved" || m.type === "transcript.changed") return tuiListeners.forEach((l) => l(m)), false;
     if (m.type === "workflow.runs") return workflowRunsListeners.forEach((l) => l(m)), false;
     if (m.type === "machine.terminal.output" || m.type === "machine.terminal.exit" || m.type === "machine.terminal.geometry") return machineTerminalListeners.forEach((l) => l(m)), false;
@@ -575,10 +583,22 @@ export function connect(opts: {
       fsListeners.add(l);
       return () => void fsListeners.delete(l);
     },
-    /** Listens for output and exits of the terminals this connection attached; returns the unsubscribe. */
-    onTerminal(l: (m: TerminalMessage) => void) {
-      terminalListeners.add(l);
-      return () => void terminalListeners.delete(l);
+    /** Listens for output and exits of the terminals this connection attached; returns the unsubscribe. With `terminalId`
+     *  the listener only receives that terminal's frames (kept in a per-terminal index; the last unsubscribe deletes the key). */
+    onTerminal(l: (m: TerminalMessage) => void, terminalId?: string) {
+      if (terminalId === undefined) {
+        terminalListeners.add(l);
+        return () => void terminalListeners.delete(l);
+      }
+      let set = terminalListenersByTerminal.get(terminalId);
+      if (!set) terminalListenersByTerminal.set(terminalId, (set = new Set()));
+      set.add(l);
+      return () => {
+        const current = terminalListenersByTerminal.get(terminalId);
+        if (!current) return;
+        current.delete(l);
+        if (current.size === 0) terminalListenersByTerminal.delete(terminalId);
+      };
     },
     /** Listens for the TUI Session broadcasts (tui.state, permission, permission.resolved, transcript.changed); returns the unsubscribe. */
     onTui(l: (m: TuiMessage) => void) {
