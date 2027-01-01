@@ -3,6 +3,7 @@
 - 状态：accepted（2026-12-22 盘问确认）
 - 日期：2026-12-22
 - 关联：修订 [ADR-0012](0012-multi-cli-tui-sessions.md) 中「CLI 只有 Claude Code CLI / Codex CLI 两种」的表述（术语、字段、适配器边界仍沿用 ADR-0012，不恢复 ADR-0011 删除的 SDK/OpenCode Engine）；C1、C5、C6、C9、C11、C13；事实见 pi-cli-spike（历史记录，已从文档树删除）；[CONTEXT.md](../../CONTEXT.md)、[GLOSSARY.md](../../CONTEXT.md)
+- 修订：[ADR-0049](0049-provider-apply.md) 为 C5 增加 **Provider apply** 例外：用户显式触发时，agent-deck 可写 `<agentDir>/models.json` 的 `providers` 与 `<agentDir>/settings.json` 的 `defaultProvider`/`defaultModel`/`enabledModels`；其它情况 Pi 文件仍按 C5 严格只读。
 
 ## 背景
 
@@ -84,7 +85,7 @@ agent-deck 的 TUI Session 已支持两种交互式 CLI（Claude Code CLI、Code
   - **Skills / 自定义 prompts**：只读列出 `<agentDir>/skills`、`~/.agents/skills`、`<project>/.pi/skills`、`.agents/skills`（向祖先到 repo root）、settings 的 `skills` 数组与 packages 的资源，以及 `<agentDir>/prompts`、`<project>/.pi/prompts` 的直接 `.md` 文件；installed packages（local/npm/git，复用 `pi-packages.ts` 的只读布局解析）按 `package.json` 的 `pi.skills`/`pi.prompts`（含 glob 与 `!`/`+`/`-` 过滤）以及没有对应 manifest 字段时的常规 `skills/`/`prompts/` 文件夹扫描，settings 的 object-form package 过滤（`skills`/`prompts`、`[]` 禁用、`autoload: false`）收窄结果；畸形/不可读资源跳过。行带 `kind: "skill" | "prompt"`、描述与来源，`lockedBy: "cli"`；`skills.setState` 返回 `not_supported`。
 - **Commit message**：Project 生效 CLI 为 Pi 时一次性运行 `pi --print --no-session --no-tools --no-extensions --no-skills --no-prompt-templates --no-context-files --no-mcp --system-prompt <COMMIT_SYSTEM>`（prompt 走 stdin，忽略 Claude model alias）；取消/超时/错误映射沿用现有 `cancelled`/`timeout`/`generate_auth`/`generate_failed`。
 - **登录终端**：`CliAdapter.login = { args: ["--no-session"], title: "Pi login" }`；因为 `accountSwitch` 是 gap，Settings 仍显示 gap 原因，不新增账号表单；登录终端打开不落会话文件的交互式 Pi，用户在里面执行 `/login` 选择 provider。
-- **C5 例外边界**：仅当用户在 agent-deck 的配置对话框里主动新增/移除 Pi MCP server 或 Pi package（以及启停 MCP server 的 `enabled`）时，适配器可改写 Pi 的 `mcp.json` 与 `settings.json`（保留无关内容与 JSON 结构）；Pi 的 session JSONL、`auth.json`、`models.json`、`trust.json`、`mcp-auth.json`、`mcp.log`、cache 全部严格只读，Transcript 永不写。Context sidecar 是 daemon 自有文件（daemon config/state dir），不属于 Pi 状态；`pi --list-models` 也在隔离的临时 agentDir 中运行并清理。
+- **C5 例外边界**：仅当用户在 agent-deck 的配置对话框里主动新增/移除 Pi MCP server 或 Pi package（以及启停 MCP server 的 `enabled`）时，适配器可改写 Pi 的 `mcp.json` 与 `settings.json`（保留无关内容与 JSON 结构）；用户通过 [ADR-0049](0049-provider-apply.md) 的 **Provider apply** 显式触发时，可写 `<agentDir>/models.json` 的 `providers` 与 `<agentDir>/settings.json` 的 `defaultProvider`/`defaultModel`/`enabledModels`（保留无关内容）；除此之外，Pi 的 session JSONL、`auth.json`、`models.json`、`trust.json`、`mcp-auth.json`、`mcp.log`、cache 全部严格只读，Transcript 永不写。Context sidecar 是 daemon 自有文件（daemon config/state dir），不属于 Pi 状态；`pi --list-models` 也在隔离的临时 agentDir 中运行并清理。
 
 ### 7. 实施顺序与测试
 
