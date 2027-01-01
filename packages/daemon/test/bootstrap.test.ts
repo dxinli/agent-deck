@@ -572,6 +572,18 @@ describe("bootstrap install", () => {
     expect(h.calls.some((c) => c.args.includes("Register-ScheduledTask"))).toBe(false);
   });
 
+  it("refuses to take over the manual daemon from inside one of its own terminals", { tags: ["regression"] }, async () => {
+    const h = harness({ world: { unitActive: false, daemonManaged: false, daemonAlive: true, daemonPid: 111, taskState: "missing" }, withConfig: false });
+    h.io.isDescendantOf = (pid) => pid === 111;
+    const code = await runBootstrapCommand({ kind: "bootstrap", cmd: "install", json: false }, h.io);
+    expect(code).toBe(1);
+    expect(h.err.join("")).toContain("outside Agent Deck");
+    expect(h.requests).toEqual([]);
+    expect(existsSync(join(h.dir, BOOTSTRAP_FILE))).toBe(false);
+    expect(existsSync(h.unitPath)).toBe(false);
+    expect(h.world.daemonAlive).toBe(true);
+  });
+
   it("reconciles disabled components: removes the generated unit, disables services and removes the logon task", async () => {
     const h = harness({
       config: { components: ALL_OFF, windows: { distro: "Ubuntu-24.04", wslUser: "wsluser", user: "alice" } },
@@ -647,6 +659,22 @@ describe("bootstrap status", () => {
 });
 
 describe("bootstrap uninstall", () => {
+  it("refuses to stop the daemon from inside one of its own terminals before removing anything", { tags: ["regression"] }, async () => {
+    const h = harness({ world: { unitActive: true, taskState: "Ready" } });
+    mkdirSync(join(h.home, ".config", "systemd", "user"), { recursive: true });
+    writeFileSync(h.unitPath, `${UNIT_MARKER}\n[Unit]\n`);
+    mkdirSync(join(h.host.localAppDataWsl, "agent-deck"), { recursive: true });
+    writeFileSync(h.scriptPath, "# script");
+    h.io.isDescendantOf = (pid) => pid === h.world.daemonPid;
+    const code = await runBootstrapCommand({ kind: "bootstrap", cmd: "uninstall", json: false }, h.io);
+    expect(code).toBe(1);
+    expect(h.err.join("")).toContain("outside Agent Deck");
+    expect(existsSync(h.unitPath)).toBe(true);
+    expect(existsSync(h.scriptPath)).toBe(true);
+    expect(h.world.taskState).toBe("Ready");
+    expect(h.calls.some((c) => c.args.includes("Unregister-ScheduledTask"))).toBe(false);
+  });
+
   it("removes only bootstrap artifacts and leaves services, auto-login, Docker AutoStart and config alone", async () => {
     const h = harness();
     mkdirSync(join(h.home, ".config", "systemd", "user"), { recursive: true });

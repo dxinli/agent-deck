@@ -44,6 +44,8 @@ export type BootstrapIo = {
   nodePath?: string;
   readDaemon?: (dir: string) => DaemonInfo | undefined;
   pidAlive?: (pid: number) => boolean;
+  /** Tests: whether this process is a descendant of `pid` (default: walks the /proc parent chain). */
+  isDescendantOf?: (pid: number) => boolean;
   readToken?: () => string | undefined;
   request?: (port: number, token: string, msg: { type: string } & Record<string, unknown>, timeoutMs?: number) => Promise<unknown>;
   probeHttp?: (port: number, token: string) => Promise<void>;
@@ -75,6 +77,39 @@ type Ctx = {
 };
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Whether this process runs under `pid` (Linux /proc; node-pty terminals are direct children of the daemon). */
+function processIsDescendantOf(pid: number): boolean {
+  let current = process.ppid;
+  for (let depth = 0; current > 0 && depth < 64; depth++) {
+    if (current === pid) return true;
+    let stat: string;
+    try {
+      stat = readFileSync(`/proc/${current}/stat`, "utf8");
+    } catch {
+      return false;
+    }
+    const close = stat.lastIndexOf(")");
+    if (close < 0) return false;
+    const parent = Number(stat.slice(close + 2).split(" ")[1]);
+    if (!Number.isInteger(parent) || parent <= 0) return false;
+    current = parent;
+  }
+  return false;
+}
+
+/** Refuses daemon takeover/stop from a terminal the daemon owns: stopping it would kill this command mid-way. */
+function assertNotInsideDaemonTerminal(c: Ctx, action: string) {
+  const info = (c.io.readDaemon ?? readDaemonFile)(c.dir);
+  if (!info || !(c.io.pidAlive ?? pidAlive)(info.pid)) return;
+  if (!(c.io.isDescendantOf ?? processIsDescendantOf)(info.pid)) return;
+  throw new CtlError(
+    1,
+    "inside_daemon_terminal",
+    `this command is running in a terminal owned by the Agent Deck daemon (pid ${info.pid}); ${action} would close that terminal and stop this command before it finishes. Run it from a terminal outside Agent Deck (a Windows Terminal WSL shell or an SSH session).`,
+  );
+}
+
 const defaultTcpConnect = (host: string, port: number) =>
   new Promise<boolean>((resolve) => {
     const s = netConnect({ host, port });
@@ -364,6 +399,7 @@ async function runInstall(cli: BootstrapCli, io: BootstrapIo): Promise<number> {
   const existingUnit = readText(unitPath);
   if (existingUnit !== undefined && !existingUnit.includes(UNIT_MARKER))
     throw new CtlError(1, "unit_conflict", `${unitPath} was not created by agent-deck bootstrap; move it away or remove it, then rerun`);
+  assertNotInsideDaemonTerminal(c, "taking over the daemon or restarting it");
 
   const win = c.isWsl ? await resolveWindows(c) : {};
   const needTask = c.isWsl && (stored.components.wsl || stored.components.dockerDesktop);
@@ -430,6 +466,9 @@ async function runUninstall(cli: BootstrapCli, io: BootstrapIo): Promise<number>
   const c = contextOf(io);
   assertSupported(c);
   const steps: string[] = [];
+  const unitPath = unitPathOf(c);
+  const existingUnit = readText(unitPath);
+  if (existingUnit?.includes(UNIT_MARKER)) assertNotInsideDaemonTerminal(c, "stopping the daemon");
   // Detect Windows first so an unreachable Windows fails before anything on the WSL side is removed.
   let win: { host?: WindowsHost; error?: string } = {};
   if (c.isWsl) {
@@ -449,8 +488,6 @@ async function runUninstall(cli: BootstrapCli, io: BootstrapIo): Promise<number>
       steps.push(`removed ${p.win}`);
     }
   }
-  const unitPath = unitPathOf(c);
-  const existingUnit = readText(unitPath);
   if (existingUnit !== undefined) {
     if (!existingUnit.includes(UNIT_MARKER)) steps.push(`left ${unitPath} alone (not created by agent-deck bootstrap)`);
     else {
