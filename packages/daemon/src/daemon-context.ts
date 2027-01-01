@@ -34,6 +34,7 @@ import type { CliName } from "@agent-deck/protocol";
 import type { GhRunner } from "./work-tracker.ts";
 import type { DatabasesEnvironment } from "./databases.ts";
 import type { DatabasesEndpointManager } from "./databases-endpoints.ts";
+import type { MediaBlobCache } from "./media.ts";
 
 /** Lifecycle callbacks for daemon.stop / daemon.restart (main.ts owns the shutdown sequence and the process exit). */
 export type DaemonLifecycle = {
@@ -86,6 +87,8 @@ export type DaemonContext = {
   inDir(cwd: string, p: string): boolean;
   // Files, terminals and configuration
   media: Map<string, MediaEntry>;
+  /** Daemon-wide content-addressed LRU of checked git blobs (shared by every connection). */
+  mediaBlobs: MediaBlobCache;
   fsOps: FsOpsContext;
   replaceUndo: ReturnType<typeof createReplaceUndo>;
   uploads: ReturnType<typeof createUploads>;

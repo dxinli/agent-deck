@@ -1261,3 +1261,308 @@ describe("git frames", () => {
     s.close();
   });
 });
+
+/** A ready Side whose answers a test controls one by one (requests stay pending until it replies). */
+function manualSide() {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const exit = new EventEmitter();
+  const frames: { c?: number; m?: { type: string; reqId: string; [key: string]: unknown } }[] = [];
+  let buf = "";
+  stdout.write(JSON.stringify({ ready: true, schema: [2, 2], version: "1.0.0" }) + "\n");
+  stdin.on("data", (d) => {
+    buf += d;
+    const lines = buf.split("\n");
+    buf = lines.pop()!;
+    for (const line of lines) if (line) frames.push(JSON.parse(line));
+  });
+  const proc: SideProcess = { stdin, stdout, stderr: new PassThrough(), kill: () => exit.emit("exit", 0), on: (e, l) => exit.on(e, l) };
+  const sentToSide = (type: string) => [...frames].reverse().find((f) => f.m?.type === type);
+  const reply = (reqId: string, result: unknown = {}) => {
+    const frame = [...frames].reverse().find((f) => f.m?.reqId === reqId);
+    stdout.write(JSON.stringify({ c: frame?.c ?? 1, m: { type: "reply", reqId, result } }) + "\n");
+  };
+  const error = (reqId: string, code: string, message: string) => {
+    const frame = [...frames].reverse().find((f) => f.m?.reqId === reqId);
+    stdout.write(JSON.stringify({ c: frame?.c ?? 1, m: { type: "error", reqId, code, message } }) + "\n");
+  };
+  return { proc, frames, sentToSide, reply, error, exit };
+}
+
+describe("side request timeouts and error receipts", () => {
+  async function setup(ids: string[], options: { mediaTimeoutMs?: number; localCall?: (m: { reqId: string; type: string; [key: string]: unknown }) => Promise<ServerMessage>; media?: Parameters<typeof createRouter>[0]["media"] } = {}) {
+    const sideMap = new Map(ids.map((id) => [id, manualSide()]));
+    const s = createSides({ targets: ids.map((id) => wslSide(id.replace(/^wsl:/, ""))), posixLocal: true, discoverMs: 0, discover: async () => [], spawn: (id) => sideMap.get(id)!.proc });
+    for (const id of ids) await s.start(id);
+    const sent: ServerMessage[] = [];
+    const router = createRouter({
+      sides: s,
+      send: (m) => sent.push(m),
+      local: async () => {},
+      localCall: options.localCall ?? (async (m) => ({ type: "reply", reqId: m.reqId, result: {} })),
+      isLocalSession: async () => false,
+      ...(options.mediaTimeoutMs !== undefined && { mediaTimeoutMs: options.mediaTimeoutMs }),
+      ...(options.media && { media: options.media }),
+    });
+    return { sides: s, side: (id: string) => sideMap.get(id)!, sidesMap: sideMap, sent, router, close: () => (router.close(), s.close()) };
+  }
+
+  it("keeps a Side online and returns internal_error with the original reqId after a 12s read timeout", async () => {
+    vi.useFakeTimers();
+    const t = await setup(["wsl:Ubuntu"]);
+    try {
+      // One forwarded read (forwarded ledger) and one sideCall read (session.list) stay unanswered.
+      await t.router.handle({ type: "fs.read", side: "wsl:Ubuntu", path: "/p/a.txt", reqId: "read-fwd" } as never);
+      const listRequest = t.router.handle({ type: "session.list", side: "wsl:Ubuntu", reqId: "read-list" } as never);
+      await vi.advanceTimersByTimeAsync(11_999);
+      expect(t.sent.filter((m) => m.type === "error")).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      const errors = t.sent.filter((m) => m.type === "error");
+      expect(errors).toHaveLength(2);
+      await listRequest;
+      expect(errors).toEqual([
+        expect.objectContaining({ reqId: "read-fwd", code: "internal_error" }),
+        expect.objectContaining({ reqId: "read-list", code: "internal_error" }),
+      ]);
+      for (const e of errors) expect((e as { message: string }).message).toMatch(/timed out/);
+      expect(t.sides.list().find((x) => x.id === "wsl:Ubuntu")?.state).toBe("ready");
+      // A late reply after the timeout is dropped; no duplicate error or reply reaches the browser.
+      const before = t.sent.length;
+      t.side("wsl:Ubuntu").reply("read-fwd", { content: "late" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(t.sent.length).toBe(before);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(t.sent.filter((m) => m.type === "error")).toHaveLength(2);
+    } finally {
+      t.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("lets an explicit timeoutMs win over the 12s read default", async () => {
+    vi.useFakeTimers();
+    const t = await setup(["wsl:Ubuntu"], {
+      mediaTimeoutMs: 25,
+      media: async (_id, msg, call) => {
+        const r = await call({ type: "media.read", reqId: "", path: "/p/a.png", offset: 0, length: 0 } as never);
+        return r.type === "error" ? { ...r, reqId: msg.reqId } : r;
+      },
+    });
+    try {
+      const pending = t.router.handle({ type: "fs.media", side: "wsl:Ubuntu", path: "/p/a.png", reqId: "media-1" } as never);
+      await vi.advanceTimersByTimeAsync(24);
+      expect(t.sent.filter((m) => m.type === "error")).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      await pending;
+      expect(t.sent.filter((m) => m.type === "error")).toEqual([expect.objectContaining({ reqId: "media-1", code: "internal_error" })]);
+    } finally {
+      t.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("fails in-flight forwarded and hub requests with side_not_ready when the pipe disconnects and clears all deadlines", async () => {
+    vi.useFakeTimers();
+    const t = await setup(["wsl:Ubuntu"], {
+      media: async (_id, msg, call) => {
+        const r = await call({ type: "media.read", reqId: "", path: "/x/a.png", offset: 0, length: 0 } as never);
+        return r.type === "error" ? { ...r, reqId: msg.reqId } : r;
+      },
+    });
+    try {
+      await t.router.handle({ type: "fs.read", side: "wsl:Ubuntu", path: "/p/a.txt", reqId: "fwd-1" } as never);
+      const listRequest = t.router.handle({ type: "session.list", side: "wsl:Ubuntu", reqId: "list-1" } as never);
+      const mediaRequest = t.router.handle({ type: "fs.media", side: "wsl:Ubuntu", path: "/x/a.png", reqId: "media-1" } as never);
+      t.side("wsl:Ubuntu").exit.emit("exit", 1);
+      await listRequest;
+      await mediaRequest;
+      const errors = t.sent.filter((m) => m.type === "error");
+      expect(errors).toEqual([
+        expect.objectContaining({ reqId: "fwd-1", code: "side_not_ready" }),
+        expect.objectContaining({ reqId: "list-1", code: "side_not_ready" }),
+        expect.objectContaining({ reqId: "media-1", code: "side_not_ready" }),
+      ]);
+      expect(t.sides.list().find((x) => x.id === "wsl:Ubuntu")?.state).not.toBe("ready");
+      // The ledger was cleared: no timeout error arrives later.
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(t.sent.filter((m) => m.type === "error")).toHaveLength(3);
+      // Unknown Sides keep the existing unknown_side code.
+      await t.router.handle({ type: "session.list", side: "wsl:Nope", reqId: "u-1" } as never);
+      expect(t.sent.find((m) => m.type === "error" && m.reqId === "u-1")).toMatchObject({ code: "unknown_side" });
+    } finally {
+      t.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("cleans forwarded, pending and own bookkeeping on router close with side_not_ready", async () => {
+    vi.useFakeTimers();
+    const t = await setup(["wsl:Ubuntu"]);
+    try {
+      await t.router.handle({ type: "fs.read", side: "wsl:Ubuntu", path: "/p/a.txt", reqId: "close-fwd" } as never);
+      const listRequest = t.router.handle({ type: "session.list", side: "wsl:Ubuntu", reqId: "close-list" } as never);
+      t.router.close();
+      await listRequest;
+      expect(t.sent.filter((m) => m.type === "error")).toEqual([
+        expect.objectContaining({ reqId: "close-fwd", code: "side_not_ready" }),
+        expect.objectContaining({ reqId: "close-list", code: "side_not_ready" }),
+      ]);
+      const count = t.sent.length;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(t.sent.length).toBe(count);
+    } finally {
+      t.sides.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not kill start/install/update and progress requests with the 12s read default", async () => {
+    vi.useFakeTimers();
+    const t = await setup(["wsl:Ubuntu"]);
+    const types = ["plugins.install", "plugins.update", "tui.create", "tui.restart", "project.clone", "project.cloneCancel", "marketplace.add", "marketplace.update"];
+    try {
+      for (const [i, type] of types.entries()) {
+        const reqId = `long-${i}`;
+        await t.router.handle({ type, side: "wsl:Ubuntu", cwd: "/p", sessionId: "s1", path: "/p", reqId } as never);
+        await vi.advanceTimersByTimeAsync(12_000);
+        expect(t.sent.filter((m) => (m.type === "error" || m.type === "reply") && m.reqId === reqId), `${type} stayed pending past 12s`).toEqual([]);
+        t.side("wsl:Ubuntu").reply(reqId, {});
+        await vi.advanceTimersByTimeAsync(0);
+        expect(t.sent.find((m) => m.type === "reply" && m.reqId === reqId), `${type} reply still forwarded`).toBeDefined();
+      }
+      expect(t.sides.list().find((x) => x.id === "wsl:Ubuntu")?.state).toBe("ready");
+    } finally {
+      t.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a slow side.start waiting past 12s on its existing startup path", async () => {
+    vi.useFakeTimers();
+    const stdout = new PassThrough();
+    const stdin = new PassThrough();
+    const exit = new EventEmitter();
+    const proc: SideProcess = { stdin, stdout, stderr: new PassThrough(), kill: () => exit.emit("exit", 0), on: (e, l) => exit.on(e, l) };
+    setTimeout(() => stdout.write(JSON.stringify({ ready: true, schema: [2, 2], version: "1.0.0" }) + "\n"), 13_000);
+    const s = createSides({ targets: [wslSide("Ubuntu")], posixLocal: true, discoverMs: 0, discover: async () => [], spawn: () => proc });
+    const sent: ServerMessage[] = [];
+    const router = createRouter({ sides: s, send: (m) => sent.push(m), local: async () => {}, localCall: async (m) => ({ type: "reply", reqId: m.reqId, result: {} }), isLocalSession: async () => false });
+    try {
+      const started = router.handle({ type: "side.start", side: "wsl:Ubuntu", reqId: "start-1" } as never);
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(sent.filter((m) => m.type === "error")).toEqual([]);
+      expect(s.list().find((x) => x.id === "wsl:Ubuntu")?.state).toBe("starting");
+      await vi.advanceTimersByTimeAsync(1_000);
+      await started;
+      expect(sent.find((m) => m.type === "reply" && m.reqId === "start-1")).toBeDefined();
+      expect(s.list().find((x) => x.id === "wsl:Ubuntu")?.state).toBe("ready");
+    } finally {
+      router.close();
+      s.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("isolates a timed-out or failing no-side fs.watch fanOut branch and keeps the reply shape", async () => {
+    vi.useFakeTimers();
+    const normal = manualSide();
+    const silent = manualSide();
+    const s = createSides({ targets: [wslSide("Ubuntu"), wslSide("Debian")], posixLocal: true, discoverMs: 0, discover: async () => [], spawn: (id) => (id === "wsl:Ubuntu" ? normal.proc : silent.proc) });
+    await s.start("wsl:Ubuntu");
+    await s.start("wsl:Debian");
+    s.claimCwd("wsl:Ubuntu", "/u");
+    s.claimCwd("wsl:Debian", "/d");
+    const sent: ServerMessage[] = [];
+    const router = createRouter({
+      sides: s,
+      send: (m) => sent.push(m),
+      local: async () => {},
+      // The local branch fails immediately; the normal Side still registers its watch and the silent Side times out.
+      localCall: async () => {
+        throw new Error("local branch failed");
+      },
+      isLocalSession: async () => false,
+    });
+    try {
+      const pending = router.handle({ type: "fs.watch", paths: ["/u/a", "/d/b", "/local/c"], reqId: "watch-1" } as never);
+      await vi.advanceTimersByTimeAsync(0);
+      for (let i = 0; i < 5 && !normal.sentToSide("fs.watch"); i++) await vi.advanceTimersByTimeAsync(0);
+      const frame = normal.sentToSide("fs.watch");
+      expect(frame?.m).toBeDefined();
+      normal.reply(frame!.m!.reqId, { watching: ["/u/a"] });
+      await vi.advanceTimersByTimeAsync(11_999);
+      expect(sent.filter((m) => m.type === "reply" || m.type === "error")).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      await pending;
+      expect(sent.filter((m) => m.type === "error")).toEqual([]);
+      expect(sent.filter((m) => m.type === "reply" || m.type === "error")).toEqual([{ type: "reply", reqId: "watch-1", result: { watching: ["/u/a"] } }]);
+      expect(s.list().find((x) => x.id === "wsl:Debian")?.state).toBe("ready");
+      expect(s.list().find((x) => x.id === "wsl:Ubuntu")?.state).toBe("ready");
+    } finally {
+      router.close();
+      s.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the normal Side watching when another Side branch fails immediately", async () => {
+    vi.useFakeTimers();
+    const normal = manualSide();
+    const failing = manualSide();
+    const s = createSides({ targets: [wslSide("Ubuntu"), wslSide("Debian")], posixLocal: true, discoverMs: 0, discover: async () => [], spawn: (id) => (id === "wsl:Ubuntu" ? normal.proc : failing.proc) });
+    await s.start("wsl:Ubuntu");
+    await s.start("wsl:Debian");
+    s.claimCwd("wsl:Ubuntu", "/u");
+    s.claimCwd("wsl:Debian", "/d");
+    const sent: ServerMessage[] = [];
+    const router = createRouter({
+      sides: s,
+      send: (m) => sent.push(m),
+      local: async () => {},
+      localCall: async (m) => ({ type: "reply", reqId: m.reqId, result: { watching: [] } }),
+      isLocalSession: async () => false,
+    });
+    try {
+      const pending = router.handle({ type: "fs.watch", paths: ["/u/a", "/d/b"], reqId: "watch-err" } as never);
+      await vi.advanceTimersByTimeAsync(0);
+      for (let i = 0; i < 5 && !(normal.sentToSide("fs.watch") && failing.sentToSide("fs.watch")); i++) await vi.advanceTimersByTimeAsync(0);
+      failing.error(failing.sentToSide("fs.watch")!.m!.reqId, "not_found", "no such folder");
+      normal.reply(normal.sentToSide("fs.watch")!.m!.reqId, { watching: ["/u/a"] });
+      await pending;
+      expect(sent.filter((m) => m.type === "error")).toEqual([]);
+      expect(sent.filter((m) => m.type === "reply")).toEqual([{ type: "reply", reqId: "watch-err", result: { watching: ["/u/a"] } }]);
+    } finally {
+      router.close();
+      s.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("uses 60s for writes, 15s for receipt controls, no deadline for fire-and-forget, and clears replaced deadlines", async () => {
+    vi.useFakeTimers();
+    const t = await setup(["wsl:Ubuntu"]);
+    try {
+      await t.router.handle({ type: "fs.write", side: "wsl:Ubuntu", path: "/p/a.txt", content: "x", reqId: "write-1" } as never);
+      await t.router.handle({ type: "fs.write", side: "wsl:Ubuntu", path: "/p/b.txt", content: "y", reqId: "write-answered" } as never);
+      await t.router.handle({ type: "terminal.attach", side: "wsl:Ubuntu", terminalId: "t1", cols: 80, rows: 24, reqId: "ctl-1" } as never);
+      await t.router.handle({ type: "terminal.input", side: "wsl:Ubuntu", terminalId: "t1", data: "x", reqId: "ff-1" } as never);
+      t.side("wsl:Ubuntu").reply("write-answered", { size: 1 });
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(t.sent.filter((m) => m.type === "error")).toEqual([]);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(t.sent.filter((m) => m.type === "error")).toEqual([expect.objectContaining({ reqId: "ctl-1", code: "internal_error" })]);
+      await vi.advanceTimersByTimeAsync(45_000);
+      const errors = t.sent.filter((m) => m.type === "error");
+      expect(errors).toEqual([
+        expect.objectContaining({ reqId: "ctl-1", code: "internal_error" }),
+        expect.objectContaining({ reqId: "write-1", code: "internal_error" }),
+      ]);
+      expect(errors.some((m) => m.reqId === "ff-1" || m.reqId === "write-answered")).toBe(false);
+      expect(t.sent.find((m) => m.type === "reply" && m.reqId === "write-answered")).toBeDefined();
+      expect(t.sides.list().find((x) => x.id === "wsl:Ubuntu")?.state).toBe("ready");
+    } finally {
+      t.close();
+      vi.useRealTimers();
+    }
+  });
+});

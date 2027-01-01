@@ -155,8 +155,14 @@ describe("start() reconcile", () => {
     expect(t.calls.some((c) => c.some((w) => w.includes("--resume")))).toBe(false);
     // A live pane reconnects with the current session options: an older daemon's `mouse off` is replaced by `mouse on`
     // (Codex's mouse capture and transcript wheel scrolling depend on it; it re-probes tmux after the reconnect).
-    expect(t.calls.some((c) => c.includes("set") && c.includes("mouse") && c.includes("on"))).toBe(true);
-    expect(t.calls.some((c) => c.includes("set") && c.includes("mouse") && c.includes("off"))).toBe(false);
+    const setPairs = (argv: string[]) => {
+      const pairs: [string, string][] = [];
+      for (let i = 0; i < argv.length - 3; i++) if (argv[i] === "set" && argv[i + 1] === "-g") pairs.push([argv[i + 2]!, argv[i + 3]!]);
+      return pairs;
+    };
+    const setCalls = t.calls.filter((c) => c.includes("set"));
+    expect(setCalls.some((c) => setPairs(c).some(([k, v]) => k === "mouse" && v === "on"))).toBe(true);
+    expect(setCalls.some((c) => setPairs(c).some(([k, v]) => k === "mouse" && v === "off"))).toBe(false);
     expect(s.broadcasts.filter((m) => m.type === "sessions.changed")).toHaveLength(1);
     expect(s.broadcasts.filter((m) => m.type === "tui.state")).toEqual([]);
     expect(s.manager.list()[0]!.state).toBe("idle");

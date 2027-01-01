@@ -29,6 +29,7 @@ import { EndpointStoreError, type DatabasesEndpointManager } from "./databases-e
 import { parseSideDatabasesConnection, parseSideDatabasesForget, parseSideDatabasesList } from "./databases-side.ts";
 import { DB_RELAY_CHUNK_BYTES, logPrefix, MAX_SIDE_LINE_CHARS, parseHubDbFrame, parseSideFrame, schemaOverlap, SIDE_SCHEMA, type HubDbFrame, type Schema, type SideDbFrame } from "./side-frame.ts";
 import { routeOf, type Route } from "./side-routes.ts";
+import { createSideRequestLedger, defaultTimeoutMs, READ_TIMEOUT_MS, sideRequestPolicy } from "./side-request-ledger.ts";
 import { sideSettings } from "./settings.ts";
 import { shq } from "./side-util.ts";
 /** Server messages that stream before the reply of their request (`reqId`): a Side's are relayed until the reply or error. */
@@ -1810,6 +1811,46 @@ export function createRouter(opts: {
   let nextReq = 1;
   /** Requests forwarded to each side, by the browser's reqId: only a reply or error to one of these is accepted from that side (GH-279). */
   const forwarded = new Map<string, Map<string, { type: string; sessionId?: string }>>();
+  /** Deadlines of timed browser-forwarded requests and hub-originated sideCall requests (ADR-0054 D6). */
+  const forwardedLedger = createSideRequestLedger();
+  const callLedger = createSideRequestLedger();
+  let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearDeadlineTimer = () => {
+    if (deadlineTimer !== undefined) clearTimeout(deadlineTimer);
+    deadlineTimer = undefined;
+  };
+  const scheduleDeadline = () => {
+    clearDeadlineTimer();
+    const now = Date.now();
+    const delays = [forwardedLedger.nextDelay(now), callLedger.nextDelay(now)].filter((d): d is number => d !== undefined);
+    if (!delays.length) return;
+    deadlineTimer = setTimeout(() => {
+      deadlineTimer = undefined;
+      fireDue();
+    }, Math.min(...delays));
+    deadlineTimer.unref?.();
+  };
+  const timeoutError = (reqId: string, type: string): ServerMessage => ({ type: "error", reqId, code: "internal_error", message: `side request timed out: ${type}` });
+  function fireDue(): void {
+    const now = Date.now();
+    const dueForwarded = forwardedLedger.takeDue(now);
+    const dueCalls = callLedger.takeDue(now);
+    for (const due of dueForwarded) {
+      const f = forwarded.get(due.side);
+      const type = f?.get(due.reqId)?.type;
+      if (!f?.delete(due.reqId)) continue;
+      send(timeoutError(due.reqId, type ?? "request"));
+    }
+    for (const due of dueCalls) {
+      const pend = pending.get(due.reqId);
+      if (!pend) {
+        own.delete(due.reqId);
+        continue;
+      }
+      pend.settle(timeoutError(due.reqId, pend.type));
+    }
+    scheduleDeadline();
+  }
   const { noteRequest, requestSide, forgetRequest } = sides;
   /**
    * A side owns a session ID only when it was told so by a reply to a request it was sent (or by its own /clear heir): never an
@@ -1885,6 +1926,8 @@ export function createRouter(opts: {
     const entry = reqId ? f?.get(reqId) : undefined;
     if (!reqId || !f || !entry) return;
     f.delete(reqId);
+    forwardedLedger.remove(reqId);
+    scheduleDeadline();
     const bad = (message: string) => send({ type: "error", reqId, code: "bad_side_reply", message });
     if (entry.type !== "tui.attach") return bad("the Side sent an attach result for another request");
     const okShape =
@@ -1934,7 +1977,11 @@ export function createRouter(opts: {
         if (!reqId || !f?.has(reqId)) return;
         kind = f.get(reqId)!.type;
         // A search streams results before its reply.
-        if (!isStreamed(m)) f.delete(reqId);
+        if (!isStreamed(m)) {
+          f.delete(reqId);
+          forwardedLedger.remove(reqId);
+          scheduleDeadline();
+        }
       }
       if (m.type === "reply") {
         if (!(await noteReply(id, m, kind))) return send(conflict(m));
@@ -1963,6 +2010,9 @@ export function createRouter(opts: {
       const c = sides.open(id, (m) => void (tail = tail.then(() => onSide(id, m)).catch((e) => console.error(`side ${id}: ${(e as Error).message}`))), opts.machineTrust === true);
       if (!c) return;
       forwarded.set(id, new Map());
+      forwardedLedger.takeSide(id);
+      callLedger.takeSide(id);
+      scheduleDeadline();
       conns.set(id, c);
       if (sides.attachStarted(id)) void syncSettings(id);
       // Its projects and sessions join the list.
@@ -1970,32 +2020,43 @@ export function createRouter(opts: {
     },
     detach(id) {
       if (!conns.delete(id)) return;
+      const f = forwarded.get(id);
       forwarded.delete(id);
+      // Browser-forwarded requests waiting for this pipe end with side_not_ready (their browser pending settles).
+      if (f) for (const reqId of f.keys()) send({ type: "error", reqId, code: "side_not_ready", message: `${id} stopped` });
+      forwardedLedger.takeSide(id);
       // A call the side can no longer answer ends with side_not_ready (a GET /media waiting for a piece ends).
       for (const [reqId, pend] of pending) if (pend.id === id) pend.settle({ type: "error", reqId, code: "side_not_ready", message: `${id} stopped` });
+      callLedger.takeSide(id);
+      scheduleDeadline();
       send({ type: "sessions.changed" });
     },
   };
 
-  /** A side's answer to `msg`; an error answer when the side is gone. */
-  const sideCall = (id: string, msg: ClientMessage, timeoutMs?: number) =>
+  /** A side's answer to `msg`; an error answer when the side is gone. Explicit `timeoutMs` always wins; `null`/0 keeps the long-path no-timeout behavior. */
+  const sideCall = (id: string, msg: ClientMessage, timeoutMs?: number | null) =>
     new Promise<ServerMessage>((resolve) => {
       const c = conns.get(id);
       if (!c) return resolve({ type: "error", reqId: msg.reqId, code: "side_not_ready", message: `${id} is not running` });
       const reqId = `hub:${nextReq++}`;
-      let timer: ReturnType<typeof setTimeout> | undefined;
       const settle = (m: ServerMessage) => {
-        clearTimeout(timer);
+        callLedger.remove(reqId);
         own.delete(reqId);
         pending.delete(reqId);
+        scheduleDeadline();
         resolve({ ...m, reqId: msg.reqId } as ServerMessage);
       };
       own.set(reqId, settle);
       pending.set(reqId, { id, settle, type: msg.type });
-      if (timeoutMs) timer = setTimeout(() => settle({ type: "error", reqId, code: "side_timeout", message: `${id} did not answer in ${timeoutMs} ms` }), timeoutMs);
+      const policy = sideRequestPolicy(msg.type);
+      const ms = timeoutMs === null ? undefined : timeoutMs !== undefined ? (timeoutMs > 0 ? timeoutMs : undefined) : policy.timeoutMs;
+      if (ms !== undefined) {
+        callLedger.add(reqId, { side: id, deadline: Date.now() + ms, kind: policy.kind });
+        scheduleDeadline();
+      }
       c.send({ ...msg, reqId } as ClientMessage);
     });
-  const call = (id: string, msg: ClientMessage) => (id === LOCAL_SIDE ? opts.localCall(msg) : sideCall(id, msg));
+  const call = (id: string, msg: ClientMessage, timeoutMs?: number | null) => (id === LOCAL_SIDE ? opts.localCall(msg) : sideCall(id, msg, timeoutMs));
 
   /** `databases.*` on a Side (ADR-0048): the Side returns its raw sources/descriptor/Project scope; the Hub allocates/listens the Data endpoint and relays bytes through the Side pipe. */
   async function sideDatabases(id: string, msg: Msg): Promise<void> {
@@ -2055,7 +2116,7 @@ export function createRouter(opts: {
     if (toSide !== LOCAL_SIDE && !sides.has(toSide)) return result("unknown_side", `no such side: ${toSide}`);
     if (toSide !== LOCAL_SIDE && !conns.has(toSide)) return result("side_not_ready", `${sides.list().find((s) => s.id === toSide)?.label ?? toSide} is not running.`);
 
-    const walked = await call(fromId, { type: "machine.walk", side: fromId, path: msg.from, reqId: "" } as ClientMessage);
+    const walked = await call(fromId, { type: "machine.walk", side: fromId, path: msg.from, reqId: "" } as ClientMessage, null);
     if (walked.type !== "reply") return fromServer(walked, "the source Side sent an unusable walk reply");
     const raw = walked.result as Partial<FsWalkResult> | null;
     if (!raw || typeof raw !== "object" || !Array.isArray(raw.entries) || !Number.isSafeInteger(raw.bytes) || (raw.bytes as number) < 0)
@@ -2092,7 +2153,7 @@ export function createRouter(opts: {
     const cleanup = async () => {
       for (const c of [...created].reverse()) {
         try {
-          await call(toSide, { type: "machine.delete", side: toSide, path: c.path, reqId: "" } as ClientMessage);
+          await call(toSide, { type: "machine.delete", side: toSide, path: c.path, reqId: "" } as ClientMessage, null);
         } catch {
           // Best effort: the original failure is what the browser needs.
         }
@@ -2108,7 +2169,7 @@ export function createRouter(opts: {
     for (const e of items) {
       if (e.kind !== "dir") continue;
       const path = targetPath(e.rel);
-      const r = await call(toSide, { type: "machine.create", side: toSide, path, dir: true, reqId: "" } as ClientMessage);
+      const r = await call(toSide, { type: "machine.create", side: toSide, path, dir: true, reqId: "" } as ClientMessage, null);
       if (r.type !== "reply") return failed(r, "the target Side sent an unusable create reply");
       created.push({ path, dir: true });
     }
@@ -2125,7 +2186,7 @@ export function createRouter(opts: {
       for (;;) {
         if (!first && offset >= size) break;
         const length = first ? CHUNK_BYTES : Math.max(1, Math.min(CHUNK_BYTES, size - offset));
-        const read = await call(fromId, { type: "machine.readChunk", side: fromId, path: from, offset, length, reqId: "" } as ClientMessage);
+        const read = await call(fromId, { type: "machine.readChunk", side: fromId, path: from, offset, length, reqId: "" } as ClientMessage, null);
         if (read.type !== "reply") return failed(read, "the source Side sent an unusable chunk reply");
         const chunk = read.result as Partial<FsChunkResult> | null;
         if (!chunk || typeof chunk !== "object" || typeof chunk.data !== "string" || !Number.isSafeInteger(chunk.size) || (chunk.size as number) < 0)
@@ -2146,7 +2207,7 @@ export function createRouter(opts: {
           data: chunk.data,
           ...(first && { mode: e.mode }),
           reqId: "",
-        } as ClientMessage);
+        } as ClientMessage, null);
         if (write.type !== "reply") return failed(write, "the target Side sent an unusable write reply");
         if (!made) {
           created.push({ path: to, dir: false });
@@ -2164,6 +2225,11 @@ export function createRouter(opts: {
     if (!c) return send({ type: "error", reqId: msg.reqId, code: "side_not_ready", message: `${sides.list().find((s) => s.id === id)?.label ?? id} is not running. Start it in Settings › Sides.` });
     const sessionId = typeof (msg as { sessionId?: unknown }).sessionId === "string" ? (msg as { sessionId: string }).sessionId : undefined;
     forwarded.get(id)?.set(msg.reqId, { type: msg.type, ...(sessionId !== undefined && { sessionId }) });
+    const policy = sideRequestPolicy(msg.type);
+    if (policy.timeoutMs !== undefined && typeof msg.reqId === "string" && msg.reqId !== "") {
+      forwardedLedger.add(msg.reqId, { side: id, deadline: Date.now() + policy.timeoutMs, kind: policy.kind });
+      scheduleDeadline();
+    }
     c.send(msg);
   };
   const all = () => [LOCAL_SIDE, ...conns.keys()];
@@ -2416,8 +2482,32 @@ export function createRouter(opts: {
         for (const p of msg.paths as unknown[]) if (sides.pathConflict(p)) return send({ type: "error", reqId: msg.reqId, code: "side_conflict", message: "more than one side has this path" });
         const by = new Map<string, string[]>(all().map((id) => [id, []]));
         for (const p of msg.paths as unknown[]) by.get(sides.pathSide(p) ?? LOCAL_SIDE)?.push(p as string);
-        const answers = await Promise.all([...by].map(([id, paths]) => call(id, { ...msg, paths } as ClientMessage)));
-        const watching = answers.flatMap((a) => (a.type === "reply" ? ((a.result as { watching?: string[] }).watching ?? []) : []));
+        const watchingOf = (a: ServerMessage): string[] => (a.type === "reply" ? ((a.result as { watching?: string[] }).watching ?? []) : []);
+        // Each branch has its own 12s timeout and failures stay isolated: one slow/erroring Side never blocks the others.
+        const branchTimeoutMs = defaultTimeoutMs("fs.watch") ?? READ_TIMEOUT_MS;
+        const ask = async (id: string, paths: string[]): Promise<string[]> => {
+          if (id === LOCAL_SIDE) {
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            try {
+              const timeout = new Promise<ServerMessage>((_, reject) => {
+                timer = setTimeout(() => reject(new Error("timed out")), branchTimeoutMs);
+                timer.unref?.();
+              });
+              const answer = await Promise.race([opts.localCall({ ...msg, paths } as ClientMessage), timeout]);
+              return watchingOf(answer);
+            } catch {
+              return [];
+            } finally {
+              if (timer !== undefined) clearTimeout(timer);
+            }
+          }
+          try {
+            return watchingOf(await sideCall(id, { ...msg, paths } as ClientMessage, branchTimeoutMs));
+          } catch {
+            return [];
+          }
+        };
+        const watching = (await Promise.all([...by].map(([id, paths]) => ask(id, paths)))).flat();
         return send({ type: "reply", reqId: msg.reqId, result: { watching } });
       }
     }
@@ -2527,11 +2617,16 @@ export function createRouter(opts: {
     handle,
     close() {
       sides.removeRouter(router);
+      for (const f of forwarded.values()) for (const reqId of f.keys()) send({ type: "error", reqId, code: "side_not_ready", message: "connection closed" });
+      forwarded.clear();
+      forwardedLedger.clear();
       // Calls waiting for a side end now (not after their timeout).
       for (const [reqId, pend] of pending) pend.settle({ type: "error", reqId, code: "side_not_ready", message: "connection closed" });
+      callLedger.clear();
       conns.forEach((c) => c.close());
       conns.clear();
       own.clear();
+      scheduleDeadline();
     },
   };
 }

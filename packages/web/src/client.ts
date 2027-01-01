@@ -36,6 +36,8 @@ const PROBE_TIMEOUT_MS = 1_000;
 const DRAIN_BUDGET_MS = 8;
 /** How long after the socket opened to wait for `daemon_hello` before onOpen runs without it. */
 const HELLO_WAIT_MS = 1_000;
+/** File-change notifications burst when a tool touches many files; one coalesced dispatch per window is enough. */
+const FS_CHANGED_WINDOW_MS = 100;
 export type DaemonHello = Extract<ServerMessage, { type: "daemon_hello" }> extends infer H ? Omit<H & object, "type"> : never;
 
 export const backoffMs = (attempt: number) => Math.min(10_000, 500 * 2 ** attempt);
@@ -73,6 +75,8 @@ export function connect(opts: {
   /** Test seams of the batched apply: the clock of the 8 ms drain budget, and the stall log the counters go to. */
   now?: () => number;
   stall?: Pick<typeof stallLog, "message" | "lag30">;
+  /** Test seam: the `fs.changed` frame coalescing window (default 100 ms). */
+  fsChangedWindowMs?: number;
 }) {
   const url = opts.url ?? `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
   const fsListeners = new Set<(m: FsChanged) => void>();
@@ -110,6 +114,21 @@ export function connect(opts: {
     console.warn("agent-deck: socket down:", lastDrop);
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** `fs.changed` frames waiting for the end of the current 100 ms window, deduped by source Side + path. */
+  const pendingFsChanged = new Map<string, FsChanged>();
+  let fsChangedTimer: ReturnType<typeof setTimeout> | undefined;
+  const flushFsChanged = () => {
+    fsChangedTimer = undefined;
+    if (pendingFsChanged.size === 0) return;
+    const batch = [...pendingFsChanged.values()];
+    pendingFsChanged.clear();
+    for (const m of batch) for (const l of fsListeners) guard("fs.changed handler", () => l(m));
+  };
+  const queueFsChanged = (m: FsChanged) => {
+    if (fsListeners.size === 0) return;
+    pendingFsChanged.set(`${m.side ?? ""}\u0000${m.path}`, m);
+    if (fsChangedTimer === undefined) fsChangedTimer = setTimeout(flushFsChanged, opts.fsChangedWindowMs ?? FS_CHANGED_WINDOW_MS);
+  };
   /** Fires onOpen for the current socket (once); undefined when the socket is down. */
   let announce: ((hello?: DaemonHello) => void) | undefined;
   let helloTimer: ReturnType<typeof setTimeout> | undefined;
@@ -164,7 +183,7 @@ export function connect(opts: {
   /** Applies one message that is not an event. True when it settled a request (its continuation must run before later messages). */
   function dispatch(m: ServerMessage): boolean {
     if (m.type === "daemon_hello") return announce?.({ daemonId: m.daemonId, logEpoch: m.logEpoch }), false;
-    if (m.type === "fs.changed") return fsListeners.forEach((l) => l(m)), false;
+    if (m.type === "fs.changed") return queueFsChanged(m), false;
     if (m.type === "terminal.output" || m.type === "terminal.exit" || m.type === "terminal.geometry") return terminalListeners.forEach((l) => l(m)), false;
     if (m.type === "tui.state" || m.type === "permission" || m.type === "permission.resolved" || m.type === "transcript.changed") return tuiListeners.forEach((l) => l(m)), false;
     if (m.type === "workflow.runs") return workflowRunsListeners.forEach((l) => l(m)), false;
@@ -399,6 +418,9 @@ export function connect(opts: {
     close() {
       closed = true;
       clearTimeout(timer);
+      clearTimeout(fsChangedTimer);
+      fsChangedTimer = undefined;
+      pendingFsChanged.clear();
       stopWakeEvents();
       channel?.port1.close();
       ws?.close();
