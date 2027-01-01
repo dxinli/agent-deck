@@ -1859,6 +1859,8 @@ export function createRouter(opts: {
   const deniedSessions = new Map<string, Set<string>>();
   /** Terminal IDs a Side's create/list replies named under a cwd, to reconcile only an unambiguously absent terminal. */
   const terminalCwd = new Map<string, Map<string, string>>();
+  /** Connection generation per Side: a claim that started before a reconnect must not write ownership into the new pipe. */
+  const sideGenerations = new Map<string, number>();
   /** Deadlines of timed browser-forwarded requests and hub-originated sideCall requests (ADR-0054 D6). */
   const forwardedLedger = createSideRequestLedger();
   const callLedger = createSideRequestLedger();
@@ -1909,12 +1911,14 @@ export function createRouter(opts: {
     const owner = sides.sessionSide.get(sessionId);
     if (owner) return owner === side;
     if (sides.contested.has(sessionId)) return false;
+    const generation = sideGenerations.get(side);
+    const stillConnected = () => conns.has(side) && sideGenerations.get(side) === generation;
     if (await isLocal(sessionId)) {
-      if (conns.has(side)) sides.clash(side, sessionId);
+      if (stillConnected()) sides.clash(side, sessionId);
       return false;
     }
-    // The side may have exited while the local check ran: never leave a stale ownership for a gone pipe.
-    if (!conns.has(side)) return false;
+    // The side may have exited or reconnected while the local check ran: never leave a stale ownership for a gone pipe.
+    if (!stillConnected()) return false;
     // Another claim may have won while the local check ran.
     const now = sides.sessionSide.get(sessionId);
     if (now) return now === side;
@@ -2031,9 +2035,10 @@ export function createRouter(opts: {
     const key = claimKey(side, sessionId);
     const existing = claims.get(key);
     if (existing) return existing;
+    const generation = sideGenerations.get(side);
     const claim = claimSession(side, sessionId)
       .then((ok) => {
-        if (!conns.has(side)) return ok;
+        if (!conns.has(side) || sideGenerations.get(side) !== generation) return ok;
         if (ok) pumpStage(side, tuiTerminalId(sessionId));
         else {
           if (!sides.sessionSide.has(sessionId) && !sides.contested.has(sessionId)) denySession(side, sessionId);
@@ -2281,11 +2286,12 @@ export function createRouter(opts: {
     if (!okShape || (entry.sessionId !== undefined && entry.sessionId !== m.sessionId)) return bad("the Side sent an unusable attach reply");
     if (!(await claimShared(id, m.sessionId))) {
       settleAttachBarrier(id, m.sessionId, reqId, false);
+      if (!conns.has(id)) return send({ type: "error", reqId, code: "side_not_ready", message: `${id} is not running` });
       return send(conflict(m));
     }
     if (!conns.has(id)) {
       settleAttachBarrier(id, m.sessionId, reqId, false);
-      return;
+      return send({ type: "error", reqId, code: "side_not_ready", message: `${id} is not running` });
     }
     send({ ...m, side: id });
     settleAttachBarrier(id, m.sessionId, reqId, true);
@@ -2380,6 +2386,7 @@ export function createRouter(opts: {
   const router: Router = {
     attach(id) {
       if (conns.has(id)) return;
+      sideGenerations.set(id, (sideGenerations.get(id) ?? 0) + 1);
       // Messages of one side are handled in order on the tail; terminal frames take the synchronous fast path and
       // attach results their per-terminal chain so neither waits on another session's slow ownership claim.
       let tail: Promise<unknown> = Promise.resolve();
@@ -2416,6 +2423,7 @@ export function createRouter(opts: {
     },
     detach(id) {
       if (!conns.delete(id)) return;
+      sideGenerations.set(id, (sideGenerations.get(id) ?? 0) + 1);
       const f = forwarded.get(id);
       forwarded.delete(id);
       // Browser-forwarded requests waiting for this pipe end with side_not_ready (their browser pending settles).
@@ -3040,6 +3048,7 @@ export function createRouter(opts: {
       attachTails.clear();
       deniedSessions.clear();
       terminalCwd.clear();
+      sideGenerations.clear();
       scheduleDeadline();
     },
   };
