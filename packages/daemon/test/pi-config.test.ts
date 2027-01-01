@@ -1,12 +1,13 @@
 // @module-tag user-visible
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SkillRow } from "@agent-deck/protocol";
 import { ConfigError } from "../src/config.ts";
 import type { McpListResult } from "@agent-deck/protocol";
 import { createPiConfig, type PiRunner } from "../src/pi-config.ts";
+import { piAgentDir } from "../src/pi-bin.ts";
 import type { PiLoginHandle, PiLoginRunner } from "../src/pi-login.ts";
 
 const dirs: string[] = [];
@@ -86,6 +87,15 @@ const fakeLogin = () => {
   };
   return { handles, runner };
 };
+
+describe("Pi agent directory", () => {
+  it("falls back to the OS home directory when HOME is missing or empty", () => {
+    expect(piAgentDir({})).toBe(join(homedir(), ".pi", "agent"));
+    expect(piAgentDir({ HOME: "" })).toBe(join(homedir(), ".pi", "agent"));
+    expect(piAgentDir({ HOME: "/tmp/pi-home" })).toBe(join("/tmp/pi-home", ".pi", "agent"));
+    expect(piAgentDir({ HOME: "/tmp/pi-home", PI_CODING_AGENT_DIR: " /tmp/pi-agent " })).toBe("/tmp/pi-agent");
+  });
+});
 
 describe("Pi config: MCP", () => {
   it("lists Pi MCP servers with scope, status, tools and config from mcp.json", async () => {
