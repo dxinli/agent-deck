@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // Ported from packages/web/src/changes-panel.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 import { WithContext, act, constant, createElement, createRoot, h, settle, squash } from "@/lib/test-root.svelte.ts";
-import type { GitDiff, GitOperation, GitStatus, Part } from "@agent-deck/protocol";
+import type { GitDiff, GitOperation, GitStatus } from "@agent-deck/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openSelect as openSelectTrigger, pickItem } from "@/chrome/settings-test-utils.svelte.ts";
 import PaneTabs from "@/shell/pane-tabs.svelte";
@@ -13,7 +13,6 @@ import type { connect } from "@web/client.ts";
 import { loadDiffMode, saveDiffMode, sessionDiffChoice } from "@web/diff-mode.ts";
 import { forgetRemoteOps, runRemoteOp } from "@web/git-remote-ops.ts";
 import { resetPageForTests, setRecommendationHost } from "@web/recommendations.ts";
-import { applyEvent, emptySession, type SessionView } from "@web/store.ts";
 
 // The diff library renders in a worker; the stub keeps the last options so a test can see them and finish the render.
 const diff = vi.hoisted(() => ({ options: undefined as undefined | { enableLineSelection?: boolean; onLineSelected?: (r: unknown) => void; theme?: { light: string; dark: string }; disableFileHeader?: boolean; onPostRender?: (...a: unknown[]) => void }, onFiles: undefined as undefined | ((p: never) => void) }));
@@ -69,18 +68,6 @@ window.matchMedia = ((query: string) => ({
   addEventListener() {},
   removeEventListener() {},
 })) as never;
-
-const edit = (id: string, file_path: string, old_string: string, new_string: string): Part => ({
-  type: "tool_call",
-  id,
-  toolUseId: id,
-  tool: "Edit",
-  input: { file_path, old_string, new_string },
-  status: "done",
-});
-const original = (id: string, text: string): Part => ({ type: "tool_result", id: `${id}:result`, toolUseId: id, output: "ok", isError: false, original: text });
-const view = (parts: Part[]): SessionView =>
-  parts.reduce((s, part, i) => applyEvent(s, { type: "event", sessionId: "s1", seq: i + 1, part }), emptySession());
 
 const el = document.createElement("div");
 document.body.append(el);
@@ -142,13 +129,12 @@ const flush = () => act(async () => void (await new Promise((r) => setTimeout(r,
 const rows = () => [...el.querySelectorAll("[data-testid=changed-file]")].map((b) => b.getAttribute("aria-label"));
 
 it("below md: an accordion of the files (icon, folder/name, kind, stats), each diff unified under its row; Expand all / Collapse all; no filter, no ←/→", async () => {
+  saveDiffMode("uncommitted");
   narrow = true;
   localStorage.setItem("agent-deck.diffStyle", "split");
-  const write = (id: string, file_path: string): Part => ({ type: "tool_call", id, toolUseId: id, tool: "Write", input: { file_path, content: "n\n" }, status: "done" });
-  const created: Part = { type: "tool_result", id: "w1:result", toolUseId: "w1", output: "ok", isError: false, original: null };
-  const client = fakeClient({ "/p/src/u.js": "n\n", "/p/README.md": "a = 2\n" });
-  const parts = [write("w1", "/p/src/u.js"), created, edit("e1", "/p/README.md", "a = 1", "a = 2")];
-  root.render(ChangesPanel, { client: client, view: view(parts), cwd: "/p", onOpen: () => {} }); await settle();
+  const git = { status: REPO, diff: D([{ status: "M", path: "README.md", added: 1, removed: 1 }, { status: "A", path: "src/u.js", added: 1, removed: 0 }]), at: { [`${BASE}:README.md`]: "a = 1\n" } };
+  const client = fakeClient({ "/p/src/u.js": "n\n", "/p/README.md": "a = 2\n" }, git);
+  root.render(ChangesPanel, { client: client, cwd: "/p", onOpen: () => {} }); await settle();
   await flush();
   const buttons = () => [...el.querySelectorAll<HTMLButtonElement>("[data-testid=changed-file]")];
   expect(buttons().map((b) => squash(b.textContent))).toEqual(["README.md+1-1", "src/u.jsAdded+1-0"]);
@@ -176,9 +162,14 @@ it("below md: an accordion of the files (icon, folder/name, kind, stats), each d
 });
 
 it("wide: a folder tree like OpenCode's review sidebar (folders first, file-type icons; A/D, M only in the diff header); a folder collapses", async () => {
-  const client = fakeClient({ "/p/src/a.ts": "a = 2\n", "/p/src/lib/b.ts": "b = 2\n", "/p/README.md": "r = 2\n" });
-  const parts = [edit("e1", "/p/README.md", "r = 1", "r = 2"), edit("e2", "/p/src/lib/b.ts", "b = 1", "b = 2"), edit("e3", "/p/src/a.ts", "a = 1", "a = 2")];
-  root.render(ChangesPanel, { client: client, view: view(parts), cwd: "/p", onOpen: () => {} }); await settle();
+  saveDiffMode("branch");
+  const git = {
+    status: REPO,
+    diff: D([{ status: "M", path: "README.md", added: 1, removed: 1 }, { status: "M", path: "src/lib/b.ts", added: 1, removed: 1 }, { status: "M", path: "src/a.ts", added: 1, removed: 1 }]),
+    at: { [`${BASE}:README.md`]: "r = 1\n", [`${BASE}:src/lib/b.ts`]: "b = 1\n", [`${BASE}:src/a.ts`]: "a = 1\n" },
+  };
+  const client = fakeClient({ "/p/src/a.ts": "a = 2\n", "/p/src/lib/b.ts": "b = 2\n", "/p/README.md": "r = 2\n" }, git);
+  root.render(ChangesPanel, { client: client, cwd: "/p", onOpen: () => {} }); await settle();
   await flush();
   const tree = () => [...el.querySelectorAll("ul[aria-label='Changed files'] button")].map((b) => `${b.getAttribute("style")}|${squash(b.textContent)}`);
   expect(tree()).toEqual(["padding-left: 8px;|src", "padding-left: 24px;|lib", "padding-left: 40px;|b.ts", "padding-left: 24px;|a.ts", "padding-left: 8px;|README.md"]);
@@ -195,7 +186,6 @@ it.each([
     name: "wide list view",
     narrow: false,
     files: { "C:\\p\\a\\b\\c\\x.ts": "x = 2\n", "C:\\p\\a\\b\\c\\d\\y.ts": "y = 2\n", "C:\\p\\z.md": "z = 2\n" },
-    parts: () => [edit("e1", "C:\\p\\z.md", "z = 1", "z = 2"), edit("e2", "C:\\p\\a\\b\\c\\d\\y.ts", "y = 1", "y = 2"), edit("e3", "C:\\p\\a\\b\\c\\x.ts", "x = 1", "x = 2")],
     selector: "ul[aria-label='Changed files'] button",
     expected: ["a/b/c/d/y.ts", "a/b/c/x.ts", "z.md"],
   },
@@ -203,23 +193,26 @@ it.each([
     name: "below md accordion",
     narrow: true,
     files: { "C:\\p\\a\\b\\c\\x.ts": "x = 2\n" },
-    parts: () => [edit("e1", "C:\\p\\a\\b\\c\\x.ts", "x = 1", "x = 2")],
     selector: "[data-testid=changed-file]",
     expected: ["a/b/c/x.ts+1-1"],
   },
-])("$name: a Windows project joins every directory with / (no mixed separators)", async ({ narrow: isNarrow, files, parts, selector, expected }) => {
+])("$name: a Windows project joins every directory with / (no mixed separators)", async ({ narrow: isNarrow, files, selector, expected }) => {
   if (isNarrow) narrow = true;
   else localStorage.setItem("agent-deck.changesListView", "list");
-  const client = fakeClient(files as Record<string, string>);
-  root.render(ChangesPanel, { client: client, view: view(parts()), cwd: "C:\\p", onOpen: () => {} }); await settle();
+  saveDiffMode("uncommitted");
+  const diffFiles = Object.keys(files).map((path) => ({ status: "M" as const, path: path.slice(5).replace(/\\/g, "/"), added: 1, removed: 1 }));
+  const git = { status: REPO, diff: D(diffFiles), at: Object.fromEntries(diffFiles.map((f) => [`${BASE}:${f.path}`, "old\n"])) };
+  const client = fakeClient(files as Record<string, string>, git);
+  root.render(ChangesPanel, { client: client, cwd: "C:\\p", onOpen: () => {} }); await settle();
   await flush();
   expect([...el.querySelectorAll(selector)].map((b) => squash(b.textContent))).toEqual(expected);
 });
 
 it("leaves ← / → alone while the file list is not on screen (side panel closed, new-session tab: display none)", async () => {
-  const client = fakeClient({ "/p/a.ts": "a = 2\n", "/p/b.ts": "b = 2\n" });
-  const parts = [edit("e1", "/p/a.ts", "a = 1", "a = 2"), edit("e2", "/p/b.ts", "b = 1", "b = 2")];
-  root.render(ChangesPanel, { client: client, view: view(parts), cwd: "/p", onOpen: () => {} }); await settle();
+  saveDiffMode("uncommitted");
+  const git = { status: REPO, diff: D([{ status: "M", path: "a.ts", added: 1, removed: 1 }, { status: "M", path: "b.ts", added: 1, removed: 1 }]), at: { [`${BASE}:a.ts`]: "a = 1\n", [`${BASE}:b.ts`]: "b = 1\n" } };
+  const client = fakeClient({ "/p/a.ts": "a = 2\n", "/p/b.ts": "b = 2\n" }, git);
+  root.render(ChangesPanel, { client: client, cwd: "/p", onOpen: () => {} }); await settle();
   await flush();
   // jsdom has no layout: stub what a browser answers for an element under display: none.
   const visible = vi.fn(() => false);
@@ -234,8 +227,10 @@ it("leaves ← / → alone while the file list is not on screen (side panel clos
   delete (HTMLElement.prototype as { checkVisibility?: unknown }).checkVisibility;
 });
 
-it("the header total is left out when no file has stats (one deleted file with an unknown before)", async () => {
-  root.render(ChangesPanel, { client: fakeClient({}), view: view([edit("e1", "/p/gone.ts", "x", "y")]), cwd: "/p", onOpen: () => {} }); await settle();
+it("the header total is left out when no file has stats (one deleted file whose before side failed)", async () => {
+  saveDiffMode("uncommitted");
+  const git = { status: REPO, diff: D([{ status: "D", path: "gone.ts" }]) };
+  root.render(ChangesPanel, { client: fakeClient({}, git), cwd: "/p", onOpen: () => {} }); await settle();
   await flush();
   expect(squash(el.querySelector("[data-testid=changes-panel] > div")!.textContent)).toMatch(/1file1\/1/);
   expect(el.querySelectorAll("[data-testid=change-stats]")).toHaveLength(0);
@@ -287,25 +282,21 @@ it("GH-512 PaneTabs overflows into the more menu at phone width; the selected ta
 });
 
 it("each file has one header: path relative to cwd, +N -N, Open in editor; the library's own file header is off", async () => {
-  const client = fakeClient({ "/p/src/a.ts": "a = 2\nb\n" });
-  root.render(ChangesPanel, { client: client, view: view([edit("e1", "/p/src/a.ts", "a = 1", "a = 2"), original("e1", "a = 1\nb\n")]), cwd: "/p", onOpen: () => {} }); await settle();
+  saveDiffMode("uncommitted");
+  const git = { status: REPO, diff: D([{ status: "M", path: "src/a.ts", added: 1, removed: 1 }]), at: { [`${BASE}:src/a.ts`]: "a = 1\nb\n" } };
+  const client = fakeClient({ "/p/src/a.ts": "a = 2\nb\n" }, git);
+  root.render(ChangesPanel, { client: client, cwd: "/p", onOpen: () => {} }); await settle();
   await flush();
   const header = el.querySelector("[data-testid=file-diff-header]")!;
   expect(squash(header.textContent)).toBe("Msrc/a.ts+1-1Openineditor");
   expect(diff.options!.disableFileHeader).toBe(true);
 });
 
-it("a file outside the session cwd has no Open in editor (the files pane shows only tabs inside cwd); the header keeps the absolute path", async () => {
-  const client = fakeClient({ "/q/b.ts": "b = 2\n" });
-  root.render(ChangesPanel, { client: client, view: view([edit("e1", "/q/b.ts", "b = 1", "b = 2"), original("e1", "b = 1\n")]), cwd: "/p", onOpen: () => {} }); await settle();
-  await flush();
-  expect(el.querySelector("[data-testid=open-in-editor]")).toBeNull();
-  expect(squash(el.querySelector("[data-testid=file-diff-header]")!.textContent)).toBe("M/q/b.ts+1-1");
-});
-
 it("shows Loading until the first diff is drawn", async () => {
-  const client = fakeClient({ "/p/a.ts": "a = 2\n" });
-  root.render(ChangesPanel, { client: client, view: view([edit("e1", "/p/a.ts", "a = 1", "a = 2"), original("e1", "a = 1\n")]), cwd: "/p", onOpen: () => {} }); await settle();
+  saveDiffMode("uncommitted");
+  const git = { status: REPO, diff: D([{ status: "M", path: "a.ts", added: 1, removed: 1 }]), at: { [`${BASE}:a.ts`]: "a = 1\n" } };
+  const client = fakeClient({ "/p/a.ts": "a = 2\n" }, git);
+  root.render(ChangesPanel, { client: client, cwd: "/p", onOpen: () => {} }); await settle();
   expect(el.querySelector("[data-testid=diff-loading]")).not.toBeNull(); // file not read yet
   await flush();
   expect(el.querySelector("[data-testid=diff-loading]")).not.toBeNull(); // read, highlighter still loading
@@ -314,68 +305,25 @@ it("shows Loading until the first diff is drawn", async () => {
 });
 
 it("badges each file A (created), D (deleted) or M, like OpenCode's file list", async () => {
-  const write = (id: string, file_path: string): Part => ({ type: "tool_call", id, toolUseId: id, tool: "Write", input: { file_path, content: "n\n" }, status: "done" });
-  const created: Part = { type: "tool_result", id: "w1:result", toolUseId: "w1", output: "ok", isError: false, original: null };
-  const client = fakeClient({ "/p/new.ts": "n\n", "/p/a.ts": "a = 2\n" });
-  const parts = [write("w1", "/p/new.ts"), created, edit("e1", "/p/a.ts", "a = 1", "a = 2"), edit("e2", "/p/gone.ts", "x", "y"), original("e2", "x\n")];
-  root.render(ChangesPanel, { client: client, view: view(parts), cwd: "/p", onOpen: () => {} }); await settle();
+  saveDiffMode("uncommitted");
+  const git = {
+    status: REPO,
+    diff: D([{ status: "M", path: "a.ts", added: 1, removed: 1 }, { status: "D", path: "gone.ts", added: 0, removed: 1 }, { status: "A", path: "new.ts", added: 1, removed: 0 }]),
+    at: { [`${BASE}:a.ts`]: "a = 1\n", [`${BASE}:gone.ts`]: "x\n" },
+  };
+  const client = fakeClient({ "/p/new.ts": "n\n", "/p/a.ts": "a = 2\n" }, git);
+  root.render(ChangesPanel, { client: client, cwd: "/p", onOpen: () => {} }); await settle();
   await flush();
   expect(rows()).toEqual(["Modified a.ts, +1 -1", "Deleted gone.ts, +0 -1", "Added new.ts, +1 -0"]);
   // The tree marks A and D; the M of the selected file is in its diff header.
   expect([...el.querySelectorAll("[data-testid=changed-file] [data-testid=change-badge]")].map((b) => b.getAttribute("title"))).toEqual(["Deleted", "Added"]);
 });
 
-it("without a known before, says so without blaming a restored session (a live rewind lands here too) and shows each edit", async () => {
-  const client = fakeClient({ "/p/a.ts": "y y\n" });
-  root.render(ChangesPanel, { client: client, view: view([edit("e1", "/p/a.ts", "x", "y")]), cwd: "/p", onOpen: () => {} }); await settle();
-  await flush();
-  expect(el.querySelector("[data-testid=file-diff]")!.textContent).toContain("The file before this session is unknown: each edit is shown.");
-  expect(diff.options!.disableFileHeader).toBe(true);
-});
-
-it("badges an existing empty file M (original \"\"), not A", async () => {
-  const client = fakeClient({ "/p/e.ts": "x\n" });
-  root.render(ChangesPanel, { client: client, view: view([edit("e1", "/p/e.ts", "", "x\n"), original("e1", "")]), cwd: "/p", onOpen: () => {} }); await settle();
-  await flush();
-  expect(rows()).toEqual(["Modified e.ts, +1 -0"]);
-});
-
-it("says a file with zero net change has no changes instead of an empty diff", async () => {
-  const client = fakeClient({ "/p/a.ts": "a\n" });
-  const parts = [edit("e1", "/p/a.ts", "a", "b"), original("e1", "a\n"), edit("e2", "/p/a.ts", "b", "a")];
-  root.render(ChangesPanel, { client: client, view: view(parts), cwd: "/p", onOpen: () => {} }); await settle();
-  await flush();
-  const body = el.querySelector("[data-testid=file-diff]")!;
-  expect(body.textContent).toContain("No changes against the file before this session.");
-  expect(body.querySelector("[data-testid=pierre-diff]")).toBeNull();
-  expect(body.querySelector("[data-testid=diff-loading]")).toBeNull();
-});
-
-const write = (id: string, file_path: string): Part => ({ type: "tool_call", id, toolUseId: id, tool: "Write", input: { file_path, content: "n\n" }, status: "done" });
-const writeResult = (id: string, extra: object): Part => ({ type: "tool_result", id: `${id}:result`, toolUseId: id, output: "File created successfully at: x", isError: false, ...extra });
-
-it("hides a file the session created and deleted again (live original null, or a restored created Write)", async () => {
-  const client = fakeClient({ "/p/a.ts": "a = 2\n" });
-  const parts = [write("w1", "/p/tmp1.ts"), writeResult("w1", { original: null }), write("w2", "/p/tmp2.ts"), writeResult("w2", {}), edit("e1", "/p/a.ts", "a = 1", "a = 2")];
-  root.render(ChangesPanel, { client: client, view: view(parts), cwd: "/p", onOpen: () => {} }); await settle();
-  await flush();
-  expect(rows()).toEqual(["Modified a.ts, +1 -1"]);
-  expect(el.textContent).toContain("1 file");
-});
-
-it("a deleted file without a known before (restored transcript) shows the D badge without per-call stats", async () => {
-  const client = fakeClient({});
-  root.render(ChangesPanel, { client: client, view: view([edit("e1", "/p/gone.ts", "x", "y")]), cwd: "/p", onOpen: () => {} }); await settle();
-  await flush();
-  expect(rows()).toEqual(["Deleted gone.ts"]);
-  expect(el.querySelector("[data-testid=changed-file]")!.getAttribute("aria-label")).toBe("Deleted gone.ts");
-  expect(el.querySelector("[data-testid=file-diff]")!.textContent).toContain("each edit is shown");
-});
-
 it("filters the file list by path, like OpenCode's Filter files", async () => {
-  const client = fakeClient({ "/p/src/a.ts": "a = 2\n", "/p/b.ts": "x = 9\n" });
-  const parts = [edit("e1", "/p/src/a.ts", "a = 1", "a = 2"), edit("e2", "/p/b.ts", "x = 1", "x = 9")];
-  root.render(ChangesPanel, { client: client, view: view(parts), cwd: "/p", onOpen: () => {} }); await settle();
+  saveDiffMode("uncommitted");
+  const git = { status: REPO, diff: D([{ status: "M", path: "src/a.ts", added: 1, removed: 1 }, { status: "M", path: "b.ts", added: 1, removed: 1 }]), at: { [`${BASE}:src/a.ts`]: "a = 1\n", [`${BASE}:b.ts`]: "x = 1\n" } };
+  const client = fakeClient({ "/p/src/a.ts": "a = 2\n", "/p/b.ts": "x = 9\n" }, git);
+  root.render(ChangesPanel, { client: client, cwd: "/p", onOpen: () => {} }); await settle();
   await flush();
   await act(async () => {
     el.querySelector<HTMLElement>("[data-testid='changes-filter-toggle']")!.click();
@@ -393,13 +341,16 @@ it("filters the file list by path, like OpenCode's Filter files", async () => {
   expect(el.textContent).toContain("No files match");
 });
 
-it("reports the listed file count to the pane tab (a created and deleted file is not counted); hidden it renders nothing and leaves the arrow keys alone", async () => {
-  const client = fakeClient({ "/p/a.ts": "a = 2\n", "/p/b.ts": "b = 2\n" });
+it("reports the listed file count to the pane tab; hidden it renders nothing and leaves the arrow keys alone", async () => {
+  saveDiffMode("uncommitted");
+  const git = { status: REPO, diff: D([{ status: "M", path: "a.ts", added: 1, removed: 1 }, { status: "M", path: "b.ts", added: 1, removed: 1 }]), at: { [`${BASE}:a.ts`]: "a = 1\n", [`${BASE}:b.ts`]: "b = 1\n" } };
+  const client = fakeClient({ "/p/a.ts": "a = 2\n", "/p/b.ts": "b = 2\n" }, git);
   const onCount = vi.fn();
-  const parts = [write("w1", "/p/tmp.ts"), writeResult("w1", { original: null }), edit("e1", "/p/a.ts", "a = 1", "a = 2"), edit("e2", "/p/b.ts", "b = 1", "b = 2")];
-  root.render(ChangesPanel, { client: client, view: view(parts), cwd: "/p", onOpen: () => {}, hidden: true, onCount: onCount }); await settle();
+  root.render(ChangesPanel, { client: client, cwd: "/p", onOpen: () => {}, onCount: onCount }); await settle();
   await flush();
   expect(onCount).toHaveBeenLastCalledWith(2);
+  root.render(null); await settle();
+  root.render(ChangesPanel, { client: client, cwd: "/p", onOpen: () => {}, hidden: true }); await settle();
   expect(el.querySelector("[data-testid=changes-panel]")).toBeNull();
   const key = new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true });
   document.body.dispatchEvent(key); await settle();
@@ -407,14 +358,20 @@ it("reports the listed file count to the pane tab (a created and deleted file is
 });
 
 it("a changed file that is binary, too large or not UTF-8 shows its state, not a raw error", async () => {
+  saveDiffMode("uncommitted");
   const states: Record<string, [string, number]> = { "/p/a.png": ["binary", 2048], "/p/big.log": ["too_large", 5 * 1024 ** 2], "/p/u16.txt": ["not_utf8", 10] };
-  const client = fakeClient({});
-  (client.request as unknown as ReturnType<typeof vi.fn>).mockImplementation((async (m: { path: string }) => {
+  const git = { status: REPO, diff: D([{ status: "M", path: "a.png", added: 1, removed: 1 }, { status: "M", path: "big.log", added: 1, removed: 1 }, { status: "M", path: "u16.txt", added: 1, removed: 1 }]), at: { [`${BASE}:a.png`]: "a = 1\n", [`${BASE}:big.log`]: "a = 1\n", [`${BASE}:u16.txt`]: "a = 1\n" } };
+  const client = fakeClient({}, git);
+  (client.request as unknown as ReturnType<typeof vi.fn>).mockImplementation((async (m: { type: string; path: string }) => {
+    if (m.type === "git.status") return { status: REPO };
+    if (m.type === "git.diff") return { diff: git.diff };
+    if (m.type === "git.operation") return { operation: null };
+    if (m.type === "git.log") return { log: { commits: [], more: false, branches: [] } };
+    if (m.type === "git.fileAt") return { content: "a = 1\n" };
     const [code, size] = states[m.path]!;
     throw Object.assign(new Error(`${code} file: ${m.path}`), { code, size });
   }) as never);
-  const parts = Object.keys(states).map((p, i) => edit(`e${i}`, p, "a", "b"));
-  root.render(ChangesPanel, { client: client, view: view(parts), cwd: "/p", onOpen: () => {} }); await settle();
+  root.render(ChangesPanel, { client: client, cwd: "/p", onOpen: () => {} }); await settle();
   await flush();
   for (const [path, text] of [["/p/a.png", "Binary file, not shown (2 KB)"], ["/p/big.log", "File too large to show (5 MB)"], ["/p/u16.txt", "File is not UTF-8 text, not shown (10 B)"]]) {
     await (el.querySelector<HTMLButtonElement>(`[data-testid=changed-file][aria-label*="${path.slice(3)}"]`)!.click(), undefined); await settle();
@@ -423,45 +380,32 @@ it("a changed file that is binary, too large or not UTF-8 shows its state, not a
   expect(el.textContent).not.toMatch(/too_large|not_utf8|binary file:/);
 });
 
-it("a file that was binary, too large or not UTF-8 before the session shows its state on the before side, not garbled text", async () => {
-  const garbled = "PK\u0003\u0004\0\0��\u0014\0";
-  const files: Record<string, string> = { "/p/a.zip": "now text\n", "/p/photo.jpg": "now text\n", "/p/u16.txt": "now text\n", "/p/big.log": "now text\n" };
-  const before: Record<string, string> = { "/p/a.zip": garbled, "/p/photo.jpg": "����\0\u0010JFIF\0", "/p/u16.txt": "��a\0b\0", "/p/big.log": "x".repeat(2 * 1024 ** 2 + 1) };
-  const parts = Object.keys(files).flatMap((p, i) => [edit(`e${i}`, p, "a", "b"), original(`e${i}`, before[p]!)]);
-  root.render(ChangesPanel, { client: fakeClient(files), view: view(parts), cwd: "/p", onOpen: () => {} }); await settle();
-  await flush();
-  for (const [path, text] of [["/p/a.zip", "Binary file, not shown"], ["/p/photo.jpg", "Binary file, not shown"], ["/p/u16.txt", "File is not UTF-8 text, not shown"], ["/p/big.log", "File too large to show"]]) {
-    await (el.querySelector<HTMLButtonElement>(`[data-testid=changed-file][aria-label*="${path.slice(3)}"]`)!.click(), undefined); await settle();
-    expect(el.querySelector("[data-testid=file-diff]")!.textContent).toContain(text);
-    expect(el.querySelector("[data-testid=pierre-diff]")).toBeNull();
-  }
-});
-
-it("a deleted file whose before side failed (binary) shows kind D, not M", async () => {
-  const client = fakeClient({});
-  // File was binary before, now deleted (read throws not_found)
-  const parts = [edit("e1", "/p/binary.bin", "a", "b"), original("e1", "\0\u0001\u0002")];
-  root.render(ChangesPanel, { client: client, view: view(parts), cwd: "/p", onOpen: () => {} }); await settle();
+it("a deleted file whose before side failed shows kind D, not M", async () => {
+  saveDiffMode("uncommitted");
+  const git = { status: REPO, diff: D([{ status: "D", path: "binary.bin" }]) };
+  const client = fakeClient({}, git);
+  root.render(ChangesPanel, { client: client, cwd: "/p", onOpen: () => {} }); await settle();
   await flush();
   expect(rows()).toEqual(["Deleted binary.bin"]);
 });
 
 it("no line stats on a row whose before or after side failed", async () => {
-  const garbled = "PK\u0003\u0004\0\0";
-  const files: Record<string, string> = { "/p/old.zip": "now text\n", "/p/new.bin": "text\n" };
-  const before: Record<string, string> = { "/p/old.zip": garbled };
-  const parts = [
-    edit("e1", "/p/old.zip", "a", "b"), original("e1", before["/p/old.zip"]!),
-    edit("e2", "/p/new.bin", "a", "b"), original("e2", "text\n"),
-    // both sides failed: binary before, binary after
-    edit("e3", "/p/binary.exe", "a", "b"), original("e3", garbled),
-  ];
-  const client = fakeClient(files);
-  (client.request as unknown as ReturnType<typeof vi.fn>).mockImplementation((async (m: { path: string }) => {
+  saveDiffMode("uncommitted");
+  const git = { status: REPO, diff: D([{ status: "M", path: "old.zip" }, { status: "M", path: "new.bin" }, { status: "M", path: "binary.exe" }]) };
+  const client = fakeClient({ "/p/old.zip": "now text\n", "/p/new.bin": "text\n" }, git);
+  (client.request as unknown as ReturnType<typeof vi.fn>).mockImplementation((async (m: { type: string; path: string; hash?: string }) => {
+    if (m.type === "git.status") return { status: REPO };
+    if (m.type === "git.diff") return { diff: git.diff };
+    if (m.type === "git.operation") return { operation: null };
+    if (m.type === "git.log") return { log: { commits: [], more: false, branches: [] } };
+    if (m.type === "git.fileAt") {
+      if (m.path === "old.zip" || m.path === "binary.exe") throw Object.assign(new Error("binary file"), { code: "binary" });
+      return { content: "text\n" };
+    }
     if (m.path === "/p/new.bin" || m.path === "/p/binary.exe") throw Object.assign(new Error("binary file"), { code: "binary" });
-    return { content: files[m.path], mtime: 1 };
+    return { content: "now text\n", mtime: 1 };
   }) as never);
-  root.render(ChangesPanel, { client: client, view: view(parts), cwd: "/p", onOpen: () => {} }); await settle();
+  root.render(ChangesPanel, { client: client, cwd: "/p", onOpen: () => {} }); await settle();
   await flush();
   // old.zip: before failed (binary), no stats
   // new.bin: after failed (binary), no stats
@@ -482,7 +426,7 @@ const gitCalls = (c: { calls: ReturnType<typeof vi.fn> }, type: string) => c.cal
 const mode = () => el.querySelector("[data-testid=diff-mode]")!;
 const openSelect = (id: string) => openSelectTrigger(el.querySelector<HTMLElement>(`[data-testid=${id}]`)!);
 const optionById = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
-const panel = (client: ReturnType<typeof fakeClient>, p: Record<string, unknown> = {}) => h(ChangesPanel, { client: client, view: view([]), cwd: "/p", onOpen: () => {}, ...p });
+const panel = (client: ReturnType<typeof fakeClient>, p: Record<string, unknown> = {}) => h(ChangesPanel, { client: client, cwd: "/p", onOpen: () => {}, ...p });
 
 it("defaults to Uncommitted; the mode select lists Session changes, Uncommitted and Against branch", async () => {
   saveDiffMode("uncommitted");
@@ -555,17 +499,6 @@ it("a git.diff error is shown (role=alert) with the header kept, and the toolbar
   expect(gitCalls(client, "git.diff").map((c) => (c as { fresh?: boolean }).fresh)).toEqual([undefined, true]);
 });
 
-it("a new tool result (agent edit) re-reads git.diff fresh; the first read and a mode switch are not fresh", async () => {
-  saveDiffMode("uncommitted");
-  const client = fakeClient({}, { status: REPO, diff: D([]) });
-  root.render(ChangesPanel, { client: client, view: view([edit("e1", "/p/a.ts", "a = 1", "a = 2")]), cwd: "/p", onOpen: () => {} }); await settle();
-  await flush();
-  expect(gitCalls(client, "git.diff").map((c) => (c as { fresh?: boolean }).fresh)).toEqual([undefined]);
-  root.render(ChangesPanel, { client: client, view: view([edit("e1", "/p/a.ts", "a = 1", "a = 2"), edit("e2", "/p/b.ts", "b = 1", "b = 2")]), cwd: "/p", onOpen: () => {} }); await settle();
-  await flush();
-  expect(gitCalls(client, "git.diff").map((c) => (c as { fresh?: boolean }).fresh)).toEqual([undefined, true]);
-});
-
 it("git empty states keep the header", async () => {
   saveDiffMode("uncommitted");
   root.render(panel(fakeClient({}, { status: REPO, diff: D([]) }))); await settle();
@@ -581,7 +514,7 @@ it("git empty states keep the header", async () => {
 
 it("the per-session choice survives a remount for the same session only, and the Settings default moves the others live", async () => {
   const client = fakeClient({}, { status: REPO, diff: D([]) });
-  const p = (id: string) => h(ChangesPanel, { client: client, view: view([]), cwd: "/p", onOpen: () => {}, sessionId: id });
+  const p = (id: string) => h(ChangesPanel, { client: client, cwd: "/p", onOpen: () => {}, sessionId: id });
   root.render(p("s1")); await settle();
   await flush();
   await openSelect("diff-mode");
@@ -605,24 +538,7 @@ it("the per-session choice survives a remount for the same session only, and the
   expect(mode().textContent).toContain("Uncommitted");
 });
 
-it("session scope: Project hides files outside cwd, All shows them; the choice is kept per browser", async () => {
-  const client = fakeClient({ "/p/a.ts": "a = 2\n", "/elsewhere/b.ts": "b = 2\n" });
-  const v = view([edit("e1", "/p/a.ts", "a = 1", "a = 2"), edit("e2", "/elsewhere/b.ts", "b = 1", "b = 2")]);
-  root.render(panel(client, { view: v })); await settle();
-  await flush();
-  expect(rows()).toHaveLength(2);
-  await (el.querySelector<HTMLButtonElement>("[data-testid=diff-scope-project]")!.click(), undefined); await settle();
-  expect(rows()).toEqual(["Modified a.ts, +1 -1"]);
-  expect(el.querySelector("[data-testid=scope-hidden]")!.textContent).toBe("1 outside the project hidden");
-  root.render(null); await settle();
-  root.render(panel(client, { view: v })); await settle();
-  await flush();
-  expect(el.querySelector("[data-testid=diff-scope-project]")!.getAttribute("aria-pressed")).toBe("true");
-  await (el.querySelector<HTMLButtonElement>("[data-testid=diff-scope-all]")!.click(), undefined); await settle();
-  expect(rows()).toHaveLength(2);
-});
-
-it("re-requests git.diff when the session state changes and on fs.changed of a loaded file; reports the count", async () => {
+it("re-requests git.diff on fs.changed of a loaded file; reports the count", async () => {
   saveDiffMode("uncommitted");
   const client = fakeClient({ "/p/a.ts": "a\n" }, { status: REPO, diff: D([{ status: "M", path: "a.ts", added: 1, removed: 0 }]), at: { [`${BASE}:a.ts`]: "" } });
   const onCount = vi.fn();
@@ -630,28 +546,12 @@ it("re-requests git.diff when the session state changes and on fs.changed of a l
   await flush();
   expect(gitCalls(client, "git.diff")).toHaveLength(1);
   expect(onCount).toHaveBeenLastCalledWith(1);
-  root.render(panel(client, { onCount, view: { ...view([]), state: "running" } })); await settle();
-  await flush();
-  expect(gitCalls(client, "git.diff")).toHaveLength(2);
   client.changed("/p/other.ts");
   await flush();
-  expect(gitCalls(client, "git.diff")).toHaveLength(2);
+  expect(gitCalls(client, "git.diff")).toHaveLength(1);
   client.changed("/p/a.ts");
   await flush();
-  expect(gitCalls(client, "git.diff")).toHaveLength(3);
-});
-
-it("below md: the mode select's 44px row holds no Reload button, the count and scope sit in a second row", async () => {
-  narrow = true;
-  const client = fakeClient({ "/p/a.ts": "a = 2\n" });
-  root.render(panel(client, { view: view([edit("e1", "/p/a.ts", "a = 1", "a = 2")]) })); await settle();
-  await flush();
-  expect(mode().className).toContain("h-11");
-  const first = mode().parentElement!;
-  expect(first.querySelector("button[aria-label='Reload from disk']")).toBeNull();
-  expect(first.textContent).not.toContain("1 file");
-  expect(el.querySelector("[data-testid=diff-scope-project]")!.className).toContain("max-md:h-11");
-  expect(el.textContent).toContain("1 file");
+  expect(gitCalls(client, "git.diff")).toHaveLength(2);
 });
 
 it("git modes: a CRLF file on disk against the repository's LF blob is not shown as changed line for line", async () => {
@@ -787,9 +687,10 @@ it(".svg in a git mode keeps the text diff (git.fileAt + fs.read), no fs.media",
 
 // ---- Popup viewer (GH-238) ----
 it("←/→ do nothing while a modal dialog that does not hold the panel shows", async () => {
-  const client = fakeClient({ "/p/a.ts": "a = 2\n", "/p/b.ts": "b = 2\n" });
-  const parts = [edit("e1", "/p/a.ts", "a = 1", "a = 2"), edit("e2", "/p/b.ts", "b = 1", "b = 2")];
-  root.render(ChangesPanel, { client: client, view: view(parts), cwd: "/p", onOpen: () => {} }); await settle();
+  saveDiffMode("uncommitted");
+  const git = { status: REPO, diff: D([{ status: "M", path: "a.ts", added: 1, removed: 1 }, { status: "M", path: "b.ts", added: 1, removed: 1 }]), at: { [`${BASE}:a.ts`]: "a = 1\n", [`${BASE}:b.ts`]: "b = 1\n" } };
+  const client = fakeClient({ "/p/a.ts": "a = 2\n", "/p/b.ts": "b = 2\n" }, git);
+  root.render(ChangesPanel, { client: client, cwd: "/p", onOpen: () => {} }); await settle();
   await flush();
   const modal = document.createElement("div");
   modal.setAttribute("aria-modal", "true");
@@ -832,16 +733,16 @@ it("GH-360 reveal switches to Uncommitted and selects the file (narrow: opens it
 
 it("AC3: emptyText replaces the session empty message; git modes keep theirs", async () => {
   const text = "No changes yet. Edits appear here.";
-  root.render(ChangesPanel, { client: fakeClient({}), view: view([]), cwd: "/p", onOpen: () => {}, sessionId: "new", emptyText: text }); await settle();
+  root.render(ChangesPanel, { client: fakeClient({}), cwd: "/p", onOpen: () => {}, sessionId: "new", emptyText: text }); await settle();
   await flush();
   expect(squash(el.querySelector("[data-testid=changes-empty]")!.textContent)).toBe(squash(text));
   root.render(null); await settle();
-  root.render(ChangesPanel, { client: fakeClient({}), view: view([]), cwd: "/p", onOpen: () => {} }); await settle();
+  root.render(ChangesPanel, { client: fakeClient({}), cwd: "/p", onOpen: () => {} }); await settle();
   await flush();
   expect(squash(el.querySelector("[data-testid=changes-empty]")!.textContent)).toBe(squash("No changes in this session yet."));
   root.render(null); await settle();
   saveDiffMode("uncommitted");
-  root.render(ChangesPanel, { client: fakeClient({}, { status: REPO, diff: D([]) }), view: view([]), cwd: "/p", onOpen: () => {}, emptyText: text }); await settle();
+  root.render(ChangesPanel, { client: fakeClient({}, { status: REPO, diff: D([]) }), cwd: "/p", onOpen: () => {}, emptyText: text }); await settle();
   await flush();
   expect(squash(el.querySelector("[data-testid=changes-empty]")!.textContent)).toBe(squash("No uncommitted changes."));
 });
@@ -1327,12 +1228,11 @@ it("a hunk's Rollback sends the hunk at once, no dialog; none for an added file 
 });
 
 // ---- Add to prompt, the selection menu (GH-611, GH-706) ----
-const mountSend = async (kind: "M" | "D", mode: "session" | "uncommitted", onSend?: (t: string) => void) => {
-  saveDiffMode(mode);
+const mountSend = async (kind: "M" | "D", _mode: "uncommitted", onSend?: (t: string) => void) => {
+  saveDiffMode("uncommitted");
   const git = { status: REPO, diff: D([{ status: kind, path: "a.ts", added: 1, removed: 1 }]), at: { [`${BASE}:a.ts`]: "a\nb\nc\n" } };
   const client = fakeClient(kind === "D" ? {} : { "/p/a.ts": "a\nX\nc\n" }, git);
-  const parts = mode === "session" ? [edit("e1", "/p/a.ts", "b", "X")] : [];
-  root.render(ChangesPanel, { client: client, view: view(parts), cwd: "/p", onOpen: () => {}, onSend: onSend }); await settle();
+  root.render(ChangesPanel, { client: client, cwd: "/p", onOpen: () => {}, onSend: onSend }); await settle();
   await flush();
 };
 const menuOf = async () => {
@@ -1343,7 +1243,6 @@ const menuOf = async () => {
 };
 
 it.each([
-  { name: "Session mode offers only Add to prompt", kind: "M" as const, mode: "session" as const, items: ["row-mention"], sends: true },
   { name: "Uncommitted offers Add to prompt and Rollback…", kind: "M" as const, mode: "uncommitted" as const, items: ["row-mention", "row-rollback"], sends: false },
   { name: "a deleted file has no Add to prompt", kind: "D" as const, mode: "uncommitted" as const, items: ["row-rollback"], sends: false },
 ])("a row menu: $name", async ({ kind, mode, items, sends }) => {
@@ -1356,9 +1255,9 @@ it.each([
   }
 });
 
-it("no row menu and no selection menu without onSend", async () => {
-  await mountSend("M", "session");
-  expect(await menuOf()).toEqual([]);
+it("no Add to prompt row action and no selection menu without onSend", async () => {
+  await mountSend("M", "uncommitted");
+  expect(await menuOf()).toEqual(["row-rollback"]);
   await selectLines();
   expect(el.querySelector("[data-testid=selection-menu]")).toBeNull();
 });
@@ -1373,7 +1272,7 @@ const pick = (id: "add" | "quote") => act(async () => document.querySelector<HTM
 
 it("no Send selection button anywhere; Alt+K sends the file when no line is selected", async () => {
   const onSend = vi.fn();
-  await mountSend("M", "session", onSend);
+  await mountSend("M", "uncommitted", onSend);
   const box = () => el.querySelector<HTMLElement>("[data-testid=file-diff]")!;
   expect(diff.options).toMatchObject({ enableLineSelection: true });
   expect(el.querySelector("[data-testid=diff-send-selection]")).toBeNull();
@@ -1386,7 +1285,7 @@ it("no Send selection button anywhere; Alt+K sends the file when no line is sele
 
 it("a line selection shows the menu after 150 ms; Add to chat sends the numbered diff lines", async () => {
   const onSend = vi.fn();
-  await mountSend("M", "session", onSend);
+  await mountSend("M", "uncommitted", onSend);
   expect(menu()).toBeNull();
   await select({ start: 2, side: "deletions", end: 2, endSide: "additions" });
   expect(menu()).toBeNull();
@@ -1399,14 +1298,14 @@ it("a line selection shows the menu after 150 ms; Add to chat sends the numbered
 
 it("Quote sends the selected lines as a fenced blockquote of the unified diff", async () => {
   const onSend = vi.fn();
-  await mountSend("M", "session", onSend);
+  await mountSend("M", "uncommitted", onSend);
   await selectLines();
   await pick("quote");
   expect(onSend).toHaveBeenCalledWith("> ```\n> -b\n> +X\n> ```\n\n");
 });
 
 it("no menu without a selection, after the selection is cleared, or on Escape", async () => {
-  await mountSend("M", "session", vi.fn());
+  await mountSend("M", "uncommitted", vi.fn());
   expect(menu()).toBeNull();
   await selectLines();
   expect(menu()).not.toBeNull();
@@ -1437,7 +1336,7 @@ it("GH-722: a rollback ask opens the rollback dialog for the checked row, else t
 
 it("GH-722: a sendSelection ask sends the selected diff lines; without a selection nothing is sent and the ask stays", async () => {
   const onSend = vi.fn();
-  await mountSend("M", "session", onSend);
+  await mountSend("M", "uncommitted", onSend);
   vi.useFakeTimers({ toFake: ["setTimeout"] });
   askPanel({ kind: "sendSelection" });
   await vi.runAllTimers(); await settle();
@@ -1500,11 +1399,13 @@ it("Continue sends git.continue with the banner's kind, then the list reads agai
 });
 
 it("right click on a row offers Open, Copy path and, in an app-capable browser, Reveal / Open in editor / default app (GH-612)", async () => {
-  const client = fakeClient({ "/p/a.ts": "a = 2\n" });
+  saveDiffMode("branch");
+  const git = { status: REPO, diff: D([{ status: "M", path: "a.ts", added: 1, removed: 1 }]), at: { [`${BASE}:a.ts`]: "a = 1\n" } };
+  const client = fakeClient({ "/p/a.ts": "a = 2\n" }, git);
   const run = vi.fn();
   const onCopy = vi.fn();
   const panel = (ext?: OpenExternal) => (
-    h(WithContext, { setup: () => OpenExternalContext.set(constant(ext)), child: h(ChangesPanel, { client: client, view: view([edit("e1", "/p/a.ts", "a = 1", "a = 2")]), cwd: "/p", onOpen: () => {}, onCopy: onCopy }) })
+    h(WithContext, { setup: () => OpenExternalContext.set(constant(ext)), child: h(ChangesPanel, { client: client, cwd: "/p", onOpen: () => {}, onCopy: onCopy }) })
   );
   const menu = async () => {
     el.querySelector("[data-testid=changed-file]")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })); await settle();

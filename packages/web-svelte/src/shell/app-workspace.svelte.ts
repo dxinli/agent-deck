@@ -84,7 +84,6 @@ export function createWs(app: App): WsSlice {
   const currentId = $derived(activeId);
   const stateOf = (id: string | undefined) => (id ? app.conn.tuiStates[id]?.state ?? app.conn.rowOf(id)?.state : undefined);
   const phase = $derived(phaseOf(stateOf(currentId)));
-  const justFinished = false;
 
   const sessionOf = (id: string): SessionInfo | undefined => app.conn.infos[id] ?? app.conn.rowOf(id);
   /** The owning side recorded/learned for a tab (snapshot, per-Side lists, Side events), undefined when unknown. */
@@ -101,10 +100,7 @@ export function createWs(app: App): WsSlice {
   const tabSide = (id: string) => knownTabSide(id) ?? LOCAL_SIDE;
   const rawTitleOf = (id: string) => app.conn.rowOf(id)?.title || app.conn.titles[id] || snapshots[id]?.title || (sessionOf(id) as (SessionInfo & { title?: string }) | undefined)?.title;
   const active = $derived(currentId && currentId !== NEW_TAB ? sessionOf(currentId) : undefined);
-  const viewOf = (_id: string) => undefined;
-  const view = $derived(undefined);
   const shown = $derived(active);
-  const loadingTab = (_id: string) => false;
   const loadingMain = false;
   const hosted = $derived(shown);
   /** The active Session tab's owning side (its tab snapshot/list ownership), independent of the sidebar selector. */
@@ -377,14 +373,8 @@ export function createWs(app: App): WsSlice {
     get phase() {
       return phase;
     },
-    get justFinished() {
-      return justFinished;
-    },
     get active() {
       return active;
-    },
-    get view() {
-      return view;
     },
     get shown() {
       return shown;
@@ -440,8 +430,6 @@ export function createWs(app: App): WsSlice {
     sessionOf,
     cwdOfOwner,
     ownerTitle,
-    viewOf,
-    loadingTab,
     existsTab,
     focusShownPrompt,
   };

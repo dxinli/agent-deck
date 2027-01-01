@@ -1,12 +1,10 @@
 <script lang="ts">
-  // Artifact detail dialog of the Work pane: sandboxed HTML preview, edit/save for `.scratch` pages, read-only Session artifacts.
+  // Artifact detail dialog of the Work pane: sandboxed HTML preview, edit/save for `.scratch` pages.
   import type { EditorView } from "@codemirror/view";
   import { withSide } from "@web/side-client.ts";
   import { LOCAL_SIDE, type FsReadResult, type FsWriteResult, type HtmlPreviewResult, type ScratchArtifact } from "@agent-deck/protocol";
-  import { sessionArtifacts } from "@web/artifacts.ts";
   import type { RequestError } from "@web/client.ts";
   import { baseName } from "@web/paths.ts";
-  import type { SessionView } from "@web/store.ts";
   import { Button } from "@/components/ui/button";
   import type { Client } from "@/files/files-panel.types.ts";
   import CodeEditor from "@/files/files-panel-code-editor.svelte";
@@ -15,14 +13,13 @@
   import WorkDetailDialog from "./work-detail-dialog.svelte";
   import { workErrorText } from "./work-display.ts";
 
-  export type ArtifactSelection = { kind: "scratch"; path: string } | { kind: "session"; partId: string };
+  export type ArtifactSelection = { kind: "scratch"; path: string };
 
   interface Props {
     client: Client;
     cwd: string;
     /** The Side of the pane (ADR 0048): requests name it explicitly. */
     side?: string;
-    view?: SessionView;
     /** The open Artifact; undefined closes the dialog. */
     selection?: ArtifactSelection;
     /** The matching `.scratch` artifact summary of a scratch selection. */
@@ -33,7 +30,7 @@
     onChanged?: () => void;
   }
 
-  let { client: rawClient, cwd, side = LOCAL_SIDE, view, selection, artifact, opener, refreshSeq = 0, onClose, onChanged }: Props = $props();
+  let { client: rawClient, cwd, side = LOCAL_SIDE, selection, artifact, opener, refreshSeq = 0, onClose, onChanged }: Props = $props();
   const client = $derived(withSide(rawClient, side));
 
   let mode = $state<"preview" | "edit">("preview");
@@ -54,20 +51,12 @@
   let lastKey: string | undefined;
   let lastRefresh = 0;
 
-  const selectionKey = $derived(selection ? (selection.kind === "scratch" ? `scratch:${selection.path}` : `session:${selection.partId}`) : undefined);
-  const activeScratchPath = $derived(selection?.kind === "scratch" ? selection.path : undefined);
+  const selectionKey = $derived(selection ? `scratch:${selection.path}` : undefined);
+  const activeScratchPath = $derived(selection?.path);
   const activeScratch = $derived(artifact && activeScratchPath && artifact.path === activeScratchPath ? artifact : undefined);
-  const sessionRows = $derived(view ? sessionArtifacts(view) : []);
-  const activeSession = $derived.by(() => {
-    const sel = selection;
-    return sel?.kind === "session" ? sessionRows.find((r) => r.partId === sel.partId) : undefined;
-  });
   const editable = $derived(activeScratch !== undefined && !readError && !reading);
   const dirty = $derived(editable && draft !== disk);
-  const dialogTitle = $derived.by(() => {
-    if (selection?.kind === "session") return activeSession?.title || t("files.artifacts.untitled");
-    return activeScratch?.title ?? t("app.work.artifacts.title");
-  });
+  const dialogTitle = $derived(activeScratch?.title ?? t("app.work.artifacts.title"));
 
   function resetScratch() {
     frame = undefined;
@@ -225,12 +214,12 @@
         lastRefresh = refreshSeq;
         resetScratch();
         mode = "preview";
-        if (selection.kind === "scratch") openScratch(selection.path);
+        openScratch(selection.path);
         return;
       }
       if (refreshSeq !== lastRefresh) {
         lastRefresh = refreshSeq;
-        if (selection.kind === "scratch") refreshScratch(selection.path);
+        refreshScratch(selection.path);
       }
     },
   );
@@ -266,50 +255,28 @@
     {/if}
   {/snippet}
   {#snippet preview()}
-    {#if selection?.kind === "session"}
-      {#if activeSession}
-        <div class="flex flex-col items-start gap-2 p-4" data-testid="session-artifact-detail">
-          <span class="font-medium text-base" data-testid="session-artifact-title">{activeSession.title || t("files.artifacts.untitled")}</span>
-          {#if activeSession.fileName}<span class="text-muted-foreground text-xs" data-testid="session-artifact-file">{activeSession.fileName}</span>{/if}
-          {#if activeSession.url}
-            <a
-              href={activeSession.url}
-              target="_blank"
-              rel="noreferrer"
-              title={t("files.artifacts.opensInNewTab", { url: activeSession.url })}
-              aria-label={t("files.artifacts.opensInNewTab", { url: activeSession.url })}
-              class="text-primary text-sm underline underline-offset-4"
-              data-testid="session-artifact-link"
-            >{activeSession.url}</a>
-          {:else}
-            <p class="text-muted-foreground text-sm" data-testid="session-artifact-no-preview">{t("files.artifacts.noPreview")}</p>
-          {/if}
-        </div>
+    <div class="flex h-full min-h-0 flex-col gap-2 p-3">
+      {#if readError}
+        <p role="alert" class="text-destructive text-xs" data-testid="artifact-read-error">{readError}</p>
       {/if}
-    {:else}
-      <div class="flex h-full min-h-0 flex-col gap-2 p-3">
-        {#if readError}
-          <p role="alert" class="text-destructive text-xs" data-testid="artifact-read-error">{readError}</p>
+      {#if previewError}
+        <p role="alert" class="text-destructive text-xs" data-testid="artifact-preview-error">{previewError}</p>
+      {:else if previewLoading || !frame}
+        <p aria-live="polite" class="text-muted-foreground text-xs">{t("files.artifact.loading")}</p>
+      {:else}
+        {#if frame.outside}
+          <p class="text-muted-foreground text-xs" data-testid="artifact-outside">{t("files.html.outside")}</p>
         {/if}
-        {#if previewError}
-          <p role="alert" class="text-destructive text-xs" data-testid="artifact-preview-error">{previewError}</p>
-        {:else if previewLoading || !frame}
-          <p aria-live="polite" class="text-muted-foreground text-xs">{t("files.artifact.loading")}</p>
-        {:else}
-          {#if frame.outside}
-            <p class="text-muted-foreground text-xs" data-testid="artifact-outside">{t("files.html.outside")}</p>
-          {/if}
-          <iframe
-            data-testid="artifact-preview"
-            title={t("files.artifact.frameTitle", { title: baseName(activeScratchPath ?? "") })}
-            src={frame.url}
-            sandbox="allow-scripts"
-            referrerpolicy="no-referrer"
-            class="block min-h-0 w-full flex-1 rounded-md border bg-white"
-          ></iframe>
-        {/if}
-      </div>
-    {/if}
+        <iframe
+          data-testid="artifact-preview"
+          title={t("files.artifact.frameTitle", { title: baseName(activeScratchPath ?? "") })}
+          src={frame.url}
+          sandbox="allow-scripts"
+          referrerpolicy="no-referrer"
+          class="block min-h-0 w-full flex-1 rounded-md border bg-white"
+        ></iframe>
+      {/if}
+    </div>
   {/snippet}
   {#snippet edit()}
     {#if activeScratch}
