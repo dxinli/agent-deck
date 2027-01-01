@@ -866,8 +866,6 @@ export default {
   "app.filesystem.loading": "Đang tải hệ thống tệp…",
   "app.filesystem.unavailable": "Không thể truy cập hệ thống tệp của Side này.",
   "app.filesystem.windowsUnsupported": "Duyệt hệ thống tệp cần một Side POSIX.",
-  "app.filesystem.scopeWhole": "Toàn bộ máy",
-  "app.filesystem.scopeRoots": "Thư mục được phép",
   "app.filesystem.sideBadge": "Side: {side}",
   "app.filesystem.home": "Thư mục chính",
   "app.filesystem.homeUnavailable": "Thư mục chính không khả dụng trong chế độ xem này.",

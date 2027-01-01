@@ -247,7 +247,7 @@
       </IconButton>
       <h1 class="min-w-0 truncate font-medium text-base" data-testid="tool-view-title">{t("app.toolView.title")}</h1>
       <div class="ml-auto flex shrink-0 items-center gap-1.5">
-        {#if available.length > 1}
+        {#if available.length > 0}
           <select
             class="h-7 max-w-44 shrink-0 cursor-pointer truncate rounded-md border bg-background px-1.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
             aria-label={t("app.filesystem.sideSelector")}
@@ -270,9 +270,6 @@
         {:else}
           <span class="max-w-44 shrink-0 truncate px-1 text-muted-foreground text-xs" title={sideTitle(side)} data-testid="tool-view-side-label">{sideLabel(side)}</span>
         {/if}
-        <button type="button" onclick={() => app.cmds.openSettingsGroup("sides")} class="h-7 shrink-0 rounded-md border px-2 text-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring max-md:h-11" data-testid="tool-view-manage-sides">
-          {t("settings.sides.manage")}
-        </button>
         <IconButton
           class="aria-expanded:bg-transparent aria-expanded:text-faint aria-expanded:shadow-none aria-expanded:hover:bg-accent aria-expanded:hover:text-foreground"
           label={t("app.toolView.toggleDatabases")}

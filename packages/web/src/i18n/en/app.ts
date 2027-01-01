@@ -865,8 +865,6 @@ export default {
   "app.filesystem.loading": "Loading filesystem…",
   "app.filesystem.unavailable": "This Side's filesystem is unavailable.",
   "app.filesystem.windowsUnsupported": "Filesystem browsing needs a POSIX Side.",
-  "app.filesystem.scopeWhole": "Whole machine",
-  "app.filesystem.scopeRoots": "Allowed folders",
   "app.filesystem.sideBadge": "Side: {side}",
   "app.filesystem.home": "Home",
   "app.filesystem.homeUnavailable": "Home is not available in this view.",
