@@ -1099,8 +1099,8 @@
     {#if operation}
       <ConflictBanner {client} cwd={gitCwd} exact={!!repo} {operation} {repoName} {onOpen} {onResolve} />
     {/if}
-    <!-- The result of a Continue or Abort stays after the banner is gone, in every mode. -->
-    {#if git !== false}<GitOpResult cwd={gitCwd} {...OP_RESULT_IDS} />{/if}
+    <!-- The result of a Continue or Abort stays after the banner is gone, in every mode. Embedded in the Git pane, the pane owns the one shared result above both views. -->
+    {#if git !== false && !embedded}<GitOpResult cwd={gitCwd} {...OP_RESULT_IDS} />{/if}
     {#if hasMessage}
       <div class="flex min-h-0 flex-1 flex-col overflow-auto">
         {@render message()}

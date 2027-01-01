@@ -59,6 +59,10 @@
     {@render row("push", t("sidebar.git.push"), info.push, info.why?.push, "branch-push")}
     {@render row("force", t("sidebar.git.forcePushMenu"), info.forcePush, info.why?.forcePush, "branch-force-push", true)}
     {@render row("pull", t("sidebar.git.pull"), info.pull, info.why?.pull, "branch-pull")}
+    {#if here && info.upstream && (info.pullRebase || info.pullMerge)}
+      {@render row("pullRebase", t("sidebar.git.rebaseMenu", { current: cur, branch: info.upstream }), info.pullRebase, info.why?.pullRebase, "branch-pull-rebase")}
+      {@render row("pullMerge", t("sidebar.git.mergeUpstream", { current: cur, upstream: info.upstream }), info.pullMerge, info.why?.pullMerge, "branch-pull-merge")}
+    {/if}
     {#if info.pullRequest}
       {@const pr = info.pullRequest}
       <Item

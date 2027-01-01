@@ -217,7 +217,7 @@ _Avoid_: revert, discard, reset
 _Avoid_: autostash
 
 **Branch switcher**:
-顶部/侧边的分支选择器：切分支、建分支、fetch、pull、push、merge、rebase、stash。
+顶部/侧边的分支选择器：切分支、建分支、fetch、pull（fast-forward，分支分叉时可选 Rebase onto upstream / Merge upstream）、push、merge、rebase、stash。
 
 **Pull request entry**:
 Git 面板的分支菜单里打开托管平台创建 PR / MR 页面的入口；请求本身在托管平台页面上创建，描述用项目 `.github/pull_request_template.md`（没有则用设置里的默认模板）预填。

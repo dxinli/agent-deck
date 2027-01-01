@@ -567,8 +567,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "git.commitMessage"; cwd: string; paths: string[]; project?: string; exact?: true }
   /** Stops this connection's running `git.commitMessage` (it replies `cancelled`). `cwd`: that request's `cwd`, routing only (the Side that runs it). */
   | { type: "git.commitMessageCancel"; cwd: string }
-  /** Pull `ref` (fast-forward only) as `git.branch` showed it; `local`: the sha shown; `argv`: the command shown. Reply GitRemoteResult. */
-  | { type: "git.pull"; cwd: string; ref: string; local: string; argv: string[]; /** The remote-tracking hash the dialog showed (`upstreamHash`), absent when none; a different one now is `stale`. */ tracking?: string; exact?: true }
+  /** Pull `ref` as `git.branch` showed it; `local`: the sha shown; `argv`: the command shown; `strategy`: `ff` (default, fast-forward only), `rebase` (`git pull --rebase`) or `merge` (`git pull --no-rebase --no-edit`). Reply GitRemoteResult. */
+  | { type: "git.pull"; cwd: string; ref: string; local: string; argv: string[]; strategy?: "ff" | "rebase" | "merge"; /** The remote-tracking hash the dialog showed (`upstreamHash`), absent when none; a different one now is `stale`. */ tracking?: string; exact?: true }
   /**
  * Creates a worktree in `<repo>/.claude/worktrees/`. `name` only: folder `<name>` on branch `worktree-<name>`; nothing: a generated
    * name. `branch` (GH-447, may contain `/`): a new Created branch, folder = `branch` with `/` → `-`; `base`: its start point (a commit-ish, the Base picker
@@ -1287,6 +1287,10 @@ export type GitBranchInfo = {
   push?: string[];
   forcePush?: string[];
   pull?: string[];
+  /** Pull with rebase (`git pull --rebase`), for a diverged branch and upstream; absent if unavailable, `why.pullRebase` says why. */
+  pullRebase?: string[];
+  /** Pull with merge (`git pull --no-rebase --no-edit`); absent if unavailable, `why.pullMerge` says why. */
+  pullMerge?: string[];
   /** HEAD's branch (`refs/heads/x`) and commit: what Merge and Rebase were computed against. Absent when HEAD is detached or unborn. */
   headRef?: string;
   headHash?: string;
@@ -1294,7 +1298,7 @@ export type GitBranchInfo = {
   rebase?: string[];
   /** The PR entry: opens the host's create page (`url`) for this branch; `why` when unavailable; `kind` picks the label (merge request on GitLab). */
   pullRequest?: { kind: "pull" | "merge"; url?: string; why?: string };
-  why?: { push?: string; forcePush?: string; pull?: string; merge?: string; rebase?: string };
+  why?: { push?: string; forcePush?: string; pull?: string; pullRebase?: string; pullMerge?: string; merge?: string; rebase?: string };
 };
 /** `branch` null outside a git work tree. */
 export type GitBranchResult = { branch: GitBranchInfo | null };

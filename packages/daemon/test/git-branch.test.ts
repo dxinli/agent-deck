@@ -65,6 +65,8 @@ describe("gitBranch", () => {
     expect(i.push).toEqual([...PUSH, "origin", "refs/heads/main:refs/heads/main"]);
     expect(i.forcePush).toEqual([...PUSH, `--force-with-lease=refs/heads/main:${tracking}`, "origin", "refs/heads/main:refs/heads/main"]);
     expect(i.pull).toEqual([...HARD, "pull", "--no-recurse-submodules", "--no-rebase", "--ff-only", "origin", "refs/heads/main"]);
+    expect(i.pullRebase).toEqual([...HARD, "pull", "--no-recurse-submodules", "--rebase", "origin", "refs/heads/main"]);
+    expect(i.pullMerge).toEqual([...HARD, "pull", "--no-recurse-submodules", "--no-rebase", "--no-edit", "origin", "refs/heads/main"]);
     expect(i.why).toEqual({ merge: "This is the current branch", rebase: "This is the current branch" });
     const calls = pushes();
     await gitPull(a, { ref: MAIN, local: i.local, tracking: i.upstreamHash, argv: i.pull!, allowed: inside }).catch(() => undefined);
@@ -224,6 +226,7 @@ describe("gitPush", () => {
     const calls = pushes();
     await expect(gitPush(a, { ref: MAIN, local: i.local, tracking: i.trackingHash, argv: i.push!, allowed: inside })).rejects.toMatchObject({ code: "stale" });
     await expect(gitPull(a, { ref: MAIN, local: i.local, tracking: i.upstreamHash, argv: i.pull!, allowed: inside })).rejects.toMatchObject({ code: "stale" });
+    await expect(gitPull(a, { ref: MAIN, local: sha(a), argv: [], strategy: "bogus" as never, allowed: inside })).rejects.toMatchObject({ code: "bad_request", message: "Bad pull strategy" });
     expect(calls.filter((c) => c.includes("push") || c.includes("pull"))).toEqual([]);
   });
 });
@@ -275,6 +278,30 @@ describe("gitPull", () => {
     const i = (await gitBranch(a, MAIN, { allowed: inside }))!;
     await gitPull(a, { ref: MAIN, local: i.local, tracking: i.upstreamHash, argv: i.pull!, allowed: inside });
     expect(sha(a)).toBe(sha(b));
+  });
+
+  it("pull with rebase replays local commits on the upstream", async () => {
+    const { a, b, inside } = diverged();
+    run(a, "config", "user.name", "t");
+    run(a, "config", "user.email", "t@t");
+    const remoteTip = sha(b);
+    const i = (await gitBranch(a, MAIN, { allowed: inside }))!;
+    await gitPull(a, { ref: MAIN, local: i.local, tracking: i.upstreamHash, argv: i.pullRebase!, strategy: "rebase", allowed: inside });
+    expect(sha(a, "HEAD^")).toBe(remoteTip);
+    expect(run(a, "log", "-1", "--pretty=%s")).toBe("a2");
+  });
+
+  it("pull with merge merges upstream into a diverged branch", async () => {
+    const { a, b, inside } = diverged();
+    run(a, "config", "user.name", "t");
+    run(a, "config", "user.email", "t@t");
+    const localTip = sha(a);
+    const remoteTip = sha(b);
+    const i = (await gitBranch(a, MAIN, { allowed: inside }))!;
+    await gitPull(a, { ref: MAIN, local: i.local, tracking: i.upstreamHash, argv: i.pullMerge!, strategy: "merge", allowed: inside });
+    const parents = run(a, "rev-list", "--parents", "-n", "1", "HEAD").split(" ");
+    expect(parents).toHaveLength(3);
+    expect(parents.slice(1)).toEqual(expect.arrayContaining([localTip, remoteTip]));
   });
 
   it("a diverged pull fails with git's message and leaves HEAD (pull.rebase is ignored)", async () => {

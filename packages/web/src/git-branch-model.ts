@@ -5,7 +5,7 @@ import { t } from "./i18n.ts";
 /** Translator: the module's `t`, or a reactive one passed by a Svelte component. */
 type Tr = typeof t;
 
-export type Kind = "push" | "force" | "pull" | "merge" | "rebase";
+export type Kind = "push" | "force" | "pull" | "pullRebase" | "pullMerge" | "merge" | "rebase";
 
 export { command, ofRepo } from "./git-branch-menu-text.ts";
 export const name = (ref: string) => ref.replace(/^refs\/(heads|remotes)\//, "");
