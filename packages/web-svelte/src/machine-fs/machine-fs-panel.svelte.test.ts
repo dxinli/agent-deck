@@ -381,9 +381,12 @@ it("3d. Parent list hides mount, read-only and protected badges while Contents s
   for (const label of [en("app.filesystem.mount"), en("files.readOnly"), en("app.filesystem.protected")]) expect(crow.textContent).toContain(label);
 });
 
-it("3f. Contents rows show size, modified time and symlink target tooltip, without inline action buttons", async () => {
+it("3f. Contents rows show right-aligned size and keep modified time in the tooltip without inline action buttons", async () => {
   const info = machineInfo({ home: "/home/tester", roots: ["/home/tester"] });
   const mtime = Date.UTC(2027, 0, 1, 12, 34);
+  const d = new Date(mtime);
+  const p = (n: number) => String(n).padStart(2, "0");
+  const expectedTime = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
   const listings = {
     "/": [dirEntry("/home")],
     "/home": [dirEntry("/home/tester")],
@@ -399,17 +402,18 @@ it("3f. Contents rows show size, modified time and symlink target tooltip, witho
 
   const file = contentsRow("/home/tester/notes.txt")!;
   expect(file.querySelector('[data-testid="machine-fs-row-size"]')!.textContent).toBe("2 KB");
-  const mt = file.querySelector<HTMLElement>('[data-testid="machine-fs-row-mtime"]')!;
-  expect(mt.dataset.mtime).toBe(String(mtime));
-  expect(mt.textContent).not.toBe("");
+  expect(file.querySelector('[data-testid="machine-fs-row-mtime"]'), "no visible date column").toBeNull();
+  expect(file.querySelector("button")!.getAttribute("title")).toContain(`Modified ${expectedTime}`);
   expect(file.querySelectorAll("button").length, "only the name button").toBe(1);
 
   const dir = contentsRow("/home/tester/sub")!;
   expect(dir.querySelector('[data-testid="machine-fs-row-size"]')!.textContent).toBe("");
-  expect(dir.querySelector<HTMLElement>('[data-testid="machine-fs-row-mtime"]')!.textContent).not.toBe("");
+  expect(dir.querySelector("button")!.getAttribute("title")).toContain(`Modified ${expectedTime}`);
 
   const link = contentsRow("/home/tester/link")!;
-  expect(link.querySelector("button")!.getAttribute("title")).toContain("/home/tester/notes.txt");
+  const title = link.querySelector("button")!.getAttribute("title")!;
+  expect(title).toContain("/home/tester/notes.txt");
+  expect(title).toContain(`Modified ${expectedTime}`);
   expect(link.querySelector('[data-testid="machine-fs-row-size"]')!.textContent).toBe("");
 });
 

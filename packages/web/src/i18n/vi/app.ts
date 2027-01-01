@@ -884,7 +884,7 @@ export default {
   "app.filesystem.protected": "Được bảo vệ",
   "app.filesystem.mount": "Điểm gắn kết",
   "app.filesystem.size": "Kích thước",
-  "app.filesystem.modified": "Đã sửa đổi",
+  "app.filesystem.modifiedAt": "Đã sửa đổi {time}",
   "app.filesystem.special": "Tệp đặc biệt",
   "app.filesystem.linkTarget": "Đích: {target}",
   "app.filesystem.linkOutside": "Ngoài phạm vi được phép",

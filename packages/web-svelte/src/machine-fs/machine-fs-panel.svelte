@@ -19,7 +19,6 @@
   import type { RequestError } from "@web/client.ts";
   import { createEditorStore, type EditorStore } from "@web/editor-store.ts";
   import { fileSize, isDirty, tabsForSide } from "@web/files.ts";
-  import { dateFormat } from "@web/i18n.ts";
   import { isInsideMachineView, isMachineReadOnlyPath, isSearchAllowed, machineHomeAvailability, machinePathAccess, machineView, normalizeMachinePath, isPathInside } from "@web/machine-fs-model.ts";
   import { editorKey } from "@web/pane-ref.ts";
   import { baseName, dirName, inDir, joinPath } from "@web/paths.ts";
@@ -34,7 +33,7 @@
   import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
   import { OpenExternalContext } from "@/lib/context";
   import { editorStore } from "@/lib/runes/editor-store.svelte";
-  import { locale, t } from "@/lib/runes/i18n.svelte";
+  import { t } from "@/lib/runes/i18n.svelte";
   import FileEditor from "@/files/files-panel-file-editor.svelte";
   import { machineTerminalConnectionEpoch } from "@/home-terminal/machine-terminal-events.svelte.ts";
   import { ft } from "./i18n";
@@ -164,17 +163,20 @@
   const sideInfo = $derived(sides?.find((s) => s.id === side));
   const sideName = $derived(sideLabel ?? (sideInfo ? sideInfo.label : side));
   const sideReady = $derived(!sides || !sideInfo || sideInfo.state === "ready");
-  const lang = locale();
-  const rowTime = (ms: number) => {
-    void lang.locale;
-    return dateFormat({ year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(new Date(ms));
+  const stamp = (ms: number) => {
+    const d = new Date(ms);
+    const p = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
   };
-  const rowTitle = (entry: MachineEntry) =>
-    entry.kind === "special"
-      ? ft("app.filesystem.special")
-      : entry.kind === "link" && entry.target && !entry.outside
-        ? `${entry.name} · ${ft("app.filesystem.linkTarget", { target: entry.target })}`
-        : entry.name;
+  const rowTitle = (entry: MachineEntry) => {
+    const title =
+      entry.kind === "special"
+        ? ft("app.filesystem.special")
+        : entry.kind === "link" && entry.target && !entry.outside
+          ? `${entry.name} · ${ft("app.filesystem.linkTarget", { target: entry.target })}`
+          : entry.name;
+    return entry.mtime !== undefined ? `${title} · ${ft("app.filesystem.modifiedAt", { time: stamp(entry.mtime) })}` : title;
+  };
   /** "Open in <app>" entries of a Filesystem tab entry (whole machine for a Host-local browser, else the Side's roots); only while the Side is ready. */
   const appsOf = (entry: MachineEntry) => {
     const ext = openExt;
@@ -906,9 +908,8 @@
                   {#if entry.outside}<Badge variant="destructive" class="shrink-0 text-[10px]">{ft("app.filesystem.linkOutside")}</Badge>{/if}
                   {#if entry.loop}<Badge variant="destructive" class="shrink-0 text-[10px]">{ft("app.filesystem.linkLoop")}</Badge>{/if}
                   {#if entry.kind === "special"}<Badge variant="secondary" class="shrink-0 text-[10px]">{ft("app.filesystem.special")}</Badge>{/if}
-                  <div class="ml-auto flex shrink-0 items-center gap-3 text-xs text-muted-foreground tabular-nums" data-testid="machine-fs-row-meta">
+                  <div class="ml-auto flex shrink-0 items-center text-xs text-muted-foreground" data-testid="machine-fs-row-meta">
                     <span class="w-14 text-right" data-testid="machine-fs-row-size" title={t("app.filesystem.size")}>{entry.kind === "file" && entry.size !== undefined ? fileSize(entry.size) : ""}</span>
-                    <span class="hidden w-28 text-right sm:inline-block" data-testid="machine-fs-row-mtime" data-mtime={entry.mtime} title={entry.mtime !== undefined ? rowTime(entry.mtime) : t("app.filesystem.modified")}>{entry.mtime !== undefined ? rowTime(entry.mtime) : ""}</span>
                   </div>
                 </div>
                     {/snippet}
