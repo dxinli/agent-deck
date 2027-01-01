@@ -21,14 +21,18 @@ const REAL = mkdtempSync(join(tmpdir(), "tui-area-"));
 const PNG_BYTES = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
 
 /** A Codex adapter whose binary/preflight seams never touch a real codex (C11). */
-const codexAdapter = (codexHome: string, imageBases: string[] = []) =>
-  createCodexAdapter({
+const codexAdapter = (codexHome: string, imageBases: string[] = []) => {
+  let clock = 0;
+  return createCodexAdapter({
     codexHome,
     imageBases,
     codexBin: () => process.execPath,
     versionRun: async () => ({ status: 0, stdout: "codex-cli 0.179.0\n", stderr: "" }),
     featuresRun: async () => ({ status: 0, stdout: "hooks stable true\n", stderr: "" }),
+    // Tests write their rollout right after create; advance past the locate negative-cache window.
+    now: () => (clock += 10_000),
   });
+};
 
 const recording = (stdout = "") => {
   const calls: string[][] = [];

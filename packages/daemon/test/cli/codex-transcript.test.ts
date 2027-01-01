@@ -333,7 +333,9 @@ describe("Codex rollout reader", () => {
     writeFileSync(index, JSON.stringify({ id: MULTI, thread_name: "Renamed title", updated_at: "2026-12-18T12:00:00Z" }) + "\n");
     expect(await reader.title(ref)).toBe("Renamed title");
     expect((await reader.page(ref)).title).toBe("Renamed title");
+    // A same-size rewrite within one timestamp tick is still detected once its stat fingerprint (mtime) changes.
     writeFileSync(index, JSON.stringify({ id: MULTI, thread_name: "Second rename", updated_at: "2026-12-18T12:01:00Z" }) + "\n");
+    utimesSync(index, new Date(Date.now() + 2_000), new Date(Date.now() + 2_000));
     expect(await reader.title(ref)).toBe("Second rename");
   });
 

@@ -32,12 +32,15 @@ const setup = (o: CliContractSetup = {}): CliContractFixture => {
     return { status: 0, stdout: "", stderr: "" };
   };
   const pty = { fd: 3, _socket: { destroyed: false }, onData: () => {}, onExit: () => {}, resize: () => {}, kill: () => {} };
+  let codexClock = 0;
   const adapter = createCodexAdapter({
     codexHome,
     codexBin: () => (o.missingBinary ? join(stateDir, "no-such-codex") : process.execPath),
     versionRun: async () => ({ status: 0, stdout: `${o.versionOutput ?? "codex-cli 0.179.0"}\n`, stderr: "" }),
     featuresRun: async () => ({ status: 0, stdout: "hooks stable true\n", stderr: "" }),
     liveHolders: () => held,
+    // Contract tests write their transcript right after creating a Session; jump past the locate negative-cache window.
+    now: () => (codexClock += 10_000),
   });
   const manager = createTuiManager({
     socket: join(stateDir, "tmux.sock"),

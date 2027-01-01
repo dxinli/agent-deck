@@ -88,6 +88,19 @@ describe("compressed Codex rollout input", () => {
     expect(readRolloutPrefix(file, 1024)).toBe(first + "\n");
   });
 
+  it("truncates a multi-block compressed prefix to the exact byte cap in one bounded decompression", () => {
+    const first = JSON.stringify({ type: "session_meta", payload: { id: "11111111-1111-4111-8111-111111111111" } });
+    const body = Array.from({ length: 20_000 }, (_, i) => JSON.stringify({ type: "response_item", payload: { ordinal: i, text: `row ${i} ${"y".repeat(120)}` } })).join("\n");
+    const data = Buffer.from(first + "\n" + body + "\n");
+    const file = tempFile(zstdCompressSync(data));
+    for (const cap of [1024, 128 * 1024 + 17, 2 * 1024 * 1024]) {
+      expect(cap).toBeLessThan(data.length);
+      const prefix = readRolloutPrefix(file, cap);
+      expect(prefix).toBe(data.subarray(0, cap).toString("utf8"));
+      expect(prefix!.split("\n")[0]).toBe(first);
+    }
+  });
+
   it("salvages a valid over-limit JSON line with bounded skeleton memory and drops corrupt over-limit lines", async () => {
     const rows: unknown[] = [];
     const source = createJsonlLineSource({ start: 0, maxLineBytes: 1024, sliceMs: 0, onRow: ({ row }) => { rows.push(row); } });
@@ -117,6 +130,13 @@ describe("compressed Codex rollout input", () => {
     await source.push(Buffer.from("\n" + JSON.stringify({ ok: true }) + "\n"));
     expect(rows).toEqual([{ ok: true }]);
     expect(source.droppedOversized).toBe(1);
+  });
+
+  it("reads metadata and the first prompt across concatenated compressed frames", () => {
+    const meta = JSON.stringify({ type: "session_meta", payload: { id: "11111111-1111-4111-8111-111111111111" } }) + "\n";
+    const prompt = JSON.stringify({ type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", content: [{ type: "text", text: "first prompt" }] } } }) + "\n";
+    const file = tempFile(Buffer.concat([zstdCompressSync(Buffer.from(meta)), zstdCompressSync(Buffer.from(prompt))]));
+    expect(readRolloutPrefix(file, 4096)).toBe(meta + prompt);
   });
 
   it("degrades on corrupt compressed data instead of throwing from prefix reads or yielding rows", async () => {
