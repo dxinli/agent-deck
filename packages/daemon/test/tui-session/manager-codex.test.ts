@@ -524,6 +524,12 @@ describe("Codex hooks through the manager (GH-52)", () => {
     // Subagent and compaction activity.
     s.manager.hook(id, token, s.codexPayload("SubagentStart", { session_id: ID, turn_id: "turn-3" }));
     expect(state()).toBe("running");
+    // A subagent finishing during the parent turn keeps the session running (never idle while the turn is still open).
+    s.manager.hook(id, token, s.codexPayload("SubagentStop", { session_id: ID, turn_id: "turn-3" }));
+    await vi.advanceTimersByTimeAsync(100);
+    await settleAsync();
+    expect(state()).toBe("running");
+    expect(hasActivity("subagent done")).toBe(true);
     s.manager.hook(id, token, s.codexPayload("PreCompact", { session_id: ID, turn_id: "turn-3", trigger: "manual" }));
     expect(hasActivity("compacting")).toBe(false);
     await vi.advanceTimersByTimeAsync(99);

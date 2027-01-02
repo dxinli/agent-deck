@@ -499,7 +499,13 @@ export function reduceCodexHook(prev: CliHookState, ev: CliHookEvent, ctx: CliHo
     }
 
     case "SubagentStop": {
-      return { next: { ...prev, live: "idle", activity: "subagent done" }, effect: {} };
+      // A subagent finishing does not end the parent turn (ADR-0051 §2): while a turn or card is open, keep the
+      // session's live state and only update the activity; never leave live idle with turn still set.
+      if (prev.turn === true || prev.card !== undefined) {
+        if (prev.live !== "running") return { next: prev, effect: {} };
+        return { next: { ...prev, activity: "subagent done" }, effect: {} };
+      }
+      return { next: { ...prev, live: "idle", turn: false, activity: "subagent done" }, effect: {} };
     }
 
     case "PreCompact": {

@@ -479,7 +479,16 @@ describe("Codex hook state reducer", () => {
     const sub = run(prompt, ev("SubagentStart"));
     expect(sub.next).toMatchObject({ live: "running", activity: "subagent" });
     const subStop = run(sub.next, ev("SubagentStop"));
-    expect(subStop.next).toMatchObject({ live: "idle", activity: "subagent done" });
+    // A subagent finishing during the parent turn keeps running/turn so live and turn never contradict.
+    expect(subStop.next).toMatchObject({ live: "running", turn: true, activity: "subagent done" });
+    // An open permission card is not cleared by a subagent finishing.
+    const cardOpen = run(initialCodexHookState(), ev("PermissionRequest", { toolName: "Bash", summary: "Bash: x" })).next;
+    const cardAfterSubStop = run(cardOpen, ev("SubagentStop"));
+    expect(cardAfterSubStop.next).toBe(cardOpen);
+    // At rest, SubagentStop settles to idle with the turn flag cleared.
+    const restStop = run(initialCodexHookState(), ev("SubagentStop"));
+    expect(restStop.next).toMatchObject({ live: "idle", activity: "subagent done" });
+    expect(restStop.next.turn).toBeFalsy();
 
     const compacting = run(prompt, ev("PreCompact"));
     expect(compacting.next).toMatchObject({ live: "running", turn: true, activity: "compacting" });
