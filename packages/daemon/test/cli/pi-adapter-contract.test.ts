@@ -388,12 +388,14 @@ describe("Pi adapter capabilities and launch", () => {
       expect(f.manager.hook(session.id, token, { type: "project_trust", cwd: f.cwd })).toBe("ok");
       expect(f.manager.list().find((r) => r.id === session.id)?.state).toBe("needs_input");
       expect(f.writes).toEqual([]);
-      // session_start is Pi's readiness signal: once the CLI sits idle at its prompt, the prompt is typed once with Enter.
+      // session_start is Pi's readiness signal: once the CLI sits idle at its prompt, the prompt text and Enter are
+      // written separately so CR is not treated as an in-editor newline.
       expect(f.manager.hook(session.id, token, { type: "session_start", reason: "startup", sessionId: session.cliSessionId, cwd: f.cwd })).toBe("ok");
       expect(f.manager.list().find((r) => r.id === session.id)?.state).toBe("idle");
-      expect(f.writes).toEqual(["/skill:implement #1\r"]);
+      expect(f.writes).toEqual(["/skill:implement #1"]);
+      await vi.waitFor(() => expect(f.writes).toEqual(["/skill:implement #1", "\r"]));
       expect(f.manager.hook(session.id, token, { type: "agent_settled", aborted: false, sessionId: session.cliSessionId, cwd: f.cwd })).toBe("ok");
-      expect(f.writes).toEqual(["/skill:implement #1\r"]);
+      expect(f.writes).toEqual(["/skill:implement #1", "\r"]);
     } finally {
       f.close();
     }

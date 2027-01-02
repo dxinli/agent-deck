@@ -1,6 +1,6 @@
 # 协议、存储与设置
 
-> 相关提案：[ADR-0050](../adr/0050-runtime-performance-budgets.md)（draft，运行时性能优化）。
+> 相关 ADR：[ADR-0050](../adr/0050-runtime-performance-budgets.md)（accepted，运行时性能优化）。
 
 ## WebSocket
 
