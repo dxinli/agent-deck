@@ -301,7 +301,8 @@ it("a git default in a non-git cwd falls back to session changes and says why", 
 
 const lines = (n: number, tag: string) => Array.from({ length: n }, (_, i) => `${tag} ${i}\n`).join("");
 
-it("a rewritten 20000-line file shows a large-diff notice at once; Load anyway draws the diff", { tags: ["regression"], timeout: 20000 }, async () => {
+// 20k lines of diff in jsdom can exceed 20 s on the 2-vCPU CI runner.
+it("a rewritten 20000-line file shows a large-diff notice at once; Load anyway draws the diff", { tags: ["regression"], timeout: 60000 }, async () => {
   saveDiffMode("uncommitted");
   const git = { status: REPO, diff: D([{ status: "M", path: "big.ts", added: 20000, removed: 20000 }]), at: { [`${BASE}:big.ts`]: lines(20000, "old") } };
   const t0 = performance.now();

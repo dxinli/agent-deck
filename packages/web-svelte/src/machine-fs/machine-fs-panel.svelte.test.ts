@@ -875,7 +875,7 @@ it("10. context menu opens a Filesystem entry in an app on the explicit Side: an
   const menu = document.querySelector<HTMLElement>('[data-testid="machine-fs-row-menu"]')!;
   expect(menu.className).toContain("bg-popover");
   expect(menu.className).toContain("border");
-  const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  const items = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')];
   expect(items.map((i) => i.dataset.testid)).toEqual([
     "machine-fs-open-app-ext-menu-code",
     "machine-fs-open-app-ext-menu-cursor",
@@ -890,6 +890,7 @@ it("10. context menu opens a Filesystem entry in an app on the explicit Side: an
   expect(items[0]!.className).toContain("h-8");
   items[0]!.click();
   await settle();
+  await vi.waitFor(() => expect(document.querySelector('[data-testid="machine-fs-row-menu"]')).toBeNull());
   expect(runOnSide).toHaveBeenCalledWith("ssh:box", "/home/tester/notes.txt", "code", { isDir: false });
   expect(run).not.toHaveBeenCalled();
 
@@ -901,7 +902,7 @@ it("10. context menu opens a Filesystem entry in an app on the explicit Side: an
   const parentMenu = document.querySelector<HTMLElement>('[data-testid="machine-fs-open-app-menu"]')!;
   expect(parentMenu.className).toContain("bg-popover");
   expect(parentMenu.className).toContain("border");
-  const parentItems = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  const parentItems = [...parentMenu.querySelectorAll<HTMLElement>('[role="menuitem"]')];
   expect(parentItems.map((i) => i.dataset.testid)).toEqual(["machine-fs-open-app-ext-menu-code", "machine-fs-open-app-ext-menu-cursor"]);
   expect(parentItems[0]!.className).toContain("h-8");
   root.unmount();

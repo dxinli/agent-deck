@@ -36,64 +36,61 @@ const ZSTD_BLOCK_MAX_BYTES = 128 * 1024;
 /** zstd flush mode for truncated one-shot input; the libzstd enum value `ZSTD_e_flush` when the runtime exposes it. */
 const ZSTD_FLUSH = (zlib.constants as { ZSTD_e_flush?: number }).ZSTD_e_flush ?? 1;
 
-type ZstdPrefixScan = {
-  blocks: number;
-  /** Offset just past the last complete block or complete frame (including checksum). */
+type ZstdFramePrefix = {
+  /** Offset just past the last complete block (or the complete frame, including checksum). */
   end: number;
-  /** More input is needed to finish the current header/block/frame. */
+  complete: boolean;
   needMore: boolean;
-  /** `maxBlocks` complete blocks were scanned; enough for the byte cap. */
   limited: boolean;
   invalid?: boolean;
 };
 
-/** Parses leading zstd frame/block headers until `maxBlocks` complete blocks across frames (or the buffer ends). */
-const scanZstdPrefix = (buf: Buffer, maxBlocks: number): ZstdPrefixScan => {
-  let pos = 0;
+/** Scans leading blocks of the zstd frame at `pos` until `maxBlocks` complete blocks (or the frame/buffer ends). */
+const scanZstdFramePrefix = (buf: Buffer, pos: number, maxBlocks: number): ZstdFramePrefix => {
+  const len = buf.length;
+  if (pos + 4 > len) return { end: pos, complete: false, needMore: true, limited: false };
+  const magic = buf.readUInt32LE(pos);
+  if ((magic & 0xfffffff0) === 0x184d2a50) {
+    if (pos + 8 > len) return { end: pos, complete: false, needMore: true, limited: false };
+    const end = pos + 8 + buf.readUInt32LE(pos + 4);
+    return end <= len ? { end, complete: true, needMore: false, limited: false } : { end: pos, complete: false, needMore: true, limited: false };
+  }
+  if (magic !== 0xfd2fb528) return { end: pos, complete: false, needMore: false, limited: false, invalid: true };
+  let p = pos + 4;
+  if (p >= len) return { end: pos, complete: false, needMore: true, limited: false };
+  const fhd = buf[p++]!;
+  const fcsFlag = fhd >> 6;
+  const single = (fhd >> 5) & 1;
+  const checksum = (fhd >> 2) & 1;
+  const dictFlag = fhd & 3;
+  const headerEnd = p + (single ? 0 : 1) + [0, 1, 2, 4][dictFlag]! + [single ? 1 : 0, 2, 4, 8][fcsFlag]!;
+  if (len < headerEnd) return { end: pos, complete: false, needMore: true, limited: false };
+  p = headerEnd;
   let blocks = 0;
-  let end = 0;
+  let end = pos;
   for (;;) {
-    if (blocks >= maxBlocks) return { blocks, end, needMore: false, limited: true };
-    if (pos + 4 > buf.length) return { blocks, end, needMore: true, limited: false };
-    const magic = buf.readUInt32LE(pos);
-    if ((magic & 0xfffffff0) === 0x184d2a50) return { blocks, end, needMore: false, limited: false, invalid: true };
-    if (magic !== 0xfd2fb528) return pos === 0 ? { blocks: 0, end: 0, needMore: false, limited: false, invalid: true } : { blocks, end, needMore: false, limited: false };
-    let p = pos + 4;
-    if (p >= buf.length) return { blocks, end, needMore: true, limited: false };
-    const fhd = buf[p++]!;
-    const fcsFlag = fhd >> 6;
-    const single = (fhd >> 5) & 1;
-    const checksum = (fhd >> 2) & 1;
-    const dictFlag = fhd & 3;
-    const headerEnd = p + (single ? 0 : 1) + [0, 1, 2, 4][dictFlag]! + [single ? 1 : 0, 2, 4, 8][fcsFlag]!;
-    if (buf.length < headerEnd) return { blocks, end, needMore: true, limited: false };
-    p = headerEnd;
-    let frameDone = false;
-    while (!frameDone) {
-      if (blocks >= maxBlocks) return { blocks, end, needMore: false, limited: true };
-      if (p + 3 > buf.length) return { blocks, end, needMore: true, limited: false };
-      const h = buf[p]! | (buf[p + 1]! << 8) | (buf[p + 2]! << 16);
-      const next = p + 3;
-      const type = (h >> 1) & 3;
-      if (type === 3) return { blocks, end, needMore: false, limited: false, invalid: true };
-      const size = type === 1 ? 1 : h >>> 3;
-      if (next + size > buf.length) return { blocks, end, needMore: true, limited: false };
-      p = next + size;
-      blocks++;
-      if (h & 1) {
-        const frameEnd = p + (checksum ? 4 : 0);
-        if (frameEnd > buf.length) return { blocks, end, needMore: true, limited: false };
-        end = frameEnd;
-        pos = frameEnd;
-        frameDone = true;
-      } else {
-        end = p;
+    if (blocks >= maxBlocks) return { end, complete: false, needMore: false, limited: true };
+    if (p + 3 > len) return { end, complete: false, needMore: true, limited: false };
+    const h = buf[p]! | (buf[p + 1]! << 8) | (buf[p + 2]! << 16);
+    const type = (h >> 1) & 3;
+    if (type === 3) return { end, complete: false, needMore: false, limited: false, invalid: true };
+    const size = type === 1 ? 1 : h >>> 3;
+    const next = p + 3 + size;
+    if (next > len) return { end, complete: false, needMore: true, limited: false };
+    p = next;
+    blocks++;
+    end = p;
+    if (h & 1) {
+      if (checksum) {
+        if (p + 4 > len) return { end: p, complete: false, needMore: true, limited: false };
+        end = p + 4;
       }
+      return { end, complete: true, needMore: false, limited: false };
     }
   }
 };
 
-/** Reads the compressed rollout prefix in bounded chunks and decompresses only enough zstd blocks for `maxBytes`. */
+/** Reads the compressed rollout prefix in bounded chunks and decompresses complete zstd frames (or their leading blocks). */
 const readCompressedPrefix = (file: string, maxBytes: number): string | undefined => {
   if (typeof zlib.zstdDecompressSync !== "function") return undefined;
   if (maxBytes <= 0) return "";
@@ -106,36 +103,66 @@ const readCompressedPrefix = (file: string, maxBytes: number): string | undefine
     fd = openSync(file, "r");
     const buf = Buffer.allocUnsafe(inputCap);
     let len = 0;
-    let eof = false;
-    let blockLimit = Math.max(1, Math.ceil(maxBytes / ZSTD_BLOCK_MAX_BYTES));
-    const refill = (): boolean => {
-      if (eof || len >= inputCap) return false;
-      const n = readSync(fd!, buf, len, Math.min(64 * 1024, inputCap - len), len);
-      if (n <= 0) {
-        eof = true;
-        return false;
-      }
+    while (len < inputCap) {
+      const n = readSync(fd, buf, len, Math.min(64 * 1024, inputCap - len), len);
+      if (n <= 0) break;
       len += n;
-      return true;
-    };
-    for (;;) {
-      const scan = scanZstdPrefix(buf.subarray(0, len), blockLimit);
-      if (scan.invalid) return undefined;
-      if (scan.needMore && !eof && len < inputCap && refill()) continue;
-      if (scan.blocks === 0 || scan.end <= 0) return "";
-      const cut = Math.min(scan.end, len);
-      const out = zlib.zstdDecompressSync(buf.subarray(0, cut), {
-        // Every zstd block expands to at most 128 KiB; the incremental limit keeps this bound for the prefix.
-        maxOutputLength: maxBytes + ZSTD_BLOCK_MAX_BYTES,
-        finishFlush: ZSTD_FLUSH,
-      });
-      if (out.length >= maxBytes) return out.subarray(0, maxBytes).toString("utf8");
-      // All available complete frames/blocks were scanned without reaching the byte cap: return the whole prefix.
-      if (scan.needMore) return out.toString("utf8");
-      // A bounded block limit whose blocks expanded less than the worst-case bound (small/concatenated frames):
-      // extend the block limit by the remaining byte budget and continue scanning the same buffer/file.
-      blockLimit += Math.max(1, Math.ceil((maxBytes - out.length) / ZSTD_BLOCK_MAX_BYTES));
     }
+    if (len === 0) return "";
+    const input = buf.subarray(0, len);
+    if (input.length < 4) return "";
+    const firstMagic = input.readUInt32LE(0);
+    if ((firstMagic & 0xfffffff0) !== 0x184d2a50 && firstMagic !== 0xfd2fb528) return undefined;
+    let pos = 0;
+    let total = 0;
+    const chunks: Buffer[] = [];
+    while (pos < len && total < maxBytes) {
+      if (pos + 4 > len) break;
+      const magic = buf.readUInt32LE(pos);
+      if ((magic & 0xfffffff0) === 0x184d2a50) {
+        const scan = scanZstdFramePrefix(input, pos, 1);
+        if (scan.invalid || !scan.complete) break;
+        pos = scan.end;
+        continue;
+      }
+      if (magic !== 0xfd2fb528) return undefined;
+      const remaining = maxBytes - total;
+      let blockLimit = Math.max(1, Math.ceil(remaining / ZSTD_BLOCK_MAX_BYTES));
+      let scan: ZstdFramePrefix | undefined;
+      let out: Buffer | undefined;
+      for (;;) {
+        scan = scanZstdFramePrefix(input, pos, blockLimit);
+        if (scan.invalid) return undefined;
+        if (scan.end <= pos) break;
+        try {
+          out = zlib.zstdDecompressSync(input.subarray(pos, scan.end), {
+            // Every zstd block expands to at most 128 KiB; the incremental limit keeps this bound for the prefix.
+            maxOutputLength: remaining + ZSTD_BLOCK_MAX_BYTES,
+            finishFlush: ZSTD_FLUSH,
+          });
+        } catch {
+          return chunks.length ? Buffer.concat(chunks).subarray(0, maxBytes).toString("utf8") : undefined;
+        }
+        if (scan.limited && out.length < remaining) {
+          blockLimit += Math.max(1, Math.ceil((remaining - out.length) / ZSTD_BLOCK_MAX_BYTES));
+          continue;
+        }
+        break;
+      }
+      if (!scan || !out || scan.end <= pos) break;
+      chunks.push(out);
+      total += out.length;
+      if (total >= maxBytes) break;
+      if (scan.complete) {
+        pos = scan.end;
+        continue;
+      }
+      // Limited blocks with enough output, or OOB end: done.
+      break;
+    }
+    if (!chunks.length) return "";
+    const all = Buffer.concat(chunks);
+    return all.subarray(0, Math.min(all.length, maxBytes)).toString("utf8");
   } catch {
     return undefined;
   } finally {

@@ -2954,15 +2954,21 @@ describe("Side database relay backpressure", () => {
       input.write(JSON.stringify({ db: { r: 1, op: "open", sourceKey: "x" } }) + "\n");
       await vi.waitFor(() => expect(outBuf).toContain('"ok":true'));
       await vi.waitFor(() => expect(serverSock).toBeDefined());
+      // Kernel loopback buffers absorb small writes even while the receiver is paused: send enough chunks to fill them.
       const first = Buffer.alloc(128 * 1024, 0x61);
-      input.write(JSON.stringify({ db: { r: 1, data: first.toString("base64") } }) + "\n");
-      await vi.waitFor(() => expect(input.isPaused()).toBe(true));
+      const sent: Buffer[] = [];
+      for (let i = 0; i < 128 && !input.isPaused(); i++) {
+        input.write(JSON.stringify({ db: { r: 1, data: first.toString("base64") } }) + "\n");
+        sent.push(first);
+      }
+      await vi.waitFor(() => expect(input.isPaused()).toBe(true), { timeout: 5000 });
       serverSock!.resume();
-      await vi.waitFor(() => expect(input.isPaused()).toBe(false));
+      await vi.waitFor(() => expect(input.isPaused()).toBe(false), { timeout: 5000 });
       const second = Buffer.alloc(64 * 1024, 0x62);
       input.write(JSON.stringify({ db: { r: 1, data: second.toString("base64") } }) + "\n");
-      await vi.waitFor(() => expect(receivedBytes).toBe(first.length + second.length), { timeout: 3000 });
-      expect(Buffer.concat(received).equals(Buffer.concat([first, second]))).toBe(true);
+      const expected = Buffer.concat([...sent, second]);
+      await vi.waitFor(() => expect(receivedBytes).toBe(expected.length), { timeout: 5000 });
+      expect(Buffer.concat(received).equals(expected)).toBe(true);
     } finally {
       io.end();
       serverSock?.destroy();

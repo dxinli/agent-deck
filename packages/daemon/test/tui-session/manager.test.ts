@@ -213,7 +213,7 @@ describe("transcript cache cleanup on record deletion", () => {
   it("drops the reader cache entry when a session is deleted and when an external transcript row is deleted", async () => {
     const projectsDir = mkdtempSync(join(tmpdir(), "tui-drop-"));
     const dropped: (string | undefined)[] = [];
-    const adapter = createClaudeAdapter({ projectsDir, incrementalTranscripts: true });
+    const adapter = createClaudeAdapter({ claudeBin: () => process.execPath, projectsDir, incrementalTranscripts: true });
     const reader = adapter.transcript.reader!;
     const cli = {
       ...adapter,
