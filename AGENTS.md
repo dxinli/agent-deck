@@ -73,5 +73,5 @@
 - Transcript 只读：不改写、不删除、不重命名 CLI 的 JSONL。
 - Hooks 永不阻塞 TUI；hook 失败时降级，不报错给用户。
 - 缓冲有界：不无界缓存终端输出。
-- 会话只有 TUI Session 一种形态（没有 SDK 会话、没有 `kind` 字段、没有 handoff）。
+- 会话只有 TUI Session 一种形态（没有 SDK 会话、没有 `kind` 字段；**Handoff** 只是投递给 TUI Session 的 skill 动作与交接文档，不是 Session 形态）。
 - 新增一种 CLI 走 `CliAdapter` + 能力表，不在 UI 或管理层按 CLI 名字分叉。

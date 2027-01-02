@@ -36,6 +36,7 @@ describe("Hub routing table", () => {
   });
   it("TUI routes follow their owning Side: create by path, session actions by owner, transcript reads by session or path", { tags: ["contract"] }, () => {
     expect(routeOf("tui.create")).toEqual({ by: "path" });
+    for (const t of ["tui.handoff", "tui.handoffs", "tui.handoffDeliver", "tui.handoffDismiss"]) expect(routeOf(t), t).toEqual({ by: "session" });
     for (const t of ["tui.attach", "tui.detach", "tui.restart", "tui.close", "tui.rename", "tui.delete", "tui.imagePaste"]) expect(routeOf(t)).toEqual({ by: "session" });
     for (const t of ["tui.transcript", "tui.transcriptPrompts", "tui.context"]) expect(routeOf(t)).toEqual({ by: "sessionOrPath" });
     // Media URLs are re-signed and proxied by the Hub (ADR-0048): the side resolves the image, the hub streams the bytes.

@@ -981,17 +981,40 @@ describe("Workflow actions and Workflow runs (ADR-0046)", () => {
     q("work-run-row")!.click();
     expect.soft(opened.length, "clicking the run row opens the Session").toBe(3);
 
-    // The detail dialog carries the same action set at the bottom.
+    // Workflow actions live only in the row ... menu, not in the detail dialog footer.
     q("spec-row")!.click();
     await vi.waitFor(() => expect(q("spec-preview")).not.toBeNull());
-    expect.soft(q("spec-workflow-actions"), "dialog footer actions").not.toBeNull();
-    const dialogAction = q<HTMLButtonElement>("work-action-to-tickets")!;
-    expect.soft(dialogAction.textContent, "dialog action label").toContain("to-tickets");
-    dialogAction.click();
-    await vi.waitFor(() => expect(c.calls.filter((m) => m.type === "workflow.action")).toHaveLength(2));
-    await vi.waitFor(() => expect(opened.length).toBe(4));
+    expect.soft(q("spec-workflow-actions"), "no dialog footer workflow actions").toBeNull();
+    expect.soft(q("work-action-to-tickets")).toBeNull();
+    expect.soft(c.calls.filter((m) => m.type === "workflow.action")).toHaveLength(1);
+    q<HTMLButtonElement>("work-dialog-close")!.click();
     await vi.waitFor(() => expect(q("work-detail-dialog")).toBeNull());
-    expect.soft(q("work-detail-dialog"), "the dialog closes when the action opens its Session").toBeNull();
+  });
+
+  it("offers a subtle Close spec button in the Spec detail dialog and closes via spec.close", async () => {
+    const s = { ...specNoTickets };
+    const c = fake({ result: () => blankResult({ specs: [s] }) });
+    await mount(c.client);
+    await vi.waitFor(() => expect(all("spec-row")).toHaveLength(1));
+    expect.soft(q("spec-close")).toBeNull();
+    q("spec-row")!.click();
+    await vi.waitFor(() => expect(q("spec-preview")).not.toBeNull());
+    const trigger = q<HTMLButtonElement>("spec-close")!;
+    expect.soft(trigger.textContent?.trim()).toBe("Close spec");
+    expect.soft(c.calls.some((m) => m.type === "spec.close")).toBe(false);
+    trigger.click();
+    await vi.waitFor(() => expect(q("spec-close-confirm")).not.toBeNull());
+    // Cancelling does not close anything.
+    q<HTMLButtonElement>("spec-close-no")!.click();
+    await vi.waitFor(() => expect(q("spec-close-confirm")).toBeNull());
+    expect.soft(c.calls.some((m) => m.type === "spec.close")).toBe(false);
+
+    q<HTMLButtonElement>("spec-close")!.click();
+    await vi.waitFor(() => expect(q("spec-close-confirm")).not.toBeNull());
+    q<HTMLButtonElement>("spec-close-yes")!.click();
+    await vi.waitFor(() => expect(c.calls.some((m) => m.type === "spec.close")).toBe(true));
+    expect.soft(c.calls.find((m) => m.type === "spec.close")).toMatchObject({ type: "spec.close", cwd: "/p", path: s.path });
+    await vi.waitFor(() => expect(q("work-detail-dialog")).toBeNull());
   });
 
   it("offers implement-spec on an open Spec with linked Tickets and hides actions on closed items and wayfinder map pseudo-rows", async () => {
@@ -1070,13 +1093,10 @@ describe("Workflow actions and Workflow runs (ADR-0046)", () => {
     expect.soft(q("work-run-open"), "running implement run keeps an open-session entry").not.toBeNull();
 
     q("ticket-row")!.click();
-    await vi.waitFor(() => expect(q("ticket-workflow-actions")).not.toBeNull());
-    const dialogAction = q<HTMLButtonElement>("work-action-implement")!;
-    expect.soft(dialogAction.textContent, "ticket dialog action label").toContain("implement");
-    dialogAction.click();
-    await vi.waitFor(() => expect(c.calls.filter((m) => m.type === "workflow.action")).toHaveLength(2));
-    expect.soft(c.calls.filter((m) => m.type === "workflow.action")[1], "dialog sends the Ticket target").toMatchObject({ action: "implement", target: { kind: "ticket", id: "login/01" } });
-    await vi.waitFor(() => expect(q("work-detail-dialog")).toBeNull());
+    await vi.waitFor(() => expect(q("ticket-preview")).not.toBeNull());
+    expect.soft(q("ticket-workflow-actions"), "no implement button in Ticket detail dialog").toBeNull();
+    expect.soft(q("work-action-implement")).toBeNull();
+    expect.soft(c.calls.filter((m) => m.type === "workflow.action")).toHaveLength(1);
   });
 
   it("shows a readable message when the Project cwd is not allowed", async () => {

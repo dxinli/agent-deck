@@ -137,8 +137,6 @@
   const runActions = (run: WorkflowRunSummary): WorkflowInvokeActionId[] => availableWorkflowRunActions(run);
   const runsForSpec = (key: string) => runs.filter((run) => (run.target ? run.target.kind === "spec" && run.target.key === key : run.targetKey === key));
   const runsForTicket = (id: string) => runs.filter((run) => (run.target ? run.target.kind === "ticket" && run.target.id === id : run.targetKey === id));
-  const activeSpecActions = $derived(activeSpec ? specActions(activeSpec) : []);
-  const activeTicketActions = $derived(activeTicket && !activeTicketIsMap ? ticketActions(activeTicket) : []);
   const scratchPath = (sel: ArtifactSelection | undefined) => (sel?.kind === "scratch" ? sel.path : undefined);
   const activeArtifact = $derived((() => {
     const path = scratchPath(activeSelection);
@@ -830,10 +828,6 @@
     refreshSeq={detailSeq}
     onClose={closeSpec}
     onChanged={listChanged}
-    actions={activeSpecActions}
-    {actionBusy}
-    workflowError={actionError}
-    onAction={(action) => activeSpec && void runWorkflowAction(action, { kind: "spec", key: workSpecKey(activeSpec) })}
   />
   <WorkTicketDialog
     {client}
@@ -843,10 +837,6 @@
     refreshSeq={detailSeq}
     onClose={closeTicket}
     onChanged={listChanged}
-    actions={activeTicketActions}
-    {actionBusy}
-    workflowError={actionError}
-    onAction={(action) => activeTicket && void runWorkflowAction(action, { kind: "ticket", id: activeTicket.id })}
   />
   <WorkArtifactDialog {client} {cwd} selection={activeSelection} artifact={activeArtifact} opener={artifactOpener} refreshSeq={detailSeq} onClose={closeArtifact} onChanged={listChanged} />
   <WorkGrillDialog

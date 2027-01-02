@@ -2,7 +2,7 @@
   // Spec detail dialog of the Work pane: Markdown preview and edit/save for `.scratch` specs (GitHub Spec issues stay read-only).
   import type { EditorView } from "@codemirror/view";
   import { withSide } from "@web/side-client.ts";
-  import { LOCAL_SIDE, type FsWriteResult, type SpecReadResult, type WorkSpecSummary, type WorkflowActionDef } from "@agent-deck/protocol";
+  import { LOCAL_SIDE, type FsWriteResult, type SpecReadResult, type WorkSpecSummary } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
   import { workSpecKey } from "@web/work-keys.ts";
   import { Button } from "@/components/ui/button";
@@ -27,14 +27,9 @@
     onClose: () => void;
     /** Called after a save so the list can revalidate. */
     onChanged?: () => void;
-    /** Workflow actions offered on this Spec (shared with the row menu). */
-    actions?: WorkflowActionDef[];
-    actionBusy?: boolean;
-    workflowError?: string;
-    onAction?: (action: WorkflowActionDef) => void;
   }
 
-  let { client: rawClient, cwd, side = LOCAL_SIDE, spec, opener, refreshSeq = 0, onClose, onChanged, actions = [], actionBusy = false, workflowError = "", onAction }: Props = $props();
+  let { client: rawClient, cwd, side = LOCAL_SIDE, spec, opener, refreshSeq = 0, onClose, onChanged }: Props = $props();
   const client = $derived(withSide(rawClient, side));
 
   let mode: "preview" | "edit" = $state("preview");
@@ -50,6 +45,9 @@
   let readSeq = 0;
   let lastKey: string | undefined;
   let lastRefresh = 0;
+  let confirmClose = $state(false);
+  let closing = $state(false);
+  let closeError = $state("");
 
   const keyOf = (s: WorkSpecSummary) => workSpecKey(s);
   const key = $derived(spec ? keyOf(spec) : undefined);
@@ -62,6 +60,9 @@
   }
 
   function reset() {
+    confirmClose = false;
+    closing = false;
+    closeError = "";
     mode = "preview";
     disk = "";
     draft = "";
@@ -182,6 +183,24 @@
     onClose();
   }
 
+  /** Closes the Spec via the tracker standard (`Status: resolved` locally, `gh issue close` on GitHub). */
+  async function closeSpec() {
+    const s = spec;
+    if (!s || closing || mode === "edit") return;
+    closing = true;
+    closeError = "";
+    try {
+      await client.request(
+        s.source === "github" ? { type: "spec.close", cwd, id: s.id } : { type: "spec.close", cwd, path: s.path },
+      );
+      onChanged?.();
+      closeDialog();
+    } catch (e) {
+      closeError = workErrorText(e as RequestError, "app.work.spec.closeFailed");
+      closing = false;
+    }
+  }
+
   watch(
     () => [client, cwd, key, refreshSeq],
     () => {
@@ -221,7 +240,33 @@
   onSave={() => void save()}
   onClose={closeDialog}
 >
+  {#snippet headerActions()}
+    {#if spec && spec.status !== "closed" && !confirmClose}
+      <Button
+        type="button"
+        size="xs"
+        variant="ghost"
+        class="max-md:h-11 pointer-coarse:h-11 text-muted-foreground hover:text-foreground"
+        onclick={() => (confirmClose = true)}
+        data-testid="spec-close"
+      >{t("app.work.spec.closeSpec")}</Button>
+    {/if}
+  {/snippet}
   {#snippet banner()}
+    {#if confirmClose}
+      <div class="flex flex-wrap items-center gap-2 border-b bg-muted/40 px-3 py-2 text-muted-foreground text-xs" role="status" data-testid="spec-close-confirm">
+        <span class="min-w-0 flex-1">{t("app.work.spec.closeConfirm")}</span>
+        <Button size="xs" variant="outline" disabled={closing} onclick={() => void closeSpec()} data-testid="spec-close-yes">
+          {closing ? t("app.work.spec.closing") : t("app.work.spec.closeSpec")}
+        </Button>
+        <Button size="xs" variant="ghost" disabled={closing} onclick={() => (confirmClose = false)} data-testid="spec-close-no">
+          {t("app.work.grill.cancel")}
+        </Button>
+      </div>
+    {/if}
+    {#if closeError}
+      <p class="border-b px-3 py-1.5 text-destructive text-xs" role="alert" data-testid="spec-close-error">{closeError}</p>
+    {/if}
     {#if conflict}
       <div class="flex shrink-0 flex-wrap items-center gap-2 border-b bg-warning/10 px-3 py-1.5 text-xs" role="alert" data-testid="spec-conflict">
         <span class="flex-1">{t("app.work.dialog.conflict")}</span>
@@ -251,16 +296,6 @@
   {#snippet edit()}
     {#if spec && spec.source === "scratch"}
       <CodeEditor path={spec.path} doc={draft} {viewRef} onChange={(d) => (draft = d)} onSave={() => void save()} />
-    {/if}
-  {/snippet}
-  {#snippet footer()}
-    {#if spec && actions.length > 0}
-      <div class="flex shrink-0 flex-wrap items-center gap-1.5 border-t px-3 py-2" data-testid="spec-workflow-actions">
-        {#each actions as action (action.id)}
-          <Button size="xs" variant="outline" class="max-md:h-11 pointer-coarse:h-11" disabled={actionBusy} onclick={() => onAction?.(action)} data-testid={`work-action-${action.id}`}>{action.label}</Button>
-        {/each}
-        {#if workflowError}<p role="alert" class="text-destructive text-xs" data-testid="workflow-action-error">{workflowError}</p>{/if}
-      </div>
     {/if}
   {/snippet}
 </WorkDetailDialog>

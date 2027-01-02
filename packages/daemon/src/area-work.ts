@@ -37,6 +37,7 @@ import { WorkCache, workCache, workSignature } from "./work-cache.ts";
 export type WorkTypes =
   | "spec.list"
   | "spec.read"
+  | "spec.close"
   | "tickets.list"
   | "tickets.read"
   | "tickets.update"
@@ -105,6 +106,35 @@ export function createWorkArea(ctx: WorkAreaContext): Area<WorkTypes> {
     const res = await readGithubSpec(cwd, id, ghRunner);
     if (!res.ok) return r.fail(res.notFound ? "not_found" : "gh_failed", res.reason);
     return r.reply(res.spec);
+  };
+
+  /** Closes a Spec the way the issue tracker closes work: `.scratch` `Status: resolved`, GitHub `gh issue close`. */
+  const specClose = async (msg: Msg<"spec.close">, r: Respond) => {
+    const cwd = projectCwd(msg.cwd);
+    if (!cwd) return failCwd(r, msg.cwd);
+    if (msg.path !== undefined) {
+      if (msg.id !== undefined) return r.fail("bad_request", "provide either path or id");
+      if (!str(msg.path)) return r.fail("bad_request", "path must be a string of at most 4096 characters");
+      const path = allowed(msg.path);
+      if (!path) return r.fail(missingInRoots(msg.path) ? "not_found" : "path_not_allowed", `outside the allowlisted roots: ${msg.path}`);
+      const root = scratchRootOf(cwd);
+      const spec = root && readSpec(root, path);
+      if (!root || !spec) return r.fail("not_found", `no such spec: ${msg.path}`);
+      const next = setTicketStatus(spec.markdown, "resolved");
+      if (!writeScratchFile(root, path, next)) return r.fail("fs_error", "the spec file could not be written");
+      cache.invalidateCwd(cwd);
+      ctx.workflow?.onFileChanged(path);
+      return r.reply({ ok: true });
+    }
+    const id = msg.id;
+    if (id === undefined || !/^\d+$/.test(id)) return r.fail("bad_request", "id must be a numeric GitHub issue number");
+    if (detectTracker(cwd) !== "github") return r.fail("not_found", `no such GitHub spec: ${id}`);
+    const repo = await resolveOrigin(cwd);
+    if (!repo) return r.fail("tracker_unavailable", "this Project has no origin remote");
+    const res = await closeGithubTicket(cwd, id, repo, ghRunner);
+    if (!res.ok) return r.fail("gh_failed", res.reason);
+    cache.invalidateCwd(cwd);
+    return r.reply({ ok: true });
   };
 
   const ticketsList = async (msg: Msg<"tickets.list">, r: Respond) => {
@@ -261,6 +291,7 @@ export function createWorkArea(ctx: WorkAreaContext): Area<WorkTypes> {
     handlers: {
       "spec.list": specList,
       "spec.read": specRead,
+      "spec.close": specClose,
       "tickets.list": ticketsList,
       "tickets.read": ticketRead,
       "tickets.update": ticketUpdate,

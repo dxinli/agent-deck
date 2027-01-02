@@ -33,6 +33,8 @@
     target?: ActionTarget;
     /** The session menu's action (Resume / Close session / Delete). */
     onAction?: (a: SessionAction) => void;
+    /** Starts Handoff from this pane's Session (present only for live owned TUI Sessions). */
+    onHandoff?: () => void;
     /** A terminal CLI outside agent-deck runs this conversation: read-only here, no lifecycle actions. */
     external?: boolean;
     /** The Session's latest context window usage (tui.context); absent hides the meter. */
@@ -40,7 +42,7 @@
     /** Below lg: opens the full-screen Pane sheet from the Session header. Absent on wide screens. */
     onPanes?: () => void;
   }
-  let { session, title, state, hooks, hookTrust, error, mode = "tui", onModeChange, target, onAction, external = false, contextUsage, onPanes }: Props = $props();
+  let { session, title, state, hooks, hookTrust, error, mode = "tui", onModeChange, target, onAction, onHandoff, external = false, contextUsage, onPanes }: Props = $props();
   /** A trust-specific, non-blocking notice replaces the generic stale-status warning while hooks await first-run trust. */
   const trustPending = $derived(hooks === "degraded" && hookTrust === "pending" && state !== "exited" && !external);
   const contextMeterGap = $derived(gapReason(session.capabilities, "contextMeter"));
@@ -111,7 +113,7 @@
     {/if}
     {#if !external && target && onAction}
       <!-- Lifecycle only (Resume / Close session, Delete): Rename and Copy session ID stay in the sidebar row menu. -->
-      <SessionMenu {target} {onAction} surface="header" testId="tui-header-menu" class="text-muted-foreground" />
+      <SessionMenu {target} {onAction} {onHandoff} surface="header" testId="tui-header-menu" class="text-muted-foreground" />
     {/if}
   </div>
 </header>

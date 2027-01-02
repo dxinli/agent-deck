@@ -250,12 +250,20 @@ Work pane 里由用户触发的一个 skill 动作：选定 CLI 与调用句，�
 _Avoid_: skill button, job, task, step
 
 **Workflow run**:
-由 **Workflow action** 发起并被 Daemon 监控的 TUI Session，绑定目标（Spec、Ticket 或无目标）。元数据保存在 Session 记录上，状态由 Session 状态与 Work 列表派生，不解析 Transcript。有预期产物的 run（`to-spec` → 新 Spec；`to-tickets` → 该 Spec 名下的 Ticket）在产物未出现且 Session 为 `needs_input` 或 `idle` 时是**暂停**的，Work pane 显示进入会话的入口；产物出现即完成，但不自动关闭 Session；Session 在产物出现前退出时显示已退出，并提供重启旧 Session（调用现有 `tui.restart`）与打开会话的入口。`implement-spec` / `implement` 不判产物，状态跟随 Session，run 行保留到 Session 删除。同一 Spec 或 Ticket 同时至多一个活跃 run（不限动作）；Grilling 不占 Spec 目标，可多个并行。Grill 启动的 run 在同一 Session 里连续提供 `to-spec` 和 `to-tickets`（Matt 主流程步骤 1–3 不中断上下文）；open Spec 的 `to-tickets` 在存在同链活跃 run 时复用该 Session 发送 `/to-tickets <ref>` 在当前 `/to-spec` 会话继续（会话忙碌或已发起时只打开、不重复发送），否则新起 Session。
+由 **Workflow action** 发起并被 Daemon 监控的 TUI Session，绑定目标（Spec、Ticket 或无目标）。元数据保存在 Session 记录上，状态由 Session 状态与 Work 列表派生，不解析 Transcript。有预期产物的 run（`to-spec` → 新 Spec；`to-tickets` → 该 Spec 名下的 Ticket）在产物未出现且 Session 为 `needs_input` 或 `idle` 时是**暂停**的，Work pane 显示进入会话的入口；产物出现即完成，但不自动关闭 Session；Session 在产物出现前退出时显示已退出，并提供重启旧 Session（调用现有 `tui.restart`）与打开会话的入口。`implement-spec` / `implement` 不判产物，状态跟随 Session，run 行保留到 Session 删除；只要目标已存在这两个动作的 run Session（含已退出），再次点击该动作只打开那个已有 Session，绝不新建也不发送提示词（恢复已退出 Session 走 run 行显式的「重启」`tui.restart`）。同一 Spec 或 Ticket 同时至多一个活跃 run（不限动作）；Grilling 不占 Spec 目标，可多个并行。Grill 启动的 run 在同一 Session 里连续提供 `to-spec` 和 `to-tickets`（Matt 主流程步骤 1–3 不中断上下文）；open Spec 的 `to-tickets` 在存在同链活跃 run 时复用该 Session 发送 `/to-tickets <ref>` 在当前 `/to-spec` 会话继续（会话忙碌或已发起时只打开、不重复发送），否则新起 Session。
 _Avoid_: job, task, workflow instance, pipeline
 
 **Grilling**:
 mattpocock 主流程的起点（`/grill-with-docs` = `/grilling` + `/domain-modeling`）。Work pane 页头的 `Grill` 动作输入主题后创建 Claude Session 并发送 `/grill-with-docs <topic>`；它是无目标的 **Workflow run**。讨论结束由用户点 `发布纪要`，向同一 Session 发送固定提示词，把讨论决策纪要与本次改动/新增的 ADR、CONTEXT 要点写入 `.scratch/<slug>/grilling.html`（单文件覆盖、带更新时间），作为 **Artifact** 出现在 Work → Artifacts。slug 由主题生成 kebab-case，非 ASCII 主题回退为 `grill-YYYYMMDD`。`发布纪要` 只在链开始前（尚未开始 `to-spec`）提供与接受；链进入 `to-spec` / `to-tickets` 后隐藏并拒绝，避免覆盖链的预期产物与基线。
 _Avoid_: interview, grill session
+
+**Handoff**:
+把**源会话**（写交接的现有 TUI Session）的对话通过 `handoff` skill 压缩成一份可移植的 **Handoff 文档**，再交由**接收会话**（新建或指定的已存在 TUI Session）读取并继续工作的会话级动作。它不是 Session 的一种形态，也不是 Work pane 的 **Workflow action / Workflow run**，不占用任何 Spec / Ticket 目标锁，也不要求幂等（同一源会话可对不同或同一接收会话反复发起）。每次发起生成新的 Handoff 文档；已存在的接收会话先压缩上下文再读取文档，新建接收会话直接读取。
+_Avoid_: handoff session, workflow handoff, compact session
+
+**Handoff 文档**:
+由 **Handoff** 产出、供**接收会话**读取的交接 Markdown 文件（含下个会话的建议 skills 与上下文指针，不重复已有产物、脱敏），存放在源会话目录的 `.scratch/handoff/` 下且不纳入 git 管理。它是普通文件，不是 **Artifact**、**Spec** 或 **Ticket**。
+_Avoid_: handoff artifact, summary note
 
 ## 界面
 

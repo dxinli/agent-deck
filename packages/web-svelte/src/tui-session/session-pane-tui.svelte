@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ContextUsage, PermissionCard, SessionInfo, TuiAttachResult, TuiContextResult, TuiImageResult } from "@agent-deck/protocol";
+  import type { ContextUsage, HandoffCandidate, HandoffListResult, HandoffStartResult, HandoffSummary, HandoffTarget, PermissionCard, SessionInfo, TuiAttachResult, TuiContextResult, TuiImageResult } from "@agent-deck/protocol";
   import { tuiTerminalId } from "@agent-deck/protocol";
   import { gapReason } from "@web/cli-capabilities.ts";
   import type { ConnectionStatus } from "@web/client.ts";
@@ -15,6 +15,8 @@
   import PermissionCardView from "./permission-card.svelte";
   import SessionPaneTuiTranscript from "./session-pane-tui-transcript.svelte";
   import SessionPaneTuiHeader from "./session-pane-tui-header.svelte";
+  import HandoffDialog from "./handoff-dialog.svelte";
+  import { Button } from "@/components/ui/button";
   import TuiMobileKeys from "./tui-mobile-keys.svelte";
   import type { TranscriptScrollState } from "./tui-transcript.svelte.ts";
 
@@ -56,8 +58,10 @@
     onHeaderAction?: (a: SessionAction) => void;
     /** Below lg: opens the full-screen Pane sheet from the Session header. */
     onPanes?: () => void;
+    /** Opens another Session's tab (the receiving Session of a completed Handoff). */
+    onOpenSession?: (sessionId: string, session?: SessionInfo) => void;
   }
-  let { id, s, client, status, connectionEpoch, tuiState, title, card, transcriptTick = 0, active, visible, attachEnabled = true, mode, onModeChange, transcriptScroll, onTranscriptScroll, onUpload, onHeaderAction, onPanes }: Props = $props();
+  let { id, s, client, status, connectionEpoch, tuiState, title, card, transcriptTick = 0, active, visible, attachEnabled = true, mode, onModeChange, transcriptScroll, onTranscriptScroll, onUpload, onHeaderAction, onPanes, onOpenSession }: Props = $props();
   const termId = $derived(s.terminalId || tuiTerminalId(s.id));
   /** A terminal CLI outside agent-deck runs this conversation: no attachable PTY here, only the read-only transcript. */
   const external = $derived(!!s.external);
@@ -72,7 +76,110 @@
   });
   /** A5: an exited session has no runtime; the pane shows the exited header + Resume bar and never attaches. */
   const running = $derived(!external && !exited);
+  const handoffAllowed = $derived(!external && !exited);
   const onScreen = $derived(visible ?? active);
+
+  // Session-level Handoff (ADR-0055): owned locally to this pane so Split view targets the clicked pane's Session.
+  let handoffOpen = $state(false);
+  let handoffBusy = $state(false);
+  let handoffError = $state("");
+  let handoffCandidates = $state<HandoffCandidate[]>([]);
+  let handoffs = $state<HandoffSummary[]>([]);
+  let dismissedHandoffs = $state<string[]>([]);
+  const openedReceiving = new Set<string>();
+  const copiedManual = new Set<string>();
+  const visibleHandoffs = $derived(handoffs.filter((h) => !dismissedHandoffs.includes(h.id)));
+
+  const patchHandoff = (updated: HandoffSummary) => {
+    handoffs = handoffs.map((x) => (x.id === updated.id ? updated : x));
+  };
+  const failHandoffMessage = (h: HandoffSummary, message: string) => {
+    handoffs = handoffs.map((x) => (x.id === h.id ? { ...x, error: message } : x));
+  };
+
+  const pollHandoffs = async () => {
+    if (status !== "connected") return;
+    try {
+      const res = await client.request<HandoffListResult>({ type: "tui.handoffs", sessionId: id });
+      if (!res || !Array.isArray(res.handoffs)) return;
+      handoffs = res.handoffs;
+      handoffCandidates = Array.isArray(res.candidates) ? res.candidates : [];
+      for (const h of res.handoffs) {
+        if (h.receivingSessionId && !openedReceiving.has(h.receivingSessionId)) {
+          openedReceiving.add(h.receivingSessionId);
+          onOpenSession?.(h.receivingSessionId);
+        }
+        if (h.manualPrompt && !copiedManual.has(h.id)) {
+          copiedManual.add(h.id);
+          try {
+            await navigator.clipboard?.writeText(h.manualPrompt);
+          } catch {}
+        }
+      }
+    } catch {}
+  };
+  const hasActiveHandoffs = $derived(handoffs.some((h) => h.status === "writing" || h.status === "delivering" || h.status === "compacting"));
+  // Poll only while the Handoff dialog is open (for candidates) or a Handoff is actively running on this pane.
+  $effect(() => {
+    if (!onScreen || status !== "connected" || (!handoffOpen && !hasActiveHandoffs)) return;
+    void pollHandoffs();
+    const timer = setInterval(() => void pollHandoffs(), 2000);
+    return () => clearInterval(timer);
+  });
+
+  async function submitHandoff(focus: string, target: HandoffTarget) {
+    if (handoffBusy) return;
+    handoffBusy = true;
+    handoffError = "";
+    try {
+      const res = await client.request<HandoffStartResult>({ type: "tui.handoff", sessionId: id, ...(focus ? { focus } : {}), target });
+      if (res?.handoff) handoffs = [res.handoff, ...handoffs.filter((h) => h.id !== res.handoff.id)];
+      handoffOpen = false;
+    } catch (e) {
+      handoffError = (e as { message?: string })?.message || String(e);
+    } finally {
+      handoffBusy = false;
+    }
+  }
+
+  async function deliverHandoff(h: HandoffSummary) {
+    try {
+      const res = await client.request<HandoffStartResult>({ type: "tui.handoffDeliver", sessionId: id, handoffId: h.id });
+      if (res?.handoff) {
+        patchHandoff(res.handoff);
+        if (res.handoff.receivingSessionId) onOpenSession?.(res.handoff.receivingSessionId);
+      }
+    } catch (e) {
+      failHandoffMessage(h, (e as { message?: string })?.message || String(e));
+    }
+  }
+
+  const dismissHandoff = async (h: HandoffSummary) => {
+    dismissedHandoffs = [...dismissedHandoffs, h.id];
+    try {
+      await client.request({ type: "tui.handoffDismiss", sessionId: id, handoffId: h.id });
+    } catch {}
+  };
+
+  const handoffStatusText = (h: HandoffSummary) =>
+    h.status === "writing"
+      ? t("app.handoff.state.writing")
+      : h.status === "delivering"
+        ? t("app.handoff.state.delivering")
+      : h.status === "compacting"
+        ? t("app.handoff.state.compacting")
+        : h.status === "needs_manual"
+          ? t("app.handoff.state.needsManual")
+          : h.status === "failed"
+            ? t("app.handoff.state.failed")
+            : t("app.handoff.state.done");
+
+  async function copyHandoffPrompt(h: HandoffSummary) {
+    if (!h.manualPrompt) return;
+    try {
+      await navigator.clipboard?.writeText(h.manualPrompt);
+    } catch {}
+  }
   let error = $state<string | undefined>();
   /** Two mutually exclusive views: the interactive terminal or the full read-only Transcript. The terminal stays
    *  mounted (hidden keepalive) in Transcript mode: no detach/dispose; Input/resize/focus/overlays gate on it being shown. */
@@ -342,12 +449,30 @@
   onModeChange={external ? undefined : changeMode}
   target={headerTarget}
   onAction={onHeaderAction}
+  onHandoff={handoffAllowed ? () => { handoffOpen = true; handoffError = ""; void pollHandoffs(); } : undefined}
   {external}
   contextUsage={contextSupported ? (contextUsage ?? transcriptContextUsage) : transcriptContextUsage}
   {onPanes}
 />
 
 <PermissionCardView card={card} />
+
+{#each visibleHandoffs as h (h.id)}
+  <div class="flex shrink-0 flex-wrap items-center gap-2 border-b bg-muted/30 px-4 py-1.5 text-xs" role="status" data-testid="handoff-status" data-handoff-status={h.status}>
+    <span class="font-medium">Handoff</span>
+    <span class="min-w-0 flex-1 truncate text-muted-foreground" title={h.error || h.filePath}>{handoffStatusText(h)}{h.error && h.status !== "done" ? `: ${h.error}` : ""}</span>
+    {#if h.manualPrompt}
+      <Button size="xs" variant="outline" onclick={() => void copyHandoffPrompt(h)} data-testid="handoff-copy-prompt">{t("app.handoff.copyPrompt")}</Button>
+    {/if}
+    {#if h.status === "needs_manual"}
+      <Button size="xs" variant="outline" onclick={() => void deliverHandoff(h)} data-testid="handoff-deliver">{t("app.handoff.deliverNow")}</Button>
+    {/if}
+    {#if h.receivingSessionId}
+      <Button size="xs" variant="ghost" onclick={() => onOpenSession?.(h.receivingSessionId!)} data-testid="handoff-open-target">{t("app.handoff.openTarget")}</Button>
+    {/if}
+    <Button size="xs" variant="ghost" aria-label={t("app.work.grill.cancel")} onclick={() => void dismissHandoff(h)} data-testid="handoff-dismiss">×</Button>
+  </div>
+{/each}
 
 {#if !external && exited}
   <!-- A closed session is a state of the tab, not a dead tab: the last screen stays readable and Resume is one explicit
@@ -448,3 +573,14 @@
     </div>
   {/if}
 {/if}
+
+<HandoffDialog
+  open={handoffOpen}
+  busy={handoffBusy}
+  error={handoffError}
+  candidates={handoffCandidates}
+  sourceCli={s.cli}
+  sourceCwd={s.cwd}
+  onClose={() => { handoffOpen = false; }}
+  onSubmit={(focus, target) => void submitHandoff(focus, target)}
+/>

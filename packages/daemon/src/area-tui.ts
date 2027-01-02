@@ -10,7 +10,7 @@ import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
 import { CLI_NAMES, TUI_PROMPT_RULE, isCliName, isPromptImage, isValidTuiPrompt, tuiTerminalId } from "@agent-deck/protocol";
 import { defaultMediaDecodeCache, mediaLocatorKey, mediaType, type MediaLocator } from "./media.ts";
 
-export type TuiAreaContext = Pick<DaemonContext, "allowed" | "isRemoving" | "tui" | "addProject" | "media" | "mediaDecodeCache">;
+export type TuiAreaContext = Pick<DaemonContext, "allowed" | "isRemoving" | "tui" | "addProject" | "media" | "mediaDecodeCache" | "handoff">;
 
 export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTypes> {
   const { allowed, isRemoving, tui, addProject, media, mediaDecodeCache } = ctx;
@@ -96,7 +96,31 @@ export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTy
     return r.reply(restarted);
   };
 
+  const strSession = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 512;
+  const handoffUnavailable = (r: Respond) => r.fail("unknown_type", "handoff is not available");
+
   const handlers: Handlers<TuiTypes> = {
+    "tui.handoff": async (msg, r) => {
+      if (!ctx.handoff) return handoffUnavailable(r);
+      if (!strSession(msg.sessionId)) return r.fail("bad_request", "sessionId is required");
+      if (msg.focus !== undefined && (typeof msg.focus !== "string" || msg.focus.length > 1000 || msg.focus.includes("\0"))) return r.fail("bad_request", "focus must be at most 1000 characters");
+      const out = await ctx.handoff.start({ sourceSessionId: msg.sessionId, ...(msg.focus !== undefined && { focus: msg.focus }), target: msg.target });
+      return out.ok ? r.reply(out.result) : r.fail(out.failure.code, out.failure.message);
+    },
+    "tui.handoffs": async (msg, r) => {
+      if (!ctx.handoff) return handoffUnavailable(r);
+      return r.reply(ctx.handoff.list(msg.sessionId));
+    },
+    "tui.handoffDeliver": async (msg, r) => {
+      if (!ctx.handoff) return handoffUnavailable(r);
+      const out = await ctx.handoff.deliver({ sourceSessionId: msg.sessionId, handoffId: msg.handoffId });
+      return out.ok ? r.reply(out.result) : r.fail(out.failure.code, out.failure.message);
+    },
+    "tui.handoffDismiss": async (msg, r) => {
+      if (!ctx.handoff) return handoffUnavailable(r);
+      ctx.handoff.dismiss({ sourceSessionId: msg.sessionId, handoffId: msg.handoffId });
+      return r.reply({});
+    },
     "tui.create": create,
     "tui.attach": attach,
     "tui.restart": restart,

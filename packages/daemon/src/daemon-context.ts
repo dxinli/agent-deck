@@ -22,6 +22,7 @@ import type { createUploads } from "./uploads.ts";
 import type { createTerminals } from "./terminals.ts";
 import type { createTuiManager } from "./tui-session/manager.ts";
 import type { WorkflowService } from "./workflow.ts";
+import type { HandoffService } from "./handoff.ts";
 import type { createConfig } from "./config.ts";
 import type { createPlugins } from "./plugins.ts";
 import type { createCodexConfig } from "./codex-config.ts";
@@ -98,6 +99,8 @@ export type DaemonContext = {
   tui: ReturnType<typeof createTuiManager>;
   /** ADR-0046: the Workflow action/run service (Hub only). */
   workflow?: WorkflowService;
+  /** ADR-0055: session-level Handoff tracking (runs on the Session's owning Daemon, Hub or Side). */
+  handoff?: HandoffService;
   config: ReturnType<typeof createConfig>;
   plugins: ReturnType<typeof createPlugins>;
   /** Codex CLI config dialogs (MCP, plugins, skills). */

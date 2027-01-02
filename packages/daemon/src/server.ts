@@ -40,6 +40,7 @@ import { TEST_ARGS, TEST_TIMEOUT_MS, testOutcome } from "./claude-test.ts";
 import { createTerminals, type Terminals } from "./terminals.ts";
 import { createTuiManager, type TuiManager } from "./tui-session/manager.ts";
 import { createWorkflowService, type WorkflowService } from "./workflow.ts";
+import { createHandoffService } from "./handoff.ts";
 import { invalidateWorkCacheCwd } from "./work-cache.ts";
 import { createHookEndpoint, type HookEndpoint } from "./tui-hooks/endpoint.ts";
 import { ConfigError, createConfig, runCli, timed, type CliRunner } from "./config.ts";
@@ -1428,6 +1429,12 @@ export function createDaemon(opts: {
     onRunsChanged: (cwd, runs) => broadcast({ type: "workflow.runs", cwd, runs }),
     onWorkChanged: (cwd) => invalidateWorkCacheCwd(cwd),
   });
+  // Session-level Handoff (ADR-0055) lives on every Daemon (Hub or Side) because `.scratch/handoff` is local to the source Session.
+  const handoffService = createHandoffService({
+    tui,
+    allowed,
+    cliCapabilities: (cli) => clis.find((a) => a.id === cli)?.capabilities,
+  });
   // The M2 loopback hook endpoint (ADR-0008): per-session token, in-memory state update, no await on the CLI's path.
   handleHook = createHookEndpoint({
     hook: (sessionId, token, payload) => tui.hook(sessionId, token, payload),
@@ -1483,6 +1490,7 @@ export function createDaemon(opts: {
     terminals,
     tui,
     workflow: workflowService,
+    handoff: handoffService,
     config,
     plugins,
     codexConfig,
@@ -1740,7 +1748,7 @@ export function createDaemon(opts: {
   let endpointStop: Promise<void> | undefined;
   const stopEndpoints = () => (endpointStop ??= databaseEndpoints.stopAll());
   void databaseEndpoints.rebuildSaved().catch((e: unknown) => console.error("databases: rebuilding Data endpoints failed:", e));
-  http.on("close", () => (workflowService?.stop(), void stopEndpoints().catch(() => {}), clearInterval(sleepTimer), addons?.close(), opts.keepAwake?.close(), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), tui.close(), replaceUndo.close(), void flushAdapters(), mediaBlobs.clear()));
+  http.on("close", () => (handoffService.stop(), workflowService?.stop(), void stopEndpoints().catch(() => {}), clearInterval(sleepTimer), addons?.close(), opts.keepAwake?.close(), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), tui.close(), replaceUndo.close(), void flushAdapters(), mediaBlobs.clear()));
   return Object.assign(http, {
     accept,
     /** The actual target of a Discovered source on this daemon (Side database relay, ADR-0048): resolved per connection. */
@@ -1755,6 +1763,7 @@ export function createDaemon(opts: {
     stopAll: async () => {
       await stopEndpoints().catch((e) => console.error("databases: stopping Data endpoints failed:", e));
       await terminals.closeIn(() => true);
+      handoffService.stop();
       tui.close();
       replaceUndo.close();
       await flushAdapters();

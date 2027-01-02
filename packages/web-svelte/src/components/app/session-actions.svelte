@@ -12,12 +12,19 @@
   import { MenuItem, MenuSeparator } from "@/components/ui/menu";
   import { t } from "@/lib/runes/i18n.svelte";
 
-  let { kind, target, onAction, surface = "sidebar" }: { kind: "menu" | "context"; target: ActionTarget; onAction: (a: SessionAction) => void; /** The trigger's surface: a session header hides Rename and Copy session ID. */ surface?: "sidebar" | "header" } = $props();
+  let { kind, target, onAction, onHandoff, surface = "sidebar" }: { kind: "menu" | "context"; target: ActionTarget; onAction: (a: SessionAction) => void; onHandoff?: () => void; /** The trigger's surface: a session header hides Rename and Copy session ID. */ surface?: "sidebar" | "header" } = $props();
   const Item = $derived(kind === "menu" ? MenuItem : ContextMenuItem);
   const Separator = $derived(kind === "menu" ? MenuSeparator : ContextMenuSeparator);
   const sidebar = $derived(surface === "sidebar");
 </script>
 
+{#if surface === "header" && onHandoff && !target.exited}
+  <!-- Session-level Handoff (ADR-0055): only in the pane's own header menu, never in the sidebar row menu. -->
+  <Item class={ITEM} onSelect={() => onHandoff?.()} data-testid="action-handoff">
+    {t("handoff.menu")}
+  </Item>
+  <Separator class="-mx-1 my-1 h-px bg-border" />
+{/if}
 {#if sidebar && !target.external}
   <Item class={ITEM} onSelect={() => onAction("rename")} data-testid="action-rename">
     {t("sidebar.action.rename")}

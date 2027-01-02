@@ -43,6 +43,11 @@
       onUpload={app.send.upload(() => ({ sessionId: s.id }), s.cwd)}
       onHeaderAction={(a) => app.actions.sessionAction("tab")(s.id, a)}
       onPanes={app.ws.lg ? undefined : () => app.panels.openSheet()}
+      onOpenSession={(sessionId, session) => {
+        if (session && app.conn.infos) app.conn.infos = { ...app.conn.infos, [sessionId]: session };
+        void app.conn.refreshList?.();
+        app.ws.openFrom(sessionId, app.conn.sessionSides?.[sessionId] ? { side: app.conn.sessionSides[sessionId] } : undefined);
+      }}
     />
   {/if}
 {/if}

@@ -767,6 +767,21 @@ export function createWorkflowService(deps: WorkflowDeps): WorkflowService {
         return { ok: true, result: { session: row, run, reused: true } };
       }
 
+      // `implement-spec` / `implement` never create a second Session once one exists for the target: even when the
+      // Session has exited, clicking the action only opens that existing Session (no `tui.create`, no prompt). Resuming
+      // an exited Session stays an explicit user choice via the run row's Restart entry (`tui.restart`).
+      if (action === "implement-spec" || action === "implement") {
+        const fallback = existing
+          .filter((entry) => rows.has(entry.sessionId))
+          .sort((a, b) => (b.workflow.startedAt ?? 0) - (a.workflow.startedAt ?? 0))[0];
+        if (fallback) {
+          const row = rows.get(fallback.sessionId)!;
+          const list = publishRuns(cwd, rows, data);
+          const run = list.find((r) => r.sessionId === fallback.sessionId) ?? summaryOf(fallback, row, data);
+          return { ok: true, result: { session: row, run, reused: true } };
+        }
+      }
+
       const resolved = await reader.resolve(cwd);
       let ref: WorkflowRef;
       if (specTarget) {

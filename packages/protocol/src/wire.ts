@@ -6,6 +6,7 @@ import type { HistSummary } from "./histogram.ts";
 import type { CliCapabilities, CliName } from "./cli.ts";
 import type { CommitMessageFormat } from "./commit-message.ts";
 import type { WorkflowActionClis, WorkflowInvokeActionId, WorkflowRunSummary, WorkflowSessionInfo, WorkflowTarget } from "./workflow.ts";
+import type { HandoffTarget } from "./handoff.ts";
 
 /**
  * A Session row: a TUI Session owned by the daemon, or an external terminal conversation (`external`: a transcript with
@@ -207,6 +208,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "spec.list"; cwd: string }
   /** Reads one Spec of a Project: a `.scratch` spec by its canonical `path`, or a GitHub Spec issue by numeric `id` (exactly one). Reply SpecReadResult. Errors: bad_request, not_found, path_not_allowed, tracker_unavailable, gh_failed. */
   | { type: "spec.read"; cwd: string; path?: string; id?: string }
+  /** Closes one open Spec by the tracker's standard: `.scratch` spec by `path` sets `Status: resolved`; GitHub Spec issue by `id` runs `gh issue close`. Reply `{ ok: true }`. Errors: bad_request, not_found, path_not_allowed, tracker_unavailable, gh_failed, fs_error. */
+  | { type: "spec.close"; cwd: string; path?: string; id?: string }
   /** Lists the Tickets of a Project: the recognized issue tracker when available, else `.scratch/<feature-slug>/issues/*.md`. Reply TicketsListResult. */
   | { type: "tickets.list"; cwd: string }
   /** Reads one Ticket. `id` is the `TicketSummary.id`. Reply TicketDetailResult. */
@@ -449,6 +452,14 @@ export type ClientMessage = { reqId: string; side?: string } & (
    * from the Transcript (adoption never overrides a user title, not even after a `/clear`). Persisted in the registry.
    * Errors: `session_not_found`, `bad_name` (empty or over 200 characters). Reply `{}`. Broadcasts `sessions.changed`. */
   | { type: "tui.rename"; sessionId: string; name: string }
+  /** Starts a session-level Handoff (ADR-0055): writes a Handoff document via the `handoff` skill in `sessionId` (the source Session), then hands it to the chosen receiving Session. Non-idempotent by design; no target lock. Reply HandoffStartResult. Errors: not_running, session_not_idle, not_found, bad_request, path_not_allowed. */
+  | { type: "tui.handoff"; sessionId: string; focus?: string; target: HandoffTarget }
+  /** Lists this Session's in-memory Handoff tracks plus candidate receiving TUI Sessions on the owning Daemon. Reply HandoffListResult. */
+  | { type: "tui.handoffs"; sessionId: string }
+  /** User-triggered manual delivery of a `needs_manual` Handoff track. Reply HandoffStartResult. */
+  | { type: "tui.handoffDeliver"; sessionId: string; handoffId: string }
+  /** Dismisses an in-memory Handoff track (never touches files or Sessions). Reply `{}`. */
+  | { type: "tui.handoffDismiss"; sessionId: string; handoffId: string }
   /** Deletes a session for good (R15, ADR-0034): a TUI Session is closed/killed even while running, then its record, its
    * settings file and its FIFO are removed; an external terminal conversation has no record and is only hidden. In both
    * cases the CLI conversation ids are dismissed: the single list omits them and `tui.create resumeSessionId` refuses them

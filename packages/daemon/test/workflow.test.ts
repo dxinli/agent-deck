@@ -518,11 +518,36 @@ describe("implement-spec / implement actions", () => {
     expect(other).toMatchObject({ ok: true, result: { reused: false, session: { id: "session-2" } } });
     expect(s.tui.created).toHaveLength(2);
 
-    // Once the Session exits the run is no longer active and a new action starts a new Session.
+    // Once the Session exits, the action still opens that existing Session instead of creating a new one or sending a prompt.
     s.tui.setState("session-1", "exited");
     const afterExit = await s.service.action({ cwd: s.cwd, action: "implement", target });
-    expect(afterExit).toMatchObject({ ok: true, result: { reused: false, session: { id: "session-3" } } });
-    expect(s.tui.created).toHaveLength(3);
+    expect(afterExit).toMatchObject({ ok: true, result: { reused: true, session: { id: "session-1" }, run: { status: "exited" } } });
+    expect(s.tui.created).toHaveLength(2);
+    expect(s.tui.prompts).toEqual([]);
+  });
+
+  it("implement-spec only opens the existing Session (alive or exited) and never creates one or sends a prompt again", async () => {
+    const s = setup();
+    localDoc(s.cwd);
+    scratchSpec(s.cwd, "login-flow");
+    scratchTicket(s.cwd, "login-flow", "01-add-form.md");
+    const target = { kind: "spec" as const, key: "scratch:login-flow" };
+    const first = await s.service.action({ cwd: s.cwd, action: "implement-spec", target });
+    expect(first.ok && first.result.reused).toBe(false);
+
+    s.tui.setState("session-1", "running");
+    const whileRunning = await s.service.action({ cwd: s.cwd, action: "implement-spec", target });
+    expect(whileRunning).toMatchObject({ ok: true, result: { reused: true, session: { id: "session-1" } } });
+
+    s.tui.setState("session-1", "idle");
+    const whileIdle = await s.service.action({ cwd: s.cwd, action: "implement-spec", target });
+    expect(whileIdle).toMatchObject({ ok: true, result: { reused: true, session: { id: "session-1" } } });
+
+    s.tui.setState("session-1", "exited");
+    const afterExit = await s.service.action({ cwd: s.cwd, action: "implement-spec", target });
+    expect(afterExit).toMatchObject({ ok: true, result: { reused: true, session: { id: "session-1" }, run: { sessionId: "session-1", status: "exited" } } });
+    expect(s.tui.created).toHaveLength(1);
+    expect(s.tui.prompts).toEqual([]);
   });
 
   it("starts implement on a GitHub Ticket with the #issue ref", async () => {

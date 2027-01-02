@@ -58,6 +58,29 @@ describe("area-work", () => {
     expect(read.ok && read.result).toMatchObject({ source: "scratch", markdown: expect.stringContaining("Details.") });
   });
 
+  it("spec.close sets Status: resolved on a local Spec and runs gh issue close on a GitHub Spec", async () => {
+    const calls: string[][] = [];
+    const { cwd, call } = setup(async (args) => {
+      calls.push([...args]);
+      if (args[0] === "issue" && args[1] === "close") return { ok: true, stdout: "", stderr: "" };
+      return { ok: true, stdout: "[]", stderr: "" };
+    });
+    mkdirSync(join(cwd, ".scratch", "login"), { recursive: true });
+    const path = join(cwd, ".scratch", "login", "spec.md");
+    writeFileSync(path, "# Login\n\nStatus: in progress\n\nDetails.\n");
+    const local = await call<{ ok: boolean }>("spec.close", { cwd, path });
+    expect(local.ok).toBe(true);
+    expect(readFileSync(path, "utf8")).toContain("Status: resolved");
+    const list = await call<WorkListResult>("work.list", { cwd, filter: "all" });
+    expect(list.ok && list.result.specs[0]?.status).toBe("closed");
+
+    mkdirSync(join(cwd, "docs", "agents"), { recursive: true });
+    writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), "Use `gh issue list`.\n");
+    const remote = await call<{ ok: boolean }>("spec.close", { cwd, id: "217" });
+    expect(remote.ok).toBe(true);
+    expect(calls.some((a) => a[0] === "issue" && a[1] === "close" && a[2] === "217")).toBe(true);
+  });
+
   const SPEC_BODY = "## Problem Statement\n\nProblem.\n\n## Solution\n\nFix.\n\n## User Stories\n\n- Story.\n";
 
   it("lists GitHub Spec issues before .scratch Specs, open before closed and newest issue first", async () => {
