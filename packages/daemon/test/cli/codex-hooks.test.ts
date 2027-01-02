@@ -485,8 +485,12 @@ describe("Codex hook state reducer", () => {
     expect(compacting.next).toMatchObject({ live: "running", turn: true, activity: "compacting" });
     const compacted = run(compacting.next, ev("PostCompact"));
     expect(compacted.next).toMatchObject({ live: "running", turn: true, activity: "compacted" });
-    const manual = run(initialCodexHookState(), ev("PostCompact"));
+    // A manual /compact from idle compacts and settles back to idle instead of staying running.
+    const manualStart = run(initialCodexHookState(), ev("PreCompact"));
+    expect(manualStart.next).toMatchObject({ live: "running", activity: "compacting" });
+    const manual = run(manualStart.next, ev("PostCompact"));
     expect(manual.next).toMatchObject({ live: "idle", activity: "compacted" });
+    expect(manual.next.turn).toBeFalsy();
 
     const open = run(initialCodexHookState(), ev("PermissionRequest", { toolName: "Bash", summary: "Bash: x" })).next;
     const exit = run(open, ev("SessionEnd", { reason: "other" }));

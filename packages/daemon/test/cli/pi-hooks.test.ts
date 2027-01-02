@@ -433,6 +433,18 @@ describe("reducePiHook", () => {
     expect(s.live).toBe("running");
     expect(s.activity).toBe("running");
 
+    // A manual /compact from idle shows compacting, then settles back to idle.
+    const idle = initialPiHookState();
+    r = reducePiHook(idle, parsePiHook({ type: "session_before_compact" })!, ctx);
+    s = r.next;
+    expect(s).toMatchObject({ live: "running", activity: "compacting" });
+    expect(s.turn).toBeFalsy();
+    r = reducePiHook(s, parsePiHook({ type: "session_compact" })!, ctx);
+    s = r.next;
+    expect(s).toMatchObject({ live: "idle", activity: "compacted" });
+    expect(s.turn).toBeFalsy();
+
+    s = reducePiHook(initialPiHookState(), parsePiHook({ type: "before_agent_start", prompt: "hi" })!, ctx).next;
     r = reducePiHook(s, parsePiHook({ type: "agent_settled", aborted: true })!, ctx);
     s = r.next;
     expect(s.live).toBe("idle");

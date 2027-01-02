@@ -503,7 +503,8 @@ export function reduceCodexHook(prev: CliHookState, ev: CliHookEvent, ctx: CliHo
     }
 
     case "PreCompact": {
-      return { next: { ...prev, live: "running", turn: true, activity: "compacting" }, effect: {} };
+      // Keep `turn` as-is: a manual /compact runs outside any turn, so PostCompact must return to idle, not stay running.
+      return { next: { ...prev, live: "running", activity: "compacting" }, effect: {} };
     }
 
     case "PostCompact": {

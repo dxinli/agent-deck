@@ -605,7 +605,8 @@ export function reducePiHook(prev: CliHookState, ev: CliHookEvent, _ctx: CliHook
     case "UiPromptEnd":
       return { next: { ...prev, live: prev.turn ? "running" : "idle", activity: prev.turn ? "running" : undefined }, effect: {} };
     case "PreCompact":
-      return { next: { ...prev, live: "running", turn: true, activity: "compacting" }, effect: {} };
+      // Keep `turn` as-is: a manual /compact runs outside any turn, so PostCompact must return to idle, not stay running.
+      return { next: { ...prev, live: "running", activity: "compacting" }, effect: {} };
     case "PostCompact":
       return { next: { ...prev, live: prev.turn ? "running" : "idle", activity: "compacted" }, effect: {} };
     case "SessionEnd":
