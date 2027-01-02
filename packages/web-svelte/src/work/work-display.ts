@@ -6,6 +6,14 @@ import { t } from "@/lib/runes/i18n.svelte";
 
 export { workSpecKey } from "@web/work-keys.ts";
 
+/** Project Artifact title without a trailing feature slug its group header already shows ("Notes · slug" → "Notes"). */
+export function artifactDisplayTitle(title: string, feature: string): string {
+  if (!feature) return title;
+  const escaped = feature.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const stripped = title.replace(new RegExp(`(?:\\s*[·•|—–]\\s*|\\s+-\\s+)${escaped}\\s*$`, "i"), "").trim();
+  return stripped || title;
+}
+
 /** Warning for a tracker that needs attention; healthy trackers stay out of the Work pane header. */
 export function trackerText(state: TrackerState): string | undefined {
   if (state.kind === "github" && !state.available) {

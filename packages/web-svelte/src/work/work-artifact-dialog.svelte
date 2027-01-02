@@ -11,7 +11,7 @@
   import { t } from "@/lib/runes/i18n.svelte";
   import { watch } from "@/shell/runes.svelte.ts";
   import WorkDetailDialog from "./work-detail-dialog.svelte";
-  import { workErrorText } from "./work-display.ts";
+  import { artifactDisplayTitle, workErrorText } from "./work-display.ts";
 
   export type ArtifactSelection = { kind: "scratch"; path: string };
 
@@ -56,7 +56,7 @@
   const activeScratch = $derived(artifact && activeScratchPath && artifact.path === activeScratchPath ? artifact : undefined);
   const editable = $derived(activeScratch !== undefined && !readError && !reading);
   const dirty = $derived(editable && draft !== disk);
-  const dialogTitle = $derived(activeScratch?.title ?? t("app.work.artifacts.title"));
+  const dialogTitle = $derived(activeScratch ? artifactDisplayTitle(activeScratch.title, activeScratch.feature) : t("app.work.artifacts.title"));
 
   function resetScratch() {
     frame = undefined;

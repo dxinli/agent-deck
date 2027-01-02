@@ -28,3 +28,6 @@ CLAUDE.local.md
 
 # Work Directry By IDE or Code Tool
 .openidea/
+
+# Local Workbench HTML Artifacts (local Specs/Tickets under .scratch stay trackable)
+.scratch/**/*.html

@@ -48,7 +48,7 @@
   import WorkGraphModal from "./work-graph-modal.svelte";
   import WorkSpecDialog from "./work-spec-dialog.svelte";
   import WorkTicketDialog from "./work-ticket-dialog.svelte";
-  import { isScratchPath, ticketBadge, trackerText, workErrorText, workSpecKey } from "./work-display.ts";
+  import { artifactDisplayTitle, isScratchPath, ticketBadge, trackerText, workErrorText, workSpecKey } from "./work-display.ts";
 
   let { client: rawClient, cwd, side = LOCAL_SIDE, visible = true, status = "connected", onOpenSession }: { client: Client; cwd: string; side?: string; visible?: boolean; status?: ConnectionStatus; onOpenSession?: (sessionId: string, session?: SessionInfo) => void } = $props();
   /** Every Work request names its Side explicitly (ADR 0048); the Hub-local pane keeps the plain client. */
@@ -784,12 +784,12 @@
     </nav>
   {:else}
     <nav class="flex min-h-0 flex-1 flex-col overflow-auto p-1" aria-label={t("app.work.artifacts.title")} data-testid="work-artifact-list">
-      <span class="px-2 py-1 font-medium text-muted-foreground text-xs">{t("app.work.artifacts.project")}</span>
       {#if !artifacts}
         {#if loading}<p aria-live="polite" class="p-2 text-muted-foreground text-xs" data-testid="work-loading">{t("app.work.artifacts.loading")}</p>{/if}
       {:else if artifacts.length === 0}
-        <p class="p-2 text-muted-foreground text-xs">{t("app.work.artifacts.empty")}</p>
+        <p class="p-2 text-muted-foreground text-xs" data-testid="work-artifacts-empty">{t("app.work.artifacts.empty")}</p>
       {:else}
+        <span class="px-2 py-1 font-medium text-muted-foreground text-xs">{t("app.work.artifacts.project")}</span>
         {#each artifactGroups as group (group.feature)}
           {#if group.feature}
             <span class="px-3 pt-1 text-muted-foreground text-xs" data-testid="work-artifact-feature">{group.feature}</span>
@@ -804,14 +804,11 @@
               data-testid="scratch-artifact-row"
               data-artifact-path={artifact.path}
             >
-              <span class="max-w-full truncate text-sm">{artifact.title}</span>
-              <span class="max-w-full truncate text-muted-foreground text-xs">{artifact.feature}</span>
+              <span class="max-w-full truncate text-sm">{artifactDisplayTitle(artifact.title, artifact.feature)}</span>
             </button>
           {/each}
         {/each}
       {/if}
-      <span class="mt-2 px-2 py-1 font-medium text-muted-foreground text-xs">{t("app.work.artifacts.session")}</span>
-      <p class="p-2 text-muted-foreground text-xs">{t("app.work.artifacts.noSession")}</p>
     </nav>
   {/if}
 
