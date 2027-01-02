@@ -36,3 +36,13 @@ mattpocock 的 `/handoff` skill 把当前对话压缩成一份 Markdown 交接�
 
 - Daemon 需要一个会话级 handoff 跟踪器（纯内存 Map + 定时/事件检查文件稳定性与目标 Session `idle`），复用 `sendPrompt` 的受控 PTY 写入；Codex 已至少有过一轮对话的会话 `ready` 已置位可正常 `sendPrompt`，仅从未投过首轮提示的全新 Codex 会话不能自动投启动词。
 - 涉及新 wire 消息（发起 / 查询 handoff 状态）与 Side 路由（handoff 全程发生在源会话所属的那台 Daemon/Side 上，不跨机自动接力；跨机用户仍可手动拿 `.scratch/handoff/*.md` 走文件或 git 之外的渠道）。
+
+## 补充（投递稳定性与中断恢复）
+
+- **正文与回车分开写**：`tui.sendPrompt` / 启动 pending prompt 不再一次性写 `prompt + \r`，而是先把单行化后的正文写入 PTY，延时（默认 150 ms）后单独写 `\r`。一次性连写会让 Claude Code 把回车当成输入框内换行（提示词末尾出现空行且不提交），分开写后正常提交。Work 节点的同会话提示词（`publish-notes` / `to-spec` / `to-tickets`）与 Handoff 全部经此路径发送。
+- **Claude 压缩 hooks**：Claude 设置注册 `PreCompact` / `PostCompact` 事件。手动 `/compact` 期间显示 `compacting`（`running`），结束后回到 `idle`（`compacted`），Handoff 的状态监测能据此精确识别压缩完成。
+- **compact 带 focus**：已有接收会话的 `/compact` 提示词会附带本次 Handoff 的用途（focus），要求压缩摘要保留与交接目标相关的细节。
+- **中断恢复**：Handoff 跟踪仍在内存（Daemon 重启不自动补发），但提供三种恢复入口：
+  1. 弹窗列出源项目 `.scratch/handoff/` 下已有的 `.md` 文档，可直接选「投递已有文档」跳过源会话重新生成；
+  2. 状态条的「Retry prompt」重发源会话的 `/handoff` 提示词（适用于源提示词未成功执行/未写文件的 track）；
+  3. 源 `writing` 状态超过 5 分钟未产出文档会自动转为 `needs_manual` 提示用户，不再无限显示「Writing handoff document…」。

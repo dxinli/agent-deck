@@ -222,8 +222,8 @@ const MAPPING_TABLE: Record<CliHookEventKind, MappingRow> = {
   Notification: { live: "idle", turn: false, card: false, activity: undefined, exited: false },
   Interrupt: { live: "running", turn: true, card: false, activity: "prompt", exited: false },
   SubagentStart: { live: "running", turn: true, card: false, activity: "prompt", exited: false },
-  PreCompact: { live: "running", turn: true, card: false, activity: "prompt", exited: false },
-  PostCompact: { live: "running", turn: true, card: false, activity: "prompt", exited: false },
+  PreCompact: { live: "running", turn: true, card: false, activity: "compacting", exited: false },
+  PostCompact: { live: "idle", turn: false, card: false, activity: "compacted", exited: false },
   UiPromptStart: { live: "running", turn: true, card: false, activity: "prompt", exited: false },
   UiPromptEnd: { live: "running", turn: true, card: false, activity: "prompt", exited: false },
   ContextUsage: { live: "running", turn: true, card: false, activity: "prompt", exited: false },
@@ -302,6 +302,16 @@ describe("live/turn/card invariant", { tags: ["regression"] }, () => {
         }
       }
     }
+  });
+
+  it("manual /compact reports compacting then settles back to idle, and never delivers prompts mid-compaction", () => {
+    const idle = initialHookState();
+    const pre = run(idle, ev("PreCompact"));
+    expect(pre.next).toMatchObject({ live: "running", turn: true, activity: "compacting" });
+    expect(hookIdleAtPrompt(pre.next)).toBe(false);
+    const post = run(pre.next, ev("PostCompact"));
+    expect(post.next).toMatchObject({ live: "idle", turn: false, activity: "compacted" });
+    expect(hookIdleAtPrompt(post.next)).toBe(true);
   });
 
   it("SubagentStop during a parent turn keeps running with the subagent activity; at rest it clears the turn flag", () => {

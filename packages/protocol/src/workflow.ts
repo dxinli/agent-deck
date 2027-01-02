@@ -147,7 +147,7 @@ export function workflowActionPrompt(action: WorkflowInvokeActionId | WorkflowAc
     slug: vars.slug ?? "",
     artifact: vars.slug ? grillingArtifactPath(vars.slug) : "",
   };
-  return def.promptTemplate.replace(/\{(\w+)\}/g, (_m, key: string) => tokens[key] ?? "").trim();
+  return def.promptTemplate.replace(/\{(\w+)\}/g, (_m, key: string) => tokens[key] ?? "").replace(/\s+/g, " ").trim();
 }
 
 /** The relative path of a Grilling run's publish-notes Artifact (a local HTML page under `.scratch`). */

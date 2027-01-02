@@ -18,12 +18,15 @@ const candidates = [
   { id: "s-c", title: "Third session", cwd: "/p", cli: "pi" as const, state: "idle" as const },
 ];
 
-async function mountDialog(o: { open: boolean; onSubmit: (focus: string, target: HandoffTarget) => void }) {
+type Sent = { focus: string; target: HandoffTarget; filePath?: string };
+
+async function mountDialog(o: { open: boolean; existingFiles?: { path: string; mtimeMs: number }[]; onSubmit: (focus: string, target: HandoffTarget, filePath?: string) => void }) {
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   const props = (open: boolean) => ({
     open,
     candidates,
+    existingFiles: o.existingFiles ?? [],
     sourceCli: "pi" as const,
     sourceCwd: "/p",
     onClose: () => {},
@@ -39,8 +42,8 @@ const q = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySe
 
 describe("HandoffDialog", () => {
   it("defaults to a new receiving Session with the source CLI and cwd, and submits focus + target", async () => {
-    const sent: { focus: string; target: HandoffTarget }[] = [];
-    await mountDialog({ open: true, onSubmit: (focus, target) => sent.push({ focus, target }) });
+    const sent: Sent[] = [];
+    await mountDialog({ open: true, onSubmit: (focus, target, filePath) => sent.push({ focus, target, filePath }) });
 
     expect(q('[data-testid="handoff-dialog"]')).not.toBeNull();
     expect(q<HTMLInputElement>('[data-testid="handoff-cwd"]').value).toBe("/p");
@@ -53,12 +56,12 @@ describe("HandoffDialog", () => {
     });
     await settle();
     act(() => q<HTMLButtonElement>('[data-testid="handoff-submit"]').click());
-    expect(sent).toEqual([{ focus: "continue in prototype", target: { mode: "new", cli: "pi", cwd: "/p" } }]);
+    expect(sent).toEqual([{ focus: "continue in prototype", target: { mode: "new", cli: "pi", cwd: "/p" }, filePath: undefined }]);
   });
 
   it("switches to an existing receiving Session and submits its sessionId", async () => {
-    const sent: { focus: string; target: HandoffTarget }[] = [];
-    await mountDialog({ open: true, onSubmit: (focus, target) => sent.push({ focus, target }) });
+    const sent: Sent[] = [];
+    await mountDialog({ open: true, onSubmit: (focus, target, filePath) => sent.push({ focus, target, filePath }) });
 
     act(() => q<HTMLInputElement>('[data-testid="handoff-mode-existing"]').click());
     await settle();
@@ -66,6 +69,20 @@ describe("HandoffDialog", () => {
     expect(document.body.textContent).toContain("/compact");
 
     act(() => q<HTMLButtonElement>('[data-testid="handoff-submit"]').click());
-    expect(sent).toEqual([{ focus: "", target: { mode: "existing", sessionId: "s-b" } }]);
+    expect(sent).toEqual([{ focus: "", target: { mode: "existing", sessionId: "s-b" }, filePath: undefined }]);
+  });
+
+  it("offers delivering an existing handoff document without running the source skill again", async () => {
+    const sent: Sent[] = [];
+    await mountDialog({
+      open: true,
+      existingFiles: [{ path: "/p/.scratch/handoff/handoff-1.md", mtimeMs: 10 }],
+      onSubmit: (focus, target, filePath) => sent.push({ focus, target, filePath }),
+    });
+    expect(q('[data-testid="handoff-source-existing"]')).not.toBeNull();
+    act(() => q<HTMLInputElement>('[data-testid="handoff-source-existing"]').click());
+    await settle();
+    act(() => q<HTMLButtonElement>('[data-testid="handoff-submit"]').click());
+    expect(sent).toEqual([{ focus: "", target: { mode: "new", cli: "pi", cwd: "/p" }, filePath: "/p/.scratch/handoff/handoff-1.md" }]);
   });
 });

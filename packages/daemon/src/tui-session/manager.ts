@@ -91,6 +91,8 @@ export type TuiManagerOptions = TmuxAdapterOptions & {
   resetMinIntervalMs?: number;
   /** Retry delay after `input_backlog` while delivering a pending prompt (default 1 s; tests shorten it). */
   promptRetryMs?: number;
+  /** Delay between typing the prompt text and sending Enter (separate PTY writes prevent CR being treated as a newline). */
+  promptEnterDelayMs?: number;
   /** ADR-0046: Session state/workflow transition notifications for the Workflow monitor (never blocks the manager). */
   onSessionEvent?: (e: { sessionId: string; cwd: string; kind: "state" | "exited" | "deleted" | "workflow" }) => void;
 };
@@ -178,6 +180,7 @@ export type TuiRecord = {
   /** ADR-0046: a `tui.create` prompt waiting for CLI readiness / an idle prompt; runtime only. */
   pendingPrompt?: string;
   promptRetryTimer?: NodeJS.Timeout;
+  promptEnterTimer?: NodeJS.Timeout;
   /** ADR-0046: persisted Workflow run metadata (on the Session record; restored with the registry). */
   workflow?: WorkflowRunMeta;
   /** Event-invalidated `existsSync` result for the transcript row flag (no TTL; refreshed by hooks/checks/reads). */
@@ -323,6 +326,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   const cardTtlMs = o.cardTtlMs ?? 5_000;
   const cliIdleGraceMs = o.cliIdleGraceMs ?? 2_000;
   const promptRetryMs = o.promptRetryMs ?? 1_000;
+  const promptEnterDelayMs = o.promptEnterDelayMs ?? 150;
 
   const digest = (t: string) => createHash("sha256").update(t).digest();
   /** Per record: the SHA-256 of its hook token (the expected side of the timing-safe compare), filled on first use. */
@@ -409,14 +413,28 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     return undefined;
   };
   /** Delivers a `tui.create` prompt once the CLI is ready and at an idle prompt: never during startup/trust/login or a card. */
+  /** Collapses a prompt to one line so CR/LF characters never enter the CLI editor as text newlines. */
+  const promptText = (prompt: string) => prompt.replace(/[\r\n]+/g, " ").replace(/[ \t]{2,}/g, " ").trim();
+  /** Sends Enter as its own PTY write after the prompt text has settled; retries only Enter on input_backlog. */
+  const scheduleEnter = (r: TuiRecord, runtime: { write(data: string): string | undefined }, attempt = 0) => {
+    if (closed) return;
+    r.promptEnterTimer = setTimeout(() => {
+      r.promptEnterTimer = undefined;
+      if (closed || r.phase !== "running" || r.runtime !== runtime) return;
+      const err = runtime.write("\r");
+      if (err === "input_backlog" && attempt < 20) scheduleEnter(r, runtime, attempt + 1);
+    }, attempt === 0 ? promptEnterDelayMs : promptRetryMs);
+    r.promptEnterTimer.unref?.();
+  };
   const flushPendingPrompt = (r: TuiRecord) => {
     if (closed || r.pendingPrompt === undefined || promptBlock(r) !== undefined) return;
-    const err = r.runtime!.write(`${r.pendingPrompt}\r`);
+    const err = r.runtime!.write(promptText(r.pendingPrompt));
     if (!err) {
       r.pendingPrompt = undefined;
       clearTimeout(r.promptRetryTimer);
       r.promptRetryTimer = undefined;
       tuiLog("prompt.delivered", { session: r.sessionId });
+      scheduleEnter(r, r.runtime!);
       return;
     }
     if (err === "input_backlog") {
@@ -429,11 +447,9 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       }
       return;
     }
-    // A dead terminal or a write failure drops the pending prompt (logged only; the user still has the pane).
     r.pendingPrompt = undefined;
     tuiWarn("prompt.write_failed", { session: r.sessionId, error: err });
   };
-
   /** Fills a missing token (reconcile migration); true when the registry must be saved. */
   const ensureToken = (r: TuiRecord): boolean => {
     if (r.hookToken) return false;
@@ -596,6 +612,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     r.phase = transitionLifecycle(r.phase, { type: "hookExit" });
     r.pendingPrompt = undefined;
     clearTimeout(r.promptRetryTimer);
+    clearTimeout(r.promptEnterTimer);
+    r.promptEnterTimer = undefined;
     r.promptRetryTimer = undefined;
     clearTimeout(r.transcriptChangeTimer);
     r.transcriptChangeTimer = undefined;
@@ -1363,8 +1381,9 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     clearTimeout(rec.transcriptChangeTimer);
     clearTimeout(rec.cardTimer);
     clearTimeout(rec.promptRetryTimer);
+    clearTimeout(rec.promptEnterTimer);
     clearTimeout(rec.stateTimer);
-    rec.hookExitTimer = rec.hookHealthTimer = rec.transcriptTimer = rec.transcriptChangeTimer = rec.cardTimer = rec.promptRetryTimer = rec.stateTimer = undefined;
+    rec.hookExitTimer = rec.hookHealthTimer = rec.transcriptTimer = rec.transcriptChangeTimer = rec.cardTimer = rec.promptRetryTimer = rec.promptEnterTimer = rec.stateTimer = undefined;
   };
 
   /** Detaches every live listener of a record and cancels all its attach claims (pending holders included). */
@@ -1654,6 +1673,9 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     rec.phase = transitionLifecycle(rec.phase, { type: "finalizeExit" });
     rec.pendingPrompt = undefined;
     clearTimeout(rec.promptRetryTimer);
+    clearTimeout(rec.promptEnterTimer);
+    clearTimeout(rec.promptEnterTimer);
+    rec.promptEnterTimer = undefined;
     rec.promptRetryTimer = undefined;
     rec.exitCode = exitCode;
     if (rec.exitedAt === undefined) rec.exitedAt = now();
@@ -3021,14 +3043,19 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     if (!rec) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
     const block = promptBlock(rec, true);
     if (block === "not_running") return { code: "not_running", message: `TUI session ${sessionId} is not running` };
-    if (block === "session_not_idle") return { code: "session_not_idle", message: `TUI session ${sessionId} is not idle` };
+    if (block === "session_not_idle" || rec.promptEnterTimer) return { code: "session_not_idle", message: `TUI session ${sessionId} is not idle` };
     const runtime = rec.runtime;
     if (!runtime) return { code: "not_running", message: `TUI session ${sessionId} is not running` };
-    const err = runtime.write(`${prompt}\r`);
-    if (!err) return undefined;
-    return err === "input_backlog"
-      ? { code: err, message: "the CLI has not read the earlier input yet; try again later" }
-      : { code: "pty_write_failed", message: "writing to the terminal failed" };
+    // Text first, then Enter in a separate write after a short delay: writing `${prompt}\r` as one chunk makes
+    // Claude Code insert a trailing newline in the input box instead of submitting the prompt.
+    const err = runtime.write(promptText(prompt));
+    if (err) {
+      return err === "input_backlog"
+        ? { code: err, message: "the CLI has not read the earlier input yet; try again later" }
+        : { code: "pty_write_failed", message: "writing to the terminal failed" };
+    }
+    scheduleEnter(rec, runtime);
+    return undefined;
   };
 
   return {

@@ -6,7 +6,7 @@ import type { CliHookEvent, CliHookEventKind } from "../cli/adapter.ts";
 export type HookEventKind = CliHookEventKind;
 export type TuiHookEvent = CliHookEvent;
 
-/** Claude Code's own hook events: the Codex-only kinds in CLI_HOOK_EVENT_KINDS are never accepted from Claude. */
+/** Claude Code's own hook events: CLI-only kinds in CLI_HOOK_EVENT_KINDS (Interrupt, SubagentStart) are never accepted from Claude. */
 const KINDS = new Set<string>([
   "SessionStart",
   "UserPromptSubmit",
@@ -17,6 +17,8 @@ const KINDS = new Set<string>([
   "PostToolUseFailure",
   "Stop",
   "SubagentStop",
+  "PreCompact",
+  "PostCompact",
   "SessionEnd",
   "Notification",
 ]);

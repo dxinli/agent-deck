@@ -452,13 +452,14 @@ export type ClientMessage = { reqId: string; side?: string } & (
    * from the Transcript (adoption never overrides a user title, not even after a `/clear`). Persisted in the registry.
    * Errors: `session_not_found`, `bad_name` (empty or over 200 characters). Reply `{}`. Broadcasts `sessions.changed`. */
   | { type: "tui.rename"; sessionId: string; name: string }
-  /** Starts a session-level Handoff (ADR-0055): writes a Handoff document via the `handoff` skill in `sessionId` (the source Session), then hands it to the chosen receiving Session. Non-idempotent by design; no target lock. Reply HandoffStartResult. Errors: not_running, session_not_idle, not_found, bad_request, path_not_allowed. */
-  | { type: "tui.handoff"; sessionId: string; focus?: string; target: HandoffTarget }
-  /** Lists this Session's in-memory Handoff tracks plus candidate receiving TUI Sessions on the owning Daemon. Reply HandoffListResult. */
+  /** Starts a session-level Handoff (ADR-0055): writes a Handoff document via the `handoff` skill in `sessionId` (the source Session), then hands it to the chosen receiving Session. With `filePath` it skips the source step and delivers that existing document from `<source cwd>/.scratch/handoff/`. Non-idempotent by design; no target lock. Reply HandoffStartResult. Errors: not_running, session_not_idle, not_found, bad_request, path_not_allowed. */
+  | { type: "tui.handoff"; sessionId: string; focus?: string; target: HandoffTarget; filePath?: string }
+  /** Lists this source Session's in-memory Handoff tracks plus receiving candidates and existing Handoff documents on disk. Reply HandoffListResult. */
   | { type: "tui.handoffs"; sessionId: string }
-  /** User-triggered manual delivery of a `needs_manual` Handoff track. Reply HandoffStartResult. */
+  /** Manually delivers a tracked Handoff document to its target now (skips compaction wait). Reply HandoffStartResult. */
   | { type: "tui.handoffDeliver"; sessionId: string; handoffId: string }
-  /** Dismisses an in-memory Handoff track (never touches files or Sessions). Reply `{}`. */
+  /** Re-sends the source `/handoff` prompt on the source Session (for a track whose source prompt never ran or failed to write a document). Reply HandoffStartResult. */
+  | { type: "tui.handoffRetry"; sessionId: string; handoffId: string }
   | { type: "tui.handoffDismiss"; sessionId: string; handoffId: string }
   /** Deletes a session for good (R15, ADR-0034): a TUI Session is closed/killed even while running, then its record, its
    * settings file and its FIFO are removed; an external terminal conversation has no record and is only hidden. In both
