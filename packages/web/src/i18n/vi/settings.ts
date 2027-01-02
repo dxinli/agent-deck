@@ -216,7 +216,7 @@ export default {
   "settings.row.git.ignoreSubmodules.label": "Bỏ qua submodule",
   "settings.row.git.ignoreSubmodules.hint": "Bỏ qua các thay đổi của submodule trong cây tệp.",
   "settings.row.git.pullRequestTemplate.label": "Mẫu pull request mặc định",
-  "settings.row.git.pullRequestTemplate.hint": "Dùng khi kho mã không có `.github/pull_request_template.md`. Để trống: dùng mẫu tích hợp (Summary / Changes / Testing).",
+  "settings.row.git.pullRequestTemplate.hint": "Dùng khi kho mã không có `.github/pull_request_template.md`. Để trống: dùng mẫu tích hợp.",
   "settings.row.git.commitMessageInstruction.label": "Chỉ dẫn viết nội dung commit",
   "settings.row.git.commitMessageInstruction.hint": "Điều Claude được yêu cầu khi viết nội dung commit cho các tệp đã chọn. Để trống: dùng chỉ dẫn có sẵn (chữ xám).",
   "settings.row.git.commitMessageFormat.label": "Định dạng nội dung commit",

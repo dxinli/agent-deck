@@ -214,7 +214,7 @@ export default {
   "settings.row.git.ignoreSubmodules.label": "Ignore submodules",
   "settings.row.git.ignoreSubmodules.hint": "Ignore modifications to submodules in the file tree.",
   "settings.row.git.pullRequestTemplate.label": "Default pull request template",
-  "settings.row.git.pullRequestTemplate.hint": "Used when the repository has no `.github/pull_request_template.md`. Leave empty to use the built-in template (Summary / Changes / Testing).",
+  "settings.row.git.pullRequestTemplate.hint": "Used when the repository has no `.github/pull_request_template.md`. Leave empty to use the built-in template.",
   "settings.row.git.commitMessageInstruction.label": "Commit message instruction",
   "settings.row.git.commitMessageInstruction.hint": "What Claude is asked when it writes a commit message for the checked files. Empty: the built-in instruction (shown grey).",
   "settings.row.git.commitMessageFormat.label": "Commit message format",

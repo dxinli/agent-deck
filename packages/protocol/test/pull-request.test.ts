@@ -1,6 +1,6 @@
 // @module-tag contract
 import { describe, expect, it } from "vitest";
-import { isRemoteOf, jiraKeyInBranch, pullRequestOf, pullRequestPageOf, remoteRepoOf } from "../src/pull-request.ts";
+import { DEFAULT_PULL_REQUEST_TEMPLATE, PULL_REQUEST_TEMPLATE_MAX, isRemoteOf, jiraKeyInBranch, pullRequestOf, pullRequestPageOf, remoteRepoOf } from "../src/pull-request.ts";
 
 describe("pullRequestOf", () => {
   it("Bitbucket Server: overview, commits and diff pages, any context path, personal repos", () => {
@@ -87,6 +87,14 @@ describe("pullRequestPageOf", () => {
     expect(server.searchParams.get("description")).toBe(body);
     expect(pullRequestPageOf("https://github.com/acme/web", "feat", "main", "  ")?.url).toBe("https://github.com/acme/web/compare/main...feat?expand=1");
   });
+});
+
+it("the built-in PR template follows the mattpocock pr body shape", () => {
+  expect(DEFAULT_PULL_REQUEST_TEMPLATE).toMatch(/^## Summary\n/);
+  expect(DEFAULT_PULL_REQUEST_TEMPLATE).toContain("## Evidence");
+  expect(DEFAULT_PULL_REQUEST_TEMPLATE).toContain("**Door:**");
+  expect(DEFAULT_PULL_REQUEST_TEMPLATE).toContain("**Blast Radius:**");
+  expect(DEFAULT_PULL_REQUEST_TEMPLATE.length).toBeLessThanOrEqual(PULL_REQUEST_TEMPLATE_MAX);
 });
 
 it("jiraKeyInBranch: a whole-word key, upper case", () => {

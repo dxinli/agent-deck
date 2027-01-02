@@ -91,18 +91,25 @@ export const PULL_REQUEST_TEMPLATE_PATHS = [
 ] as const;
 /** Longer PR templates are ignored/refused: the description travels in the create-page URL. */
 export const PULL_REQUEST_TEMPLATE_MAX = 4000;
-/** Built-in fallback when a repository has no PR template and the setting is empty: the common Summary / Changes / Testing structure. */
+/** Built-in fallback when a repository has no PR template and the setting is empty. */
 export const DEFAULT_PULL_REQUEST_TEMPLATE = `## Summary
 
-<!-- What changed and why. -->
+<!-- Diagram, diff sketch, or tree showing the change. -->
 
-## Changes
+## Evidence
 
-<!-- Key changes, grouped when useful. -->
+- **Before:** <!-- screenshot, output, or failing test run -->
+  **After:** <!-- screenshot, output, or passing test run -->
 
-## Testing
+## Merge Danger
 
-<!-- How was this verified. -->`;
+**Door:** <!-- one-way or two-way -->
+
+<!-- Optional: description -->
+
+**Blast Radius:** <!-- one-word description -->
+
+<!-- Optional: potential ramifications of merge -->`;
 
 /** The host's create page of a pull request (or merge request on GitLab) for a branch, and its head branch. */
 export type PullRequestPage = { kind: "pull" | "merge"; url: string };
