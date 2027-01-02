@@ -150,6 +150,13 @@ export function reduce(prev: HookLiveState, ev: TuiHookEvent, ctx: ReduceContext
       return { next: { ...prev, live: "idle", turn: false, activity: undefined }, effect: {} };
     }
 
+    case "PreCompact":
+      // Compaction reports running while active and settles cleanly back to idle at PostCompact (live/turn invariant).
+      return transition(prev, "timeout", { live: "running", turn: true, activity: "compacting" });
+
+    case "PostCompact":
+      return transition(prev, "timeout", { live: "idle", turn: false, activity: "compacted" });
+
     case "SessionEnd": {
       if (!isExitReason(ev.reason)) return { next: prev, effect: {} };
       const { state, resolved } = closeOpenCard(prev, "timeout");
@@ -157,7 +164,7 @@ export function reduce(prev: HookLiveState, ev: TuiHookEvent, ctx: ReduceContext
     }
 
     default:
-      // Kinds outside Claude's set (Codex-only Interrupt/SubagentStart/PreCompact/PostCompact) are not Claude events.
+      // Kinds outside Claude's hook set (Interrupt, SubagentStart) are not Claude events.
       return { next: prev, effect: {} };
   }
 }

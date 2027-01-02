@@ -13,14 +13,17 @@
     candidates: HandoffCandidate[];
     sourceCli: CliName;
     sourceCwd: string;
+    existingFiles?: { path: string; mtimeMs: number }[];
     opener?: HTMLElement | null;
     onClose: () => void;
-    onSubmit: (focus: string, target: HandoffTarget) => void;
+    onSubmit: (focus: string, target: HandoffTarget, filePath?: string) => void;
   }
 
-  let { open, busy = false, error = "", candidates, sourceCli, sourceCwd, opener, onClose, onSubmit }: Props = $props();
+  let { open, busy = false, error = "", candidates, sourceCli, sourceCwd, existingFiles = [], opener, onClose, onSubmit }: Props = $props();
 
   let focus = $state("");
+  let sourceMode = $state<"new" | "existingDoc">("new");
+  let selectedFile = $state("");
   let mode = $state<"new" | "existing">("new");
   let cli = $state<CliName>("claude");
   let cwd = $state("");
@@ -32,6 +35,8 @@
   $effect(() => {
     if (open && !lastOpen) {
       focus = "";
+      sourceMode = "new";
+      selectedFile = existingFiles[0]?.path ?? "";
       mode = "new";
       cli = sourceCli;
       cwd = sourceCwd;
@@ -67,7 +72,7 @@
       }
       target = { mode: "existing", sessionId: id };
     }
-    onSubmit(focus.trim(), target);
+    onSubmit(focus.trim(), target, sourceMode === "existingDoc" && selectedFile ? selectedFile : undefined);
   }
 </script>
 
@@ -96,6 +101,24 @@
             data-testid="handoff-focus"
           />
         </label>
+        {#if existingFiles.length > 0}
+          <fieldset class="flex flex-col gap-1.5 rounded-md bg-muted/30 p-2 text-xs" data-testid="handoff-source-mode">
+            <legend class="text-muted-foreground">{t("app.handoff.sourceModeLabel")}</legend>
+            <label class="flex items-center gap-2 text-sm">
+              <input type="radio" name="handoff-source-mode" value="new" checked={sourceMode === "new"} onchange={() => (sourceMode = "new")} data-testid="handoff-source-new" />
+              {t("app.handoff.sourceNew")}
+            </label>
+            <label class="flex items-center gap-2 text-sm">
+              <input type="radio" name="handoff-source-mode" value="existingDoc" checked={sourceMode === "existingDoc"} onchange={() => (sourceMode = "existingDoc")} data-testid="handoff-source-existing" />
+              {t("app.handoff.sourceExisting")}
+            </label>
+            {#if sourceMode === "existingDoc"}
+              <select bind:value={selectedFile} class="h-8 rounded-md border bg-background px-2 text-xs outline-none" data-testid="handoff-existing-file">
+                {#each existingFiles as f (f.path)}<option value={f.path}>{f.path.split("/").pop()}</option>{/each}
+              </select>
+            {/if}
+          </fieldset>
+        {/if}
         <fieldset class="flex flex-col gap-1.5 text-xs">
           <legend class="mb-1 text-muted-foreground">{t("app.handoff.targetLabel")}</legend>
           <label class="flex items-center gap-2 text-sm">

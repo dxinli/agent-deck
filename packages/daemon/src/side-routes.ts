@@ -172,6 +172,7 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "tui.handoff": SESSION,
   "tui.handoffs": SESSION,
   "tui.handoffDeliver": SESSION,
+    "tui.handoffRetry": SESSION,
   "tui.handoffDismiss": SESSION,
   "tui.delete": SESSION,
   "tui.transcript": SESSION_OR_PATH,

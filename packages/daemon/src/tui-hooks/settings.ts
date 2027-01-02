@@ -19,6 +19,8 @@ const HTTP_EVENTS: readonly [string, number][] = [
   ["PostToolUseFailure", 5],
   ["Stop", 5],
   ["SubagentStop", 5],
+  ["PreCompact", 5],
+  ["PostCompact", 5],
   ["SessionEnd", 1],
   // The CLI's own "waiting for input" notice: a TUI Session that never ran a turn has no other way to become idle.
   ["Notification", 5],

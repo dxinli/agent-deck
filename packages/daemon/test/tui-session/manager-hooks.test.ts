@@ -416,7 +416,7 @@ describe("hook-driven state", () => {
     expect(s.mgr.hook(id, token, payload("Stop"))).toBe("ok");
     expect(s.mgr.list().find((r) => r.id === id)!.state).toBe("idle");
     expect(s.mgr.sendPrompt(id, "next")).toBeUndefined();
-    expect(writes).toEqual(["next\r"]);
+    await vi.waitFor(() => expect(writes).toEqual(["next", "\r"]));
   });
 
   it("/clear does not exit: SessionStart source=clear adopts the new id, resets the title and signals the transcript", async () => {
@@ -1121,11 +1121,11 @@ describe("tui.create prompt delivery and workflow metadata (ADR-0046)", () => {
     // Once the user resolves the dialog and the CLI sits idle at its prompt, the prompt is typed once with Enter.
     expect(s.mgr.hook(id, s.row()["hookToken"] as string, payload("Stop"))).toBe("ok");
     expect(s.mgr.list()[0]!.state).toBe("idle");
-    expect(writes).toEqual(["/to-tickets #125\r"]);
+    await vi.waitFor(() => expect(writes).toEqual(["/to-tickets #125", "\r"]));
     // Later Stop/Notification events do not deliver it again.
     s.mgr.hook(id, s.row()["hookToken"] as string, payload("Stop"));
     s.mgr.hook(id, s.row()["hookToken"] as string, payload("Notification", { notification_type: "idle_prompt" }));
-    expect(writes).toEqual(["/to-tickets #125\r"]);
+    await vi.waitFor(() => expect(writes).toEqual(["/to-tickets #125", "\r"]));
   });
 
   it("sends a same-session prompt only when the Session is running and ready-idle, and refuses busy, not-ready or exited Sessions", async () => {
@@ -1140,24 +1140,36 @@ describe("tui.create prompt delivery and workflow metadata (ADR-0046)", () => {
     // SessionStart marks the CLI ready; at its idle prompt a same-session prompt is written once with Enter.
     expect(s.mgr.hook(id, token, payload("SessionStart", { session_id: OLD, source: "startup" }))).toBe("ok");
     expect(s.mgr.sendPrompt(id, "publish notes")).toBeUndefined();
-    expect(writes).toEqual(["publish notes\r"]);
+    await vi.waitFor(() => expect(writes).toEqual(["publish notes", "\r"]));
     // A permission card / needs_input refuses the prompt.
     expect(s.mgr.hook(id, token, payload("PermissionRequest", { tool_name: "Bash" }))).toBe("ok");
     expect(s.mgr.list()[0]!.state).toBe("needs_input");
     expect(s.mgr.sendPrompt(id, "again")).toMatchObject({ code: "session_not_idle" });
-    expect(writes).toEqual(["publish notes\r"]);
+    await vi.waitFor(() => expect(writes).toEqual(["publish notes", "\r"]));
     expect(s.mgr.hook(id, token, payload("Stop"))).toBe("ok");
     expect(s.mgr.list()[0]!.state).toBe("idle");
     // A running turn refuses the prompt too.
     expect(s.mgr.hook(id, token, payload("UserPromptSubmit"))).toBe("ok");
     expect(s.mgr.list()[0]!.state).toBe("running");
     expect(s.mgr.sendPrompt(id, "again")).toMatchObject({ code: "session_not_idle" });
-    expect(writes).toEqual(["publish notes\r"]);
+    await vi.waitFor(() => expect(writes).toEqual(["publish notes", "\r"]));
     // An exited Session and an unknown id have explicit errors; bad prompts are rejected before touching the terminal.
     expect(await s.mgr.closeSession(id)).toMatchObject({ session: { state: "exited" } });
     expect(s.mgr.sendPrompt(id, "again")).toMatchObject({ code: "not_running" });
     expect(s.mgr.sendPrompt("00000000-0000-0000-0000-000000000000", "again")).toMatchObject({ code: "session_not_found" });
     expect(s.mgr.sendPrompt(id, "")).toMatchObject({ code: "bad_request" });
+  });
+
+  it("writes prompt text and Enter in separate PTY writes so Claude never inserts a trailing newline", async () => {
+    const { writes, writeMaster } = flushWrites();
+    const s = setup({ writeMaster, promptEnterDelayMs: 40, hookBase: () => BASE });
+    const created = await s.mgr.create({ cwd: REAL, name: "Prompt" });
+    const id = (created as { session: { id: string } }).session.id;
+    s.mgr.hook(id, String(s.row()["hookToken"]), payload("SessionStart", { session_id: OLD, source: "startup" }));
+    expect(s.mgr.sendPrompt(id, "  do\nthe  thing\r")).toBeUndefined();
+    expect(writes).toEqual(["do the thing"]);
+    await new Promise((r) => setTimeout(r, 80));
+    expect(writes).toEqual(["do the thing", "\r"]);
   });
 
   it("reports input_backlog when a same-session prompt cannot be written yet", async () => {
@@ -1191,9 +1203,10 @@ describe("tui.create prompt delivery and workflow metadata (ADR-0046)", () => {
     expect(s.mgr.terminal(`tui:${id}`)!.write(big)).toBeUndefined();
     expect(s.mgr.hook(id, s.row()["hookToken"] as string, payload("SessionStart", { session_id: OLD, source: "startup" }))).toBe("ok");
     // Nothing delivered yet (backlogged); the prompt stays pending and is retried after the queue drains.
-    expect(writes.filter((w) => w === "/to-tickets #125\r")).toEqual([]);
+    expect(writes.filter((w) => w.includes("/to-tickets #125"))).toEqual([]);
     drain = true;
-    await vi.waitFor(() => expect(writes.filter((w) => w === "/to-tickets #125\r")).toHaveLength(1), { timeout: 2_000 });
+    await vi.waitFor(() => expect(writes.join("")).toContain("/to-tickets #125\r"), { timeout: 2_000 });
+    expect(writes.slice(-2)).toEqual(["/to-tickets #125", "\r"]);
   });
 
   it("persists workflow metadata on the Session record, survives restart and disappears with the Session", async () => {

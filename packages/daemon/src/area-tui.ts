@@ -104,7 +104,8 @@ export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTy
       if (!ctx.handoff) return handoffUnavailable(r);
       if (!strSession(msg.sessionId)) return r.fail("bad_request", "sessionId is required");
       if (msg.focus !== undefined && (typeof msg.focus !== "string" || msg.focus.length > 1000 || msg.focus.includes("\0"))) return r.fail("bad_request", "focus must be at most 1000 characters");
-      const out = await ctx.handoff.start({ sourceSessionId: msg.sessionId, ...(msg.focus !== undefined && { focus: msg.focus }), target: msg.target });
+      if (msg.filePath !== undefined && (typeof msg.filePath !== "string" || msg.filePath.length > 1024 || msg.filePath.includes("\0"))) return r.fail("bad_request", "filePath is invalid");
+      const out = await ctx.handoff.start({ sourceSessionId: msg.sessionId, ...(msg.focus !== undefined && { focus: msg.focus }), target: msg.target, ...(msg.filePath !== undefined && { filePath: msg.filePath }) });
       return out.ok ? r.reply(out.result) : r.fail(out.failure.code, out.failure.message);
     },
     "tui.handoffs": async (msg, r) => {
@@ -114,6 +115,11 @@ export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTy
     "tui.handoffDeliver": async (msg, r) => {
       if (!ctx.handoff) return handoffUnavailable(r);
       const out = await ctx.handoff.deliver({ sourceSessionId: msg.sessionId, handoffId: msg.handoffId });
+      return out.ok ? r.reply(out.result) : r.fail(out.failure.code, out.failure.message);
+    },
+    "tui.handoffRetry": async (msg, r) => {
+      if (!ctx.handoff) return handoffUnavailable(r);
+      const out = await ctx.handoff.retry({ sourceSessionId: msg.sessionId, handoffId: msg.handoffId });
       return out.ok ? r.reply(out.result) : r.fail(out.failure.code, out.failure.message);
     },
     "tui.handoffDismiss": async (msg, r) => {

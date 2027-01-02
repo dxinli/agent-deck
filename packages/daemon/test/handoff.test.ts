@@ -1,10 +1,11 @@
 // @module-tag user-visible
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { CliCapabilities, SessionListItem } from "@agent-deck/protocol";
 import { createHandoffService, type HandoffTui } from "../src/handoff.ts";
+import { handoffCompactPrompt } from "@agent-deck/protocol";
 
 const dirs: string[] = [];
 const temp = () => {
@@ -74,7 +75,8 @@ function setup() {
   };
   /** Simulates the model writing the handoff markdown to the pinned file path. */
   const writeHandoffFile = (path: string) => writeFileSync(path, "# Handoff\n\nContinue the work.\n", "utf8");
-  return { f, root, svc, advance, writeHandoffFile, setClock: (ms: number) => { clock = ms; }, getClock: () => clock };
+  const writeHandoffFileAt = (path: string) => { mkdirSync(path.slice(0, path.lastIndexOf("/")), { recursive: true }); writeFileSync(path, "# old\n", "utf8"); };
+  return { f, root, svc, advance, writeHandoffFileAt, writeHandoffFile, setClock: (ms: number) => { clock = ms; }, getClock: () => clock };
 }
 
 describe("Handoff service (ADR-0055)", () => {
@@ -138,7 +140,7 @@ describe("Handoff service (ADR-0055)", () => {
     await advance(2100);
     // Compacting prompt was sent to the receiving Session, document NOT yet sent.
     expect(f.prompts.filter((p) => p.sessionId === "dst")).toEqual([
-      { sessionId: "dst", prompt: "/compact 保留当前工作进度与关键决定" },
+      { sessionId: "dst", prompt: handoffCompactPrompt("finish prototype") },
     ]);
 
     // Simulate compaction running then settling to idle.
@@ -184,6 +186,46 @@ describe("Handoff service (ADR-0055)", () => {
     // Dismiss removes the track from subsequent lists.
     svc.dismiss({ sourceSessionId: "src", handoffId: pending.id });
     expect(svc.list("src").handoffs).toEqual([]);
+  });
+
+  it("times out stuck `writing` after 5 minutes into needs_manual with an explicit error and supports retry and resume-by-file", async () => {
+    const { svc, advance, f, root } = setup();
+    const started = await svc.start({ sourceSessionId: "src", focus: "F", target: { mode: "existing", sessionId: "dst" } });
+    if (!started.ok) throw new Error("start failed");
+    await advance(4 * 60_000);
+    expect(svc.list("src").handoffs[0]!.status).toBe("writing");
+    await advance(60_500);
+    expect(svc.list("src").handoffs[0]).toMatchObject({ status: "needs_manual" });
+    expect(svc.list("src").handoffs[0]!.error).toContain("5 minutes");
+
+    // Retrying re-sends the source handoff prompt and returns track to writing.
+    const beforeRetry = f.prompts.length;
+    const retried = await svc.retry({ sourceSessionId: "src", handoffId: started.result.handoff.id });
+    expect(retried.ok).toBe(true);
+    expect(svc.list("src").handoffs[0]!.status).toBe("writing");
+    expect(f.prompts.length).toBe(beforeRetry + 1);
+    expect(f.prompts.at(-1)!.prompt.startsWith("/skill:handoff F")).toBe(true);
+
+    // Manual deliver refuses when document still missing (does not send bogus path to target).
+    const manual = await svc.deliver({ sourceSessionId: "src", handoffId: started.result.handoff.id });
+    expect(manual.ok).toBe(false);
+    expect(!manual.ok && manual.failure.code).toBe("not_found");
+    expect(f.prompts.some((p) => p.sessionId === "dst")).toBe(false);
+
+    // Resuming with a concrete existing handoff file skips the source prompt entirely and delivers after compact.
+    const oldFile = `${root}/.scratch/handoff/handoff-old.md`;
+    mkdirSync(oldFile.slice(0, oldFile.lastIndexOf("/")), { recursive: true });
+    writeFileSync(oldFile, "# old handoff\n", "utf8");
+    const beforeResumePrompts = f.prompts.length;
+    const resumed = await svc.start({ sourceSessionId: "src", filePath: oldFile, focus: "F", target: { mode: "existing", sessionId: "dst" } });
+    expect(resumed.ok).toBe(true);
+    // Only compact prompt sent to target, source got nothing new.
+    const sent = f.prompts.slice(beforeResumePrompts);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.sessionId).toBe("dst");
+    expect(sent[0]!.prompt).toBe(handoffCompactPrompt("F"));
+    const wrongDir = await svc.start({ sourceSessionId: "src", filePath: `${root}/other.md`, target: { mode: "new" } });
+    expect(wrongDir.ok).toBe(false);
   });
 
   it("excludes the source Session, exited Sessions and external conversations from candidates", () => {

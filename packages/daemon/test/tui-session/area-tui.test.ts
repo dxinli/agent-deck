@@ -148,7 +148,7 @@ describe("tui.create through the area", () => {
     expect(s.writes).toEqual([]);
     const row = JSON.parse(readFileSync(join(s.dir, "tui-sessions.json"), "utf8")).sessions[0];
     s.tui.hook(sessionId, row.hookToken, { hook_event_name: "SessionStart", session_id: row.cliSessionId, cwd: REAL, source: "startup", prompt_id: "p1" });
-    expect(s.writes).toEqual(["/to-tickets #125\r"]);
+    await vi.waitFor(() => expect(s.writes).toEqual(["/to-tickets #125", "\r"]));
   });
 
   it("answers prompt_delivery_unsupported for a CLI without a startup readiness signal (Codex) before tmux starts", async () => {

@@ -84,6 +84,7 @@
   let handoffBusy = $state(false);
   let handoffError = $state("");
   let handoffCandidates = $state<HandoffCandidate[]>([]);
+  let handoffExistingFiles = $state<{ path: string; mtimeMs: number }[]>([]);
   let handoffs = $state<HandoffSummary[]>([]);
   let dismissedHandoffs = $state<string[]>([]);
   const openedReceiving = new Set<string>();
@@ -104,6 +105,7 @@
       if (!res || !Array.isArray(res.handoffs)) return;
       handoffs = res.handoffs;
       handoffCandidates = Array.isArray(res.candidates) ? res.candidates : [];
+      handoffExistingFiles = Array.isArray(res.existingFiles) ? res.existingFiles : [];
       for (const h of res.handoffs) {
         if (h.receivingSessionId && !openedReceiving.has(h.receivingSessionId)) {
           openedReceiving.add(h.receivingSessionId);
@@ -127,12 +129,12 @@
     return () => clearInterval(timer);
   });
 
-  async function submitHandoff(focus: string, target: HandoffTarget) {
+  async function submitHandoff(focus: string, target: HandoffTarget, filePath?: string) {
     if (handoffBusy) return;
     handoffBusy = true;
     handoffError = "";
     try {
-      const res = await client.request<HandoffStartResult>({ type: "tui.handoff", sessionId: id, ...(focus ? { focus } : {}), target });
+      const res = await client.request<HandoffStartResult>({ type: "tui.handoff", sessionId: id, ...(focus ? { focus } : {}), target, ...(filePath ? { filePath } : {}) });
       if (res?.handoff) handoffs = [res.handoff, ...handoffs.filter((h) => h.id !== res.handoff.id)];
       handoffOpen = false;
     } catch (e) {
@@ -149,6 +151,15 @@
         patchHandoff(res.handoff);
         if (res.handoff.receivingSessionId) onOpenSession?.(res.handoff.receivingSessionId);
       }
+    } catch (e) {
+      failHandoffMessage(h, (e as { message?: string })?.message || String(e));
+    }
+  }
+
+  async function retryHandoff(h: HandoffSummary) {
+    try {
+      const res = await client.request<HandoffStartResult>({ type: "tui.handoffRetry", sessionId: id, handoffId: h.id });
+      if (res?.handoff) patchHandoff(res.handoff);
     } catch (e) {
       failHandoffMessage(h, (e as { message?: string })?.message || String(e));
     }
@@ -467,6 +478,9 @@
     {#if h.status === "needs_manual"}
       <Button size="xs" variant="outline" onclick={() => void deliverHandoff(h)} data-testid="handoff-deliver">{t("app.handoff.deliverNow")}</Button>
     {/if}
+    {#if h.status === "needs_manual" || h.status === "failed" || h.status === "writing"}
+      <Button size="xs" variant="outline" onclick={() => void retryHandoff(h)} data-testid="handoff-retry">{t("app.handoff.retrySource")}</Button>
+    {/if}
     {#if h.receivingSessionId}
       <Button size="xs" variant="ghost" onclick={() => onOpenSession?.(h.receivingSessionId!)} data-testid="handoff-open-target">{t("app.handoff.openTarget")}</Button>
     {/if}
@@ -579,8 +593,9 @@
   busy={handoffBusy}
   error={handoffError}
   candidates={handoffCandidates}
+  existingFiles={handoffExistingFiles}
   sourceCli={s.cli}
   sourceCwd={s.cwd}
   onClose={() => { handoffOpen = false; }}
-  onSubmit={(focus, target) => void submitHandoff(focus, target)}
+  onSubmit={(focus, target, filePath) => void submitHandoff(focus, target, filePath)}
 />

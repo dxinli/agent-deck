@@ -1,7 +1,7 @@
 // Session-level Handoff service (ADR-0055). In-memory only, non-idempotent, no target locks and no Transcript parsing:
 // sends the `handoff` skill prompt to the idle source Session, waits for the pinned `.scratch/handoff/*.md` file to
 // settle on disk, then delivers to a new or an existing receiving TUI Session (compacting the latter first).
-import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { basename, join } from "node:path";
 import {
@@ -11,6 +11,7 @@ import {
   isValidTuiPrompt,
   skillInvocationPrefix,
   handoffSourcePrompt,
+  handoffCompactPrompt,
   handoffTargetPrompt,
   type CliCapabilities,
   type CliName,
@@ -57,20 +58,57 @@ type Track = HandoffSummary & {
 };
 
 export type HandoffService = {
-  start(input: { sourceSessionId: string; focus?: string; target: HandoffTarget }): Promise<HandoffStartOutcome>;
+  start(input: { sourceSessionId: string; focus?: string; target: HandoffTarget; filePath?: string }): Promise<HandoffStartOutcome>;
   list(sourceSessionId: string): HandoffListResult;
   deliver(input: { sourceSessionId: string; handoffId: string }): Promise<HandoffStartOutcome>;
   dismiss(input: { sourceSessionId: string; handoffId: string }): void;
+  retry(input: { sourceSessionId: string; handoffId: string }): Promise<HandoffStartOutcome>;
   /** Test seam: run one monitor pass now. */
   tick(): Promise<void>;
   stop(): void;
 };
 
 const TARGET_IDLE_TIMEOUT_MS = 10 * 60_000;
+/** Max time the source is given to produce the document before `writing` asks for user attention. */
+const SOURCE_WRITE_TIMEOUT_MS = 5 * 60_000;
 const TERMINAL_KEEP_MS = 30 * 60_000;
 const TERMINAL = new Set(["done", "failed"]);
 
 const pad = (n: number) => String(n).padStart(2, "0");
+function existingHandoffInSourceDir(cwd: string, p: string): string | undefined {
+  try {
+    const dir = realpathSync(join(cwd, ".scratch", "handoff"));
+    const real = realpathSync(p);
+    if (!real.startsWith(dir + "/") || !real.endsWith(".md")) return undefined;
+    const st = statSync(real);
+    return st.isFile() ? real : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function listExistingHandoffs(cwd: string): { path: string; mtimeMs: number }[] {
+  try {
+    const dir = join(cwd, ".scratch", "handoff");
+    return readdirSync(dir)
+      .filter((n) => n.endsWith(".md"))
+      .map((n) => {
+        const fp = join(dir, n);
+        try {
+          const st = statSync(fp);
+          return st.isFile() && st.size > 0 ? { path: fp, mtimeMs: st.mtimeMs } : undefined;
+        } catch {
+          return undefined;
+        }
+      })
+      .filter((x): x is { path: string; mtimeMs: number } => x !== undefined)
+      .sort((a, b) => b.mtimeMs - a.mtimeMs)
+      .slice(0, 20);
+  } catch {
+    return [];
+  }
+}
+
 function stampOf(ms: number): string {
   const d = new Date(ms);
   return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
@@ -178,7 +216,7 @@ export function createHandoffService(deps: HandoffDeps): HandoffService {
     const skipCompact = manual || t.compactDone;
     if (!skipCompact) {
       if (t.compactSentAt === undefined) {
-        const err = deps.tui.sendPrompt(targetId, HANDOFF_COMPACT_PROMPT);
+        const err = deps.tui.sendPrompt(targetId, handoffCompactPrompt(t.focus));
         if (err) {
           if (err.code === "session_not_idle") return { code: err.code, message: err.message };
           t.status = "failed";
@@ -238,6 +276,13 @@ export function createHandoffService(deps: HandoffDeps): HandoffService {
       }
       if (t.status === "writing") {
         const st = statSyncSafe(t.filePath);
+        if (!st || st.size === 0 || st.mtimeMs < t.sentAt - 5000) {
+          if (now() - t.sentAt >= SOURCE_WRITE_TIMEOUT_MS) {
+            t.status = "needs_manual";
+            t.error = "source did not write the handoff file within 5 minutes; retry the source prompt or send a document manually";
+          }
+        }
+        if (t.status !== "writing") return;
         if (!st || st.size <= 0 || st.mtimeMs < t.sentAt - 5000) {
           t.stableSince = now();
           t.lastSize = -1;
@@ -276,7 +321,7 @@ export function createHandoffService(deps: HandoffDeps): HandoffService {
     syncTimer();
   };
 
-  const start: HandoffService["start"] = async ({ sourceSessionId, focus, target }) => {
+  const start: HandoffService["start"] = async ({ sourceSessionId, focus, target, filePath: existingPath }) => {
     stopped = false;
     const rows = rowsById();
     const source = rows.get(sourceSessionId);
@@ -313,13 +358,47 @@ export function createHandoffService(deps: HandoffDeps): HandoffService {
     const prefix = skillInvocationPrefix(deps.cliCapabilities(source.cli));
     if (prefix === undefined) return { ok: false, failure: { code: "prompt_delivery_unsupported", message: `CLI ${source.cli} has no skill invocation syntax` } };
 
+    const sendSourcePrompt = (fp: string): HandoffFailure | undefined => {
+      const prompt = handoffSourcePrompt({ skillPrefix: prefix, filePath: fp, focus: cleanFocus });
+      if (!isValidTuiPrompt(prompt)) return { code: "bad_request", message: "prompt too long" };
+      const err = deps.tui.sendPrompt(sourceSessionId, prompt);
+      return err ? { code: err.code, message: err.message } : undefined;
+    };
+
+    if (existingPath !== undefined) {
+      const resolved = existingHandoffInSourceDir(source.cwd, existingPath);
+      if (!resolved) return { ok: false, failure: { code: "path_not_allowed", message: "file must be an existing .md file inside .scratch/handoff of the source directory" } };
+      const st = statSyncSafe(resolved);
+      if (!st || st.size === 0) return { ok: false, failure: { code: "not_found", message: "handoff file is empty or missing" } };
+      const ts = now();
+      const t: Track = {
+        id: randomBytes(8).toString("hex"),
+        sourceSessionId,
+        filePath: resolved,
+        ...(cleanFocus ? { focus: cleanFocus } : {}),
+        target,
+        status: "delivering",
+        createdAt: ts,
+        targetCwd,
+        sourceCli: source.cli,
+        sentAt: ts,
+        fileReadyAt: ts,
+        lastSize: st.size,
+        lastMtime: st.mtimeMs,
+        stableSince: ts,
+      };
+      tracks.set(t.id, t);
+      const failure = await deliverToTarget(t, false);
+      if (failure?.code === "session_not_idle") t.status = "needs_manual", t.manualPrompt = handoffTargetPrompt(t.filePath, t.focus);
+      syncTimer();
+      return { ok: true, result: { handoff: publicSummary(t) } };
+    }
+
+
     const filePath = prepareHandoffFile(source.cwd, sourceSessionId);
     if (typeof filePath !== "string") return { ok: false, failure: filePath };
-    const prompt = handoffSourcePrompt({ skillPrefix: prefix, filePath, focus: cleanFocus });
-    if (!isValidTuiPrompt(prompt)) return { ok: false, failure: { code: "bad_request", message: "prompt too long" } };
-
-    const err = deps.tui.sendPrompt(sourceSessionId, prompt);
-    if (err) return { ok: false, failure: { code: err.code, message: err.message } };
+    const sendErr = sendSourcePrompt(filePath);
+    if (sendErr) return { ok: false, failure: sendErr };
 
     const ts = now();
     const t: Track = {
@@ -342,7 +421,9 @@ export function createHandoffService(deps: HandoffDeps): HandoffService {
     return { ok: true, result: { handoff: publicSummary(t) } };
   };
 
+
   const list = (sourceSessionId: string): HandoffListResult => {
+    const sourceRow = rowsById().get(sourceSessionId);
     const candidates: HandoffCandidate[] = deps.tui
       .list()
       .filter((r) => !r.external && r.id !== sourceSessionId && r.state !== "exited")
@@ -353,14 +434,25 @@ export function createHandoffService(deps: HandoffDeps): HandoffService {
         .sort((a, b) => b.createdAt - a.createdAt)
         .map((t) => publicSummary(t)),
       candidates,
+      existingFiles: listExistingHandoffs(sourceRow?.cwd ?? ""),
     };
   };
 
   const deliver: HandoffService["deliver"] = async ({ sourceSessionId, handoffId }) => {
     const t = tracks.get(handoffId);
     if (!t || t.sourceSessionId !== sourceSessionId) return { ok: false, failure: { code: "not_found", message: "no such handoff" } };
+    const st = statSyncSafe(t.filePath);
+    if (!st || st.size === 0) return { ok: false, failure: { code: "not_found", message: "the handoff document is not written yet; use Retry to send the source prompt again" } };
+    if (t.status !== "needs_manual" && t.status !== "failed") t.fileReadyAt = t.fileReadyAt ?? now();
+    t.status = "delivering";
+    delete t.error;
     const failure = await deliverToTarget(t, true);
-    if (failure) return { ok: false, failure };
+    if (failure && (t as HandoffSummary).status !== "done") {
+      if (failure.code !== "session_not_idle") { t.status = "needs_manual"; t.manualPrompt = handoffTargetPrompt(t.filePath, t.focus); }
+      else { t.status = "needs_manual"; t.manualPrompt = handoffTargetPrompt(t.filePath, t.focus); }
+      syncTimer();
+      return { ok: false, failure };
+    }
     syncTimer();
     return { ok: true, result: { handoff: publicSummary(t) } };
   };
@@ -373,10 +465,41 @@ export function createHandoffService(deps: HandoffDeps): HandoffService {
     }
   };
 
+  const retry: HandoffService["retry"] = async ({ sourceSessionId, handoffId }) => {
+    const t = tracks.get(handoffId);
+    if (!t || t.sourceSessionId !== sourceSessionId) return { ok: false, failure: { code: "not_found", message: "no such handoff" } };
+    const row = rowsById().get(sourceSessionId);
+    if (!row || row.state === "exited") return { ok: false, failure: { code: "not_running", message: "source session exited" } };
+    if (row.state !== "idle") return { ok: false, failure: { code: "session_not_idle", message: `the source Session is ${row.state}; wait until it is idle` } };
+    const prefix = skillInvocationPrefix(deps.cliCapabilities(t.sourceCli));
+    if (prefix === undefined) return { ok: false, failure: { code: "prompt_delivery_unsupported", message: `CLI ${t.sourceCli} has no skill invocation syntax` } };
+    const prompt = handoffSourcePrompt({ skillPrefix: prefix, filePath: t.filePath, focus: t.focus });
+    const err = deps.tui.sendPrompt(sourceSessionId, prompt);
+    if (err) return { ok: false, failure: { code: err.code, message: err.message } };
+    delete t.error;
+    delete t.manualPrompt;
+    delete t.receivingSessionId;
+    delete t.fileReadyAt;
+    delete t.compactSentAt;
+    delete t.sawBusy;
+    delete t.lastBusyAt;
+    delete t.compactDone;
+    t.status = "writing";
+    t.sentAt = now();
+    t.lastSize = -1;
+    t.lastMtime = -1;
+    t.stableSince = now();
+    t.createdAt = now();
+    tracks.set(t.id, t);
+    syncTimer();
+    return { ok: true, result: { handoff: publicSummary(t) } };
+  };
+
   return {
     start,
     list,
     deliver,
+    retry,
     dismiss,
     tick,
     stop: () => {

@@ -45,8 +45,9 @@ describe("parseHook on the recorded payloads", () => {
     for (const raw of [null, undefined, "x", 7, [], {}, { hook_event_name: "NotAHook" }, { hook_event_name: 1 }]) expect(parseHook(raw)).toBeUndefined();
   });
 
-  it("never accepts Codex-only events (the shared kind union is not a Claude payload contract)", () => {
-    for (const kind of ["Interrupt", "SubagentStart", "PreCompact", "PostCompact"]) expect(parseHook({ ...base, hook_event_name: kind })).toBeUndefined();
+  it("never accepts CLI-only events (the shared kind union is not a Claude payload contract), and accepts compaction hooks", () => {
+    for (const kind of ["Interrupt", "SubagentStart"]) expect(parseHook({ ...base, hook_event_name: kind })).toBeUndefined();
+    for (const kind of ["PreCompact", "PostCompact"]) expect(parseHook({ ...base, hook_event_name: kind })).toMatchObject({ kind });
   });
 
   it("parses the CLI's PermissionDenied (A6): the tool and its input, never a PostToolUseFailure alias", () => {
