@@ -136,6 +136,31 @@ describe("incremental transcript timeline", () => {
     expect((await reader.page(ref(file), { limit: 300 })).parts).toEqual((await expectedParts(file)).slice(-300));
   });
 
+  it("falls back to the file so byte-capped pages keep the full requested page size and exact content", async () => {
+    const rows: string[] = [];
+    let parent: string | null = null;
+    for (let i = 0; i < 12; i++) {
+      const uuid = `u${i}`;
+      rows.push(i % 2 ? line(assistant(uuid, parent, "x".repeat(400) + i)) : line(user(uuid, parent, `prompt ${i}`)));
+      parent = uuid;
+    }
+    const file = write([]);
+    writeFileSync(file, rows.join(""));
+    const all = await expectedParts(file);
+    const reader = createTimelineReader({ incremental: true, windowHardMaxBytes: 500 });
+    const newest = await reader.page(ref(file), { limit: 6 });
+    expect(newest.parts).toHaveLength(6);
+    expect(newest.parts).toEqual(all.slice(-6));
+    expect(newest.older).toBe(all[all.length - 6]!.id);
+    const older = await reader.page(ref(file), { before: newest.older, limit: 6 });
+    expect(older.parts).toHaveLength(6);
+    expect(older.parts).toEqual(all.slice(0, 6));
+    expect(older.older).toBeUndefined();
+    const middle = await reader.page(ref(file), { before: all[8]!.id, limit: 4 });
+    expect(middle.parts).toEqual(all.slice(4, 8));
+    expect(middle.older).toBe(all[4]!.id);
+  });
+
   it("keeps a bounded tail window and serves older pages from the file", async () => {
     const rows: string[] = [];
     let parent: string | null = null;
@@ -206,6 +231,92 @@ describe("incremental transcript timeline", () => {
     const rewritten = await reader.prompts!(ref(file), { ...cursor, epoch: delta.epoch, count: 3, lastId: "u3" });
     expect(rewritten.reset).toBe(true);
     expect(rewritten.prompts?.map((p) => p.id)).toEqual(["n1"]);
+  });
+
+  it("preserves the text and Parts of an over-limit JSONL line with a 20 MiB base64 image and serves its media", async () => {
+    const big = "A".repeat(20 * 1024 * 1024);
+    const file = write([
+      { type: "user", uuid: "m1", parentUuid: null, message: { role: "user", content: [{ type: "text", text: "look at this" }, { type: "image", source: { type: "base64", media_type: "image/png", data: big } }] } },
+      assistant("a1", "m1", "done"),
+    ]);
+    const reader = createTimelineReader({ incremental: true });
+    const page = await reader.page(ref(file), { limit: 10 });
+    expect(page.parts).toHaveLength(2);
+    const first = page.parts[0] as Extract<Part, { type: "user_text" }>;
+    expect(first).toMatchObject({ type: "user_text", id: "m1", text: "look at this" });
+    expect(first.images).toEqual([omittedImage("image/png", Math.floor((big.length * 3) / 4))]);
+    expect(page.parts[1]).toMatchObject({ type: "assistant_text", text: "done" });
+    expect(JSON.stringify(page).length).toBeLessThan(4096);
+    expect(await reader.media(ref(file), "m1", 0)).toEqual({ mime: "image/png", base64: big });
+  });
+
+  it("falls back to a streaming file scan for an early anchor evicted by the prompt index cap", async () => {
+    const rows: unknown[] = [];
+    let parent: string | null = null;
+    for (let i = 0; i < 5100; i++) {
+      rows.push(user(`u${i}`, parent, `question ${i}`));
+      parent = `u${i}`;
+    }
+    const file = write(rows);
+    const all = await expectedParts(file);
+    const reader = createTimelineReader({ incremental: true });
+    const newest = await reader.page(ref(file), { limit: 5 });
+    expect(newest.parts.map((p) => p.id)).toEqual(all.slice(-5).map((p) => p.id));
+    const index = await reader.prompts!(ref(file));
+    expect(index.prompts).toHaveLength(5000);
+    expect(index.prompts!.some((p) => p.id === "u0")).toBe(false);
+    const first = await reader.page(ref(file), { anchor: "u0", limit: 4 });
+    expect(first.parts).toEqual(all.slice(0, 4));
+    expect(first.older).toBeUndefined();
+    expect(first.newer).toBeTruthy();
+    const middle = await reader.page(ref(file), { anchor: "u50", limit: 3 });
+    expect(middle.parts).toEqual(all.slice(50, 53));
+    expect(middle.older).toBe("u50");
+    expect(middle.newer).toBeTruthy();
+  });
+
+  it("parses a ~1 MiB append in <=8ms slices, letting the scheduler run between slices while keeping exact parts, cursors and offsets", async () => {
+    const file = write([user("u0", null, "initial prompt"), assistant("a0", "u0", "initial answer")]);
+    let clock = 0;
+    let yields = 0;
+    const reader = createTimelineReader({
+      incremental: true,
+      sliceMs: 8,
+      now: () => ++clock,
+      schedule: (fn) => {
+        yields++;
+        fn();
+      },
+    });
+    expect((await reader.page(ref(file), { limit: 300 })).parts).toEqual((await expectedParts(file)).slice(-300));
+    const baseYields = yields;
+
+    const appended: Record<string, unknown>[] = [];
+    let parent = "a0";
+    let bytes = 0;
+    let i = 0;
+    while (bytes < 1024 * 1024) {
+      const uuid = `m${i}`;
+      const row = i % 2 === 0 ? assistant(uuid, parent, `${"x".repeat(800)}${i}`) : user(uuid, parent, `prompt ${i} ${"y".repeat(400)}`);
+      appended.push(row);
+      parent = uuid;
+      bytes += line(row).length;
+      i++;
+    }
+    appendFileSync(file, appended.map(line).join(""));
+
+    const [first, second] = await Promise.all([reader.page(ref(file), { limit: 300 }), reader.page(ref(file), { limit: 300 })]);
+    expect(yields).toBeGreaterThan(baseYields + 1);
+    const all = await expectedParts(file);
+    expect(all.length).toBeGreaterThan(300);
+    expect(first.parts).toEqual(all.slice(-300));
+    expect(second.parts).toEqual(first.parts);
+    expect(first.older).toBe(all[all.length - 300]!.id);
+
+    appendFileSync(file, line(user("tail", parent, "tail prompt")));
+    const next = await reader.page(ref(file), { limit: 300 });
+    expect(next.parts).toEqual((await expectedParts(file)).slice(-300));
+    expect(next.parts.at(-1)).toMatchObject({ id: "tail", type: "user_text", text: "tail prompt" });
   });
 
   it("pages from an old anchor and forward with the opaque newer cursor", async () => {

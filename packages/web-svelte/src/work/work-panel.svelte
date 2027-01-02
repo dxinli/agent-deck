@@ -1,3 +1,8 @@
+<script module lang="ts">
+  /** Unique key per WorkPane instance for its fs-watch registry subscription. */
+  let workWatchSeq = 0;
+</script>
+
 <script lang="ts">
   // Work pane: Spec + Ticket grouped list (local `.scratch` by feature slug, GitHub by explicit parent relations)
   // and Artifacts as a second view. Lists come from the aggregate `work.list` request with a short daemon cache and
@@ -15,7 +20,6 @@
     availableWorkflowRunActions,
     LOCAL_SIDE,
     workListKey,
-    workListKeyCwd,
     type ArtifactListResult,
     type ScratchArtifact,
     type WorkFilter,
@@ -29,12 +33,11 @@
     type WorkflowTarget,
     type SessionInfo,
   } from "@agent-deck/protocol";
-  import { sessionArtifacts } from "@web/artifacts.ts";
-  import type { RequestError } from "@web/client.ts";
-  import type { SessionView } from "@web/store.ts";
-  import { dirName, joinPath } from "@web/paths.ts";
+  import type { ConnectionStatus, RequestError } from "@web/client.ts";
+  import { fsWatchRegistryFor, WATCH_PRIORITY } from "@web/fs-watch-registry.ts";
   import type { WorkGraphNode } from "@web/work-graph.ts";
   import { withSide } from "@web/side-client.ts";
+  import { createWorkListController, type WorkListController, type WorkListSnapshot } from "@web/work-list-controller.ts";
   import { loadWorkFilter, loadWorkView, saveWorkFilter, saveWorkView, type WorkView } from "@web/work-state.ts";
   import { Button } from "@/components/ui/button";
   import type { Client } from "@/files/files-panel.types.ts";
@@ -45,10 +48,9 @@
   import WorkGraphModal from "./work-graph-modal.svelte";
   import WorkSpecDialog from "./work-spec-dialog.svelte";
   import WorkTicketDialog from "./work-ticket-dialog.svelte";
-  import { cacheDropCwd, cacheGet, cacheSet } from "./work-list-cache.ts";
   import { artifactDisplayTitle, isScratchPath, ticketBadge, trackerText, workErrorText, workSpecKey } from "./work-display.ts";
 
-  let { client: rawClient, cwd, side = LOCAL_SIDE, sessionView, visible = true, onOpenSession }: { client: Client; cwd: string; side?: string; sessionView?: SessionView; visible?: boolean; onOpenSession?: (sessionId: string, session?: SessionInfo) => void } = $props();
+  let { client: rawClient, cwd, side = LOCAL_SIDE, visible = true, status = "connected", onOpenSession }: { client: Client; cwd: string; side?: string; visible?: boolean; status?: ConnectionStatus; onOpenSession?: (sessionId: string, session?: SessionInfo) => void } = $props();
   /** Every Work request names its Side explicitly (ADR 0048); the Hub-local pane keeps the plain client. */
   const client = $derived(withSide(rawClient, side));
   /** Workflow actions run on the Hub only (ADR-0046); a Side Work pane keeps reading Specs / Tickets / Artifacts. */
@@ -56,9 +58,12 @@
 
   let filter = $state<WorkFilter>(loadWorkFilter());
   let viewMode = $state<WorkView>(loadWorkView());
-  let result = $state.raw<WorkListResult>();
-  let artifacts = $state.raw<ScratchArtifact[]>();
-  let runs = $state.raw<WorkflowRunSummary[]>([]);
+  let snap = $state.raw<WorkListSnapshot>({ visible: false, runs: [], loading: false });
+  const result = $derived(snap.result);
+  const artifacts = $derived(snap.artifacts);
+  const runs = $derived(snap.runs);
+  const loading = $derived(snap.loading);
+  const listError = $derived(snap.error !== undefined ? workErrorText(snap.error as RequestError, "app.work.list.listFailed") : "");
   let menuSpecKey = $state<string>();
   let menuTicketId = $state<string>();
   let actionBusy = $state(false);
@@ -67,12 +72,7 @@
   let grillBusy = $state(false);
   let grillError = $state("");
   let grillButton = $state<HTMLButtonElement | null>(null);
-  let listError = $state("");
-  let loading = $state(false);
   let detailSeq = $state(0);
-  let loadedKey: string | undefined;
-  let revalidatedKey: string | undefined;
-  let reqSeq = 0;
   let artSeq = 0;
 
   let expanded = $state<Record<string, boolean>>({});
@@ -102,7 +102,6 @@
     completed: s.status === "closed",
     frontier: false,
   });
-  const keyNow = () => (cwd ? workListKey(cwd, filter) : undefined);
   const activeSpec = $derived(result?.specs.find((s) => !isGithubMap(s) && workSpecKey(s) === activeSpecKey));
   const mapTicketFor = (id: string | undefined) => {
     if (!id) return undefined;
@@ -175,7 +174,6 @@
     }
     return [...map.entries()].map(([feature, rows]) => ({ feature, rows }));
   });
-  const sessionRows = $derived(sessionView ? sessionArtifacts(sessionView) : []);
   const grillingRuns = $derived(runs.filter((run) => run.action === "grill-with-docs"));
   const trackerNotice = $derived(result ? trackerText(result.tracker) : undefined);
 
@@ -191,31 +189,23 @@
     if (sel?.kind === "scratch" && !r.artifacts.some((a) => a.path === sel.path)) activeSelection = undefined;
   }
 
-  function requestList(c: Client, cwdAt: string, filterAt: WorkFilter, key: string, fresh: boolean) {
-    const seq = ++reqSeq;
-    listError = "";
-    const cached = cacheGet(c, key);
-    if (!cached && (!result || loadedKey !== key)) loading = true;
-    c.request<WorkListResult>({ type: "work.list", cwd: cwdAt, filter: filterAt, ...(fresh ? { fresh: true } : {}) }).then(
-      (r) => {
-        cacheSet(c, key, r);
-        if (seq !== reqSeq) return;
-        if (keyNow() !== key) return;
-        result = r;
-        artifacts = r.artifacts;
-        runs = r.runs ?? [];
-        loading = false;
-        listError = "";
-        revalidatedKey = key;
-        pruneDialogs(r);
+  let controller: WorkListController | undefined;
+  function makeController(c: Client): WorkListController {
+    let prevResult: WorkListResult | undefined;
+    let created!: WorkListController;
+    created = createWorkListController({
+      request: (m) => c.request<WorkListResult>(m),
+      cacheOwner: c,
+      onChange: (next) => {
+        if (controller !== created) return;
+        snap = next;
+        if (next.result && next.result !== prevResult) {
+          prevResult = next.result;
+          pruneDialogs(next.result);
+        } else if (!next.result) prevResult = undefined;
       },
-      (e: Error) => {
-        if (seq !== reqSeq) return;
-        if (keyNow() !== key) return;
-        loading = false;
-        listError = workErrorText(e as RequestError, "app.work.list.listFailed");
-      },
-    );
+    });
+    return created;
   }
 
   let lastWorkClient: Client | undefined;
@@ -226,47 +216,28 @@
       const cwdAt = cwd;
       if (lastWorkClient !== c) {
         lastWorkClient = c;
-        loadedKey = undefined;
-        revalidatedKey = undefined;
-        result = undefined;
-        artifacts = undefined;
-        loading = false;
-        listError = "";
+        controller?.dispose();
+        controller = makeController(c);
+        snap = controller.snapshot;
         expanded = {};
         activeSpecKey = undefined;
         activeTicketId = undefined;
         activeSelection = undefined;
-        reqSeq += 1;
         artSeq += 1;
       }
-      if (!cwdAt || !visible) return;
-      const key = workListKey(cwdAt, filter);
-      if (loadedKey !== key) {
-        const prevCwd = loadedKey ? workListKeyCwd(loadedKey) : undefined;
-        loadedKey = key;
-        revalidatedKey = undefined;
-        reqSeq += 1;
-        const cached = c ? cacheGet(c, key) : undefined;
-        if (cached) {
-          result = cached;
-          artifacts = cached.artifacts;
-          runs = cached.runs ?? [];
-          loading = false;
-        } else {
-          result = undefined;
-          artifacts = undefined;
-          runs = [];
-          loading = true;
-        }
-        listError = "";
-        if (prevCwd && prevCwd !== cwdAt) {
-          expanded = {};
-          activeSpecKey = undefined;
-          activeTicketId = undefined;
-          activeSelection = undefined;
-        }
+      if (!c || !cwdAt || !visible) {
+        controller?.sync({ cwd: cwdAt, filter, visible: !!cwdAt && visible });
+        return;
       }
-      if (revalidatedKey !== key && c) requestList(c, cwdAt, filter, key, false);
+      const ctl = controller;
+      if (!ctl) return;
+      const res = ctl.sync({ cwd: cwdAt, filter, visible });
+      if (res.cwdChanged) {
+        expanded = {};
+        activeSpecKey = undefined;
+        activeTicketId = undefined;
+        activeSelection = undefined;
+      }
     },
   );
 
@@ -274,23 +245,17 @@
     const c = client;
     const cwdAt = cwd;
     if (!c || !cwdAt) return;
+    const controllerAt = controller;
     const seq = ++artSeq;
     try {
       const r = await c.request<ArtifactListResult>({ type: "artifact.list", cwd: cwdAt });
-      if (seq !== artSeq || cwd !== cwdAt) return;
-      artifacts = r.artifacts;
-      listError = "";
-      const key = workListKey(cwdAt, filter);
-      if (result) {
-        const merged = { ...result, artifacts: r.artifacts };
-        result = merged;
-        if (cacheGet(c, key)) cacheSet(c, key, merged);
-      }
+      if (seq !== artSeq || cwd !== cwdAt || !controllerAt || controller !== controllerAt) return;
+      controllerAt.setArtifacts(r.artifacts);
       const sel = activeSelection;
       if (sel?.kind === "scratch" && !r.artifacts.some((a) => a.path === sel.path)) activeSelection = undefined;
     } catch (e) {
-      if (seq !== artSeq || cwd !== cwdAt) return;
-      listError = workErrorText(e as RequestError, "app.work.list.listFailed");
+      if (seq !== artSeq || cwd !== cwdAt || !controllerAt || controller !== controllerAt) return;
+      controllerAt.setError(e);
     }
   }
 
@@ -308,15 +273,14 @@
         const becameComplete = m.runs.some((run) => run.status === "complete" && prev.find((p) => p.sessionId === run.sessionId)?.status !== "complete");
         const grillingChanged = m.runs.some((run) => run.action === "grill-with-docs" && prev.find((p) => p.sessionId === run.sessionId)?.status !== run.status);
         if (becameComplete || grillingChanged) {
-          cacheDropCwd(c, cwdAt);
-          revalidatedKey = undefined;
+          controller?.invalidateCwd(cwdAt);
           if (activeSelection?.kind === "scratch") detailSeq += 1;
           if (visible) {
             if (viewMode === "artifacts") {
               void refreshArtifacts();
             } else {
               const key = workListKey(cwdAt, filter);
-              if (loadedKey === key) requestList(c, cwdAt, filter, key, false);
+              if (snap.loadedKey === key) controller?.reload({ cwd: cwdAt, filter, fresh: false });
             }
           }
         }
@@ -324,39 +288,55 @@
     },
   );
 
-  /** Local `.scratch` paths/dirs to watch so agent edits, new Tickets and Grilling artifacts arrive through the existing fs.changed path. */
-  function scratchWatchPaths(cwdAt: string, r: WorkListResult, runList: readonly WorkflowRunSummary[]): string[] {
-    const paths = new Set<string>();
-    const add = (p?: string) => {
-      if (p && paths.size < 64) paths.add(p);
-    };
-    // The Project cwd is the existing ancestor of `.scratch`: watching it lets a fresh project report `.scratch` creation.
-    add(cwdAt);
-    const scratchDir = joinPath(cwdAt, ".scratch");
-    add(scratchDir);
-    for (const s of r.specs) if (s.source === "scratch") (add(s.path), add(dirName(s.path)));
-    for (const t of r.tickets) if (t.source === "scratch" && t.path) (add(t.path), add(dirName(t.path)));
-    for (const a of r.artifacts) (add(a.path), add(dirName(a.path)));
-    for (const run of runList) {
-      if (run.action !== "grill-with-docs" || !run.slug) continue;
-      const dir = joinPath(scratchDir, run.slug);
-      add(dir);
-      add(joinPath(dir, "grilling.html"));
+  // The watch set comes from the SWR coordinator; the single registry arbitrates it with the editor's watches.
+  const registry = $derived(fsWatchRegistryFor(rawClient));
+  // The coordinator only outputs the watch set; this component hands it to the shared fs-watch registry.
+  const watchPaths = $derived.by(() => {
+    void [result, runs, visible, cwd, client];
+    return controller?.watchPaths() ?? [];
+  });
+  // The visible/focused Spec, Ticket or Artifact file gets the middle priority tier over other .scratch paths.
+  const focusedWatchPath = $derived.by(() => {
+    if (activeSelection?.kind === "scratch") return activeSelection.path;
+    if (activeSpec?.source === "scratch") return activeSpec.path;
+    if (activeTicket?.source === "scratch") return activeTicket.path;
+    return undefined;
+  });
+  const watchSeq = ++workWatchSeq;
+  const workWatchKey = `work:${watchSeq}`;
+  const workVisibleWatchKey = `work-visible:${watchSeq}`;
+  let subscribedRegistry: ReturnType<typeof fsWatchRegistryFor> | undefined;
+  $effect(() => {
+    const reg = registry;
+    const connStatus = status;
+    if (subscribedRegistry && subscribedRegistry !== reg) {
+      subscribedRegistry.unsubscribe(workWatchKey);
+      subscribedRegistry.unsubscribe(workVisibleWatchKey);
     }
-    return [...paths];
-  }
-
-  // Re-submitting on list/run updates lets the daemon arm paths that appeared after the first watch (e.g. `.scratch/<slug>`).
-  watch(
-    () => [client, cwd, visible, result, runs],
-    () => {
-      const c = client;
-      const cwdAt = cwd;
-      if (!c || !cwdAt || !visible || !result) return;
-      const paths = scratchWatchPaths(cwdAt, result, runs);
-      void c.request({ type: "fs.watch", paths }).catch(() => {});
-    },
-  );
+    subscribedRegistry = reg;
+    if (connStatus !== "connected") {
+      // Forget what was sent: the next connected run re-arms this pane and the editor watches after reconnect.
+      reg.reset();
+      return;
+    }
+    if (!visible || !watchPaths.length) {
+      reg.unsubscribe(workWatchKey);
+      reg.unsubscribe(workVisibleWatchKey);
+      return;
+    }
+    reg.subscribe(workWatchKey, { side, paths: watchPaths, priority: WATCH_PRIORITY.scratch });
+    if (focusedWatchPath) reg.subscribe(workVisibleWatchKey, { side, paths: [focusedWatchPath], priority: WATCH_PRIORITY.visible });
+    else reg.unsubscribe(workVisibleWatchKey);
+    // Re-arms subscriptions after reconnect / cwd / Side changes; unchanged unions send nothing.
+    reg.sync();
+  });
+  $effect(() => {
+    return () => {
+      subscribedRegistry?.unsubscribe(workWatchKey);
+      subscribedRegistry?.unsubscribe(workVisibleWatchKey);
+      subscribedRegistry = undefined;
+    };
+  });
 
   const openRunSession = (sessionId: string) => {
     menuSpecKey = undefined;
@@ -367,13 +347,8 @@
     menuTicketId = undefined;
     menuSpecKey = menuSpecKey === key ? undefined : key;
   };
-  function setRuns(nextRuns: WorkflowRunSummary[], c?: Client) {
-    runs = nextRuns;
-    if (result) result = { ...result, runs: nextRuns };
-    if (!c) return;
-    const key = keyNow();
-    const cached = key ? cacheGet(c, key) : undefined;
-    if (key && cached) cacheSet(c, key, { ...cached, runs: nextRuns });
+  function setRuns(nextRuns: WorkflowRunSummary[], _c?: Client) {
+    controller?.setRuns(nextRuns);
   }
 
   function applyRuns(run: WorkflowRunSummary, c: Client | undefined = client) {
@@ -491,8 +466,7 @@
     if (!c || !cwdAt) return;
     detailSeq += 1;
     if (viewMode === "artifacts") return void refreshArtifacts();
-    const key = workListKey(cwdAt, filter);
-    requestList(c, cwdAt, filter, key, true);
+    controller?.reload({ cwd: cwdAt, filter, fresh: true });
   };
 
   watch(
@@ -503,8 +477,7 @@
       if (!c || !cwdAt) return;
       return c.onFsChanged((m) => {
         if (!isScratchPath(cwdAt, m.path) && m.path !== cwdAt) return;
-        cacheDropCwd(c, cwdAt);
-        revalidatedKey = undefined;
+        controller?.invalidateCwd(cwdAt);
         if (activeSpec?.source === "scratch" && activeSpec.path === m.path) detailSeq += 1;
         if (activeTicket?.source === "scratch" && activeTicket.path === m.path) detailSeq += 1;
         const sel = activeSelection;
@@ -512,7 +485,7 @@
         if (sel?.kind === "scratch" && (norm(sel.path) === norm(m.path) || norm(sel.path).startsWith(`${norm(m.path)}/`))) detailSeq += 1;
         if (visible && cwd === cwdAt) {
           const key = workListKey(cwdAt, filter);
-          if (loadedKey === key) requestList(c, cwdAt, filter, key, false);
+          if (snap.loadedKey === key) controller?.reload({ cwd: cwdAt, filter, fresh: false });
         }
       });
     },
@@ -594,10 +567,8 @@
     const c = client;
     const cwdAt = cwd;
     if (!c || !cwdAt) return;
-    const key = workListKey(cwdAt, filter);
-    cacheDropCwd(c, cwdAt);
-    revalidatedKey = undefined;
-    requestList(c, cwdAt, filter, key, false);
+    controller?.invalidateCwd(cwdAt);
+    controller?.reload({ cwd: cwdAt, filter, fresh: false });
   };
 </script>
 
@@ -815,46 +786,28 @@
     <nav class="flex min-h-0 flex-1 flex-col overflow-auto p-1" aria-label={t("app.work.artifacts.title")} data-testid="work-artifact-list">
       {#if !artifacts}
         {#if loading}<p aria-live="polite" class="p-2 text-muted-foreground text-xs" data-testid="work-loading">{t("app.work.artifacts.loading")}</p>{/if}
-      {:else if artifacts.length === 0 && sessionRows.length === 0}
+      {:else if artifacts.length === 0}
         <p class="p-2 text-muted-foreground text-xs" data-testid="work-artifacts-empty">{t("app.work.artifacts.empty")}</p>
       {:else}
-        {#if artifacts.length > 0}
-          <span class="px-2 py-1 font-medium text-muted-foreground text-xs">{t("app.work.artifacts.project")}</span>
-          {#each artifactGroups as group (group.feature)}
-            {#if group.feature}
-              <span class="px-3 pt-1 text-muted-foreground text-xs" data-testid="work-artifact-feature">{group.feature}</span>
-            {/if}
-            {#each group.rows as artifact (artifact.path)}
-              <button
-                type="button"
-                class={`flex flex-col items-start gap-0.5 rounded px-2 py-1 text-left ${scratchPath(activeSelection) === artifact.path ? "bg-muted" : "hover:bg-muted/50"}`}
-                aria-pressed={scratchPath(activeSelection) === artifact.path}
-                onclick={(e) => openArtifact({ kind: "scratch", path: artifact.path }, e.currentTarget)}
-                title={artifact.path}
-                data-testid="scratch-artifact-row"
-                data-artifact-path={artifact.path}
-              >
-                <span class="max-w-full truncate text-sm">{artifactDisplayTitle(artifact.title, artifact.feature)}</span>
-              </button>
-            {/each}
-          {/each}
-        {/if}
-        {#if sessionRows.length > 0}
-          <span class="mt-2 px-2 py-1 font-medium text-muted-foreground text-xs">{t("app.work.artifacts.session")}</span>
-          {#each sessionRows as row (row.partId)}
+        <span class="px-2 py-1 font-medium text-muted-foreground text-xs">{t("app.work.artifacts.project")}</span>
+        {#each artifactGroups as group (group.feature)}
+          {#if group.feature}
+            <span class="px-3 pt-1 text-muted-foreground text-xs" data-testid="work-artifact-feature">{group.feature}</span>
+          {/if}
+          {#each group.rows as artifact (artifact.path)}
             <button
               type="button"
-              class={`flex flex-col items-start gap-0.5 rounded px-2 py-1 text-left ${activeSelection?.kind === "session" && activeSelection.partId === row.partId ? "bg-muted" : "hover:bg-muted/50"}`}
-              aria-pressed={activeSelection?.kind === "session" && activeSelection.partId === row.partId}
-              onclick={(e) => openArtifact({ kind: "session", partId: row.partId }, e.currentTarget)}
-              data-testid="session-artifact-row"
-              data-artifact-part={row.partId}
+              class={`flex flex-col items-start gap-0.5 rounded px-2 py-1 text-left ${scratchPath(activeSelection) === artifact.path ? "bg-muted" : "hover:bg-muted/50"}`}
+              aria-pressed={scratchPath(activeSelection) === artifact.path}
+              onclick={(e) => openArtifact({ kind: "scratch", path: artifact.path }, e.currentTarget)}
+              title={artifact.path}
+              data-testid="scratch-artifact-row"
+              data-artifact-path={artifact.path}
             >
-              <span class="max-w-full truncate text-sm">{row.title || t("files.artifacts.untitled")}</span>
-              {#if row.fileName}<span class="max-w-full truncate text-muted-foreground text-xs">{row.fileName}</span>{/if}
+              <span class="max-w-full truncate text-sm">{artifactDisplayTitle(artifact.title, artifact.feature)}</span>
             </button>
           {/each}
-        {/if}
+        {/each}
       {/if}
     </nav>
   {/if}
@@ -895,7 +848,7 @@
     workflowError={actionError}
     onAction={(action) => activeTicket && void runWorkflowAction(action, { kind: "ticket", id: activeTicket.id })}
   />
-  <WorkArtifactDialog {client} {cwd} view={sessionView} selection={activeSelection} artifact={activeArtifact} opener={artifactOpener} refreshSeq={detailSeq} onClose={closeArtifact} onChanged={listChanged} />
+  <WorkArtifactDialog {client} {cwd} selection={activeSelection} artifact={activeArtifact} opener={artifactOpener} refreshSeq={detailSeq} onClose={closeArtifact} onChanged={listChanged} />
   <WorkGrillDialog
     open={grillOpen}
     busy={grillBusy}

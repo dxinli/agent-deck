@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { EventEmitter } from "node:events";
-import { PassThrough } from "node:stream";
+import { PassThrough, Writable } from "node:stream";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
@@ -2437,6 +2437,72 @@ describe("Side Databases (ADR-0048)", () => {
     }
   });
 
+  it("relays a large payload in both directions byte-for-byte in order", async () => {
+    const expected = Buffer.alloc(192 * 1024);
+    for (let i = 0; i < expected.length; i++) expected[i] = (i * 31 + 7) & 0xff;
+    const received: Buffer[] = [];
+    let receivedBytes = 0;
+    let resolveEcho: (() => void) | undefined;
+    const echoDone = new Promise<void>((resolve) => (resolveEcho = resolve));
+    const echo = createServer((sock) => {
+      sock.on("error", () => {});
+      sock.on("data", (chunk) => sock.write(chunk));
+    });
+    await new Promise<void>((resolve) => echo.listen(0, "127.0.0.1", resolve));
+    const echoPort = (echo.address() as AddressInfo).port;
+    const sideEndpointFile = join(dir, `side-data-endpoints-${Math.random()}.json`);
+    const hubEndpointFile = join(dir, `hub-data-endpoints-${Math.random()}.json`);
+    const side = inProcessDatabaseSide({
+      tailscaleEnabled: false,
+      endpointFile: sideEndpointFile,
+      dockerExec: fakeDocker([
+        {
+          name: "app-pg",
+          image: "postgres:16",
+          ports: { "5432/tcp": [{ HostIp: "127.0.0.1", HostPort: String(echoPort) }] },
+          env: ["POSTGRES_USER=sideuser", "POSTGRES_PASSWORD=side-secret", "POSTGRES_DB=sidedb"],
+        },
+      ]).exec,
+      hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }),
+    });
+    const { d, sides } = makeHub(
+      side.proc,
+      {
+        tailscaleEnabled: true,
+        tailscaleHostname: "hub.example.ts.net",
+        endpointFile: hubEndpointFile,
+        dockerExec: fakeDocker([]).exec,
+        tailscaleTcp: () => ({ stop: async () => {} }),
+      },
+      { hostnames: ["box.tail1234.ts.net"] },
+    );
+    try {
+      const req = await client(d);
+      expect(await req({ type: "side.start", side: "wsl:Ubuntu" })).toMatchObject({ type: "reply" });
+      const conn = await req({ type: "databases.connection", side: "wsl:Ubuntu", sourceKey: "docker:app-pg" });
+      if (conn.type !== "reply") throw new Error("expected a connection reply");
+      const endpointPort = (conn.result as { descriptor: { endpoint: { port: number } } }).descriptor.endpoint.port;
+      const sock = await dial(endpointPort);
+      sock.on("data", (chunk: Buffer | string) => {
+        const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+        received.push(buf);
+        receivedBytes += buf.length;
+        if (receivedBytes >= expected.length) resolveEcho?.();
+      });
+      for (let offset = 0; offset < expected.length; offset += 16 * 1024) sock.write(expected.subarray(offset, offset + 16 * 1024));
+      await Promise.race([echoDone, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("relay payload timed out")), 5000))]);
+      expect(Buffer.concat(received).equals(expected)).toBe(true);
+      sock.destroy();
+    } finally {
+      side.proc.kill();
+      await side.side.stopAll().catch(() => {});
+      sides.close();
+      await d.stopAll();
+      await d.close();
+      await new Promise<void>((resolve) => echo.close(() => resolve()));
+    }
+  });
+
   it("filters Side Project sources and saved Side mappings by the Side's roots for Host-local and Remote browsers; Forget keeps out-of-roots mappings", async () => {
     const sideRoot = realpathSync(mkdtempSync(join(tmpdir(), "side-roots-")));
     const shop = join(sideRoot, "shop");
@@ -2714,6 +2780,242 @@ describe("Side Databases (ADR-0048)", () => {
       sides.close();
       await d.stopAll();
       await d.close();
+    }
+  });
+});
+
+
+describe("Side database relay backpressure", () => {
+  function fakeClient(writeOk = true) {
+    const client: any = new EventEmitter();
+    client.destroyed = false;
+    client.paused = 0;
+    client.resumed = 0;
+    client.written = [] as Buffer[];
+    client.writeOk = writeOk;
+    client.pause = vi.fn(() => {
+      client.paused++;
+    });
+    client.resume = vi.fn(() => {
+      client.resumed++;
+    });
+    client.write = vi.fn((buf: Buffer) => {
+      client.written.push(Buffer.from(buf));
+      return client.writeOk;
+    });
+    client.destroy = vi.fn(() => {
+      if (client.destroyed) return;
+      client.destroyed = true;
+      client.emit("close");
+    });
+    return client;
+  }
+
+  it("pauses the browser TCP source while the Side pipe is backpressured and resumes it on drain, preserving bytes in order", async () => {
+    const frames: any[] = [];
+    let buf = "";
+    let auto = true;
+    const pending: (() => void)[] = [];
+    const stdout = new PassThrough();
+    const stdin = new Writable({
+      highWaterMark: 64,
+      write(chunk, _enc, cb) {
+        buf += String(chunk);
+        const lines = buf.split("\n");
+        buf = lines.pop()!;
+        for (const line of lines) {
+          if (!line) continue;
+          const f = JSON.parse(line);
+          frames.push(f);
+          if (f.db?.op === "open") stdout.write(JSON.stringify({ db: { r: f.db.r, ok: true } }) + "\n");
+        }
+        if (auto) cb();
+        else pending.push(() => cb());
+      },
+    });
+    const exit = new EventEmitter();
+    stdout.write(JSON.stringify({ ready: true, schema: [2, 2], version: "1.0.0" }) + "\n");
+    const proc: SideProcess = { stdin, stdout, stderr: new PassThrough(), kill: () => exit.emit("exit", 0), on: (e, l) => exit.on(e, l) };
+    const s = createSides({ targets: [wslSide("Ubuntu")], posixLocal: true, discoverMs: 0, discover: async () => [], spawn: () => proc });
+    try {
+      await s.start("wsl:Ubuntu");
+      auto = false;
+      const client = fakeClient();
+      await s.connectDatabaseRelay("wsl:Ubuntu", "source", client as unknown as Socket);
+      const payload = Buffer.alloc(100 * 1024);
+      for (let i = 0; i < payload.length; i++) payload[i] = (i * 17) & 0xff;
+      client.emit("data", payload);
+      await vi.waitFor(() => expect(client.pause).toHaveBeenCalled());
+      expect(stdin.writableLength).toBeLessThanOrEqual(16 * 1024 * 1024);
+      auto = true;
+      for (const cb of pending.splice(0)) cb();
+      await vi.waitFor(() => expect(client.resume).toHaveBeenCalled());
+      await vi.waitFor(() => {
+        const data = frames.filter((f) => typeof f.db?.data === "string").map((f) => Buffer.from(f.db.data, "base64"));
+        expect(Buffer.concat(data).length).toBe(payload.length);
+      });
+      const data = frames.filter((f) => typeof f.db?.data === "string").map((f) => Buffer.from(f.db.data, "base64"));
+      expect(Buffer.concat(data).equals(payload)).toBe(true);
+      client.destroy();
+    } finally {
+      s.close();
+    }
+  });
+
+  it("pauses the database target socket when the Side output is backpressured and resumes it on drain, preserving bytes in order", async () => {
+    const payload = Buffer.alloc(512 * 1024);
+    for (let i = 0; i < payload.length; i++) payload[i] = (i * 29 + 3) & 0xff;
+    const server = createServer((sock) => {
+      sock.on("error", () => {});
+      sock.write(payload);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as AddressInfo).port;
+    const pending: (() => void)[] = [];
+    const chunks: string[] = [];
+    let auto = true;
+    const output = new Writable({
+      highWaterMark: 64,
+      write(chunk, _enc, cb) {
+        chunks.push(String(chunk));
+        if (auto) cb();
+        else pending.push(() => cb());
+      },
+    });
+    const input = new PassThrough();
+    const io = runSide({
+      ready: { schema: [2, 2], version: "1.0.0" },
+      input,
+      output,
+      accept: () => {},
+      databaseTarget: async () => ({ host: "127.0.0.1", port }),
+      pipeNoDrainMs: 60_000,
+    });
+    try {
+      auto = false;
+      input.write(JSON.stringify({ db: { r: 1, op: "open", sourceKey: "x" } }) + "\n");
+      await vi.waitFor(() => expect(chunks.join("")).toContain('"ok":true'));
+      expect(chunks.join("")).not.toContain('"data"');
+      auto = true;
+      for (const cb of pending.splice(0)) cb();
+      const decoded = () =>
+        Buffer.concat(
+          chunks
+            .join("")
+            .split("\n")
+            .filter(Boolean)
+            .flatMap((l) => {
+              try {
+                return [JSON.parse(l)];
+              } catch {
+                return [];
+              }
+            })
+            .filter((f) => typeof f.db?.data === "string")
+            .map((f) => Buffer.from(f.db.data, "base64")),
+        );
+      await vi.waitFor(() => expect(decoded().length).toBe(payload.length), { timeout: 3000 });
+      expect(decoded().equals(payload)).toBe(true);
+    } finally {
+      io.end();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("pauses Hub input while the database target TCP socket is slow and resumes it on drain, preserving bytes in order", async () => {
+    const received: Buffer[] = [];
+    let receivedBytes = 0;
+    let serverSock: Socket | undefined;
+    const server = createServer((sock) => {
+      serverSock = sock;
+      sock.on("data", (d: Buffer | string) => {
+        const buf = typeof d === "string" ? Buffer.from(d) : d;
+        received.push(buf);
+        receivedBytes += buf.length;
+      });
+      sock.pause();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as AddressInfo).port;
+    const input = new PassThrough();
+    const output = new PassThrough();
+    let outBuf = "";
+    output.on("data", (d) => {
+      outBuf += String(d);
+    });
+    const io = runSide({
+      ready: { schema: [2, 2], version: "1.0.0" },
+      input,
+      output,
+      accept: () => {},
+      databaseTarget: async () => ({ host: "127.0.0.1", port }),
+    });
+    try {
+      input.write(JSON.stringify({ db: { r: 1, op: "open", sourceKey: "x" } }) + "\n");
+      await vi.waitFor(() => expect(outBuf).toContain('"ok":true'));
+      await vi.waitFor(() => expect(serverSock).toBeDefined());
+      // Kernel loopback buffers absorb small writes even while the receiver is paused: send enough chunks to fill them.
+      const first = Buffer.alloc(128 * 1024, 0x61);
+      const sent: Buffer[] = [];
+      for (let i = 0; i < 128 && !input.isPaused(); i++) {
+        input.write(JSON.stringify({ db: { r: 1, data: first.toString("base64") } }) + "\n");
+        sent.push(first);
+      }
+      await vi.waitFor(() => expect(input.isPaused()).toBe(true), { timeout: 5000 });
+      serverSock!.resume();
+      await vi.waitFor(() => expect(input.isPaused()).toBe(false), { timeout: 5000 });
+      const second = Buffer.alloc(64 * 1024, 0x62);
+      input.write(JSON.stringify({ db: { r: 1, data: second.toString("base64") } }) + "\n");
+      const expected = Buffer.concat([...sent, second]);
+      await vi.waitFor(() => expect(receivedBytes).toBe(expected.length), { timeout: 5000 });
+      expect(Buffer.concat(received).equals(expected)).toBe(true);
+    } finally {
+      io.end();
+      serverSock?.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("pauses reading the Side stdout while the browser TCP socket is slow and resumes it on drain", async () => {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const exit = new EventEmitter();
+    let buf = "";
+    let relayId = 0;
+    stdin.on("data", (d) => {
+      buf += String(d);
+      const lines = buf.split("\n");
+      buf = lines.pop()!;
+      for (const line of lines) {
+        if (!line) continue;
+        const f = JSON.parse(line);
+        if (f.db?.op === "open") {
+          relayId = f.db.r;
+          stdout.write(JSON.stringify({ db: { r: relayId, ok: true } }) + "\n");
+        }
+      }
+    });
+    stdout.write(JSON.stringify({ ready: true, schema: [2, 2], version: "1.0.0" }) + "\n");
+    const proc: SideProcess = { stdin, stdout, stderr: new PassThrough(), kill: () => exit.emit("exit", 0), on: (e, l) => exit.on(e, l) };
+    const s = createSides({ targets: [wslSide("Ubuntu")], posixLocal: true, discoverMs: 0, discover: async () => [], spawn: () => proc });
+    try {
+      await s.start("wsl:Ubuntu");
+      const client = fakeClient(false);
+      await s.connectDatabaseRelay("wsl:Ubuntu", "source", client as unknown as Socket);
+      const first = Buffer.from("first-".repeat(200));
+      const second = Buffer.from("second-".repeat(200));
+      stdout.write(JSON.stringify({ db: { r: relayId, data: first.toString("base64") } }) + "\n");
+      await vi.waitFor(() => expect(client.written.length).toBe(1));
+      await vi.waitFor(() => expect(stdout.isPaused()).toBe(true));
+      client.writeOk = true;
+      client.emit("drain");
+      await vi.waitFor(() => expect(stdout.isPaused()).toBe(false));
+      stdout.write(JSON.stringify({ db: { r: relayId, data: second.toString("base64") } }) + "\n");
+      await vi.waitFor(() => expect(client.written.length).toBe(2));
+      expect(Buffer.concat(client.written).equals(Buffer.concat([first, second]))).toBe(true);
+      client.destroy();
+    } finally {
+      s.close();
     }
   });
 });

@@ -91,13 +91,16 @@ export type MachineReplaceRequest = {
 };
 export type ReplacePhase = "editing" | "previewing" | "preview-ready" | "applying" | "applied" | "error";
 export type ReplacePreview = { result: FsReplaceResult; applyFiles: ReplaceRequestFile[] };
+/** A model-level issue string or a request failure (code + message) so the shell can localize it from the state alone. */
+export type ReplaceFailure = string | { code?: string; message: string };
 export type ReplaceState = {
   draft: ReplaceDraft;
   key: string;
   phase: ReplacePhase;
   preview?: ReplacePreview;
   applyResult?: FsReplaceResult;
-  error?: string;
+  error?: ReplaceFailure;
+  undoError?: ReplaceFailure;
 };
 export type ReplaceEffect =
   | { type: "preview"; key: string; request: MachineReplaceRequest }
@@ -668,10 +671,22 @@ export function cancelReplacePreview(state: ReplaceState): ReplaceState {
 }
 
 /** Fail a current request; stale failures cannot overwrite a new preview. */
-export function failReplace(state: ReplaceState, error: string, key?: string): ReplaceState {
+export function failReplace(state: ReplaceState, error: ReplaceFailure, key?: string): ReplaceState {
   if (key !== undefined && key !== state.key) return state;
   if (state.phase === "applied" || state.phase === "editing") return state;
   return { draft: state.draft, key: state.key, phase: "error", error };
+}
+
+/** Record an undo failure for the current draft only; stale undo callbacks are ignored. */
+export function failReplaceUndo(state: ReplaceState, error: ReplaceFailure, key?: string): ReplaceState {
+  if (key !== undefined && key !== state.key) return state;
+  return { ...state, undoError: error };
+}
+
+/** Clear a recorded undo failure (for example when retrying Undo); no-op when there is none. */
+export function clearReplaceUndoError(state: ReplaceState): ReplaceState {
+  if (state.undoError === undefined) return state;
+  return { ...state, undoError: undefined };
 }
 
 /** Build the apply request from a confirmed, still-current preview. Returns undefined after any invalidation. */

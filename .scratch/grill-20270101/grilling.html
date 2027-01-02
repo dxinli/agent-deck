@@ -1,0 +1,603 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="updated" content="2027-01-02T01:16:30+08:00">
+<title>Grilling Notes — 运行时性能优化（范围与程度） · grill-20270101</title>
+<style>
+  :root {
+    --bg: #f7f8fa;
+    --surface: #ffffff;
+    --surface-2: #f1f4f8;
+    --border: #d9dfe7;
+    --text: #1b2430;
+    --muted: #536173;
+    --accent: #1d4ed8;
+    --accent-soft: #e8effd;
+    --ok-bg: #e7f6ec;
+    --ok-text: #17663a;
+    --warn-bg: #fff4d6;
+    --warn-text: #7a5200;
+    --bad-bg: #fdeaea;
+    --bad-text: #9b1c1c;
+    --info-bg: #eef2ff;
+    --info-text: #3730a3;
+    --diff-add-bg: #e6f4ea;
+    --diff-add-text: #14532d;
+    --code-bg: #f4f6f9;
+    --shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f141b;
+      --surface: #161d27;
+      --surface-2: #1d2632;
+      --border: #2c3848;
+      --text: #e5eaf1;
+      --muted: #a5b1c2;
+      --accent: #7aa7ff;
+      --accent-soft: #1e3157;
+      --ok-bg: #143726;
+      --ok-text: #7ee2a8;
+      --warn-bg: #3b2e10;
+      --warn-text: #ffd479;
+      --bad-bg: #3d1b1b;
+      --bad-text: #ff9f9f;
+      --info-bg: #252b4d;
+      --info-text: #b4c0ff;
+      --diff-add-bg: #123322;
+      --diff-add-text: #8ce8b0;
+      --code-bg: #111822;
+      --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    line-height: 1.65;
+    font-size: 15px;
+  }
+  code, pre, .mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  }
+  code {
+    background: var(--code-bg);
+    padding: 0.1em 0.35em;
+    border-radius: 4px;
+    font-size: 0.9em;
+    word-break: break-word;
+  }
+  pre {
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px 16px;
+    overflow-x: auto;
+    font-size: 12.5px;
+    line-height: 1.55;
+  }
+  pre code { background: transparent; padding: 0; font-size: inherit; }
+  .container { max-width: 1120px; margin: 0 auto; padding: 28px 20px 72px; }
+  header.hero {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 26px 28px;
+    box-shadow: var(--shadow);
+    margin-bottom: 22px;
+  }
+  h1 { font-size: 26px; line-height: 1.3; margin: 0 0 10px; }
+  h2 { font-size: 20px; margin: 0 0 14px; padding-bottom: 8px; border-bottom: 2px solid var(--border); }
+  h3 { font-size: 16.5px; margin: 20px 0 8px; }
+  h4 { font-size: 15px; margin: 14px 0 6px; }
+  p { margin: 8px 0; }
+  ul, ol { margin: 6px 0 10px; padding-left: 22px; }
+  li { margin: 4px 0; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px 24px; margin: 16px 0 12px; font-size: 14px; }
+  .meta-item .k { color: var(--muted); display: inline-block; min-width: 78px; }
+  .updated { font-weight: 600; color: var(--accent); margin-top: 12px; }
+  .badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+  .badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; line-height: 1.6; white-space: nowrap; }
+  .b-draft { background: var(--warn-bg); color: var(--warn-text); }
+  .b-new { background: var(--ok-bg); color: var(--ok-text); }
+  .b-mod { background: var(--accent-soft); color: var(--accent); }
+  .b-same { background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); }
+  .b-excl { background: var(--bad-bg); color: var(--bad-text); }
+  .b-info { background: var(--info-bg); color: var(--info-text); }
+  nav.toc {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 20px;
+    margin-bottom: 22px;
+    font-size: 14px;
+  }
+  nav.toc a { margin-right: 16px; display: inline-block; padding: 2px 0; }
+  section.card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 22px 26px;
+    margin-bottom: 22px;
+    box-shadow: var(--shadow);
+  }
+  .table-wrap { overflow-x: auto; margin: 10px 0 14px; border: 1px solid var(--border); border-radius: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; background: var(--surface); }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { background: var(--surface-2); font-weight: 600; white-space: nowrap; }
+  tr:last-child td { border-bottom: none; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; font-family: ui-monospace, Menlo, monospace; }
+  .callout { border-left: 4px solid var(--accent); background: var(--accent-soft); padding: 10px 14px; border-radius: 0 8px 8px 0; margin: 12px 0; }
+  .callout.warn { border-left-color: #d97706; background: var(--warn-bg); }
+  .callout.ok { border-left-color: #16a34a; background: var(--ok-bg); }
+  .decision { border-top: 1px solid var(--border); padding: 12px 0 6px; }
+  .decision:first-of-type { border-top: none; }
+  .decision .q { font-weight: 700; margin-bottom: 4px; }
+  .decision .a { margin-left: 0; color: var(--text); }
+  .decision .a .lbl { color: var(--ok-text); font-weight: 600; }
+  .file-block { border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; margin: 14px 0; background: var(--surface); }
+  .file-block h3 { margin-top: 0; }
+  .diff-pre { margin: 10px 0 4px; }
+  .diff-line-add { display: block; background: var(--diff-add-bg); color: var(--diff-add-text); margin: 0 -16px; padding: 0 16px; }
+  .diff-line-hdr { display: block; color: var(--accent); font-weight: 600; }
+  .small { font-size: 13px; color: var(--muted); }
+  footer { text-align: center; color: var(--muted); font-size: 13px; margin-top: 28px; }
+  @media (max-width: 640px) {
+    .container { padding: 14px 12px 48px; }
+    header.hero, section.card { padding: 16px; }
+    h1 { font-size: 21px; }
+  }
+  @media print {
+    body { background: #fff; color: #000; }
+    section.card, header.hero, nav.toc { box-shadow: none; break-inside: avoid-page; }
+    a { color: inherit; text-decoration: none; }
+  }
+</style>
+</head>
+<body>
+<div class="container">
+
+<header class="hero">
+  <div class="badges">
+    <span class="badge b-info">publish-notes</span>
+    <span class="badge b-draft">5 份新 ADR 全部为 draft（未实施）</span>
+    <span class="badge b-same">仅文档改动 · 无业务代码改动</span>
+  </div>
+  <h1>Grilling Notes — 整个工作台与 Daemon 运行时的性能优化（范围与程度）</h1>
+  <p>本页是 <code>grill-with-docs</code> 盘问会话的自包含总结：覆盖全部已对齐的讨论决策（Q1–Q29 及 S1–S3 配套补充）、由本 Session 新增/修改的 ADR 与文档点、<code>CONTEXT.md</code> 的处理说明，以及精确的 diff summary 与补丁。所有决策均已由用户确认达成共识。</p>
+  <div class="meta-grid">
+    <div class="meta-item"><span class="k">Feature slug</span><code>grill-20270101</code></div>
+    <div class="meta-item"><span class="k">分支</span><code>perf/omp-code-unit</code></div>
+    <div class="meta-item"><span class="k">基线 commit</span><code>origin/main</code> = <code>ff859e2b</code></div>
+    <div class="meta-item"><span class="k">文档提交</span><code>c2f6b7ab</code>（用户在本轮交付后自行提交并推送）</div>
+    <div class="meta-item"><span class="k">最终交付物</span>5 份新 ADR + ADR-0009 扩展行 + 4 篇架构文档指针</div>
+    <div class="meta-item"><span class="k">未触碰</span><code>CONTEXT.md</code>、<code>docs/reference/*</code>、全部业务代码/配置/测试</div>
+  </div>
+  <p class="updated">Updated: <time datetime="2027-01-02T01:16:30+08:00">2027-01-02T01:16:30+08:00</time>（UTC: <time datetime="2027-01-01T17:16:30Z">2027-01-01T17:16:30Z</time>）</p>
+</header>
+
+<nav class="toc" aria-label="目录">
+  <strong>目录：</strong>
+  <a href="#overview">1. 一屏速览</a>
+  <a href="#rounds">2. 全部讨论决策（按轮次）</a>
+  <a href="#corrections">3. 被证据修正的关键假设</a>
+  <a href="#adrs">4. 新增 ADR（0050–0054）内容要点</a>
+  <a href="#diff">5. Diff summary 与精确补丁</a>
+  <a href="#context">6. CONTEXT.md 与术语口径</a>
+  <a href="#evidence">7. 代码审计关键证据索引</a>
+</nav>
+
+<section class="card" id="overview">
+  <h2>1. 一屏速览：最终共识是什么</h2>
+  <div class="callout">
+    <strong>一句话结论：</strong>在<strong>不改变用户可见核心功能、领域语义与既有协议语义</strong>（仅保留 ADR 中显式登记的几处小例外）的前提下，对整个 <strong>Session 工作台 + Daemon 运行时</strong> 按 <strong>Measure-first</strong> 做优化：<strong>先把测量尺子修准并跑出 Phase 0 基线、填入基线表确认预算后，才允许合入 Phase 1 优化代码</strong>。四个切面只做已拍板的热点收敛与登记在册的纯模块解耦；本轮用户拿到的交付物<strong>只有文档（draft ADR）</strong>。
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>维度</th><th>已拍板的结论与硬参数</th></tr></thead>
+      <tbody>
+        <tr><td><strong>优化对象</strong></td><td>整个 Session 工作台（Svelte Web 应用）+ Daemon 运行时；<strong>不是</strong>只做 Tool view（<code>/tools</code>），也<strong>不是</strong>新造一个性能诊断工具产品。“工具”一词不用于指代整个工作台。</td></tr>
+        <tr><td><strong>兼容边界</strong></td><td>不改既有字段类型/必填性、不改 Routing class、不改既有错误码语义、不新造错误码 code、保持 <code>SIDE_SCHEMA = [2,2]</code> 不变、不写新旧 schema 双路径降级；本轮唯一批准新增的 wire 可选字段是 <code>terminal.output</code> 的 <code>reset?: true</code>（另有 <code>fs.write</code> 注释说明更新）。不新增 <code>ClientMessage.type</code>。AGENTS.md 全部不变量保留。</td></tr>
+        <tr><td><strong>规模包络</strong></td><td>1–2 个浏览器；Hub + ≤3 个就绪 Side；3 个 TUI Session 同时高吞吐输出；累计打开切换 12 个 Session tab；Transcript 约 5,000 Part / JSONL 50 MB；单 Repository ≤2,000 变更文件。参考硬件基线记 WSL2 8 vCPU / 16 GB（实测记录真机配置）。Hub 本机（WSL2）为第一优先级。</td></tr>
+        <tr><td><strong>5 条基准旅程</strong></td><td>(a) 单会话 TUI 30fps 重绘+回显/8 MiB 突发/重连/Replay/手机视口；(b) 3 会话并发下切 tab/Split view/面板开合；(c) 长 Transcript 滚动与流式追加；(d) 工作台 ↔ Tool view 往返 10 次恢复与内存回落；(e) Hub+3 Side 事件扇出与接口 p95。</td></tr>
+        <tr><td><strong>硬门禁形式</strong></td><td>① 关键指标 p95 相对同机 Phase 0 基线<strong>退化 &gt;10% 不通过</strong>（&gt;5%–10% 须说明）；② 第 6–10 轮内存均值 vs 第 1–5 轮均值<strong>增长 ≤10% 且不得逐轮单调爬升</strong>；③ 不持续出现 <strong>&gt;50ms long task</strong>；④ 缓冲/队列/窗口有硬上限并有测试证明触顶不崩。绝对 ms/MB 预算值<strong>不预编</strong>，留空表待 Phase 0 实测回填。</td></tr>
+        <tr><td><strong>负载与门禁执行</strong></td><td>固定种子确定性合成负载（合成 PTY 字节流/可选合成 Hook Event、固定 JSONL、合成 git 仓库、本地 <code>runSide</code> Side）；真 <code>claude</code>/<code>codex</code>/<code>pi</code> 仅冒烟不进 p95 对比；本地命令 <code>npm run test:perf</code> 在性能敏感 PR 合并前与 release 前本机必跑并附对比摘要；<strong>不进 GitHub PR CI、不进 <code>npm test</code>、不进关键旅程 E2E</strong>。</td></tr>
+        <tr><td><strong>埋点与隐私</strong></td><td>新增细粒度埋点默认关闭且关闭时近零热路径开销；读取走 User Timing API（<code>performance.mark/measure</code>）+ Playwright/CDP + 直连各 Side loopback WS 查 <code>perf.report</code>，<strong>零 <code>wire.ts</code> 埋点改动、不新建 Settings UI</strong>；既有 <code>performance.monitor: true</code> 默认保持不变（先修其 span 泄漏）；原始 trace/样本写已被忽略的 <code>.vitest/perf/</code>；快照不含终端文本、文件内容或凭据。</td></tr>
+        <tr><td><strong>新鲜度 / 不可见降级</strong></td><td><strong>禁止裸 TTL 陈旧</strong>（不允许给用户展示 200–500ms 过期列表/文件数据）；只允许<strong>事件失效 + ≤100ms 微批窗口合并去重 + 乱序/过期响应丢弃</strong>。不可见面板可暂停/降频，但必须<strong>回可见立即追平</strong>最新状态。</td></tr>
+        <tr><td><strong>状态机 / 结构护栏</strong></td><td><strong>不引 XState</strong> 等外部库；用 discriminated union + 纯 transition + effects 外抛 + 单测收敛指定高风险簇，简单状态不强改。<strong>结构改动只随热点走</strong>，实行<strong>登记制</strong>（仅允许 ADR-0054 表中登记的 13 个模块/抽取项 + 受控测量脚本），不做按行数拆文件、不改目录、不给同名 <code>machine-fs-model.ts</code> 改名。</td></tr>
+        <tr><td><strong>测试与回退</strong></td><td>先补可观察行为保护网再改高风险簇；遵守 <code>docs/testing.md</code>（tag 按真实后果归 <code>user-visible</code>/<code>contract</code>，修 bug 累加 <code>regression</code>；<code>test:untagged</code> 为空；只测公开输入输出；新模块才建新测试文件；fake timers 不 sleep）。核心逻辑<strong>单路径直接替换</strong>，不保留新旧两套状态机/渲染管线并存；仅保留有默认值的数值预算参数（不新建设置 UI 分组）。</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card" id="rounds">
+  <h2>2. 全部讨论决策（按轮次完整记录）</h2>
+
+  <h3>Round 1 — 根决策（Q1–Q4）</h3>
+  <div class="decision">
+    <p class="q">Q1 · “优化工具”指什么？（<code>CONTEXT.md</code> 术语对齐）</p>
+    <p class="a"><span class="lbl">已定（B）：</span>优化<strong>整个 Session 工作台与 Daemon 运行时</strong>（不是只优化 Tool view，也不是做一个新的优化工具产品）。分支名里的 <code>omp</code> 未在仓库查到对应术语，用户未另作解释，按非术语处理。</p>
+  </div>
+  <div class="decision">
+    <p class="q">Q2 · 本轮 grill 结束后的交付物与边界</p>
+    <p class="a"><span class="lbl">已定（自定义）：</span>当所有问题都对齐后，agent <strong>只修改文档</strong>，然后原样回复 <code>问题都已经对齐，等待你的下一步指令</code>。后续约定：收到 <code>publish-notes</code> 指令时把总结写到 <code>.scratch/grill-20270101/grilling.html</code>（即本文件）。</p>
+  </div>
+  <div class="decision">
+    <p class="q">Q3 · 外部行为与协议兼容边界</p>
+    <p class="a"><span class="lbl">已定（方案 1）：</span>用户可见核心功能、<code>CONTEXT.md</code> 领域语义、Hub/Side 既有协议语义不变；内部结构、状态组织、内存/缓存、渲染调度、请求时机/并发/去重/批处理可调；可加可选协议字段/性能埋点。AGENTS.md 全部不变量不动。</p>
+  </div>
+  <div class="decision">
+    <p class="q">Q4 · “程度”总基调</p>
+    <p class="a"><span class="lbl">已定（A · Measure-first）：</span>先测基线，用证据决定每个方向改到局部修补还是模块重构；不无差别大改。仓库 ADR-0009 当时仍是 <code>draft</code>，且偏 TUI 会话区。</p>
+  </div>
+
+  <h3>Round 2 — 包络、切面护栏与文档落点（Q5–Q8）</h3>
+  <div class="decision">
+    <p class="q">Q5 · 目标规模包络与基准场景</p>
+    <p class="a"><span class="lbl">已定：</span>Hub 本机（WSL2，参考 8 vCPU / 16 GB 配额）第一优先；Side/Remote 要求协议兼容且扇出不拖垮 Hub（跨机网络延迟本身不算 agent-deck 退化）。包络：1–2 浏览器、Hub+≤3 就绪 Side、3 并发高吞吐 TUI Session、12 个打开 Session tab、5,000 Part / 50 MB JSONL、≤2,000 git 变更文件；包络外允许降速但不崩不无界涨内存。Phase 0 必测 5 条旅程 (a)–(e)（见上表）。</p>
+  </div>
+  <div class="decision">
+    <p class="q">Q6 · 状态机与代码结构护栏</p>
+    <p class="a"><span class="lbl">已定：</span>不引外部状态机库，discriminated union + 纯 transition + 副作用出口 + 单测，只收敛高风险簇。结构只做热点所需解耦与纯逻辑抽取（新纯模块配带 keep-tag 测试），不设行数拆分指标、不做跨包搬家或目录重组。</p>
+  </div>
+  <div class="decision">
+    <p class="q">Q7 · 内存与渲染/接口手段边界（其中第 1 条后来在 Q15 被新证据修正）</p>
+    <p class="a"><span class="lbl">已定：</span>第 1 条 xterm LRU 原案后经 Web 审计证据在 Q15 正式修正（见下）；第 2 条<strong>不允许裸 TTL 陈旧</strong>，坚持事件失效 + ≤100ms 微批窗口合并去重 + 过期响应丢弃；第 3 条<strong>不可见降级允许但必须无感追平</strong>（重新可见立即补齐最新状态）。</p>
+  </div>
+  <div class="decision">
+    <p class="q">Q8 · 文档落点、拆分粒度与 ADR-0009 关系</p>
+    <p class="a"><span class="lbl">已定：</span>新建 <code>0050</code> 起编号的一组 <code>draft</code> 短 ADR（1 总纲 + 3–4 切面），绝不写“已实现”；<code>docs/architecture/*</code> 只加提案指针链接不改现状行为描述，<code>CONTEXT.md</code> 不动（不加工程内部术语），<code>docs/reference/*</code> 不加；ADR-0009 仅加被扩展关联说明、状态保持 <code>draft</code>；全部对齐后只改文档不 commit，用指定原句收尾。</p>
+  </div>
+
+  <h3>Round 3 — 门禁、负载与埋点（Q9–Q11）</h3>
+  <div class="decision">
+    <p class="q">Q9 · 预算写什么数字</p>
+    <p class="a"><span class="lbl">已定（A）：</span>硬门禁 = 相对基线 p95 退化 &gt;10% 不通过（5–10% 说明）+ 有界性/内存回落不变量（往返 10 次第 6–10 轮均值 vs 第 1–5 轮 ≤10% 且非单调爬升、缓冲与队列硬上限测试）+ 不持续出现 &gt;50ms long task；其余绝对 ms/MB 留“Phase 0 基线表（待实测填入）”，基线填表确认预算后才允许 Phase 1 代码合入。</p>
+  </div>
+  <div class="decision">
+    <p class="q">Q10 · 合成负载 vs 真 CLI，门禁在哪里执行</p>
+    <p class="a"><span class="lbl">已定（A）：</span>门禁全部用固定种子合成负载（合成 PTY、固定 JSONL、合成 git 仓库、可控 Side），真 CLI 仅冒烟不进 p95；独立本地命令（<code>npm run test:perf</code>）在性能敏感 PR 合并前与 release 前本机必跑并记录对比摘要，不进 GitHub PR CI 阻塞；<code>npm test</code> 只加确定性逻辑测试；优先复用 <code>packages/e2e/perf/</code>（后在 Q27 给出具体修复方案）。<em>备注：</em>Q10 提问时曾转述 AGENTS.md 概览说 Vitest CI 只在 release 跑，随后已核实更正：<code>docs/testing.md</code> 与 <code>tests.yml</code> 规定 <strong>PR 上 CI 就跑 <code>typecheck</code> + 受影响 Vitest</strong>（release 分支/标签/手动跑全量），Q10 结论不受影响且更受益。</p>
+  </div>
+  <div class="decision">
+    <p class="q">Q11 · 为测量补的埋点做到什么程度</p>
+    <p class="a"><span class="lbl">已定（A）：</span>新增细粒度埋点默认关闭且关闭时近零热路径开销；浏览器侧走开发/测试钩子直接读（不为此加正式 WS 消息或常驻广播），Daemon 侧仅显式开启时暴露 loopback 只读端点；不新建用户侧性能诊断 UI；原始 trace/样本写已忽略目录（<code>.vitest/perf/</code>），只提交校准后汇总；快照不含终端文本、文件内容或凭据。（Q27 进一步明确：浏览器侧直接用标准 User Timing API + CDP，连 loopback <code>perf.report</code> 读取即可，<code>perf.client</code> 也不用；既有 <code>performance.monitor: true</code> 默认保留。）</p>
+  </div>
+
+  <h3>Round 4 — 协议、测试与回退护栏（Q12–Q14）</h3>
+  <div class="decision">
+    <p class="q">Q12 · 协议演进边界</p>
+    <p class="a"><span class="lbl">已定：</span>默认零协议变更；不改 Routing class、既有错误码语义与字段必填性；<code>SIDE_SCHEMA</code> 保持 <code>[2,2]</code>，不引入新旧 schema 双路径降级，非改不可列为另行立项；优先复用现有 <code>version/delta</code>；只加向后兼容可选响应字段（旧端忽略后行为不变）并同步 contract 测试；新增 <code>ClientMessage.type</code> 必须在 ADR 单独立项处理旧端 <code>unknown_type</code>。</p>
+  </div>
+  <div class="decision">
+    <p class="q">Q13 · 测试与回归护栏</p>
+    <p class="a"><span class="lbl">已定：</span>先用当前实现补齐高危边界保护网再改；新抽纯模块可建新测试文件但只测公开输入→公开输出/消息；tag 按真实后果归 <code>user-visible</code>（不卡死、不丢尾部、可恢复）/ <code>contract</code>（wire/帧/切分契约），修 bug 按规则累加 <code>regression</code>；fake timers 不 sleep；既有用户可观察断言不删不弱化；E2E 不扩边界用例。</p>
+  </div>
+  <div class="decision">
+    <p class="q">Q14 · 上线与回退形态</p>
+    <p class="a"><span class="lbl">已定（B）：</span>核心逻辑默认单路径直接替换、不并存新旧两套状态机/渲染管线；只保留有默认值的数值预算参数（复用现有 settings/环境变量，不新建设置 UI 分组）；极个别临时布尔开关须写明默认新路径、删除条件与最迟下一个 release 清理期限。</p>
+  </div>
+
+  <h3>Round 5 — Web 工作台专项（Q15–Q20）与配套补充（S1–S3）</h3>
+  <div class="decision">
+    <p class="q">Q15 · 切 tab 的 xterm 驻留策略（正式取代 Q7 第 1 条默认 K=3 原案）</p>
+    <p class="a"><span class="lbl">已定（A）：</span>第一阶段只做<strong>零驻留契约变化</strong>内部减负：<code>client.ts</code> 按 <code>terminalId</code> 建 Map 索引分发（替代 2N 广播过滤）；每实例 500ms watchdog 与全局 focus/visibility/pageshow 监听收敛为共享单例按可见性分发；<strong>隐藏 tab 保留 <code>tm.write</code></strong> 保住本地 10k scrollback（仅跳过可见态附属扫描并核实 <code>_handleIntersectionChange</code> hack）。<code>tui-tabs-persist</code> 测试不动。<strong>LRU 第一期不实现</strong>，只在 ADR 写成“Phase 0/2 实测内存或 WebGL 上下文超预算才触发”的二期机制（触发时默认可配上限 <strong>K=8 含可见</strong>，只逐最久未看隐藏 tab，切回仅恢复当前屏快照）。</p>
+  </div>
+  <div class="decision">
+    <p class="q">Q16 · <code>/tools</code> 往返与 TUI↔Transcript 切换（严守 ADR-0042 卸载契约）</p>
+    <p class="a"><span class="lbl">已定（A）：</span>不推翻 ADR-0042 工作台整体卸载与 <code>app-tool-view</code> 卸载断言。(1) <code>/tools</code> 返回只立即 attach 可见 Session（普通 1 / Split 2），隐藏 tab 首次可见才 attach（懒 attach）；(2) 内存快照恢复每会话 <code>mode</code>（TUI/Transcript）、Transcript 游标窗口与滚动锚点、FileTree <code>expanded</code>（不加协议字段；本地 10k scrollback 仍因卸载不跨 <code>/tools</code> 保留）；(3) 会话内 TUI↔Transcript 改为 <code>display:none</code> 隐藏保活 xterm（不发 <code>tui.detach</code>、后台继续 <code>tm.write</code>，xterm 总数仍 ≤ tab 数），相应调整断言 detach 的白盒测试预期。</p>
+  </div>
+  <div class="decision">
+    <p class="q">Q17 · <code>fs.watch</code> 仲裁与 <code>fs.changed</code> 风暴</p>
+    <p class="a"><span class="lbl">已定（A）：</span>建前端单一 <code>fs-watch</code> 注册中心（并集引用计数、统一 diff、cleanup 注销归零发 <code>[]</code>、<code>work.list</code> 引用变但路径不变不重发）；设 <strong>≤200 path 硬上限</strong>与优先级（编辑器打开文件 &gt; 聚焦/可见文件 &gt; 活跃 <code>.scratch</code> 文件），<strong>严禁把全量 git 变更文件塞进 1s 轮询 <code>fs.watch</code></strong>；移除恒空 <code>changedPaths</code> 假管道与过时注释，Changes 靠合帧/可见/操作后刷新；<code>fs.changed</code> <strong>100ms 合帧</strong>，<code>store.refresh</code> 补 per-key seq，<code>git.diff</code> 合并且不再每事件 <code>fresh:true</code>，Timeline/FileTree 联动同窗合并。</p>
+  </div>
+  <div class="decision">
+    <p class="q">Q18 · Transcript 数据层与后台刷新</p>
+    <p class="a"><span class="lbl">已定（B）：</span>A 全套零行为变化优化（<code>parts</code> 改 <code>$state.raw</code> + 未变 part 保留原引用 + <code>view</code>/<code>timeline</code> 增量 memo + 隐藏只记 dirty 回可见补拉一次 + external 3s 轮询不可见暂停回可见立即恢复 + 滚动去 O(N) 扫描 + <code>loadMedia</code> 改条目数/字节真 LRU + <code>&lt;details&gt;</code> 开合态有界 Map 保留 + 纯函数模块抽离配测试）+ <strong>默认 5,000 parts 可配数据窗口</strong>（≤5,000 零裁剪、回翻不重拉；&gt;5,000 淘汰离可视锚点最远旧页并留游标回拉，<code>parts</code> 与索引 Map 同步封顶）。Markdown/Shiki 流式管线不重写，留给 Phase 0 长任务实测裁决。</p>
+  </div>
+  <div class="decision">
+    <p class="q">Q19 · 请求生命周期与断线语义（用户知情批准的时序调整）</p>
+    <p class="a"><span class="lbl">已定（A）：</span>默认禁止请求跨断线挂 <code>ready</code> 补发（输入/resize/只读/未声明写断线立即 reject <code>"disconnected"</code>，仅显式 <code>queueOffline: true</code> 幂等写可排队）；<code>onDown</code> 同步先置 <code>"reconnecting"</code>（<code>rejectsToken()</code> 后台异步）；HOME 传真实 <code>status</code>；<code>client.request</code> 加 opt-in <code>dedupeKey</code>/<code>AbortSignal</code>（仅本地取消）并给关键读请求补默认 <strong>15s</strong> 超时（走既有 error 分支）；<code>inputParts</code> 改顺序链式发送、Shell/HOME resize 50ms 节流、<code>fit</code> 合 rAF、修 HOME 监听双注册。</p>
+  </div>
+  <div class="decision">
+    <p class="q">Q20 · 前端状态机收敛与结构抽取清单</p>
+    <p class="a"><span class="lbl">已定：</span>纳入 5 组——(1) 终端 attach/replay 纯 TS 控制器 FSM + 键盘选区/图片行扫描纯函数抽取；(2) <code>latestRequest</code> 接入 <code>editor-store.refresh</code> 与 <code>file-tree</code> <code>list</code>；(3) <code>machine-fs-panel</code> 父/右独立游标、<code>keepLocation</code> 保持 <code>ready</code> 原地刷新不卸载目录/编辑器、隐藏 Side 标 dirty，<code>machine-fs-search</code> 去掉 <code>replaceBusy</code>/<code>replaceError</code> 双源直接用 <code>repl.phase</code>；(4) <code>applyList</code> 未变行保留引用、Map 索引替代 O(T×L) <code>.find</code>、<code>onSessionsChanged</code> ≤100ms 合并且按需拉 <code>side.list</code>（不重写 slice）；(5) 热点缓存/编排纯模块抽取与清理恒空死 plumbing（DOM/testid 不变）。明确排除 17 个 slice 全面 reducer 化、<code>app-panels</code> 整体重写、按行数拆组件/改目录。</p>
+  </div>
+  <div class="decision">
+    <p class="q">S1（配套 Q16） · Daemon 并发 attach 泄漏前置修复</p>
+    <p class="a"><span class="lbl">已定：</span>把 <code>manager.attach</code> 按 <code>(owner, sessionId)</code> 串行化/原子替换订阅（后 attach 必清理前一次订阅与 runtime 监听器，确保任意交错下同 owner 至多 1 个监听器）与 <code>held</code> 上限列为懒 attach 必需前置；先补并发交错回归测试；不改 <code>tui.attach</code> 协议。</p>
+  </div>
+  <div class="decision">
+    <p class="q">S2（配套 Q17） · 避开无 <code>side</code> 的全局 <code>fanOut</code> 无超时陷阱</p>
+    <p class="a"><span class="lbl">已定：</span><code>fs-watch</code> 注册中心按 <code>side</code> 分组并显式携带 <code>side</code> 走单目标路由；仅无法判定归属的旧兜底 path 走无 <code>side</code> 且带超时。Daemon <code>sideCall</code> 默认超时与 <code>fanOut</code> 超时/部分失败隔离转 Q25 定。</p>
+  </div>
+  <div class="decision">
+    <p class="q">S3（配套 Q18） · 可见 Transcript 的 <code>transcript.changed</code> 拉取合并</p>
+    <p class="a"><span class="lbl">已定：</span>可见 Transcript 对 <code>transcript.changed</code> 拉取做 ≤100ms 合并，同窗合并 <code>tui.transcript</code>/<code>tui.transcriptPrompts</code> 去重且 <code>tui.context</code> 同窗触发；<strong>不改 <code>wire.ts</code></strong>（拒绝给 Claude 补 <code>contextUsage</code> 字段的方案）。</p>
+  </div>
+
+  <h3>Round 6 — Daemon 运行时与测量基建（Q21–Q27）</h3>
+  <div class="decision">
+    <p class="q">Q21 · TUI 状态机收敛深度</p>
+    <p class="a"><span class="lbl">已定（A）：</span>(1) <code>live</code>/<code>turn</code> 不变式收进纯 <code>reduce</code>（先列合法组合表参数化测试），<code>promptBlock</code> 与 idle 判据读同一派生谓词，wire 不变；(2) 显式生命周期相位 union（<code>starting|running|exitPending|exited|removing</code>）对内组织状态、对外仍映射既有 <code>running</code>/<code>exited</code>，<code>list</code> 与 <code>attach</code> 同源判据（保留 5s 宽限语义，消除 exited 却能订阅活流的矛盾）；(3) 合并 <code>creating/deleting/inFlight</code> 为带命名空间前缀（<code>tui:</code>/<code>cli:</code>）的 per-key 串行锁协调器，收敛 <code>restart</code> 墓碑补偿；(4) <code>runtime.ts</code> 显式小状态机（保留注入 seam），FIFO/PTY 重试耗尽<strong>先查 tmux pane 是否存活</strong>，pane 活着重建/修复管道而不是误标 <code>exited</code>；(5) 500ms <code>pollExit</code> 与 1s <code>transcriptPoll</code> 加 per-record 单飞；tmux <code>spawnRunner</code> 默认 <strong>5s timeout</strong> + <code>maxBuffer</code>；<code>setSessionOptions</code> 合并单次调用。排除 <code>createTuiManager</code> 三大深模块重拆。</p>
+  </div>
+  <div class="decision">
+    <p class="q">Q22 · 输出链路、FIFO 调度与慢监听丢帧闭环（ADR-0007 口径）</p>
+    <p class="a"><span class="lbl">已定（A）：</span>FIFO 单轮 drain 预算让出（1 MiB 或 8ms 先到先停，<code>setImmediate</code> 续跑，严格保字节与 ring 顺序）；<code>DecModeTracker.pending</code> <strong>64 KiB</strong> 硬上限（超限丢残片重置）并去三次拷贝；服务端 resize <strong>50ms trailing</strong> 合并永远应用最新尺寸；慢监听（默认 <strong>4 MiB</strong> 可配）与 <code>held</code> 超限改为<strong>停止向该监听器推流 + 发一帧可选字段 <code>reset: true</code>（<code>data: ""</code>）暂停至重 attach</strong>，前端收到后走既有 <code>tui.attach</code> 快照恢复单路径（旧客户端忽略字段最多画面冻结、不再字节错位）。这是 Q12 下唯一批准新增的可选响应字段；同步补 contract 测试，接受一次 <code>wire.ts</code> 全量测试重跑。<strong>不做 256 KiB 定时攒批等待</strong>（保 key→echo）。</p>
+  </div>
+  <div class="decision">
+    <p class="q">Q23 · Daemon 内存治理清单与缓存预算（Q28 补定死参数）</p>
+    <p class="a"><span class="lbl">已定（A）+ Q28 定值：</span><code>PartWindow</code> <code>minParts=300</code> 降软下限 + 单 Entry <strong>16 MiB</strong> 可配字节硬顶（不改客户端 100/页分页返回），<code>seen</code> 水位裁剪去重、会话删除主动 <code>reader.drop</code>（<code>CACHE_MAX=16</code> 保留）；<code>PromptIndex</code> <strong>5,000 条 / 预览 8 MiB</strong> 双上限，超出部分查询走流式分页扫描回退（任何 prompt 仍可查）；Codex converter 释放 <code>CallState.input</code> 大引用并加状态上限；<code>indexTitlesCache</code> 不常驻整份 <code>raw</code>；<code>media</code> nonce 改存文件位置引用按需读盘（<strong>保持 10min TTL 不裂图</strong>）+ 全局解码缓存 ≤32 MiB、过期项每 60s 清扫；Side <code>sessionSide</code>/<code>terminalSide</code>/<code>cwdSide</code> 等安全对账清理 + <code>forwarded</code> TTL + <code>replaceUndo</code> 每 5min 定时 prune；<code>previousCliSessionIds</code> 上限 <strong>512 个完整字符串 id</strong>（不用概率摘要，不削弱判重）；plain JSONL <code>maxLineBytes = 16 MiB</code>（超限行走媒体省略保留文本 Part，损坏尾行跳过计数，行内扫描加让出检查）；git <code>blobs</code> 由每连接 64 MiB 改为 <strong>Daemon 全局共享 LRU 128 MiB</strong> 可配。<strong>明确不做</strong>：不新增运行期按时间删 <code>records</code>（保护侧栏历史会话）、不改 prompt 内联图展示、不缩 nonce TTL。</p>
+  </div>
+  <div class="decision">
+    <p class="q">Q24 · 主线程同步 I/O 与 CPU 热点（含两处明确接受的边界微调）</p>
+    <p class="a"><span class="lbl">已定（A）：</span>Pi context store 内存先行 + <strong>500ms</strong> 防抖异步原子写（停机 flush；接受 500ms 窗口 <code>SIGKILL</code> 丢旁路 usage 显示缓存）；Codex <code>indexTitles</code> stat 失效、标题联合指纹变更才重读、已定位路径缓存 + 未命中 <strong>5s 负缓存</strong>退避、单次流式限量 zstd prefix 读取（不再同步二分重试）、holder <code>flock</code> 改异步限流；Claude <code>appendSync</code> ≤8ms 时间片让出（结果逐字节不变）；<code>fs.upload</code> 先估长度超限即 <code>too_large</code>（20 MiB 阈值不变）再解码并改异步写；<code>fs.write</code> 改异步写并新增 <strong>32 MiB</strong> 上限返回既有 <code>too_large</code>（新拒绝边界，已批准）；<code>missingInRoots</code> 轮内记忆化、worktree/<code>existsSync</code> 事件失效缓存、<code>git.diff</code> 未跟踪换行用 Buffer 索引跳扫并分批让出、<code>refsStamp</code> 异步限流（不加裸 TTL，不动 git 写锁）；registry 非关键 <code>commit()</code> <strong>≤100ms</strong> 微批合并原子落盘（后写排队防旧覆盖新），结构性 create/close/delete/restart 操作 resolve 前强制 flush（接受非关键元数据 ≤100ms 强杀窗口）。</p>
+  </div>
+  <div class="decision">
+    <p class="q">Q25 · Side 转发可靠性、背压与扇出（拓扑不动）</p>
+    <p class="a"><span class="lbl">已定（A）：</span><code>sideCall</code> 分级默认超时（只读查询 <strong>12s</strong> 早于浏览器 15s、普通写默认 <strong>60s</strong>、显式传值优先、安装/启动/长传输保留既有超时；不改 Routing class、不改 <code>SIDE_SCHEMA</code>）；超时/断连清理账本并给浏览器回 <code>error</code>（复用既有 code）；<code>fs.watch</code> 兜底 <code>fanOut</code> 分支独立超时与部分失败隔离；<code>terminal.output</code> 同步 O(1) 归属快路径、慢认领移出 <code>tail</code> 串行链（per-session ≤2 MiB 有界保序暂存，attach result 先于后继 live 按序交付），<code>claimSideList</code> 批量并发认领；Side 管道写未冲刷超 <strong>16 MiB</strong>（可配）暂停上游或断开慢 Side、远端 git 单次转发输出 <strong>16 MiB</strong> 原始字节上限返回 <code>too_large</code>（本机 git 不动）、超长行丢弃触发连接清理 reject 等待方（不只 console.error）；DB relay 流控 <code>pause/resume</code>；<code>pinger</code> 改为<strong>连续 2 tick（30s）无 pong 且无上行且 <code>bufferedAmount</code> 未下降</strong>才 <code>terminate</code>；Side 广播 <code>withSide</code> 只序列化一次共享字符串。<strong>明确不做</strong>每 Side 单控制虚拟连接拓扑重构（B≤2 包络收益小风险大）与 Grace period 数值改动。</p>
+  </div>
+  <div class="decision">
+    <p class="q">Q26 · Daemon 推送节流与 <code>session.list</code> 组装</p>
+    <p class="a"><span class="lbl">已定（A）：</span><code>tui.state</code> <strong>不按订阅过滤</strong>（保侧栏非打开会话实时状态），仅当 <code>state</code>/<code>attached</code>/<code>hooks</code>/<code>hookTrust</code>/<code>error</code> 全不变、只有 <code>activity</code> 摘要字符串变化时做 <strong>≤100ms trailing</strong> 合并，任何核心字段变化 <strong>0ms 立即发</strong>；<code>transcript.changed</code> hook 路径 <strong>50ms</strong>（≤100ms）合并、轮询 500ms 不动；<code>session.list</code> <strong>不加 TTL 缓存</strong>，对未变化的 <code>others</code>（<code>projects</code>/<code>worktrees</code>/<code>origins</code>/<code>cliCapabilities</code> 等）做事件失效的序列化复用（8 版窗口与超窗全量规则不变）。</p>
+  </div>
+  <div class="decision">
+    <p class="q">Q27 · 测量基建修复与扩建范围</p>
+    <p class="a"><span class="lbl">已定（A）：</span>修 <code>perf.ts</code> 内部 span 超时表（覆盖实际 span + 未列名默认兜底 30s）与 <code>server.ts</code> span <code>try/finally</code>（修掉 20ms 看门狗永久空转泄漏）、<code>CMDS</code> 补 <code>tmux</code>/<code>codex</code>/<code>pi</code>（不改 <code>wire.ts</code>；<code>performance.monitor</code> 默认 <code>true</code> 保持；<code>retainedBytes</code> 死字段保留不改 contract；<code>perf.report</code> 的 <code>HUB</code> 路由不动，脚本直连各 Side loopback 查）；客户端指标全部走 User Timing API + CDP（零 <code>wire.ts</code> 改动、不动 Settings UI）；<code>tui-budgets.ts</code> 改独立 daemon 子进程、区分自身与子进程 RSS、每对比点强 GC 后比堆、支持 <code>--baseline</code>/<code>--out</code>（写 <code>.vitest/perf/</code>）、失败 <code>exit(1)</code>、保留快测/10min 两档与手机视口；<code>reconnect-burst.ts</code> 原地重写为 TUI-only 综合基线（清掉死 SDK <code>session.*</code> 与旧 IndexedDB 断言，复用限速/断连代理、CDP Profiler、强 GC 驻留堆/DOM/监听器、字节分类与非零退出框架）覆盖 b/c/d/e；合成 hook 模式 + 50 MB/5,000-Part JSONL + 2,000 变更 git 仓库 + 3 个本地 <code>runSide</code> Side（无需真 SSH/Docker）；<code>packages/e2e/perf</code> 纳入 <code>tsconfig.json</code> <code>include</code>；根加 <code>npm run test:perf</code>（不进 <code>npm test</code>/E2E/CI）；ADR 写明 Phase 0 前需 <code>npm install</code> + <code>npm run build</code> + 确认 tmux/Chromium。</p>
+  </div>
+
+  <h3>Round 7 — 最终收口与共识确认（Q28–Q29）</h3>
+  <div class="decision">
+    <p class="q">Q28 · ADR 最终拆分、编号、文件分工与 4 处参数定值</p>
+    <p class="a"><span class="lbl">已定：</span>5 份新 ADR：<code>0050</code> 总纲 + <code>0051</code> 状态机与并发、<code>0052</code> 内存与有界缓冲、<code>0053</code> 渲染与接口响应、<code>0054</code> 热点结构解耦登记护栏；状态统一 <code>draft（2027-01-02 盘问确认，评审后 accepted）</code>（盘问跨零点，用完成确认日）。定死参数：<code>previousCliSessionIds</code> 512 个、<code>PromptIndex</code> 5,000 条/8 MiB 双上限、<code>held</code> 默认 4 MiB 上限（触发走 <code>reset</code> 不硬断 socket）。</p>
+  </div>
+  <div class="decision">
+    <p class="q">Q29 · 整体共识确认</p>
+    <p class="a"><span class="lbl">已定：</span>用户回复“确认”授权写文档；agent 只写入批准范围内的文档（新增 <code>0050</code>–<code>0054</code>、给 ADR-0009 加被扩展关联、给 4 篇架构文档加指针），自查链接/编号/行号/卫生后原样回复 <code>问题都已经对齐，等待你的下一步指令</code>（已照此执行）。之后收到 <code>publish-notes</code> 指令生成当前 HTML。</p>
+  </div>
+</section>
+
+<section class="card" id="corrections">
+  <h2>3. 被证据修正或写文档前核准的关键假设（重要复盘）</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>先前假设 / 容易踩的坑</th><th>核实到的代码事实</th><th>最终处理</th></tr></thead>
+      <tbody>
+        <tr><td>“Replay 只丢窗口外历史”，默认 K=3 LRU 代价小（Q7 初稿）</td><td>TUI attach 正常 replay 是 <code>tmux capture-pane -p -e</code>（<strong>无 <code>-S</code> 历史行</strong>）的当前屏快照，ring 仅兜底（<code>tmux.ts:245-247</code>、<code>manager.ts:1451-1484</code>）；且切 tab 保留全部 xterm 有测试锁定（<code>tui-tabs-persist.svelte.test.ts:156-163</code>）。</td><td>Q15 改判：第一期不做 LRU，只做索引分发/共享 ticker 等零契约减负；K=8 LRU 降为实测触发预留项，写明只恢复当前屏。</td></tr>
+        <tr><td>缩短图片 nonce TTL 可省内存；运行期按时间清 exited 记录可省内存</td><td>前端 <code>loadMedia</code> 缓存短 URL <code>/media/&lt;nonce&gt;</code>，缩 TTL 会导致晚看历史图 <strong>404 裂图</strong>；<code>records</code> 删除会让侧栏已退出会话在运行中消失。</td><td>nonce 改存“文件+offset 定位引用”按需读盘、<strong>10min TTL 不动</strong>；明确不新增运行期按时间删 <code>records</code>。</td></tr>
+        <tr><td>把 <code>changedPaths</code> 接上 git 变更文件让 Changes 实时刷新</td><td><code>fs.watch</code> 是每连接全量替换且底层 <code>watchFile</code> <strong>每秒 stat</strong> 每个 path（<code>area-files.ts:482-487,513</code>）；2,000 变更文件 = 每秒 2,000 次 stat。</td><td>明确 <strong>≤200 path 硬上限</strong>，禁止 watch 全量变更文件；Changes 走 100ms 合帧刷新与可见刷新。</td></tr>
+        <tr><td><code>fs.watch</code> 合并后统一发一条不带 <code>side</code> 的消息即可</td><td><code>fs.watch</code> 是 <code>fanOut</code> 路由，无 <code>side</code> 时 Hub <code>await Promise.all</code> 等所有相关 Side 且 <code>sideCall</code> 无超时（<code>sides.ts:2416-2421</code>）——一个卡住的在线 Side 拖死整批。</td><td>S2：显式带 <code>side</code> 分组单目标发送；Q25 再补 <code>sideCall</code> 分级超时与兜底 <code>fanOut</code> 部分失败隔离。</td></tr>
+        <tr><td>并发 attach 泄漏只会偶发；纯靠前端懒 attach 就行</td><td><code>manager.attach</code> 在 <code>await screenSnapshot</code> 前后分两步写监听表，交错后先到监听器永久残留在 <code>runtime.listeners</code>，产生双份输出（<code>manager.ts:1500-1515</code>）。</td><td>S1 定为懒 attach 的<strong>必需前置</strong>（<code>(owner, sessionId)</code> 原子替换订阅 + 回归测试）。</td></tr>
+        <tr><td>Side 请求超时清理账本统一回 <code>side_not_ready</code></td><td>写文档前核实：<code>app-connection.svelte.ts:376</code> 收到 <code>side_not_ready</code> 会把该 Side 标为离线（触发离线遮罩）；<code>tui.state.activity</code> 是摘要字符串而非 <code>CONTEXT.md</code> 的 <strong>Activity</strong> 术语。</td><td>在线 Side 单次超时的清理 <code>error</code> 用既有 <code>internal_error</code>（真离线断开才用 <code>side_not_ready</code>），不新造 code；<code>tui.state</code> 节流精确限定为“仅 <code>activity</code> 摘要字符串变、其余字段全不变”。</td></tr>
+        <tr><td>仓库 perf 基建“已建好可直接跑”，内建监控是可靠尺子</td><td><code>reconnect-burst.ts</code> 调已删除的 SDK <code>session.create</code> 等直接报错，且整个 perf 目录不在 tsconfig <code>include</code>；<code>tui-budgets.ts</code> 同进程测 RSS、只开头 GC 一次、恒 <code>exit(0)</code>；<code>perf.ts</code> span 泄漏让 20ms 看门狗永久空转、<code>performance.monitor</code> 默认 <code>true</code>。</td><td>Q27 把“修尺子”列为 Phase 0 核心工作并规定门禁脚本须自证能非零退出；<code>performance.monitor</code> 默认不改，新增细粒度埋点才默认关。</td></tr>
+        <tr><td><code>pagehide</code> 监听清理、<code>lastStatus</code>/<code>pendingImages</code> 等顺手小修</td><td>这些是审计额外发现但未在 Q1–Q29 中明确拍板的候选点。</td><td>写文档后自查剔除出承诺改动项（<code>lastStatus</code>/<code>pendingImages</code> 等只在 0053 标为“未纳入本轮登记备查”，<code>pagehide</code> 仅作非立项备注），确保 ADR 承诺范围严格等于用户批准范围。</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card" id="adrs">
+  <h2>4. 新增 ADR（0050–0054）内容要点</h2>
+  <p>全部位于 <code>docs/adr/</code>，统一状态 <code>- 状态：draft（2027-01-02 盘问确认，评审后 accepted）</code>，头部互相链接并引用 <code>CONTEXT.md</code>。均未实施，代码落地与测量验证前不改状态。</p>
+
+  <div class="file-block">
+    <h3><span class="badge b-new">新增 +155 行</span> <code>docs/adr/0050-runtime-performance-budgets.md</code>（34,145 字节）</h3>
+    <p><strong>标题：</strong>ADR-0050：运行时性能优化总纲、规模包络与 measure-first 门禁</p>
+    <ul>
+      <li><strong>11 条决定</strong>：目标与术语口径；行为保持边界与全部列明例外清单；规模包络/参考硬件/5 条基准旅程；硬门禁规则 + 空白“Phase 0 基线表模板”（含 5 行对应 a–e）；≤100ms/禁 TTL/不可见无感追平原则；合成负载与本地 <code>test:perf</code> 门禁规则；埋点与隐私卫生；测量基建修复全清单（<code>perf.ts</code>/<code>tui-budgets.ts</code>/<code>reconnect-burst.ts</code>/合成负载源/tsconfig include/<code>package.json</code> script/Phase 0 前置）；Phase 0–3 分期路线图；测试纪律；单路径回退纪律与文档真实性。</li>
+      <li><strong>8 条被拒绝方案</strong>：缩成 Tool view 专项、造内置诊断 UI、无基线全面重构、预编绝对预算、真模型输出进门禁、进 GitHub PR CI / <code>npm test</code>、秒级 TTL、改 <code>SIDE_SCHEMA</code> 或加降级分支。</li>
+      <li><strong>后果与证据</strong>：列明 Phase 0 基建投入成本、<code>draft</code> 与代码一致的取舍；<code>证据</code> 节给出全部已核实 <code>file:line</code>。</li>
+    </ul>
+  </div>
+
+  <div class="file-block">
+    <h3><span class="badge b-new">新增 +106 行</span> <code>docs/adr/0051-state-machine-and-concurrency.md</code>（25,169 字节）</h3>
+    <p><strong>标题：</strong>ADR-0051：运行时状态机收敛与并发互斥</p>
+    <ul>
+      <li><strong>7 条决定</strong>：纯 TS 状态机手法护栏；hook <code>live</code>/<code>turn</code> 不变式 + TUI 显式生命周期相位及 <code>list</code>/<code>attach</code> 同源；统一命名空间 per-key 锁 + <code>runtime.ts</code> 相位化与“管道故障先查 tmux” + 轮询单飞/tmux 5s timeout/<code>set</code> 合并；<code>manager.attach</code> 原子订阅替换（S1，<code>attachSeq</code> 过期自清理 + 同步临界段替换 + 并发回归测试）；Web <code>terminal-session-controller</code> 与键盘/图片纯函数抽取；<code>latestRequest</code> 接入 <code>editor-store.refresh</code> 与 <code>file-tree</code>；<code>machine-fs</code> 独立游标/原地 <code>ready</code> 刷新/隐藏 dirty 与 <code>machine-fs-search</code> 去双源。</li>
+      <li><strong>5 条被拒绝方案</strong>：引 XState、只修点状 bug 保留混键 Set、<code>createTuiManager</code> 三大深模块重拆、改 <code>tui.state</code> 协议加新枚举、17 个 slice 全面 reducer 化。</li>
+    </ul>
+  </div>
+
+  <div class="file-block">
+    <h3><span class="badge b-new">新增 +138 行</span> <code>docs/adr/0052-memory-and-bounded-buffers.md</code>（38,299 字节）</h3>
+    <p><strong>标题：</strong>ADR-0052：内存占用、驻留策略与有界缓冲预算</p>
+    <ul>
+      <li><strong>6 条决定</strong>：xterm 一期零契约减负与二期条件触发 K=8 LRU；<code>/tools</code> 严守卸载下的懒 attach/视图恢复与 TUI↔Transcript 隐藏保活（含 scrollback 代价）；Transcript 数据层 <code>$state.raw</code>/引用保持/增量 memo/5,000 窗口/滚动索引/<code>&lt;details&gt;</code> 与 <code>loadMedia</code> 真 LRU；FIFO 让出、<code>DecModeTracker</code> 64 KiB、慢监听与 <code>held</code> 4 MiB 上限触发 <code>reset: true</code> 恢复闭环（含 wire 唯一可选字段例外与旧客户端兼容语义）；<code>PartWindow</code>/<code>PromptIndex</code>/converter/nonce 按需读盘治理；映射对账、<code>previousCliSessionIds</code> 512、plain JSONL 16 MiB 媒体省略、git blobs 全局 128 MiB LRU、<code>replaceUndo</code> 定期清理与三项不做承诺。</li>
+      <li><strong>7 条被拒绝方案</strong>：一期就做 LRU（K=3 或 K=8）、推翻 ADR-0042、隐藏停写 xterm、缩 nonce TTL/运行期删 <code>records</code>、砍老 prompt 跳转、完整 256 KiB 攒批+seq 重传、客户端盲 watchdog 重连。</li>
+    </ul>
+  </div>
+
+  <div class="file-block">
+    <h3><span class="badge b-new">新增 +186 行</span> <code>docs/adr/0053-rendering-and-interface-responsiveness.md</code>（53,426 字节）</h3>
+    <p><strong>标题：</strong>ADR-0053：渲染调度、接口响应与推送扇出收敛</p>
+    <ul>
+      <li><strong>8 条决定</strong>：断线立即拒绝与 <code>queueOffline</code> opt-in、<code>onDown</code> 同步翻面、HOME 真状态、<code>dedupeKey</code>/<code>AbortSignal</code>/15s 超时、<code>inputParts</code> 顺序链式、resize 50ms 与 <code>fit</code> 合 rAF、HOME 单注册；<code>fs-watch</code> 注册中心（≤200 path、显式 <code>side</code>）与 <code>fs.changed</code> 100ms 合帧；服务端 resize 50ms trailing 与不做定时攒批；可见 Transcript ≤100ms 合并与隐藏 dirty；主线程同步 I/O 全套（Pi context 500ms、Codex stat/路径/负缓存/流式 zstd/flock 异步、Claude 8ms 片、<code>fs.upload</code> 预估+异步、<code>fs.write</code> 异步+32 MiB <code>too_large</code>、列表/git 记忆化与跳扫、registry ≤100ms 合并落盘）；Side 分级超时表 + <strong>在线超时回 <code>internal_error</code>、真离线回 <code>side_not_ready</code></strong>、<code>tail</code> 保序解阻塞与 <code>claimSideList</code> 批量化、管道背压/远端 git 16 MiB/超长行清理/DB relay 流控/<code>pinger</code> 30s/共享序列化；<code>tui.state</code> 纯摘要合并与 <code>transcript.changed</code> 50ms 合并及 <code>session.list</code> 序列化复用；客户端 <code>applyList</code> 引用稳定/Map 索引/<code>onSessionsChanged</code> ≤100ms 合并。</li>
+      <li><strong>9 条被拒绝方案</strong>：保留默认断线重放、超时回 <code>side_not_ready</code>、按 attach 过滤 <code>tui.state</code>、TTL 结果缓存、给 <code>tui.transcript</code> 加 <code>contextUsage</code>、全量变更文件进 watch、改增量 watch 协议或单控制连接拓扑、改 Grace period、给 <code>others</code> 加协议版本字段。</li>
+    </ul>
+  </div>
+
+  <div class="file-block">
+    <h3><span class="badge b-new">新增 +120 行</span> <code>docs/adr/0054-hotspot-refactoring-and-structure-guardrails.md</code>（28,788 字节）</h3>
+    <p><strong>标题：</strong>ADR-0054：热点解耦与代码结构登记护栏</p>
+    <ul>
+      <li><strong>5 条决定</strong>：四条结构硬护栏；<strong>唯一允许新建/抽取的模块登记表</strong>（Web 纯模块 W1–W8 含 1 项扩展既有 <code>terminal-image-links.ts</code>、Daemon D1–D6 含 2 项原地重构既有 <code>runtime.ts</code>/<code>state.ts</code>、测量脚本表只允许 1 个新建辅助脚本 <code>synthetic-workload.mjs</code> + 3 个原地改脚本；注明 perf fixture 自检不写成会被 <code>npm test</code> 收集的重型测试）；不新建文件的允许改动范围与原地清单；ADR-0011 恒空死 plumbing 清理清单与三条红线（不删 <code>store.ts</code> 公共导出、不碰 <code>wire.ts</code> 其它注释/死类型、测试只机械删恒空 prop）；五项验收门槛。</li>
+      <li><strong>10 条被拒绝方案</strong>：17 slice 全 reducer 化、重写 <code>app-panels</code>、<code>createTuiManager</code> 重拆、拆 <code>side-scripts.ts</code>（465 行纯字符串模板）、<code>createSides</code>/<code>createRouter</code> 非热点深拆、合并四份 transcript 样板或抽迁移模块、<code>file-tree</code> 整体 controller 化或拆五个大组件、动 <code>git-write</code> 锁或 <code>server</code> 每连接闭包、同名 <code>machine-fs-model.ts</code> 改名搬家、顺手清理 <code>wire.ts</code> SDK 注释与死类型。</li>
+    </ul>
+  </div>
+</section>
+
+<section class="card" id="diff">
+  <h2>5. Diff summary 与精确补丁</h2>
+
+  <div class="callout ok">
+    <strong>Diff 口径说明：</strong>本 Session 产出的文档在交付后由用户提交为 commit <code>c2f6b7ab</code>（分支 <code>perf/omp-code-unit</code>），因此当前工作区相对 <code>HEAD</code> 是干净的。下表 diff summary 取本 Session 变更起点基线 <code>origin/main</code>（<code>ff859e2b</code>）到 <code>HEAD</code>（<code>c2f6b7ab</code>）的差异：<strong>10 files changed, 714 insertions(+), 0 deletions(-)</strong>。本 HTML 文件本身位于 <code>.scratch/</code> 下（untracked 工作笔记），不计入上述 ADR diff，也不被提交。
+  </div>
+
+  <h3>5.1 逐文件 numstat 总表（相对 <code>origin/main</code>）</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>文件</th><th>类型</th><th class="num">+ 新增行</th><th class="num">- 删除行</th><th>变更内容摘要</th></tr></thead>
+      <tbody>
+        <tr><td><code>docs/adr/0050-runtime-performance-budgets.md</code></td><td><span class="badge b-new">A 新增</span></td><td class="num">155</td><td class="num">0</td><td>新增总纲 ADR（draft）：范围、包络、5 旅程、measure-first 门禁与空基线表、测量基建修复与分期/测试/回退纪律。</td></tr>
+        <tr><td><code>docs/adr/0051-state-machine-and-concurrency.md</code></td><td><span class="badge b-new">A 新增</span></td><td class="num">106</td><td class="num">0</td><td>新增状态机与并发 ADR（draft）：hook/TUI/runtime 相位与互斥、S1 attach 原子替换、终端控制器/latestRequest/machine-fs。</td></tr>
+        <tr><td><code>docs/adr/0052-memory-and-bounded-buffers.md</code></td><td><span class="badge b-new">A 新增</span></td><td class="num">138</td><td class="num">0</td><td>新增内存与有界缓冲 ADR（draft）：xterm 驻留减负与条件 LRU、/tools 恢复、Transcript 窗口、FIFO/DecMode/reset 闭环、缓存预算。</td></tr>
+        <tr><td><code>docs/adr/0053-rendering-and-interface-responsiveness.md</code></td><td><span class="badge b-new">A 新增</span></td><td class="num">186</td><td class="num">0</td><td>新增渲染与接口响应 ADR（draft）：断线/超时/请求、fs.watch/fs.changed、主线程同步 I/O、Side 超时与 tail 保序、推送与 session.list 扇出。</td></tr>
+        <tr><td><code>docs/adr/0054-hotspot-refactoring-and-structure-guardrails.md</code></td><td><span class="badge b-new">A 新增</span></td><td class="num">120</td><td class="num">0</td><td>新增结构解耦登记护栏 ADR（draft）：唯一允许模块登记表（W1–W8/D1–D6/脚本表）、恒空死 plumbing 清理边界与排除清单。</td></tr>
+        <tr><td><code>docs/adr/0009-performance-budgets.md</code></td><td><span class="badge b-mod">M 修改</span></td><td class="num">1</td><td class="num">0</td><td>头部新增一行“扩展”说明，指向 ADR-0050；<code>- 状态：draft</code> 保持不变。</td></tr>
+        <tr><td><code>docs/architecture/overview.md</code></td><td><span class="badge b-mod">M 修改</span></td><td class="num">2</td><td class="num">0</td><td>H1 标题下新增 1 行指向 ADR-0050 的提案指针 blockquote + 1 行空行；正文一字未改。</td></tr>
+        <tr><td><code>docs/architecture/protocol.md</code></td><td><span class="badge b-mod">M 修改</span></td><td class="num">2</td><td class="num">0</td><td>同上：H1 下加提案指针 + 空行。</td></tr>
+        <tr><td><code>docs/architecture/sessions.md</code></td><td><span class="badge b-mod">M 修改</span></td><td class="num">2</td><td class="num">0</td><td>同上：H1 下加提案指针 + 空行。</td></tr>
+        <tr><td><code>docs/architecture/sides.md</code></td><td><span class="badge b-mod">M 修改</span></td><td class="num">2</td><td class="num">0</td><td>同上：H1 下加提案指针 + 空行。</td></tr>
+        <tr style="font-weight:700"><td>合计（10 个文件）</td><td>5 新增 + 5 修改</td><td class="num">714</td><td class="num">0</td><td>纯增量、纯文档改动；零删除行。</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>5.2 修改的既有 5 个文件的完整 unified diff（原文）</h3>
+  <pre class="diff-pre"><code>diff --git a/docs/adr/0009-performance-budgets.md b/docs/adr/0009-performance-budgets.md
+index e83e0018..62125c46 100644
+--- a/docs/adr/0009-performance-budgets.md
++++ b/docs/adr/0009-performance-budgets.md
+@@ -3,6 +3,7 @@
+ - 状态：draft
+ - 日期：2026-12-10
+ - 关联：Q1、Q2、A3、DESIGN §13
++- 扩展：由 [ADR-0050](0050-runtime-performance-budgets.md)（draft）把性能预算与门禁的适用范围从 TUI 会话区扩展到整个 Session 工作台与 Daemon 运行时（本 ADR 状态保持 draft；扩展后的负载、门禁与落地口径以 ADR-0050 为准）。
+ 
+ ## 背景
+ 
+diff --git a/docs/architecture/overview.md b/docs/architecture/overview.md
+index ea99fbd1..cab886ed 100644
+--- a/docs/architecture/overview.md
++++ b/docs/architecture/overview.md
+@@ -1,5 +1,7 @@
+ # 架构概览
+ 
++&gt; 相关提案：[ADR-0050](../adr/0050-runtime-performance-budgets.md)（draft，运行时性能优化）。
++
+ **agent-deck** 是一个在你自己机器（们）上运行终端 coding agent 会话的浏览器工作台。核心取向是 **terminal-first**：会话区就是真实终端，语义（状态、标题、Transcript、权限卡）来自 CLI 自己的文件和 hooks，不从屏幕反推。
+ 
+ 术语以 `CONTEXT.md` 为准。下面说“怎么工作”。
+diff --git a/docs/architecture/protocol.md b/docs/architecture/protocol.md
+index e2db52ea..cc27231a 100644
+--- a/docs/architecture/protocol.md
++++ b/docs/architecture/protocol.md
+@@ -1,5 +1,7 @@
+ # 协议、存储与设置
+ 
++&gt; 相关提案：[ADR-0050](../adr/0050-runtime-performance-budgets.md)（draft，运行时性能优化）。
++
+ ## WebSocket
+ 
+ - 浏览器连 Hub 的 `/`，带 token；子协议 `agent-deck`（`packages/protocol/src/wire.ts`）；token 也可以在 `#token=` 配对链接里带过来（第一次 `GET /auth` 换成会话）。
+diff --git a/docs/architecture/sessions.md b/docs/architecture/sessions.md
+index 61b3de92..ae4ae814 100644
+--- a/docs/architecture/sessions.md
++++ b/docs/architecture/sessions.md
+@@ -1,5 +1,7 @@
+ # 会话
+ 
++&gt; 相关提案：[ADR-0050](../adr/0050-runtime-performance-budgets.md)（draft，运行时性能优化）。
++
+ 一个 **Session** 是一个 CLI 在一个工作目录里的一次对话。只有两种：
+ - **TUI Session**：由拥有它的 Daemon（**Hub** 或 **Side**）在 tmux 里运行、浏览器能驱动；有记录（`tui-sessions.json`）。
+ - **External terminal conversation**：没有 TUI 记录、只有 Transcript 的只读条目（用户自己在终端里跑的 CLI 也算）；Delete 隐藏会话直到 CLI 自己清理 transcript（ADR-0034）。
+diff --git a/docs/architecture/sides.md b/docs/architecture/sides.md
+index 25d80870..153fb7d0 100644
+--- a/docs/architecture/sides.md
++++ b/docs/architecture/sides.md
+@@ -1,5 +1,7 @@
+ # Side 与多机
+ 
++&gt; 相关提案：[ADR-0050](../adr/0050-runtime-performance-budgets.md)（draft，运行时性能优化）。
++
+ ## 概念
+ 
+ - **Hub**：浏览器连着的那个 Daemon。</code></pre>
+
+  <h3>5.3 新增 5 份 ADR 的 diff 概要（新建文件全部 +N / -0）</h3>
+  <p>5 份新文件共 <strong>+705 行</strong>（179,827 字节），每份结构一致：</p>
+  <pre><code>docs/adr/0050-runtime-performance-budgets.md        | +155 行（标题 + 状态 draft + 关联 + 背景 + 决定 11 条 + 被拒绝的方案 8 条 + 后果 + 证据）
+docs/adr/0051-state-machine-and-concurrency.md      | +106 行（同上骨架：决定 7 条 + 被拒绝 5 条）
+docs/adr/0052-memory-and-bounded-buffers.md         | +138 行（同上骨架：决定 6 条 + 被拒绝 7 条）
+docs/adr/0053-rendering-and-interface-responsiveness.md | +186 行（同上骨架：决定 8 条 + 被拒绝 9 条）
+docs/adr/0054-hotspot-refactoring-and-structure-guardrails.md | +120 行（同上骨架：决定 5 条 + 被拒绝 10 条）</code></pre>
+
+  <h3>5.4 质量自检与 git 边界核验记录</h3>
+  <ul>
+    <li><strong>链接与引用自检（脚本只读校验）</strong>：全部 Markdown 相对链接解析存在（0 错误）；所有 ADR <code>## 证据</code> 节引用的现存源文件路径 100% 在磁盘存在，所有带行号引用（含范围行号）均不超过对应文件真实总行数（0 越界）；计划新建的目标模块名仅出现在“决定/登记表”中，不冒充现存证据。</li>
+    <li><strong>卫生检查</strong>：新增 ADR 与本 HTML 不包含 GitHub issue/PR 编号引用、不包含家目录绝对路径、不包含个人邮箱或 token；仓库相对路径引用源码。</li>
+    <li><strong>未执行的动作</strong>：未运行 <code>npm install</code>、未跑 Vitest/Playwright/基准测试、未启动 Daemon；未改任何业务代码、<code>package.json</code>、<code>tsconfig.json</code>、<code>.github/workflows</code>、<code>CONTEXT.md</code>、<code>docs/reference/*</code>。按 <code>docs/testing.md</code> 规则，只改文档不跑测试。Agent 自身全程未执行 <code>git add</code> / <code>git commit</code> / <code>git push</code>（提交 <code>c2f6b7ab</code> 是用户在 agent 回复指定收尾句之后自行完成的）。</li>
+  </ul>
+</section>
+
+<section class="card" id="context">
+  <h2>6. CONTEXT.md 与术语口径说明</h2>
+
+  <div class="callout">
+    <strong><code>CONTEXT.md</code> 文件改动：无（+0 / -0，未触碰）。</strong>
+  </div>
+  <p><strong>为什么不改 <code>CONTEXT.md</code>：</strong><code>CONTEXT.md</code> 是项目的<strong>领域语言</strong>术语表（定义“是什么”，刻意不写实现细节），而本轮盘问产出的是<strong>性能与工程实现决策</strong>（状态机组织、缓冲上限、缓存预算、超时与合并窗口、测试与门禁规则），没有产生需要进入领域语言的新业务名词。按 Q8 与用户确认的约定，以及 domain-modeling 原则（术语表只放领域概念、不当实现规格或决策草稿），不把工程参数塞进 <code>CONTEXT.md</code>，相关口径完整记录在 ADR-0050 第 1 条与各切面 ADR 中。</p>
+
+  <h3>本 Session 涉及或澄清的 <code>CONTEXT.md</code> 术语（在 ADR 中遵循，未改词条定义）</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th><code>CONTEXT.md</code> 术语</th><th>既有定义要点</th><th>本 Session 中的口径与决策关联</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Tool view</strong> / <strong>Tools</strong></td><td><code>/tools</code> 统一工具页（Filesystem + HOME Terminal + Databases）/ 打开它的入口。</td><td>明确“优化工具”<strong>不是</strong>只优化 Tool view（Q1=B），整个工作台+Daemon 才是对象；也不用“工具”一词指代整个工作台（ADR-0050 第 1 条）。Tool view 的卸载契约受 ADR-0042 保护，在 ADR-0052 中只优化其返回懒 attach 与恢复完整度。</td></tr>
+        <tr><td><strong>Activity</strong></td><td>会话状态汇总信号（<code>running</code>、<code>needs_input</code>、<code>idle</code>、<code>exited</code>，加是否 attached）。</td><td>与 <code>tui.state</code> 上的 <code>activity?: string</code> 字段（hook 活动摘要文本，如 <code>"Bash done"</code>）严格区分。ADR-0053 的 ≤100ms 节流只针对该摘要字符串变化且 <code>state</code>/<code>attached</code>/<code>hooks</code>/<code>hookTrust</code>/<code>error</code> 全不变时生效，<strong>Activity</strong> 所表达的核心状态变化 0ms 即发。</td></tr>
+        <tr><td><strong>Driver</strong></td><td>此刻正在跑某 Session 的 CLI 进程（一个 Session 至多一个 live Driver）。</td><td>不拿 Driver 指代 attach 订阅方；<code>manager.attach</code> 的 <code>owner</code> 是浏览器连接（socket），S1 原子替换的粒度写作 <code>(owner, sessionId)</code>（同一连接对同一会话）。管道故障判死时查的是 tmux pane 与 Driver 是否真存活（0051）。</td></tr>
+        <tr><td><strong>TUI Session</strong> / <strong>External terminal conversation</strong></td><td>TUI Session 是唯一 Session 形态（无 <code>kind</code>）；外部只读条目是 External terminal conversation。</td><td>Q20/0054 清理 ADR-0011 遗留的恒空 SDK 死 plumbing（<code>viewOf</code>/<code>sessionView</code>/<code>sessionChanges</code> 分支）；Q27/0050 把测量脚本里的死 SDK <code>session.create/prompt/subscribe</code> 全部替换为 TUI 消息；<code>External terminal conversation</code> 的 3s 轮询按不可见暂停、可见恢复（0053）。</td></tr>
+        <tr><td><strong>Session tab</strong> / <strong>Current session</strong> / <strong>Split view</strong></td><td>顶部 Session tab；当前激活 Session；左右或上下两个 Session 分屏。</td><td>可见性定义对齐：<code>/tools</code> 返回懒 attach 的“立即 attach”范围 = 普通模式 1 个可见 Session（或 <code>Split view</code> 中 2 个可见 Session）；K=8 条件 LRU 中可见 Session 永不逐出（0052）。</td></tr>
+        <tr><td><strong>Side</strong> / <strong>Configured Side</strong> / <strong>本机（Hub）</strong> / <strong>Side selector</strong> / <strong>Host-local browser</strong> / <strong>Remote browser</strong></td><td>Hub/Side 拓扑与按 Side 隔离规则（ADR-0048）。</td><td>包络定为 Hub 本机 + ≤3 个就绪 Side、Host-local browser 第一优先、Remote browser 协议兼容不拖垮 Hub；Side 映射对账清理不破坏显式 <code>side</code> 不回落与 <code>side_conflict</code> 语义；<code>internal_error</code> 而非 <code>side_not_ready</code> 表示在线单次超时也避免误触发 Side 离线 UI。</td></tr>
+        <tr><td><strong>Grace period</strong></td><td>被附着启动的 Hub 在无人使用时仍存活的时间（默认 30min）。</td><td>审计发现 Side 侧空闲累计 30min 与 Hub 侧断管重连窗口 31min（+心跳/退避）并存；用户确认本轮<strong>不改 Grace period 数值</strong>，只在 ADR-0053 记录现状（0053）。</td></tr>
+        <tr><td><strong>Transcript</strong> / <strong>Part</strong> / <strong>Tool card</strong> / <strong>Hook Event</strong> / <strong>Turn</strong> / <strong>Shell Terminal</strong> / <strong>HOME Terminal</strong> / <strong>Side panel</strong> / <strong>Bottom panel</strong> / <strong>Pane</strong> / <strong>Pane sheet</strong> / <strong>Routing class</strong></td><td>领域既有术语。</td><td>全部按 <code>CONTEXT.md</code> 原文使用（未自造同义词）；<strong>Routing class</strong> 全部保持声明不变（<code>fs.watch</code> 仍为 <code>fanOut</code> 类但前端显式带 <code>side</code>，<code>perf.report</code> 仍为 <code>HUB</code> 类由脚本直连 Side 读）；Transcript 只读不变量贯穿缓存/超限省略设计。</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card" id="evidence">
+  <h2>7. 代码审计关键证据索引（精选定位点）</h2>
+  <p class="small">全部行号基于盘问时本分支基线 <code>ff859e2b</code> 逐一核实；完整证据清单见各 ADR 的 <code>## 证据</code> 节。</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>切面</th><th>关键发现（代码证实）</th><th>定位</th><th>归属 ADR</th></tr></thead>
+      <tbody>
+        <tr><td>状态机</td><td>同连接并发 <code>tui.attach</code> 在 <code>await screenSnapshot</code> 前后分两步写监听表，先到监听器永久残留在 <code>runtime.listeners</code> 造成双份输出</td><td><code>packages/daemon/src/tui-session/manager.ts:1500-1515</code></td><td>0051（S1）</td></tr>
+        <tr><td>状态机</td><td><code>SubagentStop</code> 设 <code>live:"idle"</code> 不清 <code>turn</code>，<code>promptBlock</code> 看 <code>live</code> 而 idle 结算看 <code>turn</code></td><td><code>packages/daemon/src/tui-hooks/state.ts:97-99</code>；<code>packages/daemon/src/tui-session/manager.ts:322-325</code></td><td>0051</td></tr>
+        <tr><td>状态机</td><td><code>inFlight</code> 混用 <code>resumeSessionId</code> 与 TUI <code>sessionId</code> 键；<code>exited</code> 保留 runtime ≤5s 仍可 attach</td><td><code>packages/daemon/src/tui-session/manager.ts:1197-1198</code>、<code>2091</code>、<code>511-530</code>、<code>1491-1492</code></td><td>0051</td></tr>
+        <tr><td>状态机</td><td>FIFO/PTY 重试上限直接 <code>markExited</code> 清空监听，即使 tmux 还活着</td><td><code>packages/daemon/src/tui-session/runtime.ts:80-82,115-127,168-191</code></td><td>0051</td></tr>
+        <tr><td>状态机</td><td>终端 attach 散在 490 行 untrack 闭包 14+ 布尔与三层 tick 边沿 effect</td><td><code>packages/web-svelte/src/lib/terminal-view.svelte:371-856</code>；<code>packages/web-svelte/src/tui-session/session-pane-tui.svelte:109-140</code></td><td>0051</td></tr>
+        <tr><td>内存</td><td>已打开 Session tab 全部驻留 xterm（10k scrollback）并隐藏仍 <code>tm.write</code>；N 实例 2N 广播过滤与 N 个 500ms watchdog</td><td><code>packages/web-svelte/src/shell/shell-session-tabs.svelte:19,48</code>；<code>packages/web/src/client.ts:168</code>；<code>packages/web-svelte/src/lib/terminal-view.svelte:478,738</code></td><td>0052</td></tr>
+        <tr><td>内存/协议</td><td>慢监听 <code>bufferedAmount &gt; 4 MiB</code> 直接 <code>continue</code> 静默丢帧，wire 无 seq/丢帧标记 → xterm 持续错位</td><td><code>packages/daemon/src/tui-session/runtime.ts:20,92</code>；<code>packages/protocol/src/wire.ts:714</code></td><td>0052</td></tr>
+        <tr><td>内存</td><td><code>PartWindow</code> <code>seen</code> 永不清理、<code>minParts=300</code> 顶穿 2 MiB；<code>PromptIndex</code> 无上限；<code>media</code> nonce 持完整 Buffer 10–20min</td><td><code>packages/daemon/src/transcript-parts.ts:78,115-131</code>；<code>packages/daemon/src/prompt-index.ts:32-76</code>；<code>packages/daemon/src/area-tui.ts:156-169</code></td><td>0052</td></tr>
+        <tr><td>内存</td><td><code>DecModeTracker.pending</code> 无界三次拷贝；plain JSONL <code>streamJsonl</code> 未传 <code>maxLineBytes</code>；git <code>blobs</code> 每连接 64 MiB</td><td><code>packages/daemon/src/tui-session/screen-snapshot.ts:24-53</code>；<code>packages/daemon/src/tui-hooks/transcript-stream.ts:130-141</code>；<code>packages/daemon/src/area-files.ts:62-80</code></td><td>0052</td></tr>
+        <tr><td>内存</td><td>Transcript DOM 有虚拟化但数据层深 <code>$state</code> 代理无界累积且隐藏仍随 tick 重拉重建</td><td><code>packages/web-svelte/src/tui-session/tui-transcript.svelte.ts:10-64</code>；<code>packages/web-svelte/src/tui-session/session-pane-tui-transcript.svelte:52-70</code></td><td>0052 / 0053</td></tr>
+        <tr><td>接口响应</td><td><code>fs.watch</code> 每连接全量替换，前端 <code>editorSync</code> 与 <code>WorkPanel</code> 两个发送方互相覆盖且无 cleanup；<code>fs.changed</code> 触发无防抖 <code>fresh:true</code> diff 风暴</td><td><code>packages/daemon/src/area-files.ts:482-487,513</code>；<code>packages/web-svelte/src/lib/runes/editor-store.svelte.ts:55-81</code>；<code>packages/web-svelte/src/work/work-panel.svelte:348-358</code>；<code>packages/web-svelte/src/git/changes-panel.svelte:327-330</code></td><td>0053</td></tr>
+        <tr><td>接口/安全</td><td><code>send</code> 断线挂 <code>ready</code> 重连补发 + HOME <code>status</code> 写死 <code>"connected"</code> → 断网期敲键重连后灌入 shell；<code>onDown</code> 先 await HTTP 再翻状态</td><td><code>packages/web/src/client.ts:131-138,280-293,334-340</code>；<code>packages/web-svelte/src/home-terminal/home-terminal-panel.svelte:31,336</code></td><td>0053</td></tr>
+        <tr><td>接口响应</td><td><code>store.refresh</code> 无 seq 防乱序（连 catch 也直接写 error）</td><td><code>packages/web/src/editor-store.ts:223-256</code></td><td>0051 / 0053</td></tr>
+        <tr><td>接口响应</td><td><code>applyList</code> 每次全换行引用与 <code>tuiStates</code>；<code>tabInfo</code> 每次 <code>.find</code>；<code>refreshListSoon</code> 写好无人调用</td><td><code>packages/web-svelte/src/shell/app-connection.svelte.ts:104-125,274-288,298-316,411-419</code>；<code>packages/web-svelte/src/shell/app-tabs.svelte.ts:104-125</code></td><td>0053</td></tr>
+        <tr><td>主线程 I/O</td><td>Pi <code>hooks.parse</code> 内同步 <code>writeFileSync</code> 落盘 context（违背自身“同步无 fs”注释）；Codex 每秒整读 <code>session_index.jsonl</code> 与全树 <code>readdirSync</code>；<code>fs.write</code> 无上限全同步写</td><td><code>packages/daemon/src/pi-context-store.ts:63-80</code>；<code>packages/daemon/src/cli/codex.ts:239-257,395-400</code>；<code>packages/daemon/src/area-files.ts:403-409</code></td><td>0053</td></tr>
+        <tr><td>Side 扇出</td><td>每 Router <code>tail</code> 串行链上 <code>await claimSession</code> 慢磁盘查询堵住后续 <code>terminal.output</code>；<code>sideCall</code> 无超时；stdin 写无背压</td><td><code>packages/daemon/src/sides.ts:886-892,1961-1998,2162-2168</code>；<code>packages/daemon/src/server.ts:1177-1181</code></td><td>0053</td></tr>
+        <tr><td>测量基建</td><td><code>perf.ts</code> span 无超时/无 <code>finally</code> 导致 20ms 看门狗永久空转；<code>tui-budgets.ts</code> 同进程 RSS/单次 GC/恒 exit 0；<code>reconnect-burst.ts</code> 调死 SDK 消息</td><td><code>packages/daemon/src/perf.ts:100,144,218-229</code>；<code>packages/daemon/src/server.ts:640-648</code>；<code>packages/e2e/perf/tui-budgets.ts:53,473-500,662</code>；<code>packages/e2e/perf/reconnect-burst.ts:237-242</code></td><td>0050</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<footer>
+  <p>Grilling Notes · feature slug: <code>grill-20270101</code> · Self-contained single-file HTML · Updated: <time datetime="2027-01-02T01:16:30+08:00">2027-01-02T01:16:30+08:00</time></p>
+</footer>
+
+</div>
+</body>
+</html>

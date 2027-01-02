@@ -78,6 +78,19 @@ describe("TUI wire surface (DESIGN section 4.2, ADR-0007)", () => {
     expect(resolved.decision).toBe("allow");
   });
 
+  it("carries terminal.output reset frames with data: \"\" and normal frames without reset", () => {
+    const normal = { type: "terminal.output", terminalId: "tui:s", data: "eA==" } satisfies ServerMessage;
+    const reset = { type: "terminal.output", terminalId: "tui:s", data: "", reset: true } satisfies ServerMessage;
+    const forwarded = { type: "terminal.output", terminalId: "tui:s", data: "", reset: true, side: "wsl:Ubuntu" } satisfies ServerMessage;
+    expect(normal).not.toHaveProperty("reset");
+    expect(reset).toMatchObject({ type: "terminal.output", terminalId: "tui:s", data: "", reset: true });
+    expect(forwarded).toMatchObject({ side: "wsl:Ubuntu", reset: true });
+    // data stays required and string even on a reset frame.
+    // @ts-expect-error data is required on terminal.output
+    const missing: ServerMessage = { type: "terminal.output", terminalId: "tui:s", reset: true };
+    expect(missing).toBeDefined();
+  });
+
   it("Side-forwarded streaming frames and attach results carry their source Side (ADR-0048)", () => {
     const output: ServerMessage = { type: "terminal.output", terminalId: "tui:s", data: "eA==", side: "wsl:Ubuntu" };
     const geometry: ServerMessage = { type: "terminal.geometry", terminalId: "tui:s", cols: 100, rows: 40, side: "wsl:Ubuntu" };

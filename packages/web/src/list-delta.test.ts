@@ -19,6 +19,18 @@ describe("applyListReply", () => {
     expect(applyListReply([row("a"), row("b")], { delta: true, ids: ["b"], sessions: [] })).toEqual([row("b")]);
   });
 
+  it("keeps row and array references across identical full and delta replies", () => {
+    const a = row("a");
+    const b = row("b");
+    const base = [a, b];
+    const full = applyListReply(base, { sessions: [row("a"), row("b")] });
+    expect(full).toBe(base);
+    expect(full![0]).toBe(a);
+    const delta = applyListReply(base, { delta: true, ids: ["a", "b"], sessions: [row("b")] });
+    expect(delta).toBe(base);
+    expect(delta![1]).toBe(b);
+  });
+
   it("gives undefined when a listed id has no known row or there is no base", () => {
     expect(applyListReply([row("a")], { delta: true, ids: ["a", "x"], sessions: [] })).toBeUndefined();
     expect(applyListReply(undefined, { delta: true, ids: [], sessions: [] })).toBeUndefined();

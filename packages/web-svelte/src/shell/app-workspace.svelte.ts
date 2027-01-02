@@ -11,7 +11,7 @@ import { NEW_TAB, type TabSnapshot, type TabSnapshotMap, loadTabSnapshots, openF
 import { type WorkspaceEffect, createWorkspaceLayout, loadWorkspace } from "@web/workspace-layout.ts";
 import { minWidth } from "@/lib/runes/layout.svelte";
 import { t } from "@/lib/runes/i18n.svelte";
-import type { App, WsSlice } from "./app-types.ts";
+import type { App, SessionViewMode, TranscriptScrollState, WsSlice } from "./app-types.ts";
 import { watch } from "./runes.svelte.ts";
 
 /** A notification new-window URL may carry the owning Side (?side=...): apply it before the workspace loads and clean the URL. */
@@ -54,7 +54,7 @@ export function createWs(app: App): WsSlice {
       splitFits: (s) => app.split.fits(s),
       exists: (id) => existsTab(id),
       live: (o) => {
-        const state = app.conn.list.find((x) => x.id === o)?.state;
+        const state = app.conn.rowOf(o)?.state;
         return !!state && state !== "exited";
       },
       newKey: () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
@@ -76,35 +76,83 @@ export function createWs(app: App): WsSlice {
   });
   let scrollKeys = $state.raw<Record<string, number>>({});
   let refocus: string | undefined;
+  // In-memory per-session view state kept across the /tools workspace unmount (never in localStorage).
+  let sessionModes = $state.raw<Record<string, SessionViewMode>>({});
+  function sessionMode(id: string): SessionViewMode {
+    return sessionModes[id] ?? "tui";
+  }
+  function setSessionMode(id: string, mode: SessionViewMode) {
+    if (mode === "tui") {
+      if (!(id in sessionModes)) return;
+      const { [id]: _gone, ...rest } = sessionModes;
+      sessionModes = rest;
+      return;
+    }
+    if (sessionModes[id] === mode) return;
+    sessionModes = { ...sessionModes, [id]: mode };
+  }
+  let transcriptScrolls = $state.raw<Record<string, TranscriptScrollState>>({});
+  function transcriptScrollOf(id: string): TranscriptScrollState | undefined {
+    return transcriptScrolls[id];
+  }
+  function saveTranscriptScroll(id: string, state: TranscriptScrollState) {
+    const prev = transcriptScrolls[id];
+    if (prev && prev.pinned === state.pinned && prev.anchor === state.anchor) return;
+    transcriptScrolls = { ...transcriptScrolls, [id]: state.anchor !== undefined ? { anchor: state.anchor, pinned: state.pinned } : { pinned: state.pinned } };
+  }
+  const EMPTY_DIRS: ReadonlySet<string> = new Set();
+  let fileTreeExpanded = $state.raw<Record<string, ReadonlySet<string>>>({});
+  function fileTreeExpandedOf(key: string): ReadonlySet<string> {
+    return fileTreeExpanded[key] ?? EMPTY_DIRS;
+  }
+  function saveFileTreeExpanded(key: string, dirs: ReadonlySet<string>) {
+    const prev = fileTreeExpanded[key];
+    if (prev && prev.size === dirs.size && [...dirs].every((d) => prev.has(d))) return;
+    fileTreeExpanded = { ...fileTreeExpanded, [key]: new Set(dirs) };
+  }
+  // Returning from /tools: only visible Session tabs attach immediately; hidden tabs stay gated until first visibility.
+  let attachPending = $state.raw<ReadonlySet<string>>(new Set());
+  watch(
+    () => !!app.route?.tool,
+    () => {
+      if (!app.route?.tool) return;
+      attachPending = new Set(lay.tabs.filter((id) => id !== NEW_TAB));
+    },
+  );
+  function sessionAttachAllowed(id: string, onScreen: boolean): boolean {
+    return onScreen || !attachPending.has(id);
+  }
+  function noteSessionVisible(id: string): void {
+    if (!attachPending.has(id)) return;
+    const next = new Set(attachPending);
+    next.delete(id);
+    attachPending = next;
+  }
 
   const tabs = $derived(lay.tabs);
   const activeId = $derived(lay.active);
   const strip = $derived(lay.tabs);
   const openTabIds = $derived(new Set(tabs));
   const currentId = $derived(activeId);
-  const stateOf = (id: string | undefined) => (id ? app.conn.tuiStates[id]?.state ?? app.conn.list.find((s) => s.id === id)?.state : undefined);
+  const stateOf = (id: string | undefined) => (id ? app.conn.tuiStates[id]?.state ?? app.conn.rowOf(id)?.state : undefined);
   const phase = $derived(phaseOf(stateOf(currentId)));
-  const justFinished = false;
 
-  const sessionOf = (id: string): SessionInfo | undefined => app.conn.infos[id] ?? app.conn.list.find((s) => s.id === id);
+  const sessionOf = (id: string): SessionInfo | undefined => app.conn.infos[id] ?? app.conn.rowOf(id);
   /** The owning side recorded/learned for a tab (snapshot, per-Side lists, Side events), undefined when unknown. */
   const knownTabSide = (id: string): string | undefined => {
     const learned = app.conn.sessionSides[id];
     if (learned) return learned;
     const saved = snapshots[id]?.side;
     if (saved) return saved;
-    if (app.conn.list.some((s) => s.id === id)) return app.conn.sidebarSide;
+    if (app.conn.rowOf(id)) return app.conn.sidebarSide;
     const row = sessionOf(id);
     if (row?.cwd) return app.conn.sideOf.sideOf(row.cwd);
     return undefined;
   };
   const tabSide = (id: string) => knownTabSide(id) ?? LOCAL_SIDE;
-  const rawTitleOf = (id: string) => app.conn.list.find((s) => s.id === id)?.title || app.conn.titles[id] || snapshots[id]?.title || (sessionOf(id) as (SessionInfo & { title?: string }) | undefined)?.title;
+  const rawTitleOf = (id: string) => app.conn.rowOf(id)?.title || app.conn.titles[id] || snapshots[id]?.title || (sessionOf(id) as (SessionInfo & { title?: string }) | undefined)?.title;
   const active = $derived(currentId && currentId !== NEW_TAB ? sessionOf(currentId) : undefined);
-  const viewOf = (_id: string) => undefined;
-  const view = $derived(undefined);
   const shown = $derived(active);
-  const loadingTab = (_id: string) => false;
   const loadingMain = false;
   const hosted = $derived(shown);
   /** The active Session tab's owning side (its tab snapshot/list ownership), independent of the sidebar selector. */
@@ -215,7 +263,7 @@ export function createWs(app: App): WsSlice {
     const prevSnap = snapshots[from];
     if (prevSnap?.side) noteTabMeta(to, { side: prevSnap.side });
     if (store.get().tabs.includes(from)) {
-      const row = app.conn.list.find((x) => x.id === to) ?? app.conn.infos[to];
+      const row = app.conn.rowOf(to) ?? app.conn.infos[to];
       if (!app.conn.infos[to] && row) {
         const { title: _title, lastActivity: _last, transcript: _transcript, ...info } = row as SessionInfo & { title?: string; lastActivity?: number; transcript?: boolean };
         app.conn.infos = { ...app.conn.infos, [to]: info };
@@ -279,7 +327,7 @@ export function createWs(app: App): WsSlice {
     for (const id of keep) {
       if (id === NEW_TAB) continue;
       const row = sessionOf(id) as (SessionInfo & { title?: string }) | undefined;
-      const item = app.conn.list.find((s) => s.id === id);
+      const item = app.conn.rowOf(id);
       const title = item?.title || app.conn.titles[id] || row?.title || snapshots[id]?.title;
       const side = app.conn.sessionSides[id] ?? (item ? app.conn.sidebarSide : undefined) ?? snapshots[id]?.side ?? (row?.cwd ? app.conn.sideOf.sideOf(row.cwd) : undefined);
       const patch: TabSnapshot = {};
@@ -377,14 +425,8 @@ export function createWs(app: App): WsSlice {
     get phase() {
       return phase;
     },
-    get justFinished() {
-      return justFinished;
-    },
     get active() {
       return active;
-    },
-    get view() {
-      return view;
     },
     get shown() {
       return shown;
@@ -429,6 +471,14 @@ export function createWs(app: App): WsSlice {
     set refocus(v) {
       refocus = v;
     },
+    sessionAttachAllowed,
+    noteSessionVisible,
+    sessionMode,
+    setSessionMode,
+    transcriptScrollOf,
+    saveTranscriptScroll,
+    fileTreeExpandedOf,
+    saveFileTreeExpanded,
     open,
     openFrom,
     syncSideForSession,
@@ -440,8 +490,6 @@ export function createWs(app: App): WsSlice {
     sessionOf,
     cwdOfOwner,
     ownerTitle,
-    viewOf,
-    loadingTab,
     existsTab,
     focusShownPrompt,
   };

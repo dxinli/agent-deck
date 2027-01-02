@@ -653,3 +653,52 @@ it("right-click Copy on a selected row copies the whole selection; a selected fo
   await key(t.row("/p/src"), "c", { ctrlKey: true });
   expect(treeClipboard.get()?.items.map((i) => i.path)).toEqual(["/p/src"]);
 });
+
+it("restores expanded folders on mount and reports expanded changes for the session slice", async () => {
+  const onExpandedChange = vi.fn();
+  const t = await setup({ expandedDirs: new Set(["/p/src"]), onExpandedChange });
+  await wait();
+  expect(t.row("/p/src").getAttribute("aria-expanded")).toBe("true");
+  expect(t.row("/p/src/app.ts")).toBeTruthy();
+  expect(t.request.mock.calls.some(([m]) => m.type === "fs.list" && m.path === "/p/src")).toBe(true);
+  await click(t.row("/p/src"));
+  expect(t.row("/p/src").getAttribute("aria-expanded")).toBe("false");
+  expect([...onExpandedChange.mock.calls.at(-1)![0]]).toEqual([]);
+  await click(t.row("/p/src"));
+  expect([...onExpandedChange.mock.calls.at(-1)![0]]).toEqual(["/p/src"]);
+});
+
+it("a slow older folder list reply cannot overwrite newer entries or a newer error", { tags: ["regression"] }, async () => {
+  const t = await setup();
+  type Pending = { resolve: (r: { entries: { name: string; path: string; isDir: boolean }[] }) => void; reject: (e: unknown) => void };
+  const pending: Pending[] = [];
+  t.request.mockImplementation(
+    (m: { type: string; path?: string }) =>
+      new Promise((resolve, reject) => {
+        pending.push({ resolve: resolve as Pending["resolve"], reject });
+      }) as never,
+  );
+  const slow = t.handle.current!.refreshDir("/p");
+  const fast = t.handle.current!.refreshDir("/p");
+  expect(pending).toHaveLength(2);
+  pending[1]!.resolve({ entries: [ent("/p/fresh.ts")] });
+  await fast;
+  await settle();
+  expect(t.names()).toEqual(["fresh.ts"]);
+  pending[0]!.resolve({ entries: [ent("/p/old.ts")] });
+  await slow;
+  await settle();
+  expect(t.names()).toEqual(["fresh.ts"]);
+
+  // A slow error after a newer successful list does not replace its entries with an error row.
+  const slowErr = t.handle.current!.refreshDir("/p");
+  const fastOk = t.handle.current!.refreshDir("/p");
+  pending[3]!.resolve({ entries: [ent("/p/newest.ts")] });
+  await fastOk;
+  await settle();
+  pending[2]!.reject(new Error("list failed"));
+  await slowErr;
+  await settle();
+  expect(t.names()).toEqual(["newest.ts"]);
+  expect(document.querySelector("[data-testid=tree-error]")).toBeNull();
+});

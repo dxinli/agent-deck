@@ -1,5 +1,7 @@
 # Side 与多机
 
+> 相关提案：[ADR-0050](../adr/0050-runtime-performance-budgets.md)（draft，运行时性能优化）。
+
 ## 概念
 
 - **Hub**：浏览器连着的那个 Daemon。

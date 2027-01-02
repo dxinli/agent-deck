@@ -3,6 +3,7 @@
 - 状态：draft
 - 日期：2026-12-10
 - 关联：Q1、Q2、A3、DESIGN §13
+- 扩展：由 [ADR-0050](0050-runtime-performance-budgets.md)（draft）把性能预算与门禁的适用范围从 TUI 会话区扩展到整个 Session 工作台与 Daemon 运行时（本 ADR 状态保持 draft；扩展后的负载、门禁与落地口径以 ADR-0050 为准）。
 
 ## 背景
 

@@ -310,7 +310,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "media.read"; path?: string; nonce?: string; cwd?: string; hash?: string; offset: number; length: number; exact?: true; sessionId?: string }
   /** Bytes of a preview file (the page or a supporting file `key`) of a nonce this connection got from artifact.preview; `length` at most 1 MiB, 0 for only size and mtime. Hub to side only: from a browser, `bad_request`. The side checks the file with the rules of /artifact on every piece. Reply MediaReadResult; errors `unknown_nonce`, `not_found`. */
   | { type: "preview.read"; nonce: string; key: string; offset: number; length: number }
-  /** Overwrites an existing file. Fails with `conflict` when `baseMtime` is given and the disk version differs. */
+  /** Overwrites an existing file. Fails with `conflict` when `baseMtime` is given and the disk version differs, and `too_large` when the content is larger than 32 MiB. */
   | { type: "fs.write"; path: string; content: string; baseMtime?: number }
   /** Local history of a file (`path` must be inside the roots, else `path_not_allowed`). Reply HistoryListResult, newest first. */
   | { type: "history.list"; path: string }
@@ -710,8 +710,10 @@ export type ServerMessage =
   | ({ type: "sessions.search.result"; reqId: string; side?: string } & SessionSearchHits)
   /** Progress of a running `project.clone` (`reqId` is the clone request's): `line` is git's last progress line, `phase` and `percent` when it names them. At most 5 per second. */
   | { type: "project.clone.progress"; reqId: string; line: string; phase?: string; percent?: number; side?: string }
-  /** Output of an attached terminal. `side`: the Side that forwarded it (ADR-0048); absent on the Hub's own. */
-  | { type: "terminal.output"; terminalId: string; data: string; side?: string }
+  /** Output of an attached terminal. `reset: true` marks a paused slow listener: the frame carries `data: ""` and the
+   *  daemon stops streaming further frames to that connection until it re-attaches (`tui.attach`) for a fresh screen
+   *  snapshot. `side`: the Side that forwarded it (ADR-0048); absent on the Hub's own. */
+  | { type: "terminal.output"; terminalId: string; data: string; reset?: true; side?: string }
   /** The terminal's shell exited (or it was closed); sent to every attached connection. The terminal is gone. */
   | { type: "terminal.exit"; terminalId: string; exitCode: number; side?: string }
   /** A TUI terminal's pane geometry changed (another viewer resized the Attach PTY): the live terminal.output frames are

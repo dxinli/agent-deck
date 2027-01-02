@@ -1,14 +1,17 @@
 // @module-tag user-visible
-import type { MachineInfoResult, TerminalInfo } from "@agent-deck/protocol";
+import { MAX_TERMINAL_INPUT_BYTES, type MachineInfoResult, type TerminalInfo } from "@agent-deck/protocol";
 import type { MachineTerminalMessage } from "@web/client.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import { q, render, settle } from "@/git/dialogs-test-utils.svelte";
 import type { Client } from "./home-terminal.types.ts";
 import HomeTerminalPanel from "./home-terminal-panel.svelte";
+import { dispatchMachineTerminal } from "./machine-terminal-events.svelte.ts";
 
 // jsdom has no xterm: stub the terminal (the real TerminalView still mounts and drives attach/detach) and the fit addon.
 type FakeTerm = {
   data?: (d: string) => void;
+  resize?: (s: { cols: number; rows: number }) => void;
+  writes: string[];
   coreService: { triggerDataEvent(data: string, wasUserInput?: boolean): void };
 };
 const xterm = vi.hoisted(() => ({
@@ -25,7 +28,7 @@ vi.mock("@xterm/xterm", () => ({
     state: FakeTerm;
     constructor(options: Record<string, unknown> = {}) {
       this.options = { ...options };
-      this.state = { coreService: { triggerDataEvent: () => {} } };
+      this.state = { writes: [], coreService: { triggerDataEvent: () => {} } };
       this.state.coreService = { triggerDataEvent: (data) => this.state.data?.(data) };
       xterm.all.push(this.state);
     }
@@ -40,6 +43,7 @@ vi.mock("@xterm/xterm", () => ({
     }
     focus() {}
     write(d: string | Uint8Array, cb?: () => void) {
+      this.state.writes.push(String(d));
       xterm.onWrite?.(this.state, String(d));
       cb?.();
     }
@@ -60,7 +64,7 @@ vi.mock("@xterm/xterm", () => ({
     input() {}
     paste() {}
     onData(f: (d: string) => void) { this.state.data = f; }
-    onResize() {}
+    onResize(f: (s: { cols: number; rows: number }) => void) { this.state.resize = f; }
     get _core() {
       return { coreService: this.state.coreService };
     }
@@ -122,6 +126,8 @@ function fakeDaemon(seeds: Record<string, SideSeed>) {
   const requests: Request[] = [];
   const failOnce = new Map<string, string>();
   const listeners = new Set<(m: MachineTerminalMessage) => void>();
+  const inputWaiters: (() => void)[] = [];
+  let inputGated = false;
   const group = (side: string | undefined): Group => {
     const g = side ? groups.get(side) : undefined;
     if (!g) throw Object.assign(new Error(`unknown side ${side}`), { code: "unknown_side" });
@@ -166,8 +172,13 @@ function fakeDaemon(seeds: Record<string, SideSeed>) {
       if (i >= 0) g.terminals.splice(i, 1);
       return {};
     }
-    if (m.type === "machine.terminal.detach" || m.type === "machine.terminal.input" || m.type === "machine.terminal.resize") {
+    if (m.type === "machine.terminal.detach" || m.type === "machine.terminal.resize") {
       group(m.side);
+      return {};
+    }
+    if (m.type === "machine.terminal.input") {
+      group(m.side);
+      if (inputGated) await new Promise<void>((resolve) => inputWaiters.push(resolve));
       return {};
     }
     throw new Error(`unexpected request ${m.type}`);
@@ -186,6 +197,8 @@ function fakeDaemon(seeds: Record<string, SideSeed>) {
     emit: (m: MachineTerminalMessage) => {
       for (const listener of [...listeners]) listener(m);
     },
+    gateInput: (on: boolean) => void (inputGated = on),
+    releaseInput: () => void inputWaiters.shift()?.(),
     group,
   };
 }
@@ -325,6 +338,92 @@ it("re-entering the page replays scrollback without answering old terminal queri
   daemon.emit({ type: "machine.terminal.output", terminalId: "a-t1", data: "live" });
   await settle();
   expect(daemon.requests).toContainEqual(expect.objectContaining({ type: "machine.terminal.input", terminalId: "a-t1", data: cpr }));
+});
+
+it("uses the real connection status: while reconnecting it drops input/resize and attaches nothing; reconnect attaches and sends input once", { tags: ["regression"] }, async () => {
+  const daemon = fakeDaemon({ a: { home: "/home/alice", terminals: [{ id: "a-t1", title: "Terminal 1" }] } });
+  view = render(HomeTerminalPanel, { side: "a", client: daemon.client, active: true, status: "reconnecting" });
+  await settle();
+  expect(count(daemon, "machine.terminal.attach")).toBe(0);
+  const t = xterm.all[0]!;
+  t.data!("typed-offline");
+  t.resize?.({ cols: 100, rows: 30 });
+  await settle();
+  expect(count(daemon, "machine.terminal.input")).toBe(0);
+  expect(count(daemon, "machine.terminal.resize")).toBe(0);
+
+  view.props.status = "connected";
+  await settle();
+  expect(count(daemon, "machine.terminal.attach")).toBe(1);
+  expect(count(daemon, "machine.terminal.input")).toBe(0);
+  t.data!("online");
+  await settle();
+  expect(daemon.requests.filter((m) => m.type === "machine.terminal.input")).toEqual([expect.objectContaining({ side: "a", terminalId: "a-t1", data: "online" })]);
+});
+
+it("sends a multi-part HOME paste strictly in order, one request at a time, stopping on the first failure", { tags: ["regression"] }, async () => {
+  const daemon = fakeDaemon({ a: { home: "/home/alice", terminals: [{ id: "a-t1", title: "Terminal 1" }] } });
+  view = render(HomeTerminalPanel, { side: "a", client: daemon.client, active: true });
+  await settle();
+  const t = xterm.all[0]!;
+  const inputs = () => daemon.requests.filter((m) => m.type === "machine.terminal.input").map((m) => m.data ?? "");
+  const big = "a".repeat(Math.floor(MAX_TERMINAL_INPUT_BYTES / 3) - 1) + "😀" + "é".repeat(70_000);
+  daemon.gateInput(true);
+  t.data!(big);
+  await settle();
+  expect(inputs()).toHaveLength(1);
+  for (let i = 0; i < 10; i++) {
+    daemon.releaseInput();
+    await settle();
+  }
+  expect(inputs().length).toBeGreaterThan(1);
+  expect(inputs().join("")).toBe(big);
+  for (const p of inputs()) expect(new TextEncoder().encode(p).length).toBeLessThanOrEqual(MAX_TERMINAL_INPUT_BYTES);
+
+  // The first failing part stops the rest of the batch.
+  daemon.gateInput(false);
+  daemon.failNext("machine.terminal.input", "input_backlog");
+  const before = inputs().length;
+  t.data!(big);
+  await settle();
+  expect(inputs().length).toBe(before + 1);
+});
+
+it("throttles HOME Terminal resize to the last size in a 50 ms window", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const daemon = fakeDaemon({ a: { home: "/home/alice", terminals: [{ id: "a-t1", title: "Terminal 1" }] } });
+    view = render(HomeTerminalPanel, { side: "a", client: daemon.client, active: true });
+    // Under fake timers dialogs-test-utils' settle() would wait on a faked setTimeout; flush microtasks with advanceTimersByTimeAsync(0).
+    await vi.advanceTimersByTimeAsync(0);
+    // Drain the attach size's own window.
+    await vi.advanceTimersByTimeAsync(50);
+    const before = count(daemon, "machine.terminal.resize");
+    const t = xterm.all[0]!;
+    t.resize?.({ cols: 100, rows: 30 });
+    t.resize?.({ cols: 110, rows: 32 });
+    t.resize?.({ cols: 120, rows: 34 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(count(daemon, "machine.terminal.resize")).toBe(before);
+    await vi.advanceTimersByTimeAsync(50);
+    const resizes = daemon.requests.filter((m) => m.type === "machine.terminal.resize");
+    expect(resizes).toHaveLength(before + 1);
+    expect(resizes.at(-1)).toEqual(expect.objectContaining({ side: "a", terminalId: "a-t1", cols: 120, rows: 34 }));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("delivers each machine.terminal.output to the terminal exactly once even when the legacy bus also fans it out", { tags: ["regression"] }, async () => {
+  const daemon = fakeDaemon({ a: { home: "/home/alice", terminals: [{ id: "a-t1", title: "Terminal 1" }] } });
+  view = render(HomeTerminalPanel, { side: "a", client: daemon.client, active: true });
+  await settle();
+  const frame = { type: "machine.terminal.output", terminalId: "a-t1", data: "hello" } as const;
+  daemon.emit(frame);
+  // A distinct object on the legacy bus path must not reach the same callback a second time.
+  dispatchMachineTerminal({ ...frame });
+  await settle();
+  expect(xterm.all[0]!.writes.filter((w) => w === "hello")).toEqual(["hello"]);
 });
 
 it("explicitly closing a shell in the page calls machine.terminal.close and does not detach that shell", async () => {

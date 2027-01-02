@@ -8,7 +8,6 @@
   import SearchIcon from "@lucide/svelte/icons/search";
   import { LOCAL_SIDE, type GitCommit, type GitLogResult } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
-  import { EMPTY_VIEW } from "@web/app-shell.ts";
   import { RESIZE_STEP } from "@web/app-layout.ts";
   import { emptyGraph, layoutPage, type GraphRow, type GraphState } from "@web/git-graph.ts";
   import { ALL, HEAD, INPUT, short } from "@web/git-graph-panel-model.ts";
@@ -513,7 +512,6 @@
         {#key sessionId ?? "new"}
           <ChangesPanel
             {client}
-            view={EMPTY_VIEW}
             {cwd}
             {sessionId}
             hidden={hidden || selection.kind !== "changes"}

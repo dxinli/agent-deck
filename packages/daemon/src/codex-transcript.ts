@@ -24,7 +24,7 @@ import {
 import type { CliTranscriptMedia, CliTranscriptReader, CliTranscriptRef } from "./cli/adapter.ts";
 import { codexImageBases, parseCodexImageDataUrl, readCodexImageData, validateCodexImage } from "./codex-images.ts";
 import { isCompressedRollout, readRolloutPrefix, streamRolloutJsonl } from "./codex-jsonl.ts";
-import { FILE_STOP, fingerprintAt, streamJsonl, type StreamStats } from "./tui-hooks/transcript-stream.ts";
+import { FILE_STOP, fingerprintAt, STREAM_MAX_LINE_BYTES, streamJsonl, type StreamStats } from "./tui-hooks/transcript-stream.ts";
 import { decodeNewerCursor, encodeNewerCursor, ForwardParts, IndexedSink, PartWindow, TargetParts, windowForward, windowPage, type Sink } from "./transcript-parts.ts";
 import { PromptIndex } from "./prompt-index.ts";
 import { compactMedia, dataUrlOf, trimPage } from "./transcript-media.ts";
@@ -77,7 +77,8 @@ export function contentText(content: unknown): string {
 /** How prompt/tool images are represented while converting: compact markers for cached pages, full data for media(). */
 type ImageEnv = { bases: string[]; full: boolean };
 
-const imageFromData = (data: { mime: string; base64: string; bytes: number }, env: ImageEnv): string => {
+const imageFromData = (data: { mime: string; base64: string; bytes: number; omitted?: boolean }, env: ImageEnv): string => {
+  if (data.omitted) return env.full ? "" : omittedImage(data.mime, data.bytes);
   const url = `data:${data.mime};base64,${data.base64}`;
   if (!env.full && url.length > TUI_TRANSCRIPT_IMAGE_INLINE_MAX) return omittedImage(data.mime, data.bytes);
   return url;
@@ -118,8 +119,8 @@ const contentParts = (content: unknown, env: ImageEnv): { text: string; images: 
   images: contentImages(content, env),
 });
 
-const imageBlockOf = (data: { mime: string; base64: string; bytes: number }, env: ImageEnv) =>
-  !env.full && data.base64.length > MEDIA_INLINE_MAX
+const imageBlockOf = (data: { mime: string; base64: string; bytes: number; omitted?: boolean }, env: ImageEnv) =>
+  !env.full && (data.omitted || data.base64.length > MEDIA_INLINE_MAX)
     ? { type: "image", source: { type: "omitted", media_type: data.mime, bytes: data.bytes } }
     : { type: "image", source: { type: "base64", media_type: data.mime, data: data.base64 } };
 
@@ -239,7 +240,16 @@ const ENDED = new Set(["done", "error", "denied", "stopped"]);
 
 type ChildRef = { id: string; parentId: string };
 
-type CallState = { tool: string; input: unknown; status: string; structured: boolean; exitCode?: number };
+type CallState = { tool: string; input?: unknown; status: string; structured: boolean; exitCode?: number; done?: boolean };
+/** Bounds for the incremental dedupe/pairing state converters keep across appends (a long transcript must not retain every
+ *  historical tool input or id forever; the recorded fixtures stay far below these windows). */
+const DEDUPE_IDS_MAX = 4096;
+const COMPLETED_CALLS_MAX = 2048;
+
+function addBounded(set: Set<string>, id: string, max: number): void {
+  set.add(id);
+  while (set.size > max) set.delete(set.values().next().value!);
+}
 
 /** Converts one rollout's rows into parts, in file order, with Codex-specific filtering and dedupe. */
 class CodexConverter {
@@ -249,6 +259,7 @@ class CodexConverter {
   private lastUser: { text: string; ordinal: number } | undefined;
   private readonly assistantIds = new Set<string>();
   private readonly calls = new Map<string, CallState>();
+  private readonly completedOrder: string[] = [];
   private readonly subagentCalls = new Set<string>();
   private compactedEmitted = false;
   private contextWindow: number | undefined;
@@ -266,6 +277,20 @@ class CodexConverter {
   private emit(part: Part) {
     const next = this.env.full ? part : compactMedia(part);
     this.sink.add(this.parentId ? { ...next, parentId: this.parentId } : next);
+  }
+
+  /** Marks a paired conversion complete: drops the full `input` reference and keeps only a bounded dedupe record. */
+  private markCompleted(callId: string, state: CallState) {
+    const first = this.calls.get(callId)?.done !== true;
+    const next: CallState = { ...state, done: true };
+    delete next.input;
+    this.calls.set(callId, next);
+    if (!first) return;
+    this.completedOrder.push(callId);
+    while (this.completedOrder.length > COMPLETED_CALLS_MAX) {
+      const old = this.completedOrder.shift()!;
+      if (this.calls.get(old)?.done) this.calls.delete(old);
+    }
   }
 
   /** The newest context-window usage a `token_count` / `token_usage_record` reported (never from a child rollout). */
@@ -346,7 +371,7 @@ class CodexConverter {
           if (!text) return;
           const id = str(payload.id) ?? `assistant:${ordinal}`;
           if (this.assistantIds.has(id)) return;
-          this.assistantIds.add(id);
+          addBounded(this.assistantIds, id, DEDUPE_IDS_MAX);
           this.emit({ type: "assistant_text", id, text, streaming: false });
         }
         // developer/system/harness messages are never shown.
@@ -383,7 +408,7 @@ class CodexConverter {
             if (!text) return;
             const id = str(item.id) ?? `assistant:${ordinal}`;
             if (this.assistantIds.has(id)) return;
-            this.assistantIds.add(id);
+            addBounded(this.assistantIds, id, DEDUPE_IDS_MAX);
             this.emit({ type: "assistant_text", id, text, streaming: false });
             return;
           }
@@ -396,9 +421,10 @@ class CodexConverter {
             const rawPath = str(item.path);
             const filePath = rawPath?.startsWith("file://") ? safeDecode(rawPath.slice("file://".length)) : rawPath;
             if (!filePath) return;
-            const state: CallState = { tool: "Read", input: { file_path: filePath }, status: "done", structured: false };
-            this.calls.set(callId, state);
-            this.emit({ type: "tool_call", id: callId, toolUseId: callId, tool: "Read", input: state.input, status: "done" });
+            const input = { file_path: filePath };
+            const state: CallState = { tool: "Read", input, status: "done", structured: false };
+            this.emit({ type: "tool_call", id: callId, toolUseId: callId, tool: "Read", input, status: "done" });
+            this.markCompleted(callId, state);
             return;
           }
           case "ContextCompaction":
@@ -488,8 +514,7 @@ class CodexConverter {
         input = {};
       }
     }
-    const next: CallState = { tool: tool ?? "tool", input, status, structured: true, ...(exitCode !== undefined && { exitCode }) };
-    this.calls.set(callId, next);
+    const next: CallState = { tool: tool ?? "tool", status, structured: true, ...(exitCode !== undefined && { exitCode }) };
     this.emit({
       type: "tool_call",
       id: callId,
@@ -501,6 +526,7 @@ class CodexConverter {
     });
     const output = str(item.aggregated_output) ?? "";
     this.emit({ type: "tool_result", id: `${callId}:result`, toolUseId: callId, output, isError: !ok });
+    this.markCompleted(callId, next);
   }
 
   private onFunctionCallOutput(payload: Record<string, any>) {
@@ -524,10 +550,12 @@ class CodexConverter {
       typeof output === "string" &&
       ((exitCode !== undefined && exitCode !== 0) || /^unsupported call:/m.test(textOutput) || /^Error:/m.test(textOutput));
     const status = isError ? "error" : "done";
-    const next: CallState = { tool: call?.tool ?? "tool", input: call?.input ?? {}, status, structured: false, ...(exitCode !== undefined && { exitCode }) };
-    this.calls.set(callId, next);
-    this.emit({ type: "tool_call", id: callId, toolUseId: callId, tool: next.tool, input: next.input, status, ...(exitCode !== undefined && { exitCode }) });
+    const tool = call?.tool ?? "tool";
+    const input = call?.input ?? {};
+    const next: CallState = { tool, status, structured: false, ...(exitCode !== undefined && { exitCode }) };
+    this.emit({ type: "tool_call", id: callId, toolUseId: callId, tool, input, status, ...(exitCode !== undefined && { exitCode }) });
     this.emit({ type: "tool_result", id: `${callId}:result`, toolUseId: callId, output, isError });
+    this.markCompleted(callId, next);
   }
 
   private onCollab(payload: Record<string, any>, item: Record<string, any>, ordinal: number) {
@@ -539,8 +567,7 @@ class CodexConverter {
     const startedAt = num(payload.started_at_ms) ?? timestampMs(item.started_at) ?? timestampMs(payload.timestamp) ?? 0;
     const completedAt = num(payload.completed_at_ms);
     const endedAt = ENDED.has(status) ? (completedAt ?? timestampMs(payload.timestamp)) : undefined;
-    this.subagentCalls.add(callId);
-    if (call) call.structured = true;
+    addBounded(this.subagentCalls, callId, DEDUPE_IDS_MAX);
     this.emit({
       type: "subagent",
       id: callId,
@@ -550,6 +577,7 @@ class CodexConverter {
       startedAt,
       ...(endedAt !== undefined && { endedAt }),
     });
+    if (call) this.markCompleted(callId, { ...call, structured: true, status, ...(call.exitCode !== undefined && { exitCode: call.exitCode }) });
     const ids: string[] = [];
     if (Array.isArray(item.receiver_thread_ids)) for (const id of item.receiver_thread_ids) if (typeof id === "string" && id) ids.push(id);
     if (Array.isArray(item.receiver_agents))
@@ -607,10 +635,14 @@ export function firstUserMessage(file: string): string | undefined {
 export type CodexTranscriptReaderOptions = {
   /** `$CODEX_HOME/session_index.jsonl` titles, fresh per call (rename updates the index). */
   indexTitles: () => Map<string, string>;
+  /** Fingerprint of `session_index.jsonl` (`size:mtimeMs`) so title checks can skip unchanged polls. */
+  indexTitleStamp?: () => string;
   /** Locate any rollout file by conversation id (child rollouts included) for subagent runs. */
   findRolloutFile: (id: string) => string | undefined;
   /** Where Codex's clipboard images live (default: the system temp folder; tests pass a fake folder). */
   imageBases?: string[];
+  /** Override the per-entry retained-parts hard byte cap (default 16 MiB). */
+  windowHardMaxBytes?: number;
 };
 
 /** The read-only Codex rollout reader: a stamp-keyed cache, paged by part id, title from session_index then prompt. */
@@ -619,6 +651,7 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
   const locks = new Map<string, Promise<void>>();
   const CACHE_MAX = 16;
   const imageBases = codexImageBases(opts.imageBases);
+  const newPartWindow = () => new PartWindow(undefined, undefined, undefined, opts.windowHardMaxBytes);
 
   const touch = (file: string, entry: Entry) => {
     cache.delete(file);
@@ -631,7 +664,7 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
     for (const ref of refs) {
       const key = `${ref.parentId}:${ref.id}`;
       if (visited.has(key)) continue;
-      visited.add(key);
+      addBounded(visited, key, DEDUPE_IDS_MAX);
       const file = opts.findRolloutFile(ref.id);
       const stamp = file ? fileStamp(file) : undefined;
       watch.push({ id: ref.id, parentId: ref.parentId, file, stamp });
@@ -664,12 +697,12 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
   };
 
   const emptyEntry = (): Entry => {
-    const sink = new IndexedSink(new PartWindow(), new PromptIndex());
+    const sink = new IndexedSink(newPartWindow(), new PromptIndex());
     return { stamp: "", window: sink.window, prompts: sink.prompts, sink, promptTitle: undefined, children: [] };
   };
 
   const buildEntry = async (ref: CliTranscriptRef, stamp: string): Promise<Entry> => {
-    const sink = new IndexedSink(new PartWindow(), new PromptIndex());
+    const sink = new IndexedSink(newPartWindow(), new PromptIndex());
     const converter = new CodexConverter(sink, undefined, imageBases);
     let stats: StreamStats;
     try {
@@ -684,6 +717,7 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
     const visited = new Set<string>();
     const children: ChildWatch[] = [];
     if (converter.children.length) await loadChildren(converter.children, sink, children, visited, 0);
+    converter.children.length = 0;
     let linear: LinearState | undefined;
     // Compressed rollouts cannot be appended by byte offset: a stamp change rebuilds them from scratch under the bounds.
     if (!stats.trailingRow && !isCompressedRollout(ref.file)) {
@@ -733,7 +767,7 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
           entry.sink.at?.(start);
           state.converter.add(row);
         },
-        { fh, stat: st },
+        { fh, stat: st, maxLineBytes: STREAM_MAX_LINE_BYTES },
       );
       if (stats.stopped) return false;
       if (stats.trailingRow) {
@@ -747,6 +781,7 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
       state.offset = stats.committed;
       state.fingerprint = stats.committed > 0 ? await fingerprintAt(fh, stats.committed) : Buffer.alloc(0);
       if (state.converter.children.length) await loadChildren(state.converter.children, entry.sink, entry.children, state.visited, 0);
+      state.converter.children.length = 0;
       entry.promptTitle = state.converter.promptTitle;
       if (state.converter.contextUsage) entry.contextUsage = state.converter.contextUsage;
       entry.stamp = stampOf(st);
@@ -935,9 +970,13 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
       };
       const converter = new CodexConverter(sink, undefined, imageBases, true);
       try {
-        await streamRolloutJsonl(file, ({ row }) => {
-          converter.add(row);
-        });
+        await streamRolloutJsonl(
+          file,
+          ({ row }) => {
+            converter.add(row);
+          },
+          { maxLineBytes: Number.POSITIVE_INFINITY },
+        );
         converter.finish();
       } catch {
         continue;
@@ -981,6 +1020,7 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
     prompts: async (ref, known) => (await load(ref)).prompts.delta(known, { transcriptId: ref.id }),
     context: async (ref) => (await load(ref)).contextUsage,
     media,
+    ...(opts.indexTitleStamp && { titleStamp: () => opts.indexTitleStamp!() }),
     title: async (ref) => {
       const index = opts.indexTitles().get(ref.id)?.trim();
       if (index) return index;

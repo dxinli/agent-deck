@@ -26,6 +26,94 @@ export type RequestError = Error & { code?: string; size?: number };
 
 export type ConnectionStatus = "connected" | "reconnecting" | "offline" | "unauthorized";
 
+export type RequestOptions = {
+  /** Reject with "timed out" after this long (waiting for a connection included). Explicit values win over key read defaults. */
+  timeoutMs?: number;
+  /** Called right after the request is written to the socket. */
+  onSent?: () => void;
+  /** Shares one in-flight Promise between callers with the same key; cleared once the request settles. */
+  dedupeKey?: string;
+  /** Local cancellation only (no protocol cancel frame): rejects with AbortError and ignores a late reply. */
+  signal?: AbortSignal;
+  /** Audited idempotent writes only: wait for the next open connection and replay after a reconnect. */
+  queueOffline?: boolean;
+};
+
+/** Key interactive reads get a bounded default timeout so panels never spin forever (ADR-0053 §31). */
+const DEFAULT_READ_TIMEOUT_MS = 15_000;
+const READ_TIMEOUT_TYPES: ReadonlySet<string> = new Set([
+  "session.list",
+  "session.ids",
+  "side.list",
+  "settings.get",
+  "databases.list",
+  "databases.connection",
+  "media.read",
+  "preview.read",
+  "fs.list",
+  "fs.read",
+  "fs.readChunk",
+  "fs.walk",
+  "fs.media",
+  "fs.htmlPreview",
+  "fs.watch",
+  "fs.search",
+  "fs.grep",
+  "history.list",
+  "history.read",
+  "spec.list",
+  "spec.read",
+  "tickets.list",
+  "tickets.read",
+  "artifact.list",
+  "work.list",
+  "git.status",
+  "git.refs",
+  "git.repos",
+  "git.log",
+  "git.commit",
+  "git.fileAt",
+  "git.blame",
+  "git.diff",
+  "git.rollbackPreview",
+  "git.commitMenu",
+  "git.operation",
+  "git.stashList",
+  "git.branch",
+  "git.tagSigning",
+  "git.tag",
+  "git.tagRemote",
+  "worktree.status",
+  "worktree.cached",
+  "worktree.branches",
+  "machine.info",
+  "machine.list",
+  "machine.read",
+  "machine.walk",
+  "machine.readChunk",
+  "machine.search",
+  "machine.grep",
+  "machine.terminal.list",
+  "machine.terminal.attach",
+  "terminal.list",
+  "terminal.attach",
+  "tui.attach",
+  "tui.transcript",
+  "tui.transcriptPrompts",
+  "tui.context",
+  "tui.image",
+  "tui.transcriptMedia",
+  "mcp.list",
+  "skills.list",
+  "plugins.list",
+  "marketplace.list",
+  "addons.list",
+]);
+const defaultTimeoutFor = (type: string): number | undefined => (READ_TIMEOUT_TYPES.has(type) ? DEFAULT_READ_TIMEOUT_MS : undefined);
+const abortError = () => Object.assign(new Error("aborted"), { name: "AbortError" });
+/** Bounded memory of locally cancelled/timed-out reqIds whose late replies must be ignored silently. */
+const MAX_IGNORED_REPLIES = 512;
+
 /** Failed attempts in a row after which the header shows offline; retries continue at the capped delay. */
 const OFFLINE_AFTER = 5;
 
@@ -36,6 +124,8 @@ const PROBE_TIMEOUT_MS = 1_000;
 const DRAIN_BUDGET_MS = 8;
 /** How long after the socket opened to wait for `daemon_hello` before onOpen runs without it. */
 const HELLO_WAIT_MS = 1_000;
+/** File-change notifications burst when a tool touches many files; one coalesced dispatch per window is enough. */
+const FS_CHANGED_WINDOW_MS = 100;
 export type DaemonHello = Extract<ServerMessage, { type: "daemon_hello" }> extends infer H ? Omit<H & object, "type"> : never;
 
 export const backoffMs = (attempt: number) => Math.min(10_000, 500 * 2 ** attempt);
@@ -73,10 +163,15 @@ export function connect(opts: {
   /** Test seams of the batched apply: the clock of the 8 ms drain budget, and the stall log the counters go to. */
   now?: () => number;
   stall?: Pick<typeof stallLog, "message" | "lag30">;
+  /** Test seam: the `fs.changed` frame coalescing window (default 100 ms). */
+  fsChangedWindowMs?: number;
 }) {
   const url = opts.url ?? `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
   const fsListeners = new Set<(m: FsChanged) => void>();
+  /** Listeners registered without a terminal (global: exit/any-terminal callers). */
   const terminalListeners = new Set<(m: TerminalMessage) => void>();
+  /** Listeners indexed by their terminal (registered with `onTerminal(l, terminalId)`); empty sets are deleted. */
+  const terminalListenersByTerminal = new Map<string, Set<(m: TerminalMessage) => void>>();
   const tuiListeners = new Set<(m: TuiMessage) => void>();
   const workflowRunsListeners = new Set<(m: WorkflowRunsMessage) => void>();
   const machineTerminalListeners = new Set<(m: MachineTerminalMessage) => void>();
@@ -86,6 +181,15 @@ export function connect(opts: {
   if (opts.onMachineTerminal) machineTerminalListeners.add(opts.onMachineTerminal);
   const streams = new Map<string, (m: StreamMessage) => void>();
   const pending = new Map<string, { resolve: (r: unknown) => void; reject: (e: Error) => void }>();
+  const dedupe = new Map<string, Promise<unknown>>();
+  const ignoredReplies = new Set<string>();
+  const rememberIgnored = (reqId: string) => {
+    ignoredReplies.add(reqId);
+    if (ignoredReplies.size > MAX_IGNORED_REPLIES) {
+      const oldest = ignoredReplies.values().next().value;
+      if (oldest !== undefined) ignoredReplies.delete(oldest);
+    }
+  };
   let ws: WebSocket | undefined;
   let isOpen = false;
   let closed = false;
@@ -110,6 +214,21 @@ export function connect(opts: {
     console.warn("agent-deck: socket down:", lastDrop);
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** `fs.changed` frames waiting for the end of the current 100 ms window, deduped by source Side + path. */
+  const pendingFsChanged = new Map<string, FsChanged>();
+  let fsChangedTimer: ReturnType<typeof setTimeout> | undefined;
+  const flushFsChanged = () => {
+    fsChangedTimer = undefined;
+    if (pendingFsChanged.size === 0) return;
+    const batch = [...pendingFsChanged.values()];
+    pendingFsChanged.clear();
+    for (const m of batch) for (const l of fsListeners) guard("fs.changed handler", () => l(m));
+  };
+  const queueFsChanged = (m: FsChanged) => {
+    if (fsListeners.size === 0) return;
+    pendingFsChanged.set(`${m.side ?? ""}\u0000${m.path}`, m);
+    if (fsChangedTimer === undefined) fsChangedTimer = setTimeout(flushFsChanged, opts.fsChangedWindowMs ?? FS_CHANGED_WINDOW_MS);
+  };
   /** Fires onOpen for the current socket (once); undefined when the socket is down. */
   let announce: ((hello?: DaemonHello) => void) | undefined;
   let helloTimer: ReturnType<typeof setTimeout> | undefined;
@@ -133,6 +252,7 @@ export function connect(opts: {
     announce = undefined;
     if (isOpen) ready = new Promise<void>((r) => (markOpen = r));
     isOpen = false;
+    ignoredReplies.clear();
     for (const p of pending.values()) p.reject(new Error("disconnected"));
     pending.clear();
   }
@@ -164,8 +284,13 @@ export function connect(opts: {
   /** Applies one message that is not an event. True when it settled a request (its continuation must run before later messages). */
   function dispatch(m: ServerMessage): boolean {
     if (m.type === "daemon_hello") return announce?.({ daemonId: m.daemonId, logEpoch: m.logEpoch }), false;
-    if (m.type === "fs.changed") return fsListeners.forEach((l) => l(m)), false;
-    if (m.type === "terminal.output" || m.type === "terminal.exit" || m.type === "terminal.geometry") return terminalListeners.forEach((l) => l(m)), false;
+    if (m.type === "fs.changed") return queueFsChanged(m), false;
+    if (m.type === "terminal.output" || m.type === "terminal.exit" || m.type === "terminal.geometry") {
+      for (const l of [...terminalListeners]) l(m);
+      const indexed = terminalListenersByTerminal.get(m.terminalId);
+      if (indexed) for (const l of [...indexed]) l(m);
+      return false;
+    }
     if (m.type === "tui.state" || m.type === "permission" || m.type === "permission.resolved" || m.type === "transcript.changed") return tuiListeners.forEach((l) => l(m)), false;
     if (m.type === "workflow.runs") return workflowRunsListeners.forEach((l) => l(m)), false;
     if (m.type === "machine.terminal.output" || m.type === "machine.terminal.exit" || m.type === "machine.terminal.geometry") return machineTerminalListeners.forEach((l) => l(m)), false;
@@ -179,7 +304,10 @@ export function connect(opts: {
     // tui.attach.result is the reply of tui.attach in its own message shape (ticket #4 wire surface).
     if (m.type === "tui.attach.result") {
       const p = pending.get(m.reqId);
-      if (!p) return sockDown || console.error("daemon error", m), false;
+      if (!p) {
+        if (ignoredReplies.delete(m.reqId)) return false;
+        return sockDown || console.error("daemon error", m), false;
+      }
       pending.delete(m.reqId);
       p.resolve({ sessionId: m.sessionId, terminalId: m.terminalId, scrollback: m.scrollback, cols: m.cols, rows: m.rows });
       return true;
@@ -187,8 +315,11 @@ export function connect(opts: {
     // Only a reply or an error settles a request; an event this build does not know is ignored.
     if (m.type !== "reply" && m.type !== "error") return false;
     const p = m.reqId ? pending.get(m.reqId) : undefined;
-    // A reply that arrives after its socket went down: markDown already rejected the request.
-    if (!p) return sockDown || console.error("daemon error", m), false;
+    // A reply that arrives after its socket went down or after a local timeout/abort is ignored.
+    if (!p) {
+      if (m.reqId && ignoredReplies.delete(m.reqId)) return false;
+      return sockDown || console.error("daemon error", m), false;
+    }
     pending.delete(m.reqId!);
     m.type === "reply" ? p.resolve(m.result) : p.reject(Object.assign(new Error(m.message), { code: m.code, size: m.size }));
     return true;
@@ -273,6 +404,8 @@ export function connect(opts: {
       if (down || !current()) return;
       down = true;
       sockDown = true;
+      // The socket is dead now: flip the UI synchronously before any async token probe can delay it.
+      if (!closed) opts.onStatus?.("reconnecting");
       const wasOpen = isOpen;
       if (wasOpen && !closed) noteDrop(`${ev.type}${ev.code ? ` code ${ev.code}` : ""} after ${Math.round((Date.now() - openedAt) / 1000)}s open`);
       markDown();
@@ -287,10 +420,9 @@ export function connect(opts: {
       if (wokeWhileDialing) {
         wokeWhileDialing = false;
         failures = 0;
-        opts.onStatus?.("reconnecting");
         return dial();
       }
-      opts.onStatus?.(failures >= OFFLINE_AFTER ? "offline" : "reconnecting");
+      if (failures >= OFFLINE_AFTER) opts.onStatus?.("offline");
       timer = setTimeout(dial, backoffMs(failures++));
     };
     sock.addEventListener("error", onDown);
@@ -331,26 +463,101 @@ export function connect(opts: {
   }
   const stopWakeEvents = (opts.wakeEvents ?? browserWakeEvents)((force) => wake(force), () => (hiddenAt = Date.now()));
 
-  async function send<T>(msg: Request, reqId: string, expired = () => false, onSent?: () => void): Promise<T> {
-    await ready;
-    if (expired()) throw new Error("timed out");
-    if (ws?.readyState !== WebSocket.OPEN) throw new Error("disconnected");
+  /** A stream request on the current open socket: disconnected rejects at once, without waiting for a reconnect. */
+  async function send<T>(msg: Request, reqId: string): Promise<T> {
+    if (closed || !isOpen || ws?.readyState !== WebSocket.OPEN) throw new Error("disconnected");
     ws.send(JSON.stringify({ ...msg, reqId }));
-    onSent?.();
     return new Promise<T>((resolve, reject) => pending.set(reqId, { resolve: resolve as (r: unknown) => void, reject }));
   }
 
   let lastReqId = 0;
-  /** Waits for a connection; rejects if it drops before the reply, or with "timed out" after `timeoutMs` (waiting for the connection included). `onSent`: called right after the request is written to the socket. */
-  function request<T>(msg: Request, { timeoutMs, onSent }: { timeoutMs?: number; onSent?: () => void } = {}): Promise<T> {
+  /** Sends on the open socket (rejecting immediately with "disconnected" when it is not open); only explicit `queueOffline` waits for the next open socket and replays there. */
+  function request<T>(msg: Request, options: RequestOptions = {}): Promise<T> {
+    const { timeoutMs: explicitTimeoutMs, onSent, dedupeKey, signal, queueOffline } = options;
+    if (dedupeKey !== undefined) {
+      const existing = dedupe.get(dedupeKey);
+      if (existing) return existing as Promise<T>;
+    }
+    const p = startRequest<T>(msg, explicitTimeoutMs, onSent, signal, queueOffline);
+    if (dedupeKey !== undefined) {
+      dedupe.set(dedupeKey, p);
+      const clear = () => {
+        if (dedupe.get(dedupeKey) === p) dedupe.delete(dedupeKey);
+      };
+      p.then(clear, clear);
+    }
+    return p;
+  }
+
+  function startRequest<T>(msg: Request, explicitTimeoutMs: number | undefined, onSent: (() => void) | undefined, signal: AbortSignal | undefined, queueOffline: boolean | undefined): Promise<T> {
+    if (signal?.aborted) return Promise.reject(abortError());
+    const timeoutMs = explicitTimeoutMs !== undefined ? explicitTimeoutMs : defaultTimeoutFor(msg.type);
     // A counter, not crypto.randomUUID(): that needs a secure context, and --lan serves plain http://<LAN IP>.
     const reqId = String(++lastReqId);
-    if (!timeoutMs) return send<T>(msg, reqId, undefined, onSent);
-    let t: ReturnType<typeof setTimeout>;
-    let expired = false;
-    const timeout = new Promise<never>((_, reject) => (t = setTimeout(() => (expired = true, pending.delete(reqId), reject(new Error("timed out"))), timeoutMs)));
-    // A request that timed out waiting for the connection is not sent on reconnect.
-    return Promise.race([send<T>(msg, reqId, () => expired, onSent), timeout]).finally(() => clearTimeout(t));
+    return new Promise<T>((resolve, reject) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let onAbort: (() => void) | undefined;
+      const cleanup = () => {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        if (signal && onAbort) {
+          signal.removeEventListener("abort", onAbort);
+          onAbort = undefined;
+        }
+      };
+      const succeed = (r: unknown) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(r as T);
+      };
+      const fail = (e: Error) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(e);
+      };
+      if (signal) {
+        onAbort = () => {
+          const wasPending = pending.delete(reqId);
+          if (wasPending) rememberIgnored(reqId);
+          fail(abortError());
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+      let expired = false;
+      if (timeoutMs !== undefined && timeoutMs > 0) {
+        timer = setTimeout(() => {
+          if (settled) return;
+          expired = true;
+          const wasPending = pending.delete(reqId);
+          if (wasPending) rememberIgnored(reqId);
+          fail(new Error("timed out"));
+        }, timeoutMs);
+      }
+      const trySend = () => {
+        if (settled) return;
+        if (expired) return fail(new Error("timed out"));
+        if (closed) return fail(new Error("disconnected"));
+        if (!isOpen || ws?.readyState !== WebSocket.OPEN) {
+          if (!queueOffline) return fail(new Error("disconnected"));
+          void ready.then(trySend);
+          return;
+        }
+        pending.set(reqId, { resolve: succeed, reject: (e) => fail(e) });
+        try {
+          ws.send(JSON.stringify({ ...msg, reqId }));
+          onSent?.();
+        } catch (e) {
+          pending.delete(reqId);
+          return fail(e instanceof Error ? e : new Error(String(e)));
+        }
+      };
+      trySend();
+    });
   }
 
   function stream<T, M extends StreamMessage = StreamMessage>(msg: Request, onMessage: (m: M) => void) {
@@ -376,10 +583,22 @@ export function connect(opts: {
       fsListeners.add(l);
       return () => void fsListeners.delete(l);
     },
-    /** Listens for output and exits of the terminals this connection attached; returns the unsubscribe. */
-    onTerminal(l: (m: TerminalMessage) => void) {
-      terminalListeners.add(l);
-      return () => void terminalListeners.delete(l);
+    /** Listens for output and exits of the terminals this connection attached; returns the unsubscribe. With `terminalId`
+     *  the listener only receives that terminal's frames (kept in a per-terminal index; the last unsubscribe deletes the key). */
+    onTerminal(l: (m: TerminalMessage) => void, terminalId?: string) {
+      if (terminalId === undefined) {
+        terminalListeners.add(l);
+        return () => void terminalListeners.delete(l);
+      }
+      let set = terminalListenersByTerminal.get(terminalId);
+      if (!set) terminalListenersByTerminal.set(terminalId, (set = new Set()));
+      set.add(l);
+      return () => {
+        const current = terminalListenersByTerminal.get(terminalId);
+        if (!current) return;
+        current.delete(l);
+        if (current.size === 0) terminalListenersByTerminal.delete(terminalId);
+      };
     },
     /** Listens for the TUI Session broadcasts (tui.state, permission, permission.resolved, transcript.changed); returns the unsubscribe. */
     onTui(l: (m: TuiMessage) => void) {
@@ -399,6 +618,15 @@ export function connect(opts: {
     close() {
       closed = true;
       clearTimeout(timer);
+      clearTimeout(fsChangedTimer);
+      fsChangedTimer = undefined;
+      pendingFsChanged.clear();
+      ignoredReplies.clear();
+      dedupe.clear();
+      for (const p of pending.values()) p.reject(new Error("disconnected"));
+      pending.clear();
+      // Wake requests waiting on `ready` so they reject instead of hanging after close.
+      markOpen();
       stopWakeEvents();
       channel?.port1.close();
       ws?.close();

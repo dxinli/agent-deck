@@ -3,6 +3,7 @@ import { appendFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { omittedImage, type Part } from "@agent-deck/protocol";
 import { createPiTranscriptReader, parsePiListModels, piFileStamp, piTitleFromText, readPiMeta, readPiModelWindows } from "../src/pi-transcript.ts";
 
 const dirs: string[] = [];
@@ -196,6 +197,46 @@ describe("Pi transcript reader", () => {
     expect(readFileSync(file).equals(original)).toBe(true);
   });
 
+  it("falls back to a streaming scan for an early anchor after the prompt index cap evicts it", async () => {
+    const lines = [entry({ type: "session", version: 3, id: "sess-1", timestamp: "2026-12-22T00:00:00.000Z", cwd: "/work/app" })];
+    let parent: string | null = null;
+    for (let i = 0; i < 5100; i++) {
+      lines.push(entry({ type: "message", id: `u${i}`, parentId: parent, message: { role: "user", content: `question ${i}`, timestamp: i } }));
+      parent = `u${i}`;
+    }
+    const file = tempFile(lines);
+    const ref = { file, id: "sess-1", cwd: "/work/app" };
+    const reader = createPiTranscriptReader();
+    const newest = await reader.page(ref, { limit: 5 });
+    expect(newest.parts.map((p) => p.id)).toEqual(["u5095", "u5096", "u5097", "u5098", "u5099"]);
+    const index = await reader.prompts!(ref);
+    expect(index.prompts).toHaveLength(5000);
+    expect(index.prompts!.some((p) => p.id === "u0")).toBe(false);
+    const first = await reader.page(ref, { anchor: "u0", limit: 4 });
+    expect(first.parts.map((p) => p.id)).toEqual(["u0", "u1", "u2", "u3"]);
+    expect(first.parts.map((p) => (p.type === "user_text" ? p.text : ""))).toEqual(["question 0", "question 1", "question 2", "question 3"]);
+    expect(first.older).toBeUndefined();
+    expect(first.newer).toBeTruthy();
+  });
+
+  it("salvages an over-limit 20 MiB base64 image line, keeping text and Parts and serving media", async () => {
+    const big = "A".repeat(20 * 1024 * 1024);
+    const file = tempFile([
+      entry({ type: "session", version: 3, id: "sess-1", timestamp: "2026-12-22T00:00:00.000Z", cwd: "/work/app" }),
+      entry({ type: "message", id: "u1", parentId: null, message: { role: "user", content: [{ type: "text", text: "huge look" }, { type: "image", data: big, mimeType: "image/png" }], timestamp: 1 } }),
+      entry({ type: "message", id: "a1", parentId: "u1", message: { role: "assistant", content: [{ type: "text", text: "ok" }], stopReason: "stop", timestamp: 2 } }),
+    ]);
+    const ref = { file, id: "sess-1", cwd: "/work/app" };
+    const reader = createPiTranscriptReader();
+    const page = await reader.page(ref);
+    expect(page.parts.map((p) => p.type)).toEqual(["user_text", "assistant_text"]);
+    const user = page.parts[0] as Extract<Part, { type: "user_text" }>;
+    expect(user).toMatchObject({ id: "u1", text: "huge look" });
+    expect(user.images).toEqual([omittedImage("image/png", Math.floor((big.length * 3) / 4))]);
+    expect(JSON.stringify(page).length).toBeLessThan(4096);
+    expect(await reader.media(ref, "u1", 0)).toEqual({ mime: "image/png", base64: big });
+  });
+
   it("prefers the session_info name as the title and reports metadata for the session list", async () => {
     const file = tempFile(sessionLines({ withName: true }));
     const meta = await readPiMeta(file);
@@ -339,6 +380,62 @@ describe("Pi transcript reader", () => {
     expect(forked.title).toBe("First prompt");
     const texts = forked.parts.filter((p) => p.type === "user_text" || p.type === "assistant_text").map((p) => (p as { text: string }).text);
     expect(texts).toEqual(["First prompt", "Working on it", "Fork prompt", "Fork answer"]);
+  });
+
+  it("keeps conversion output identical across incremental appends and branch switches after >5k rows window eviction", { tags: ["contract"] }, async () => {
+    const lines = [entry({ type: "session", version: 3, id: "sess-big", timestamp: "2026-12-22T00:00:00.000Z", cwd: "/work/app" })];
+    let parent: string | null = null;
+    for (let i = 0; i < 5200; i++) {
+      lines.push(entry({ type: "message", id: `m${i}`, parentId: parent, message: { role: "user", content: `prompt ${i}` } }));
+      parent = `m${i}`;
+    }
+    const file = tempFile(lines);
+    const ref = { file, id: "sess-big", cwd: "/work/app" };
+    const reader = createPiTranscriptReader();
+    const first = await reader.page(ref, { limit: 5 });
+    expect(first.parts.map((p) => p.id)).toEqual(["m5195", "m5196", "m5197", "m5198", "m5199"]);
+
+    // Append on the active branch after the linear parents/ids window has evicted early rows.
+    appendFileSync(
+      file,
+      [
+        entry({ type: "message", id: "m5200", parentId: "m5199", message: { role: "user", content: "prompt 5200" } }),
+        entry({ type: "message", id: "m5201", parentId: "m5200", message: { role: "user", content: "prompt 5201" } }),
+      ]
+        .map((l) => l + "\n")
+        .join(""),
+    );
+    const appended = await reader.page(ref, { limit: 5 });
+    expect(appended.parts.map((p) => p.id)).toEqual(["m5197", "m5198", "m5199", "m5200", "m5201"]);
+    const fresh = createPiTranscriptReader();
+    expect(appended.parts).toEqual((await fresh.page(ref, { limit: 5 })).parts);
+
+    // An anchor whose branch ids were evicted falls back to the full streaming scan with the same parts.
+    const anchored = await reader.page(ref, { anchor: "m1000", limit: 2 });
+    expect(anchored.parts.map((p) => p.id)).toEqual(["m1000", "m1001"]);
+
+    // A branch switch appended after eviction rebuilds and matches a fresh reader byte for byte.
+    appendFileSync(file, entry({ type: "message", id: "fork", parentId: "m5198", message: { role: "user", content: "fork prompt" } }) + "\n");
+    const forked = await reader.page(ref, { limit: 5 });
+    expect(forked.parts.map((p) => p.id)).toEqual(["m5195", "m5196", "m5197", "m5198", "fork"]);
+    expect(forked.parts).toEqual((await createPiTranscriptReader().page(ref, { limit: 5 })).parts);
+  });
+
+  it("converts the recorded session fixture to the same complete Part sequence", { tags: ["contract"] }, async () => {
+    const file = tempFile(sessionLines());
+    const reader = createPiTranscriptReader({ modelWindowOf: (_p, model) => (model === "mock-1" ? 100000 : undefined) });
+    const page = await reader.page({ file, id: "sess-1", cwd: "/work/app" });
+    expect(page.parts).toEqual([
+      {"type":"user_text","id":"u1","text":"First prompt","images":["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="]},
+      {"type":"thinking","id":"a1:h0","text":"let me think","streaming":false},
+      {"type":"assistant_text","id":"a1:t1","text":"Working on it","streaming":false},
+      {"type":"tool_call","id":"call_1","toolUseId":"call_1","tool":"Bash","input":{"command":"echo hi"},"status":"done","exitCode":0},
+      {"type":"tool_result","id":"call_1:result","toolUseId":"call_1","output":"hi\n","isError":false},
+      {"type":"compaction","id":"c1","summary":"Earlier work"},
+      {"type":"user_text","id":"u2","text":"Branch B follow-up","images":[]},
+      {"type":"assistant_text","id":"a2:t0","text":"Partial answer","streaming":false},
+      {"type":"notice","id":"a2:error","level":"warning","text":"provider exploded"},
+    ]);
   });
 
   it("keeps the file-last-branch title when a /tree leaf hint selects a branch with a different first prompt", async () => {

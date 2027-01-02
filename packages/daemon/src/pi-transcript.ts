@@ -22,7 +22,7 @@ import {
   type TuiTranscriptResult,
 } from "@agent-deck/protocol";
 import type { CliTranscriptMedia, CliTranscriptReader, CliTranscriptRef } from "./cli/adapter.ts";
-import { FILE_STOP, fingerprintAt, streamJsonl, type StreamStats } from "./tui-hooks/transcript-stream.ts";
+import { FILE_STOP, fingerprintAt, parseSalvagedBase64, STREAM_MAX_LINE_BYTES, streamJsonl, type StreamStats } from "./tui-hooks/transcript-stream.ts";
 import { isObj } from "./pi-util.ts";
 import { decodeNewerCursor, encodeNewerCursor, ForwardParts, IndexedSink, PartWindow, TargetParts, windowForward, windowPage, type Sink } from "./transcript-parts.ts";
 import { PromptIndex } from "./prompt-index.ts";
@@ -85,8 +85,10 @@ const imageDataUrlOf = (block: unknown, env: ImageEnv): string | undefined => {
   const mime = str(block.mimeType) ?? str(block.mime_type);
   const data = str(block.data) ?? (isObj(block.source) ? str(block.source.data) : undefined);
   if (!mime || !data) return undefined;
-  const bytes = imageBytes(data);
-  if (!env.full && `data:${mime};base64,${data}`.length > TUI_TRANSCRIPT_IMAGE_INLINE_MAX) return omittedImage(mime, bytes);
+  const salvaged = parseSalvagedBase64(data);
+  const bytes = salvaged ? Math.floor((salvaged.length * 3) / 4) : imageBytes(data);
+  if (salvaged && env.full) return undefined;
+  if (!env.full && (salvaged || `data:${mime};base64,${data}`.length > TUI_TRANSCRIPT_IMAGE_INLINE_MAX)) return omittedImage(mime, bytes);
   return `data:${mime};base64,${data}`;
 };
 
@@ -100,10 +102,13 @@ const userContent = (content: unknown, env: ImageEnv): { text: string; images: s
   return { text, images };
 };
 
-const imageBlockOf = (base64: string, mime: string, env: ImageEnv) =>
-  !env.full && base64.length > MEDIA_INLINE_MAX
-    ? { type: "image", source: { type: "omitted", media_type: mime, bytes: imageBytes(base64) } }
+const imageBlockOf = (base64: string, mime: string, env: ImageEnv) => {
+  const salvaged = parseSalvagedBase64(base64);
+  const bytes = salvaged ? Math.floor((salvaged.length * 3) / 4) : imageBytes(base64);
+  return !env.full && (salvaged || base64.length > MEDIA_INLINE_MAX)
+    ? { type: "image", source: { type: "omitted", media_type: mime, bytes } }
     : { type: "image", source: { type: "base64", media_type: mime, data: base64 } };
+};
 
 /** Tool result content as a string (text only, whitespace preserved) or an array with image blocks (read through media). */
 function toolResultOutput(content: unknown, env: ImageEnv): unknown {
@@ -154,13 +159,15 @@ export function piUsageContext(usage: unknown, window: number | undefined): Cont
   };
 }
 
-type CallState = { tool: string; input: unknown };
+type CallState = { tool: string; input?: unknown; done?: boolean };
+const COMPLETED_CALLS_MAX = 2048;
 
 /** Converts one session's active-branch entries into parts, in file order, with Pi-specific filtering and dedupe. */
 class PiConverter {
   promptTitle: string | undefined;
   customTitle: string | undefined;
   private readonly calls = new Map<string, CallState>();
+  private readonly completedOrder: string[] = [];
   private lastUsage: { usage: unknown; provider?: string; model?: string } | undefined;
   private readonly env: ImageEnv;
 
@@ -170,6 +177,20 @@ class PiConverter {
 
   private emit(part: Part) {
     this.sink.add(this.env.full ? part : compactMedia(part));
+  }
+
+  /** Drops the full tool input after a tool_result was converted and keeps only a bounded completed-call dedupe record. */
+  private markCompleted(callId: string, state: CallState) {
+    const first = this.calls.get(callId)?.done !== true;
+    const next: CallState = { ...state, done: true };
+    delete next.input;
+    this.calls.set(callId, next);
+    if (!first) return;
+    this.completedOrder.push(callId);
+    while (this.completedOrder.length > COMPLETED_CALLS_MAX) {
+      const old = this.completedOrder.shift()!;
+      if (this.calls.get(old)?.done) this.calls.delete(old);
+    }
   }
 
   addEntry(entry: unknown) {
@@ -249,9 +270,9 @@ class PiConverter {
       const exitCode = num(details?.exit_code);
       const isError = !!msg.isError;
       const status = isError ? "error" : "done";
-      this.calls.set(callId, { tool, input });
       this.emit({ type: "tool_call", id: callId, toolUseId: callId, tool, input, status, ...(exitCode !== undefined && { exitCode }) });
       this.emit({ type: "tool_result", id: `${callId}:result`, toolUseId: callId, output: toolResultOutput(msg.content, this.env), isError });
+      this.markCompleted(callId, { tool });
       return;
     }
     if (role === "bashExecution") {
@@ -336,35 +357,40 @@ export async function readPiMeta(file: string): Promise<PiTranscriptMeta | undef
   const meta = new Map<string, { parentId?: string; kind?: string; text?: string; name?: string }>();
   let leaf: string | undefined;
   try {
-    await streamJsonl(file, 0, ({ row }) => {
-      if (!isObj(row)) return;
-      if (row.type === "session") {
+    await streamJsonl(
+      file,
+      0,
+      ({ row }) => {
+        if (!isObj(row)) return;
+        if (row.type === "session") {
+          const id = str(row.id);
+          if (!id) return;
+          const cwd = str(row.cwd);
+          const ts = str(row.timestamp);
+          const createdAt = ts ? Date.parse(ts) : undefined;
+          header = { id, ...(cwd && { cwd }), ...(createdAt !== undefined && Number.isFinite(createdAt) && { createdAt }) };
+          return;
+        }
         const id = str(row.id);
         if (!id) return;
-        const cwd = str(row.cwd);
-        const ts = str(row.timestamp);
-        const createdAt = ts ? Date.parse(ts) : undefined;
-        header = { id, ...(cwd && { cwd }), ...(createdAt !== undefined && Number.isFinite(createdAt) && { createdAt }) };
-        return;
-      }
-      const id = str(row.id);
-      if (!id) return;
-      const parentId = str(row.parentId);
-      const entry: { parentId?: string; kind?: string; text?: string; name?: string } = {};
-      if (parentId !== undefined) entry.parentId = parentId;
-      if (row.type === "message" && isObj(row.message) && row.message.role === "user") {
-        const text = piContentText(row.message.content);
-        if (text) {
-          entry.kind = "user";
-          entry.text = text.length > PI_FIRST_PROMPT_MAX ? `${text.slice(0, PI_FIRST_PROMPT_MAX)}…` : text;
+        const parentId = str(row.parentId);
+        const entry: { parentId?: string; kind?: string; text?: string; name?: string } = {};
+        if (parentId !== undefined) entry.parentId = parentId;
+        if (row.type === "message" && isObj(row.message) && row.message.role === "user") {
+          const text = piContentText(row.message.content);
+          if (text) {
+            entry.kind = "user";
+            entry.text = text.length > PI_FIRST_PROMPT_MAX ? `${text.slice(0, PI_FIRST_PROMPT_MAX)}…` : text;
+          }
+        } else if (row.type === "session_info" && typeof row.name === "string") {
+          entry.kind = "info";
+          entry.name = row.name.trim();
         }
-      } else if (row.type === "session_info" && typeof row.name === "string") {
-        entry.kind = "info";
-        entry.name = row.name.trim();
-      }
-      meta.set(id, entry);
-      leaf = id;
-    });
+        meta.set(id, entry);
+        leaf = id;
+      },
+      { maxLineBytes: STREAM_MAX_LINE_BYTES },
+    );
   } catch {
     // A missing/unreadable file or trailing garbage still yields whatever complete lines were read.
   }
@@ -418,14 +444,24 @@ export type PiTranscriptReaderOptions = {
   modelWindowOf?: PiModelWindowOf;
   /** Active-leaf hint from Pi's `session_tree` hook; ignored once the file stamp changes (a new entry is authoritative). */
   leafOf?: (ref: CliTranscriptRef) => PiLeafHint | undefined;
+  /** Override the per-entry retained-parts hard byte cap (default 16 MiB). */
+  windowHardMaxBytes?: number;
 };
+
+/** Sliding window of the incremental linear state: keeps residency independent of the file's total row count. */
+const PI_LINEAR_WINDOW = 4096;
+
+/** Evicts the oldest parent links once the linear window is exceeded (older branch checks rebuild from disk). */
+function pruneLinearParents(parents: Map<string, string | undefined>): void {
+  while (parents.size > PI_LINEAR_WINDOW) parents.delete(parents.keys().next().value!);
+}
 
 type LinearEntry = {
   /** Converter of the branch `ids` (its sink is the entry window). */
   converter: PiConverter;
-  /** The branch ids the converter has consumed (the root-to-leaf chain); an append only reuses it while it grows. */
+  /** The retained branch ids the converter has consumed (root-to-leaf chain inside the window); an append only reuses it while it grows. */
   ids: Set<string>;
-  /** Parent links and the last id seen (the next append extends them). */
+  /** Retained parent links within the window and the last id seen (the next append extends them). */
   parents: Map<string, string | undefined>;
   lastId?: string;
   /** Byte offset just after the last newline-terminated row consumed. */
@@ -458,17 +494,23 @@ function chainIds(parents: Map<string, string | undefined>, leaf: string | undef
 /** Pass 1+2 from byte 0: collect parent links and the leaf (the last entry with an id), then convert the active-branch
  *  entries in file order (and, with a /tree leaf hint, the last-entry branch for the title: moving the leaf never
  *  renames the session). Two passes, whatever the leaf hint. */
-async function convertBranch(file: string, sink: Sink, fullMedia: boolean, leafOverride?: string | null): Promise<PiConverter> {
+async function convertBranch(file: string, sink: Sink, fullMedia: boolean, leafOverride?: string | null, maxLineBytes: number | undefined = STREAM_MAX_LINE_BYTES): Promise<PiConverter> {
+  const lineOpts = maxLineBytes !== undefined ? { maxLineBytes } : {};
   const parents = new Map<string, string | undefined>();
   let lastId: string | undefined;
   try {
-    await streamJsonl(file, 0, ({ row }) => {
-      if (!isObj(row)) return;
-      const id = str(row.id);
-      if (!id) return;
-      parents.set(id, str(row.parentId));
-      lastId = id;
-    });
+    await streamJsonl(
+      file,
+      0,
+      ({ row }) => {
+        if (!isObj(row)) return;
+        const id = str(row.id);
+        if (!id) return;
+        parents.set(id, str(row.parentId));
+        lastId = id;
+      },
+      lineOpts,
+    );
   } catch {
     // Degrade to whatever complete entries were seen.
   }
@@ -476,13 +518,18 @@ async function convertBranch(file: string, sink: Sink, fullMedia: boolean, leafO
   const converter = new PiConverter(sink, fullMedia);
   if (!ids.size) return converter;
   try {
-    await streamJsonl(file, 0, ({ row }) => {
-      if (!isObj(row)) return;
-      const id = str(row.id);
-      if (!id || !ids.has(id)) return;
-      converter.addEntry(row);
-      if (sink.done?.()) return FILE_STOP;
-    });
+    await streamJsonl(
+      file,
+      0,
+      ({ row }) => {
+        if (!isObj(row)) return;
+        const id = str(row.id);
+        if (!id || !ids.has(id)) return;
+        converter.addEntry(row);
+        if (sink.done?.()) return FILE_STOP;
+      },
+      lineOpts,
+    );
   } catch {
     // A truncated or partial file degrades to its complete lines.
   }
@@ -493,6 +540,7 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
   const cache = new Map<string, Entry>();
   const locks = new Map<string, Promise<void>>();
   const CACHE_MAX = 16;
+  const newPartWindow = () => new PartWindow(undefined, undefined, undefined, opts.windowHardMaxBytes);
 
   const touch = (file: string, entry: Entry) => {
     cache.delete(file);
@@ -501,12 +549,12 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
   };
 
   const emptyEntry = (): Entry => {
-    const sink = new IndexedSink(new PartWindow(), new PromptIndex());
+    const sink = new IndexedSink(newPartWindow(), new PromptIndex());
     return { stamp: "", window: sink.window, prompts: sink.prompts, sink };
   };
 
   const buildEntry = async (ref: CliTranscriptRef, stamp: string, leaf: string | null | undefined): Promise<Entry> => {
-    const sink = new IndexedSink(new PartWindow(), new PromptIndex());
+    const sink = new IndexedSink(newPartWindow(), new PromptIndex());
     const converter = new PiConverter(sink, false);
     const titleConverter = leaf === undefined ? converter : new PiConverter({ add() {} }, false);
     const parents = new Map<string, string | undefined>();
@@ -534,7 +582,7 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
             parents.set(id, str(row.parentId));
             lastId = id;
           },
-          { fh, stat: st },
+          { fh, stat: st, maxLineBytes: STREAM_MAX_LINE_BYTES },
         );
       } catch {}
       const ids = chainIds(parents, lastId, leaf);
@@ -558,7 +606,7 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
               }
               if (titleConverter !== converter && titleIds.has(id)) titleConverter.addEntry(row);
             },
-            { fh, stat: st },
+            { fh, stat: st, maxLineBytes: STREAM_MAX_LINE_BYTES },
           );
         } catch {
           converted = false;
@@ -574,7 +622,9 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
         const offset = trailing ? stats.end : stats.committed;
         try {
           const fingerprint = offset > 0 ? await fingerprintAt(fh, offset) : Buffer.alloc(0);
-          linear = { converter, ids, parents, ...(lastId !== undefined && { lastId }), offset, ino: stats.ino, fingerprint, canAppend: !trailing };
+          // Only the retained window lives on the cached entry; the full branch ids served the conversion above.
+          pruneLinearParents(parents);
+          linear = { converter, ids: chainIds(parents, lastId, undefined), parents, ...(lastId !== undefined && { lastId }), offset, ino: stats.ino, fingerprint, canAppend: !trailing };
         } catch {}
       }
       return {
@@ -632,14 +682,16 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
             added.push([id, str(row.parentId)]);
             lastId = id;
           },
-          { fh, stat: st },
+          { fh, stat: st, maxLineBytes: STREAM_MAX_LINE_BYTES },
         );
       } catch {
         return false;
       }
-      for (const [id, parent] of added) state.parents.set(id, parent);
-      const ids = chainIds(state.parents, lastId, undefined);
-      // Only an append that keeps the whole cached branch reuses its converter/window (a branch switch rebuilds).
+      // Verify branch growth against the cached branch window without mutating the entry on a rebuild path.
+      const merged = new Map(state.parents);
+      for (const [id, parent] of added) merged.set(id, parent);
+      const ids = chainIds(merged, lastId, undefined);
+      // Only an append that keeps the whole cached branch window reuses its converter/window (a branch switch rebuilds).
       let grows = ids.size >= state.ids.size;
       if (grows) {
         for (const id of state.ids) {
@@ -649,10 +701,9 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
           }
         }
       }
-      if (!grows) {
-        for (const [id] of added) state.parents.delete(id);
-        return false;
-      }
+      if (!grows) return false;
+      for (const [id, parent] of added) state.parents.set(id, parent);
+      pruneLinearParents(state.parents);
       // Pass 2: convert the just-appended rows on the branch (cached ids were converted before).
       try {
         await streamJsonl(
@@ -665,13 +716,13 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
             entry.sink.at?.(start);
             state.converter.addEntry(row);
           },
-          { fh, stat: st },
+          { fh, stat: st, maxLineBytes: STREAM_MAX_LINE_BYTES },
         );
       } catch {
         state.canAppend = false;
         return false;
       }
-      state.ids = ids;
+      state.ids = chainIds(state.parents, lastId, undefined);
       state.lastId = lastId;
       if (state.converter.promptTitle !== undefined) entry.promptTitle = state.converter.promptTitle;
       else delete entry.promptTitle;
@@ -761,13 +812,18 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
     const collector = new ForwardParts(o);
     const converter = new PiConverter(collector, false);
     try {
-      await streamJsonl(ref.file, offset, ({ row }) => {
-        if (!isObj(row)) return;
-        const id = str(row.id);
-        if (!id || !ids.has(id)) return;
-        converter.addEntry(row);
-        if (collector.done()) return FILE_STOP;
-      });
+      await streamJsonl(
+        ref.file,
+        offset,
+        ({ row }) => {
+          if (!isObj(row)) return;
+          const id = str(row.id);
+          if (!id || !ids.has(id)) return;
+          converter.addEntry(row);
+          if (collector.done()) return FILE_STOP;
+        },
+        { maxLineBytes: STREAM_MAX_LINE_BYTES },
+      );
     } catch {
       return undefined;
     }
@@ -866,7 +922,7 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
         if (part.id === partId) found = part;
       },
     };
-    await convertBranch(ref.file, sink, true, leafFor(ref));
+    await convertBranch(ref.file, sink, true, leafFor(ref), Number.POSITIVE_INFINITY);
     return found;
   };
 

@@ -5,15 +5,15 @@
 import { statSync } from "node:fs";
 import { basename } from "node:path";
 import type { TuiTypes } from "./areas.ts";
-import type { DaemonContext } from "./daemon-context.ts";
+import type { DaemonContext, MediaRead } from "./daemon-context.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
 import { CLI_NAMES, TUI_PROMPT_RULE, isCliName, isPromptImage, isValidTuiPrompt, tuiTerminalId } from "@agent-deck/protocol";
-import { mediaType } from "./media.ts";
+import { defaultMediaDecodeCache, mediaLocatorKey, mediaType, type MediaLocator } from "./media.ts";
 
-export type TuiAreaContext = Pick<DaemonContext, "allowed" | "isRemoving" | "tui" | "addProject" | "media">;
+export type TuiAreaContext = Pick<DaemonContext, "allowed" | "isRemoving" | "tui" | "addProject" | "media" | "mediaDecodeCache">;
 
 export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTypes> {
-  const { allowed, isRemoving, tui, addProject, media } = ctx;
+  const { allowed, isRemoving, tui, addProject, media, mediaDecodeCache } = ctx;
 
   const create = async (msg: Msg<"tui.create">, r: Respond) => {
     const cwd = allowed(msg.cwd);
@@ -40,6 +40,7 @@ export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTy
     const terminalId = tuiTerminalId(msg.sessionId);
     const attached = await tui.attach(msg.sessionId, conn.ws, {
       onOutput: (data) => conn.send({ type: "terminal.output", terminalId, data }),
+      onReset: () => conn.send({ type: "terminal.output", terminalId, data: "", reset: true }),
       onResize: (cols, rows) => conn.send({ type: "terminal.geometry", terminalId, cols, rows }),
       backlog: () => conn.ws.bufferedAmount,
     });
@@ -136,7 +137,7 @@ export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTy
         const mime = mediaType(found.path);
         if (!mime?.startsWith("image/")) return r.fail("not_found", `no image ${msg.n} for TUI session ${msg.sessionId}`);
         const nonce = conn.nonceFor(found.path);
-        media.set(nonce, { src: { kind: "file", path: found.path, root: found.root }, ws: conn.ws, used: Date.now() });
+        media.set(nonce, { src: { kind: "file", path: found.path, root: found.root }, ws: conn.ws, createdAt: Date.now() });
         return r.reply({ url: `/media/${nonce}/${encodeURIComponent(basename(found.path))}?v=${st.mtimeMs}`, mime, size: st.size, mtime: st.mtimeMs });
       } catch {
         return r.fail("not_found", `no image ${msg.n} for TUI session ${msg.sessionId}`);
@@ -152,22 +153,45 @@ export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTy
     "tui.transcriptMedia": async (msg, r) => {
       const found = await tui.transcriptMedia(msg.sessionId, msg.partId, msg.index, msg.cwd);
       if ("code" in found) return r.fail(found.code, found.message);
-      if (!isPromptImage(found.mime)) return r.fail("not_found", `image ${msg.partId}#${msg.index} is not a prompt image`);
-      const buf = Buffer.from(found.base64, "base64");
-      const ext = found.mime.split("/")[1]?.replace(/[^a-z0-9]/gi, "") || "img";
-      const name = `${msg.index}.${ext}`;
-      const nonce = conn.nonceFor(`transcript\0${msg.sessionId}\0${msg.partId}\0${msg.index}`);
+      const mime = found.mime;
+      if (!isPromptImage(mime)) return r.fail("not_found", `image ${msg.partId}#${msg.index} is not a prompt image`);
+      const sessionId = msg.sessionId;
+      const partId = msg.partId;
+      const index = msg.index;
+      const cwd = msg.cwd;
+      const size = Buffer.byteLength(found.base64, "base64");
+      const ext = mime.split("/")[1]?.replace(/[^a-z0-9]/gi, "") || "img";
+      const name = `${index}.${ext}`;
+      const nonce = conn.nonceFor(`transcript\0${sessionId}\0${partId}\0${index}`);
+      // Nonce metadata holds only the read-only source locator and creation time: no decoded image bytes or the
+      // transcriptMedia result (which carries the full base64 payload) live in the nonce table or its read closure.
+      // GET /media reads the exact payload on demand through the shared decoded LRU (which only caches decoded bytes
+      // and never owns a nonce).
+      const sourceLocator = found.locator;
+      const locator: MediaLocator = sourceLocator
+        ? { file: sourceLocator.file, cli: sourceLocator.cli, transcriptId: sourceLocator.transcriptId, cwd: sourceLocator.cwd, partId: sourceLocator.partId, index: sourceLocator.index }
+        : { file: "", cli: "", transcriptId: sessionId, cwd: cwd ?? "", partId, index };
+      const useLocatorRead = !!sourceLocator && typeof tui.transcriptMediaAt === "function";
+      const cache = mediaDecodeCache ?? defaultMediaDecodeCache;
+      const key = mediaLocatorKey(locator);
+      const read: MediaRead = async (offset, length) => {
+        try {
+          const buf = await cache.load(key, async () => {
+            const got = useLocatorRead ? await tui.transcriptMediaAt!(locator) : await tui.transcriptMedia(sessionId, partId, index, cwd);
+            if (!got || "code" in got) throw new Error("not_found");
+            return Buffer.from(got.base64, "base64");
+          });
+          return { data: buf.subarray(offset, offset + length).toString("base64"), size: buf.length, mtime: 0, mime };
+        } catch {
+          return undefined;
+        }
+      };
       media.set(nonce, {
-        src: {
-          kind: "bytes",
-          read: async (offset, length) => ({ data: buf.subarray(offset, offset + length).toString("base64"), size: buf.length, mtime: 0, mime: found.mime }),
-          mime: found.mime,
-          name,
-        },
+        src: { kind: "bytes", read, mime, name, locator },
         ws: conn.ws,
-        used: Date.now(),
+        createdAt: Date.now(),
       });
-      return r.reply({ url: `/media/${nonce}/${encodeURIComponent(name)}?v=0`, mime: found.mime, size: buf.length, mtime: 0 });
+      return r.reply({ url: `/media/${nonce}/${encodeURIComponent(name)}?v=0`, mime, size, mtime: 0 });
     },
     "tui.detach": async (msg, r) => {
       tui.detach(msg.sessionId, conn.ws);

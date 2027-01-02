@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type PerfReport, type ServerMessage } from "@agent-deck/protocol";
+import { createClaudeAdapter } from "../src/cli/claude.ts";
+import type { CliAdapter } from "../src/cli/adapter.ts";
 import { createPerf } from "../src/perf.ts";
 import { createDaemon } from "../src/server.ts";
 import { createSettings } from "../src/settings.ts";
@@ -84,6 +86,62 @@ describe("performance monitor in the daemon", () => {
     expect(Object.keys(d.handlers).filter((k) => k !== "perf.clear")).toEqual([]);
     expect(d.worst.filter((w) => w.kind !== "handler" || w.request !== "perf.clear")).toEqual([]);
     c.ws.close();
+  });
+
+  it("ends a scan span when the transcript scan throws instead of leaking the open span", { tags: ["regression"] }, async () => {
+    const web = realpathSync(mkdtempSync(join(tmpdir(), "perf-web-")));
+    writeFileSync(join(web, "index.html"), "<h1>app</h1>");
+    const claudeDir = realpathSync(mkdtempSync(join(tmpdir(), "perf-claude-")));
+    const projectsDir = join(claudeDir, "projects");
+    mkdirSync(projectsDir, { recursive: true });
+    const base = createClaudeAdapter({ claudeBin: () => process.execPath, projectsDir, claudeDir, incrementalTranscripts: true });
+    let mode: "throw-list" | "list" | "throw-patch" = "throw-list";
+    const adapter: CliAdapter = {
+      ...base,
+      transcript: {
+        ...base.transcript,
+        available: true,
+        stamp: async () => (mode === "throw-list" ? undefined : new Map([["p/a.jsonl", mode]])),
+        list: async () => {
+          if (mode === "throw-list") throw new Error("list boom");
+          return [];
+        },
+        patch: async () => {
+          if (mode === "throw-patch") throw new Error("patch boom");
+          return [];
+        },
+      },
+    };
+    const scan = createPerf({});
+    const d = createDaemon({ webRoot: web, token, roots: [web], cliAdapters: [adapter], perf: scan, listStamp: { ttlMs: 0 }, appSettings: createSettings(), claudeDir, projectsDir });
+    await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
+    const dport = (d.address() as AddressInfo).port;
+    const ws = new WebSocket(`ws://127.0.0.1:${dport}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}${token}`], { origin: `http://127.0.0.1:${dport}` });
+    const inbox: ServerMessage[] = [];
+    ws.on("message", (data) => inbox.push(JSON.parse(String(data))));
+    await new Promise<void>((r, j) => (ws.once("open", r), ws.once("error", j)));
+    const call = (msg: object) =>
+      new Promise<void>((resolve) => {
+        const reqId = Math.random().toString(36);
+        ws.send(JSON.stringify({ ...msg, reqId }));
+        const t = setInterval(() => {
+          const hit = inbox.find((m) => (m.type === "reply" || m.type === "error") && m.reqId === reqId);
+          if (hit) (clearInterval(t), resolve());
+        }, 5);
+      });
+    try {
+      await call({ type: "session.list" });
+      mode = "list";
+      await call({ type: "session.list" });
+      mode = "throw-patch";
+      await call({ type: "session.list" });
+      const d2 = scan.report();
+      expect(d2.spans["session.scanAll"]?.n).toBe(2);
+      expect(d2.spans["session.scan"]?.n).toBe(1);
+    } finally {
+      ws.close();
+      await d.close();
+    }
   });
 
   it("settings.set performance.monitor false stops sampling, true starts it again", async () => {

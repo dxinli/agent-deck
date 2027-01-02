@@ -4,11 +4,15 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { CLI_CAPABILITY_KEYS, type ServerMessage, type SessionListItem } from "@agent-deck/protocol";
 import { describe, expect, it, vi } from "vitest";
+import { createClaudeAdapter } from "../../src/cli/claude.ts";
 import { transcriptFile } from "../../src/transcript-reader.ts";
 import { createTuiManager, type TuiListener, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
+import { RESIZE_TRAILING_MS } from "../../src/tui-session/runtime.ts";
 import type { TranscriptProbe } from "../../src/tui-session/transcript-probe.ts";
-import type { TmuxError, TmuxRunner } from "../../src/tui-session/tmux.ts";
+import type { TmuxError, TmuxRun, TmuxRunner } from "../../src/tui-session/tmux.ts";
+import type { CliAdapter } from "../../src/cli/adapter.ts";
 import { withClaudeCli, type ClaudeTestManagerOptions } from "../cli/helpers.ts";
+import { tmuxNameOf } from "../../src/tui-session/reconcile.ts";
 
 /** A transcript file of `id` in `cwd`: what the resume probe looks for. */
 const writeTranscript = (projectsDir: string, cwd: string, id: string) => {
@@ -27,6 +31,29 @@ const recording = (stdout = "") => {
     return { status: 0, stdout, stderr: "" };
   };
   return { calls, run };
+};
+
+/** A fake tmux runner whose capture-pane answers are held until the test releases each snapshot gate. */
+const gatedSnapshots = () => {
+  const gates: { argv: string[]; release: () => void }[] = [];
+  let gated = false;
+  const run: TmuxRunner = async (argv) => {
+    if (argv.includes("capture-pane")) {
+      if (gated) await new Promise<void>((resolve) => gates.push({ argv, release: resolve }));
+      return { status: 0, stdout: "", stderr: "" };
+    }
+    const template = argv[argv.length - 1] ?? "";
+    if (template.includes("#{cursor_x}")) return { status: 0, stdout: "0 0 1 0 0\n", stderr: "" };
+    if (template.includes("#{pane_width}")) return { status: 0, stdout: "120 36\n", stderr: "" };
+    if (argv.includes("display-message")) return { status: 0, stdout: "120 36 0  /tmp\n", stderr: "" };
+    if (argv[1] === "-V") return { status: 0, stdout: "tmux 3.4\n", stderr: "" };
+    return { status: 0, stdout: "", stderr: "" };
+  };
+  const gate = async (n: number) => {
+    while (gates.length < n) await Promise.resolve();
+    return gates[n - 1]!;
+  };
+  return { run, gates, arm: () => void (gated = true), gate };
 };
 
 const REAL = mkdtempSync(join(tmpdir(), "tui-real-"));
@@ -182,6 +209,42 @@ describe("tui.create sequence (DESIGN section 6.1)", () => {
   });
 });
 
+describe("transcript cache cleanup on record deletion", () => {
+  it("drops the reader cache entry when a session is deleted and when an external transcript row is deleted", async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "tui-drop-"));
+    const dropped: (string | undefined)[] = [];
+    const adapter = createClaudeAdapter({ claudeBin: () => process.execPath, projectsDir, incrementalTranscripts: true });
+    const reader = adapter.transcript.reader!;
+    const cli = {
+      ...adapter,
+      transcript: {
+        ...adapter.transcript,
+        reader: {
+          ...reader,
+          drop: (file?: string) => {
+            dropped.push(file);
+            reader.drop(file);
+          },
+        },
+      },
+    };
+    const { mgr } = setup({ cli });
+    const created = await mgr.create({ cwd: REAL, name: "drop-me" });
+    const session = (created as { session: { id: string; cliSessionId: string } }).session;
+    const file = adapter.transcript.file(REAL, session.cliSessionId);
+    expect(file).toBeTruthy();
+    expect(await mgr.delete(session.id)).toBeUndefined();
+    expect(dropped).toContain(file);
+
+    const extId = "eeeeeeee-1111-4222-8333-444444444444";
+    const extFile = transcriptFile(projectsDir, REAL, extId);
+    mkdirSync(dirname(extFile), { recursive: true });
+    writeFileSync(extFile, JSON.stringify({ type: "user", uuid: "u1", cwd: REAL, message: { role: "user", content: "hi" } }) + "\n");
+    expect(await mgr.delete(extId)).toBeUndefined();
+    expect(dropped).toContain(extFile);
+  });
+});
+
 describe("registry, attach and the tui: terminal routing", () => {
   it("a created session attaches atomically and detaches; the tmux session is not touched", async () => {
     const r = recording();
@@ -246,8 +309,63 @@ describe("registry, attach and the tui: terminal routing", () => {
     if (!("code" in second)) second.flush();
     mgr.onFifoChunk(id, Buffer.from("x"));
     expect(seen).toEqual([Buffer.from("x").toString("base64")]);
-    expect(mgr.terminal(`tui:${id}`)!.resize(100, 40)).toBeUndefined();
-    expect(sizes).toEqual(["100x40", "100x40"]);
+    vi.useFakeTimers();
+    try {
+      expect(mgr.terminal(`tui:${id}`)!.resize(100, 40)).toBeUndefined();
+      expect(sizes).toEqual([]);
+      vi.advanceTimersByTime(RESIZE_TRAILING_MS);
+      expect(sizes).toEqual(["100x40", "100x40"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("honors a configurable held budget: snapshot-time overflow pauses with one reset frame and drops held frames", { tags: ["regression"] }, async () => {
+    const g = gatedSnapshots();
+    const { mgr } = setup({ run: g.run, heldMaxBytes: 8 });
+    const created = await mgr.create({ cwd: REAL, name: "demo" });
+    const id = (created as { session: { id: string } }).session.id;
+    g.arm();
+    const outputs: string[] = [];
+    let resets = 0;
+    const a = mgr.attach(id, {}, { onOutput: (d) => outputs.push(d), onReset: () => resets++ });
+    await g.gate(1);
+    mgr.onFifoChunk(id, Buffer.from("1234567890")); // base64 is 16 bytes: over the configured 8-byte held budget
+    g.gates[0]!.release();
+    const attached = await a;
+    if (!("code" in attached)) attached.flush();
+    expect(resets).toBe(1);
+    expect(outputs).toEqual([]);
+    // Paused: more output is neither delivered nor accumulated, and no reset storm follows.
+    mgr.onFifoChunk(id, Buffer.from("after"));
+    expect(outputs).toEqual([]);
+    expect(resets).toBe(1);
+  });
+
+  it("honors a configurable listener backlog threshold and resumes ordered output after re-attach", { tags: ["regression"] }, async () => {
+    const { mgr } = setup({ listenerBacklogBytes: 8 });
+    const created = await mgr.create({ cwd: REAL, name: "demo" });
+    const id = (created as { session: { id: string } }).session.id;
+    const owner = {};
+    let backlog = 0;
+    const outputs: string[] = [];
+    let resets = 0;
+    const attached = await mgr.attach(id, owner, { onOutput: (d) => outputs.push(d), onReset: () => resets++, backlog: () => backlog });
+    if (!("code" in attached)) attached.flush();
+    backlog = 9;
+    mgr.onFifoChunk(id, Buffer.from("x"));
+    expect(outputs).toEqual([]);
+    expect(resets).toBe(1);
+    mgr.onFifoChunk(id, Buffer.from("y"));
+    expect(outputs).toEqual([]);
+    expect(resets).toBe(1);
+    backlog = 0;
+    const resumed: string[] = [];
+    const again = await mgr.attach(id, owner, { onOutput: (d) => resumed.push(d), backlog: () => backlog });
+    if (!("code" in again)) again.flush();
+    mgr.onFifoChunk(id, Buffer.from("one\n"));
+    mgr.onFifoChunk(id, Buffer.from("two\n"));
+    expect(resumed).toEqual([Buffer.from("one\n").toString("base64"), Buffer.from("two\n").toString("base64")]);
   });
 
   it("list rows carry the state, the cwd, the terminal id and the transcript flag", async () => {
@@ -413,15 +531,17 @@ describe("SHOULD-FIX regressions (manager)", () => {
     expect(Buffer.from((attached as { scrollback: string }).scrollback, "base64").toString("utf8")).toContain("BACKFILL-TEXT");
   });
 
-  it("a second Attach PTY death marks the session exited (while tmux is alive)", async () => {
+  it("a second Attach PTY death with tmux alive keeps the session running (degraded), never falsely exited", async () => {
     const { mgr, broadcasts, ptyDeaths } = setup();
     const created = await mgr.create({ cwd: REAL, name: "demo" });
     const id = (created as { session: { id: string } }).session.id;
     ptyDeaths.x.forEach((cb) => cb(1));
     await new Promise((res) => setTimeout(res, 0));
     ptyDeaths.x.forEach((cb) => cb(1));
-    expect(broadcasts.some((m) => m.type === "tui.state" && (m as { state: string }).state === "exited")).toBe(true);
-    expect(mgr.list()[0]!.state).toBe("exited");
+    await new Promise((res) => setTimeout(res, 10));
+    expect(broadcasts.some((m) => m.type === "tui.state" && (m as { state: string }).state === "exited")).toBe(false);
+    expect(mgr.list()[0]!.state).not.toBe("exited");
+    expect(mgr.list()[0]!.id).toBe(id);
   });
 
   it("re-attach by the same owner replaces its listener; detach leaves none", async () => {
@@ -486,6 +606,259 @@ describe("M1 review regressions", () => {
     const created = await mgr.create({ cwd: REAL, name: "demo" });
     expect((created as { session: { state?: string } }).session).toMatchObject({ state: "idle" });
     await vi.waitFor(() => expect(mgr.list()[0]!.state).toBe("exited"), { timeout: 4_000 });
+  });
+});
+
+/** A controllable FIFO source: the test decides when a chunk arrives and when the writer ends. */
+const controllableSource = () => {
+  const s = {
+    onChunk: undefined as ((b: Buffer) => void) | undefined,
+    onEnd: undefined as ((why: string) => void) | undefined,
+    start(onChunk: (b: Buffer) => void, onEnd: (why: string) => void) {
+      s.onChunk = onChunk;
+      s.onEnd = onEnd;
+    },
+    stop: () => {},
+    feed(b: Buffer) {
+      s.onChunk?.(b);
+    },
+    end(why = "eof") {
+      s.onEnd?.(why);
+    },
+  };
+  return s;
+};
+
+/** A fake Attach PTY that records its exit callbacks so the test can drive unexpected exits. */
+const fakeAttachPty = () => {
+  const pty = {
+    fd: 3,
+    _socket: { destroyed: false },
+    exitCbs: [] as ((code: number) => void)[],
+    writes: [] as Buffer[],
+    onData: () => {},
+    onExit: (cb: (code: number) => void) => {
+      pty.exitCbs.push(cb);
+    },
+    resize: () => {},
+    kill: () => {},
+  };
+  return pty;
+};
+
+/** A tmux runner whose pane/session is alive unless `alive()` flips false (`driverDead` overrides the pane probe). */
+const livenessRun = (calls: string[][], alive: () => boolean, driverDead: () => boolean = () => !alive()): TmuxRunner => async (argv) => {
+  calls.push(argv);
+  if (argv[1] === "-V") return { status: 0, stdout: "tmux 3.4\n", stderr: "" };
+  if (argv.includes("has-session"))
+    return alive() ? { status: 0, stdout: "", stderr: "" } : { status: 1, stdout: "", stderr: `can't find session: ${argv[argv.indexOf("-t") + 1]}` };
+  if (argv.includes("capture-pane")) return { status: 0, stdout: "SCREEN\n", stderr: "" };
+  if (argv.includes("display-message")) {
+    const tpl = argv[argv.length - 1] ?? "";
+    if (tpl.includes("#{cursor_x}")) return { status: 0, stdout: "0 0 1 0 0\n", stderr: "" };
+    if (tpl.includes("#{pane_width}")) return { status: 0, stdout: "120 36\n", stderr: "" };
+    if (tpl.includes("#{pane_pid}")) return { status: 0, stdout: "4242\n", stderr: "" };
+    return { status: 0, stdout: driverDead() ? "120 36 1 0 /repo\n" : `120 36 0  ${REAL} claude\n`, stderr: "" };
+  }
+  return { status: 0, stdout: "", stderr: "" };
+};
+
+describe("runtime liveness and polling guards", () => {
+  it("FIFO/PTY retry exhaustion with tmux alive keeps the session state and listener, and re-attach restores output", { tags: ["regression"] }, async () => {
+    const calls: string[][] = [];
+    const sources: ReturnType<typeof controllableSource>[] = [];
+    let spawns = 0;
+    let pty = fakeAttachPty();
+    const { mgr, broadcasts } = setup({
+      run: livenessRun(calls, () => true),
+      makeSource: () => {
+        const s = controllableSource();
+        sources.push(s);
+        return s as never;
+      },
+      spawnPty: vi.fn(() => {
+        spawns++;
+        pty = fakeAttachPty();
+        return pty;
+      }) as never,
+    });
+    const created = await mgr.create({ cwd: REAL, name: "demo" });
+    const id = (created as { session: { id: string } }).session.id;
+    const seen: string[] = [];
+    const attached = await mgr.attach(id, {}, { onOutput: (d) => seen.push(d) });
+    if (!("code" in attached)) attached.flush();
+    // PTY: first failure respawns; the second exhausts the respawn budget while tmux/pane is alive -> degraded, not exited.
+    pty.exitCbs.forEach((cb) => cb(1));
+    await vi.waitFor(() => expect(spawns).toBe(2));
+    pty.exitCbs.forEach((cb) => cb(1));
+    await vi.waitFor(() => expect(calls.filter((c) => c.includes("has-session")).length).toBeGreaterThanOrEqual(2));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(mgr.list().find((r) => r.id === id)?.state).not.toBe("exited");
+    expect(broadcasts.some((m) => m.type === "tui.state" && (m as { state?: string }).state === "exited")).toBe(false);
+    mgr.onFifoChunk(id, Buffer.from("still live\n"));
+    expect(seen).toEqual([Buffer.from("still live\n").toString("base64")]);
+    // FIFO: first loss repairs and re-opens the reader; the second loss degrades while tmux/pane is alive, listener kept.
+    const first = sources.at(-1)!;
+    first.end("eof");
+    await vi.waitFor(() => expect(sources.length).toBe(2));
+    sources.at(-1)!.feed(Buffer.from("after repair\n"));
+    await vi.waitFor(() => expect(seen.at(-1)).toBe(Buffer.from("after repair\n").toString("base64")));
+    const second = sources.at(-1)!;
+    second.end("eof");
+    await vi.waitFor(() => expect(calls.filter((c) => c.includes("has-session")).length).toBeGreaterThanOrEqual(3));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(mgr.list().find((r) => r.id === id)?.state).not.toBe("exited");
+    // Re-attach returns a snapshot, rebuilds the degraded pipe, and the preserved listener keeps receiving output.
+    const frames: string[] = [];
+    const reattached = await mgr.attach(id, {}, { onOutput: (d) => frames.push(d) });
+    expect(reattached).toHaveProperty("scrollback");
+    if (!("code" in reattached)) reattached.flush();
+    await vi.waitFor(() => expect(sources.length).toBe(3));
+    sources.at(-1)!.feed(Buffer.from("recovered\n"));
+    await vi.waitFor(() => expect(frames).toEqual([Buffer.from("recovered\n").toString("base64")]));
+    expect(seen.at(-1)).toBe(Buffer.from("recovered\n").toString("base64"));
+    // Never kills tmux.
+    expect(calls.every((c) => !c.includes("kill-session"))).toBe(true);
+  });
+
+  it("runtime retry exhaustion enters exited only when tmux/pane is confirmed dead, and never kills tmux", async () => {
+    const calls: string[][] = [];
+    let alive = true;
+    let spawns = 0;
+    let pty = fakeAttachPty();
+    const { mgr, broadcasts } = setup({
+      run: livenessRun(calls, () => alive),
+      makeSource: () => controllableSource() as never,
+      spawnPty: vi.fn(() => {
+        spawns++;
+        pty = fakeAttachPty();
+        return pty;
+      }) as never,
+    });
+    const created = await mgr.create({ cwd: REAL, name: "demo" });
+    const id = (created as { session: { id: string } }).session.id;
+    pty.exitCbs.forEach((cb) => cb(0));
+    await vi.waitFor(() => expect(spawns).toBe(2));
+    expect(mgr.list().find((r) => r.id === id)?.state).not.toBe("exited");
+    alive = false;
+    pty.exitCbs.forEach((cb) => cb(1));
+    await vi.waitFor(() => expect(mgr.list().find((r) => r.id === id)?.state).toBe("exited"));
+    expect(broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, state: "exited" }));
+    expect(calls.every((c) => !c.includes("kill-session"))).toBe(true);
+  });
+
+  it("pane_dead confirms the Driver exited even while the tmux session still exists (remain-on-exit)", async () => {
+    const calls: string[][] = [];
+    let paneDead = false;
+    let spawns = 0;
+    let pty = fakeAttachPty();
+    const { mgr, broadcasts } = setup({
+      run: livenessRun(calls, () => true, () => paneDead),
+      makeSource: () => controllableSource() as never,
+      spawnPty: vi.fn(() => {
+        spawns++;
+        pty = fakeAttachPty();
+        return pty;
+      }) as never,
+    });
+    const created = await mgr.create({ cwd: REAL, name: "demo" });
+    const id = (created as { session: { id: string } }).session.id;
+    pty.exitCbs.forEach((cb) => cb(0));
+    await vi.waitFor(() => expect(spawns).toBe(2));
+    paneDead = true;
+    pty.exitCbs.forEach((cb) => cb(1));
+    await vi.waitFor(() => expect(mgr.list().find((r) => r.id === id)?.state).toBe("exited"));
+    expect(broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, state: "exited" }));
+    expect(calls.every((c) => !c.includes("kill-session"))).toBe(true);
+  });
+
+  it("the 500 ms pane exit poll skips while the previous inspect has not settled", { tags: ["regression"] }, async () => {
+    vi.useFakeTimers();
+    try {
+      const pending: ((r: TmuxRun) => void)[] = [];
+      let inspectCalls = 0;
+      let inFlight = 0;
+      let maxInFlight = 0;
+      const run: TmuxRunner = async (argv) => {
+        if (argv[1] === "-V") return { status: 0, stdout: "tmux 3.4\n", stderr: "" };
+        if (argv.includes("display-message") && argv.some((w) => w.includes("#{pane_dead}"))) {
+          inspectCalls++;
+          inFlight++;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          try {
+            return await new Promise<TmuxRun>((res) => pending.push(res));
+          } finally {
+            inFlight--;
+          }
+        }
+        return { status: 0, stdout: "", stderr: "" };
+      };
+      const { mgr } = setup({ run, transcriptPollMs: 1_000_000 });
+      const created = await mgr.create({ cwd: REAL, name: "demo" });
+      expect((created as { session?: unknown }).session).toBeDefined();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(inspectCalls).toBe(1);
+      await vi.advanceTimersByTimeAsync(500);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(inspectCalls).toBe(1); // the previous inspect is unresolved: ticks skip, never stack
+      expect(maxInFlight).toBe(1);
+      pending.shift()!({ status: 0, stdout: `120 36 0  ${REAL} claude\n`, stderr: "" });
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(inspectCalls).toBe(2);
+      pending.shift()?.({ status: 0, stdout: `120 36 0  ${REAL} claude\n`, stderr: "" });
+      await vi.advanceTimersByTimeAsync(0);
+      mgr.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("the 1 s transcript poll skips a record whose previous round has not settled", { tags: ["regression"] }, async () => {
+    vi.useFakeTimers();
+    try {
+      let calls = 0;
+      let inFlight = 0;
+      let maxInFlight = 0;
+      const pending: (() => void)[] = [];
+      const claude = createClaudeAdapter({ claudeBin: () => process.execPath });
+      const adapter: CliAdapter = {
+        ...claude,
+        discover: {
+          snapshot: () => ({}),
+          find: async () => {
+            calls++;
+            inFlight++;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            try {
+              if (calls > 1) await new Promise<void>((res) => pending.push(res));
+              return undefined;
+            } finally {
+              inFlight--;
+            }
+          },
+        },
+      };
+      const { mgr } = setup({ cli: adapter, transcriptPollMs: 1_000, run: livenessRun([], () => true) });
+      await mgr.create({ cwd: REAL, name: "demo" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(calls).toBe(1); // the create-time discovery settles immediately
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(calls).toBe(2); // round 1 hangs on discover.find
+      await vi.advanceTimersByTimeAsync(1_000);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(calls).toBe(2); // previous round pending: ticks skip instead of stacking tasks
+      expect(maxInFlight).toBe(1);
+      pending.shift()!();
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(calls).toBe(3);
+      pending.shift()?.();
+      await vi.advanceTimersByTimeAsync(0);
+      mgr.close();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -561,5 +934,290 @@ describe("empty terminal rows disappear", { tags: ["regression"] }, () => {
     await new Promise((r) => setTimeout(r, 100));
     expect(mgr.list().map((r) => r.id)).toEqual([id]);
     expect(broadcasts.some((m) => m.type === "sessions.changed" && "deleted" in m)).toBe(false);
+  });
+});
+
+describe("keyed lifecycle mutex (ADR-0051 §3)", () => {
+  const makeGate = () => {
+    let resolve!: () => void;
+    let reject!: (err: unknown) => void;
+    const promise = new Promise<void>((res, rej) => ((resolve = res), (reject = rej)));
+    return { promise, resolve, reject };
+  };
+
+  it("same TUI session lifecycle actions queue while another session's action completes in parallel", async () => {
+    const ids: string[] = [];
+    const entered = makeGate();
+    const gate = makeGate();
+    const projectsDir = mkdtempSync(join(tmpdir(), "tui-mutex-projects-"));
+    const run: TmuxRunner = async (argv) => {
+      if (argv[1] === "-V") return { status: 0, stdout: "tmux 3.4\n", stderr: "" };
+      if (argv.includes("kill-session")) {
+        const target = argv[argv.indexOf("-t") + 1];
+        if (ids[0] && target === tmuxNameOf(ids[0]!)) {
+          entered.resolve();
+          await gate.promise;
+        }
+      }
+      return { status: 0, stdout: "", stderr: "" };
+    };
+    const { mgr, dir } = setup({ run, projectsDir });
+    const a = await mgr.create({ cwd: REAL, name: "a" });
+    const b = await mgr.create({ cwd: REAL, name: "b" });
+    const idA = (a as { session: { id: string } }).session.id;
+    const idB = (b as { session: { id: string } }).session.id;
+    ids.push(idA, idB);
+    // Keep B's row after close (a transcript keeps the exit clean).
+    writeTranscript(projectsDir, REAL, (b as { session: { cliSessionId: string } }).session.cliSessionId);
+    const deleting = mgr.delete(idA);
+    await entered.promise;
+    let queuedSettled = 0;
+    const track = <T>(p: Promise<T>) => (p.then(() => queuedSettled++), p);
+    const closeA = track(mgr.closeSession(idA));
+    const restartA = track(mgr.restart(idA));
+    const deleteA = track(mgr.delete(idA));
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    // Every action on the held tui:<idA> key waits for the delete; a different key still runs in parallel.
+    expect(queuedSettled).toBe(0);
+    expect(await mgr.closeSession(idB)).toMatchObject({ session: { id: idB, state: "exited" } });
+    gate.resolve();
+    expect(await deleting).toBeUndefined();
+    // Queued actions run strictly after the delete, against the now-gone record.
+    expect(await closeA).toMatchObject({ code: "session_not_found" });
+    expect(await restartA).toMatchObject({ code: "session_not_found" });
+    expect(await deleteA).toMatchObject({ code: "session_not_found" });
+    expect(mgr.list().map((r) => r.id)).toEqual([idB]);
+    const rows = JSON.parse(readFileSync(join(dir, "tui-sessions.json"), "utf8")).sessions as { sessionId: string; state: string }[];
+    expect(rows).toEqual([expect.objectContaining({ sessionId: idB, state: "exited" })]);
+  });
+
+  it("same-key close, restart and delete queue in order and never overlap", async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "tui-mutex-order-projects-"));
+    const entered = makeGate();
+    const gate = makeGate();
+    let targetId: string | undefined;
+    let gateKill = true;
+    const run: TmuxRunner = async (argv) => {
+      if (argv[1] === "-V") return { status: 0, stdout: "tmux 3.4\n", stderr: "" };
+      if (argv.includes("kill-session") && gateKill && targetId && argv[argv.indexOf("-t") + 1] === tmuxNameOf(targetId)) {
+        gateKill = false;
+        entered.resolve();
+        await gate.promise;
+      }
+      return { status: 0, stdout: "", stderr: "" };
+    };
+    const { mgr } = setup({ run, projectsDir });
+    const created = await mgr.create({ cwd: REAL, name: "order" });
+    const session = (created as { session: { id: string; cliSessionId: string } }).session;
+    targetId = session.id;
+    writeTranscript(projectsDir, REAL, session.cliSessionId);
+    const closing = mgr.closeSession(session.id);
+    await entered.promise;
+    let settled = 0;
+    const restarting = mgr.restart(session.id);
+    const deleting = mgr.delete(session.id);
+    restarting.then(() => settled++);
+    deleting.then(() => settled++);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(settled).toBe(0);
+    gate.resolve();
+    expect(await closing).toMatchObject({ session: { id: session.id, state: "exited" } });
+    expect(await restarting).toMatchObject({ session: { id: session.id, state: "idle" }, resumed: true });
+    expect(await deleting).toBeUndefined();
+    expect(mgr.list()).toEqual([]);
+  });
+
+  it("explicit CLI conversation adoption is keyed by cli:<id>: a concurrent resume waits, an external delete queues, and another session creates in parallel", async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "tui-mutex-cli-projects-"));
+    const resume = "aaaaaaaa-1111-2222-3333-444444444444";
+    writeTranscript(projectsDir, REAL, resume);
+    const entered = makeGate();
+    const gate = makeGate();
+    let gateFirstNewSession = true;
+    const run: TmuxRunner = async (argv) => {
+      if (argv[1] === "-V") return { status: 0, stdout: "tmux 3.4\n", stderr: "" };
+      if (argv.includes("new-session") && gateFirstNewSession) {
+        gateFirstNewSession = false;
+        entered.resolve();
+        await gate.promise;
+      }
+      return { status: 0, stdout: "", stderr: "" };
+    };
+    const { mgr } = setup({ run, projectsDir });
+    const pending = mgr.create({ cwd: REAL, name: "resume", resumeSessionId: resume });
+    await entered.promise;
+    let dupSettled = false;
+    let deleteSettled = false;
+    const dup = mgr.create({ cwd: REAL, name: "dup", resumeSessionId: resume });
+    dup.then(() => (dupSettled = true));
+    const del = mgr.delete(resume);
+    del.then(() => (deleteSettled = true));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(dupSettled).toBe(false);
+    expect(deleteSettled).toBe(false);
+    // A fresh session uses its own TUI key and completes while the resume is still in flight.
+    expect(await mgr.create({ cwd: REAL, name: "fresh" })).toHaveProperty("session");
+    gate.resolve();
+    expect(await pending).toMatchObject({ session: { cliSessionId: resume } });
+    expect(await dup).toMatchObject({ code: "session_owned" });
+    await del;
+    expect(deleteSettled).toBe(true);
+  });
+
+  it("structural create/close/restart/delete are persisted before each promise resolves", async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "tui-mutex-persist-projects-"));
+    const r = recording();
+    const { mgr, dir } = setup({ run: r.run, projectsDir });
+    const registry = () => JSON.parse(readFileSync(join(dir, "tui-sessions.json"), "utf8")).sessions as Record<string, unknown>[];
+    const created = await mgr.create({ cwd: REAL, name: "demo" });
+    const session = (created as { session: { id: string; cliSessionId: string } }).session;
+    writeTranscript(projectsDir, REAL, session.cliSessionId);
+    expect(registry()).toEqual([expect.objectContaining({ sessionId: session.id, state: "running" })]);
+    await mgr.closeSession(session.id);
+    expect(registry()).toEqual([expect.objectContaining({ sessionId: session.id, state: "exited" })]);
+    await mgr.restart(session.id, { fresh: true });
+    expect(registry()).toEqual([expect.objectContaining({ sessionId: session.id, state: "running" })]);
+    expect(await mgr.delete(session.id)).toBeUndefined();
+    expect(registry()).toEqual([]);
+  });
+});
+
+describe("concurrent attach atomic subscription replacement", () => {
+  const createdId = async (mgr: ReturnType<typeof setup>["mgr"]) => {
+    const created = await mgr.create({ cwd: REAL, name: "demo" });
+    return (created as { session: { id: string } }).session.id;
+  };
+  const b64 = (s: string) => Buffer.from(s).toString("base64");
+
+  it("A→B: only the latest attach stays live and output is never doubled", { tags: ["regression"] }, async () => {
+    const g = gatedSnapshots();
+    const { mgr, broadcasts } = setup({ run: g.run });
+    const id = await createdId(mgr);
+    g.arm();
+    const owner = {};
+    const first: string[] = [];
+    const second: string[] = [];
+    const a = mgr.attach(id, owner, { onOutput: (d) => first.push(d) });
+    await g.gate(1);
+    mgr.onFifoChunk(id, Buffer.from("held-a\n"));
+    const b = mgr.attach(id, owner, { onOutput: (d) => second.push(d) });
+    await g.gate(2);
+    g.gates[1]!.release();
+    const attachedB = await b;
+    expect(attachedB).toMatchObject({ scrollback: expect.any(String), cols: 120, rows: 36, flush: expect.any(Function) });
+    if (!("code" in attachedB)) attachedB.flush();
+    mgr.onFifoChunk(id, Buffer.from("live-1\n"));
+    expect(first).toEqual([]);
+    expect(second).toEqual([b64("live-1\n")]);
+    g.gates[0]!.release();
+    const attachedA = await a;
+    // The superseded attach still answers its protocol shape, but its listener is gone and its flush is a no-op.
+    expect(attachedA).toMatchObject({ scrollback: expect.any(String), cols: 120, rows: 36, flush: expect.any(Function) });
+    if (!("code" in attachedA)) attachedA.flush();
+    mgr.onFifoChunk(id, Buffer.from("live-2\n"));
+    expect(first).toEqual([]);
+    expect(second).toEqual([b64("live-1\n"), b64("live-2\n")]);
+    broadcasts.length = 0;
+    mgr.detach(id, owner);
+    mgr.onFifoChunk(id, Buffer.from("after-detach\n"));
+    expect(second).toHaveLength(2);
+    expect(first).toEqual([]);
+    expect(broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, attached: false }));
+  });
+
+  it("A→B→C: stale attaches waking after the latest commit never overwrite it", { tags: ["regression"] }, async () => {
+    const g = gatedSnapshots();
+    const { mgr } = setup({ run: g.run });
+    const id = await createdId(mgr);
+    g.arm();
+    const owner = {};
+    const seen = { a: [] as string[], b: [] as string[], c: [] as string[] };
+    const a = mgr.attach(id, owner, { onOutput: (d) => seen.a.push(d) });
+    await g.gate(1);
+    const b = mgr.attach(id, owner, { onOutput: (d) => seen.b.push(d) });
+    await g.gate(2);
+    const c = mgr.attach(id, owner, { onOutput: (d) => seen.c.push(d) });
+    await g.gate(3);
+    // The newest snapshot resolves first and becomes live; the older snapshots then wake up stale.
+    g.gates[2]!.release();
+    const attachedC = await c;
+    if (!("code" in attachedC)) attachedC.flush();
+    mgr.onFifoChunk(id, Buffer.from("live-1\n"));
+    g.gates[1]!.release();
+    const attachedB = await b;
+    if (!("code" in attachedB)) attachedB.flush();
+    g.gates[0]!.release();
+    const attachedA = await a;
+    if (!("code" in attachedA)) attachedA.flush();
+    mgr.onFifoChunk(id, Buffer.from("live-2\n"));
+    expect(seen).toEqual({ a: [], b: [], c: [b64("live-1\n"), b64("live-2\n")] });
+    mgr.detach(id, owner);
+    mgr.onFifoChunk(id, Buffer.from("never\n"));
+    expect(seen).toEqual({ a: [], b: [], c: [b64("live-1\n"), b64("live-2\n")] });
+  });
+
+  it("attach×detach during a pending snapshot: the waking attach cannot re-subscribe", { tags: ["regression"] }, async () => {
+    const g = gatedSnapshots();
+    const { mgr, broadcasts } = setup({ run: g.run });
+    const id = await createdId(mgr);
+    g.arm();
+    const owner = {};
+    const frames: string[] = [];
+    const a = mgr.attach(id, owner, { onOutput: (d) => frames.push(d) });
+    await g.gate(1);
+    broadcasts.length = 0;
+    mgr.detach(id, owner);
+    expect(broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, attached: false }));
+    g.gates[0]!.release();
+    const res = await a;
+    expect(res).toMatchObject({ code: "session_not_found" });
+    if (!("code" in res)) res.flush();
+    mgr.onFifoChunk(id, Buffer.from("after-detach\n"));
+    expect(frames).toEqual([]);
+    // A fresh attach after the cancelled one still works normally.
+    const d = mgr.attach(id, owner, { onOutput: (d) => frames.push(d) });
+    await g.gate(2);
+    g.gates[1]!.release();
+    const attachedD = await d;
+    if (!("code" in attachedD)) attachedD.flush();
+    mgr.onFifoChunk(id, Buffer.from("fresh\n"));
+    expect(frames).toEqual([b64("fresh\n")]);
+  });
+
+  it("attach×closeSession during a pending snapshot leaves the session exited with no listener", async () => {
+    const g = gatedSnapshots();
+    const { mgr, broadcasts } = setup({ run: g.run });
+    const id = await createdId(mgr);
+    g.arm();
+    const owner = {};
+    const frames: string[] = [];
+    const a = mgr.attach(id, owner, { onOutput: (d) => frames.push(d) });
+    await g.gate(1);
+    broadcasts.length = 0;
+    expect(await mgr.closeSession(id)).toMatchObject({ session: { id, state: "exited" } });
+    g.gates[0]!.release();
+    expect(await a).toMatchObject({ code: "session_not_found" });
+    mgr.onFifoChunk(id, Buffer.from("after-close\n"));
+    expect(frames).toEqual([]);
+    expect(broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, state: "exited", attached: false }));
+  });
+
+  it("attach×manager.close during a pending snapshot leaves no listener", async () => {
+    const g = gatedSnapshots();
+    const { mgr } = setup({ run: g.run });
+    const id = await createdId(mgr);
+    g.arm();
+    const owner = {};
+    const frames: string[] = [];
+    const a = mgr.attach(id, owner, { onOutput: (d) => frames.push(d) });
+    await g.gate(1);
+    mgr.close();
+    g.gates[0]!.release();
+    expect(await a).toMatchObject({ code: "session_not_found" });
+    expect(frames).toEqual([]);
   });
 });

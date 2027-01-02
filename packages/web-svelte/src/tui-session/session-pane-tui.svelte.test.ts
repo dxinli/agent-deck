@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, createRoot, h, settle } from "@/lib/test-root.svelte.ts";
-import { omittedImage, type ServerMessage, type SessionInfo } from "@agent-deck/protocol";
+import { MAX_TERMINAL_INPUT_BYTES, omittedImage, type ServerMessage, type SessionInfo } from "@agent-deck/protocol";
 import { TEST_CAPABILITIES, TEST_CLI_FIELDS, TEST_GAP_CAPABILITIES } from "@web/test-fixtures.ts";
 import type { SessionAction } from "@web/session-action.ts";
 import SessionPaneTui from "./session-pane-tui.svelte";
@@ -245,7 +245,7 @@ const piGapSession: SessionInfo = { ...session, cli: "pi", capabilities: { ...PI
 /** Fake client: records requests, answers tui.attach, tui.transcript and tui.context, drives the terminal.output listener.
  *  `context`: a fixed reply, a per-call reply function, or "unsupported" (an older daemon's unknown_type error). */
 const fakeClient = (
-  transcript: { parts: unknown[]; older?: string; title?: string; contextUsage?: unknown } = { parts: [] },
+  transcript: { parts: unknown[]; older?: string; title?: string; contextUsage?: unknown; transcriptId?: string; branchKey?: string } = { parts: [] },
   attachDims?: { cols: number; rows: number },
   context?: { contextUsage?: unknown } | (() => Promise<unknown>) | "unsupported",
   answers: {
@@ -299,6 +299,10 @@ const render = (
     onUpload?: (file: File) => Promise<string>;
     onHeaderAction?: (a: SessionAction) => void;
     connectionEpoch?: number;
+    mode?: "tui" | "transcript";
+    onModeChange?: (m: "tui" | "transcript") => void;
+    transcriptScroll?: { anchor?: string; pinned: boolean };
+    onTranscriptScroll?: (s: { anchor?: string; pinned: boolean }) => void;
   } = {},
 ) =>
   act(async () =>
@@ -347,6 +351,27 @@ it("attaches on mount: reset then the decoded snapshot, then live frames decoded
   expect(t.written[2]![t.written[2]!.length - 1]).toBe(0xff); // the lone 0xff is not U+FFFD
 });
 
+it("a reset frame from a paused slow listener re-attaches once through the existing snapshot replay path", { tags: ["regression"] }, async () => {
+  const c = fakeClient();
+  await render(c);
+  await flush();
+  const t = xterm.all[0]!;
+  expect(attaches(c)).toBe(1);
+  expect(t.resets).toBe(1);
+  expect(t.written).toEqual([bytes("older\n")]);
+  // The daemon paused the stream and sent data: "" with reset: true; no bytes are written for it, instead the
+  // controller runs its existing fresh tui.attach + snapshot replay path (the replay guard resets the terminal).
+  c.emit({ type: "terminal.output", terminalId: "tui:tui-s1", data: "", reset: true } as never);
+  await flush();
+  expect(attaches(c)).toBe(2);
+  expect(t.resets).toBe(2);
+  expect(t.written).toEqual([bytes("older\n")]);
+  // Live frames continue on the restored screen.
+  c.emit({ type: "terminal.output", terminalId: "tui:tui-s1", data: Buffer.from("live\n").toString("base64") } as never);
+  await flush();
+  expect(t.written).toEqual([bytes("older\n"), bytes("live\n")]);
+});
+
 it("a refused attach surfaces its error in the header", async () => {
   const c = fakeClient();
   c.request = vi.fn(async () => {
@@ -375,6 +400,70 @@ it("sends typed input through terminal.input with the tui: id, and errors surfac
   xterm.all[0]!.data!("x");
   await settle();
   expect(el.querySelector("[data-testid=tui-session-error]")?.textContent).toBe("the shell has not read");
+});
+
+it("sends a multi-part paste strictly in order, one request at a time, stopping at the first failure", { tags: ["regression"] }, async () => {
+  const c = fakeClient();
+  const base = c.request;
+  const gates: (() => void)[] = [];
+  const parts: string[] = [];
+  c.request = vi.fn((m: { type: string; data?: string }) => {
+    if (m.type === "terminal.input") {
+      parts.push(m.data ?? "");
+      return new Promise((resolve) => gates.push(() => resolve({})));
+    }
+    return base(m as never);
+  }) as never;
+  await render(c);
+  await flush();
+  const t = xterm.all[0]!;
+  const big = "a".repeat(Math.floor(MAX_TERMINAL_INPUT_BYTES / 3) - 1) + "😀" + "é".repeat(30_000);
+  t.data!(big);
+  await settle();
+  // Only the first 64 KiB-bounded part is in flight; the next waits for its reply.
+  expect(parts).toHaveLength(1);
+  for (let i = 0; i < 10 && gates.length; i++) {
+    gates.shift()!();
+    await settle();
+  }
+  expect(parts.length).toBeGreaterThan(1);
+  expect(parts.join("")).toBe(big);
+  for (const p of parts) expect(new TextEncoder().encode(p).length).toBeLessThanOrEqual(MAX_TERMINAL_INPUT_BYTES);
+  expect(parts[0]!.at(-1)).toBe("a");
+
+  // A failed part stops the remaining chunks of that batch and surfaces the existing error path.
+  const failed = fakeClient();
+  const failedBase = failed.request;
+  const sent: string[] = [];
+  failed.request = vi.fn(async (m: { type: string; data?: string }) => {
+    if (m.type === "terminal.input") {
+      sent.push(m.data ?? "");
+      throw Object.assign(new Error("the shell has not read"), { code: "input_backlog" });
+    }
+    return failedBase(m as never);
+  }) as never;
+  await render(failed);
+  await flush();
+  xterm.all[0]!.data!(big);
+  await settle();
+  expect(sent).toHaveLength(1);
+  expect(el.querySelector("[data-testid=tui-session-error]")?.textContent).toBe("the shell has not read");
+});
+
+it("drops TUI input while reconnecting and replays none after reconnect", { tags: ["regression"] }, async () => {
+  const c = fakeClient();
+  await render(c, "reconnecting");
+  await flush();
+  const t = xterm.all[0]!;
+  t.data!("typed-offline");
+  await settle();
+  expect(c.sent().filter((m) => m.type === "terminal.input")).toEqual([]);
+  await render(c, "connected");
+  await flush();
+  expect(c.sent().filter((m) => m.type === "terminal.input")).toEqual([]);
+  t.data!("online");
+  await settle();
+  expect(c.sent().filter((m) => m.type === "terminal.input")).toEqual([expect.objectContaining({ type: "terminal.input", terminalId: "tui:tui-s1", data: "online" })]);
 });
 
 it("Shift+Enter sends ESC CR (the CLI's newline) instead of a plain Enter", async () => {
@@ -473,6 +562,25 @@ it("window focus resumes the terminal's paused renderer after the browser window
   expect(t.paused).toBe(false);
   expect(t.resumed).toBe(1);
   expect(t.refreshed).toBeGreaterThan(0);
+});
+
+it("a hidden tab's paused renderer is not resumed by focus or the shared watchdog; showing it again lets focus resume it", { tags: ["regression"] }, async () => {
+  const c = fakeClient();
+  await render(c, "connected", false, { state: "running" }, { visible: false });
+  await flush();
+  const t = xterm.all[0]!;
+  t.paused = true;
+  await act(async () => void window.dispatchEvent(new Event("focus")));
+  expect(t.paused).toBe(true);
+  expect(t.resumed).toBe(0);
+  // The same instance becomes visible: showing it and then focus now resume it.
+  await render(c, "connected", true, { state: "running" }, { visible: true });
+  await flush();
+  const resumedAfterShow = t.resumed;
+  t.paused = true;
+  await act(async () => void window.dispatchEvent(new Event("focus")));
+  expect(t.paused).toBe(false);
+  expect(t.resumed).toBe(resumedAfterShow + 1);
 });
 
 it("a renderer paused after focus (a stale off-screen entry) resumes on typing, clicking or wheel scrolling in the terminal", { tags: ["regression"] }, async () => {
@@ -910,6 +1018,106 @@ it("an attached pane attaches once more when the daemon reports attached: false,
   expect(attaches(c)).toBe(before + 1);
 });
 
+it("a late old attach snapshot never overwrites the newer screen", async () => {
+  const c = fakeClient();
+  const original = c.request as unknown as (m: { type: string; sessionId?: string }) => Promise<unknown>;
+  const pending: { resolve: (v: unknown) => void }[] = [];
+  c.request = vi.fn((m: { type: string; sessionId?: string }) => {
+    if (m.type === "tui.attach") return new Promise((resolve) => pending.push({ resolve }));
+    return original(m);
+  }) as never;
+  let epoch = $state(1);
+  await act(async () =>
+    root.render(h(SessionPaneTui, {
+      id: "tui-s1",
+      s: session,
+      client: c as never,
+      status: "connected",
+      tuiState: { state: "running", attached: true },
+      active: true,
+      onHeaderAction: () => {},
+      get connectionEpoch() {
+        return epoch;
+      },
+    })),
+  );
+  await flush();
+  expect(pending).toHaveLength(1);
+  // A reconnect (connectionEpoch) starts a newer attach while the old reply is still in flight.
+  epoch = 2;
+  await flush();
+  expect(pending).toHaveLength(2);
+  const t = xterm.all[0]!;
+  pending[1]!.resolve({ sessionId: "tui-s1", terminalId: "tui:tui-s1", scrollback: Buffer.from("new\n").toString("base64") });
+  await flush();
+  expect(t.resets).toBe(1);
+  expect(t.written).toEqual([bytes("new\n")]);
+  // The older snapshot resolves after the newer one: it must not reset or write over the new screen.
+  pending[0]!.resolve({ sessionId: "tui-s1", terminalId: "tui:tui-s1", scrollback: Buffer.from("old\n").toString("base64") });
+  await flush();
+  expect(t.resets).toBe(1);
+  expect(t.written).toEqual([bytes("new\n")]);
+  expect(attaches(c)).toBe(2);
+});
+
+it("each exited round-trip and combined trigger attaches exactly once", { tags: ["regression"] }, async () => {
+  const c = fakeClient();
+  const st = $state<{ state: "running" | "idle" | "exited"; attached?: boolean }>({ state: "running", attached: true });
+  let epoch = $state(1);
+  await act(async () =>
+    root.render(h(SessionPaneTui, {
+      id: "tui-s1",
+      s: session,
+      client: c as never,
+      status: "connected",
+      active: true,
+      onHeaderAction: () => {},
+      get tuiState() {
+        return st;
+      },
+      get connectionEpoch() {
+        return epoch;
+      },
+    })),
+  );
+  await flush();
+  expect(attaches(c)).toBe(1);
+  // A non-exit state change does not re-attach.
+  st.state = "idle";
+  await flush();
+  expect(attaches(c)).toBe(1);
+  st.state = "exited";
+  await flush();
+  expect(attaches(c)).toBe(1);
+  // exited -> idle and a socket epoch bump land in the same update: one valid attach, not two.
+  await act(async () => {
+    st.state = "idle";
+    epoch = 2;
+  });
+  await flush();
+  expect(attaches(c)).toBe(2);
+});
+
+it("a late attach result after unmount writes nothing into the disposed terminal", async () => {
+  const c = fakeClient();
+  const pending: { resolve: (v: unknown) => void }[] = [];
+  c.request = vi.fn((m: { type: string }) => {
+    if (m.type === "tui.attach") return new Promise((resolve) => pending.push({ resolve }));
+    return Promise.resolve({});
+  }) as never;
+  await render(c, "connected");
+  await flush();
+  expect(pending).toHaveLength(1);
+  const t = xterm.all[0]!;
+  await act(() => root.render(null));
+  await settle();
+  expect(t.disposed).toBe(true);
+  pending[0]!.resolve({ sessionId: "tui-s1", terminalId: "tui:tui-s1", scrollback: Buffer.from("late\n").toString("base64") });
+  await flush();
+  expect(t.resets).toBe(0);
+  expect(t.written).toEqual([]);
+});
+
 /** Opens the header's `...` session menu (the same menu as the sidebar row's). */
 const headerMenu = async () => {
   el.querySelector<HTMLElement>('[data-testid="tui-header-menu"]')!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }));
@@ -1059,18 +1267,73 @@ describe("M2 semantic side channel in the pane", () => {
     expect(el.querySelector('[data-testid="tui-mode-tui"]')!.getAttribute("aria-pressed")).toBe("false");
     expect((c.request as unknown as { mock: { calls: [{ type: string }][] } }).mock.calls.some(([m]) => m.type === "tui.transcript")).toBe(true);
     expect((c.request as unknown as { mock: { calls: [{ type: string }][] } }).mock.calls.some(([m]) => m.type === "session.subscribe")).toBe(false);
-    // The terminal unmounts and detaches in Transcript mode; the tmux Session keeps running.
-    expect(xterm.all[0]!.disposed).toBe(true);
-    expect(c.sent().some((m) => m.type === "tui.detach")).toBe(true);
-    // Switching back mounts a new terminal and input reaches the CLI again.
+    // Transcript mode keeps the same xterm mounted and attached (hidden keepalive): no detach, no dispose, and
+    // background output still reaches xterm while the terminal is hidden.
+    expect(xterm.all).toHaveLength(1);
+    expect(xterm.all[0]!.disposed).toBe(false);
+    expect(c.sent().some((m) => m.type === "tui.detach")).toBe(false);
+    const termView = el.querySelector<HTMLElement>('[data-testid="terminal-view"]')!;
+    expect(termView.classList.contains("hidden")).toBe(true);
+    c.emit({ type: "terminal.output", terminalId: "tui:tui-s1", data: Buffer.from("background\n").toString("base64") } as never);
+    await flush();
+    expect(xterm.all[0]!.written).toContainEqual(bytes("background\n"));
+    // Input and resize are gated while the Transcript is shown.
+    const inputsWhileHidden = c.sent().filter((m) => m.type === "terminal.input").length;
+    xterm.all[0]!.data!("hidden\r");
+    xterm.all[0]!.resize?.({ cols: 99, rows: 33 });
+    await resizeWindow();
+    expect(c.sent().filter((m) => m.type === "terminal.input").length).toBe(inputsWhileHidden);
+    expect(c.sent().filter((m) => m.type === "terminal.resize")).toEqual([]);
+    // Switching back restores the same continuously attached terminal: no duplicate xterm, no new attach, no detach.
     el.querySelector<HTMLElement>('[data-testid="tui-mode-tui"]')!.click();
     await settle();
     await flush();
     expect(el.querySelector("[data-testid=tui-transcript-panel]")).toBeFalsy();
-    expect(xterm.all).toHaveLength(2);
-    xterm.all[1]!.data!("hi\r");
+    expect(xterm.all).toHaveLength(1);
+    expect(xterm.all[0]!.disposed).toBe(false);
+    expect(termView.classList.contains("hidden")).toBe(false);
+    expect((c.request as unknown as { mock: { calls: [{ type: string }][] } }).mock.calls.filter(([m]) => m.type === "tui.attach")).toHaveLength(1);
+    expect(c.sent().some((m) => m.type === "tui.detach")).toBe(false);
+    xterm.all[0]!.data!("hi\r");
     await settle();
     expect(c.sent()).toContainEqual(expect.objectContaining({ type: "terminal.input", terminalId: "tui:tui-s1", data: "hi\r" }));
+  });
+
+  it("restores a saved Transcript anchor and falls back to the newest page when the saved anchor is stale", async () => {
+    const parts = Array.from({ length: 30 }, (_, i) => ({ type: "user_text" as const, id: `p${i + 1}`, text: `part ${i + 1}`, images: [] }));
+    const requests: { type: string; anchor?: string }[] = [];
+    const clientFor = () => {
+      const c = fakeClient();
+      c.request = vi.fn(async (m: { type: string; anchor?: string; sessionId?: string }) => {
+        if (m.type === "tui.attach") return { sessionId: "tui-s1", terminalId: "tui:tui-s1", scrollback: "" };
+        if (m.type === "tui.transcript") {
+          requests.push(m);
+          if (m.anchor === "p10") return { parts: parts.slice(9), older: "p10", transcriptId: "T" };
+          if (m.anchor === "stale") throw Object.assign(new Error("unknown anchor: stale"), { code: "bad_request" });
+          return { parts, older: "p1", transcriptId: "T" };
+        }
+        if (m.type === "tui.transcriptPrompts") return { transcriptId: "T", epoch: "e1", reset: true, prompts: [] };
+        if (m.type === "tui.context") return {};
+        return {};
+      }) as never;
+      return c;
+    };
+    const saved = vi.fn();
+    await render(clientFor(), "connected", true, { state: "running", attached: true }, { mode: "transcript", transcriptScroll: { anchor: "p10", pinned: false }, onTranscriptScroll: saved });
+    await flush();
+    await settle();
+    expect.soft(requests.some((r) => r.anchor === "p10"), "anchored page requested on restore").toBe(true);
+    await vi.waitFor(() => expect(saved).toHaveBeenCalledWith(expect.objectContaining({ anchor: "p10", pinned: false })), { timeout: 1000 });
+
+    await act(() => root.render(null));
+    await settle();
+    requests.length = 0;
+    saved.mockClear();
+    await render(clientFor(), "connected", true, { state: "running", attached: true }, { mode: "transcript", transcriptScroll: { anchor: "stale", pinned: false }, onTranscriptScroll: saved });
+    await flush();
+    await settle();
+    expect.soft(requests.slice(0, 2).map((r) => r.anchor), "stale anchor falls back to latest page").toEqual(["stale", undefined]);
+    await vi.waitFor(() => expect(saved).toHaveBeenCalledWith(expect.objectContaining({ pinned: true })), { timeout: 1000 });
   });
 
   it("shows the Turn navigator in Transcript mode, previews a prompt and requests the anchored page for an unloaded prompt", async () => {
@@ -1219,8 +1482,7 @@ describe("M2 semantic side channel in the pane", () => {
     transcript.contextUsage = usage(3200, 32);
     await render(c, "connected", true, { state: "running" }, { s: codex, transcriptTick: 1 });
     await settle();
-    await flush();
-    expect(headerMeter()?.dataset.percent).toBe("32");
+    await vi.waitFor(() => expect(headerMeter()?.dataset.percent).toBe("32"), { timeout: 500 });
   });
 
   it("shows input, output, cached input and reasoning tokens separately in the context meter breakdown", async () => {
@@ -1456,7 +1718,7 @@ describe("M2 semantic side channel in the pane", () => {
     const before = transcripts();
     await render(c, "connected", true, { state: "running" }, { transcriptTick: 1 });
     await settle();
-    expect(transcripts()).toBeGreaterThan(before);
+    await vi.waitFor(() => expect(transcripts()).toBeGreaterThan(before), { timeout: 500 });
   });
 
   it("renders a Codex transcript (titles, messages, Bash card, errors, compaction, subagent) through the same read-only panel", async () => {
@@ -1937,6 +2199,41 @@ describe("terminal [Image #N] previews", () => {
     expect(link.style.width).toBe("100px"); // 10 columns
   });
 
+  it("a hidden tab clears overlays and skips cell scans on render/scroll, then rescans when visible again", { tags: ["regression"] }, async () => {
+    const c = fakeClient();
+    await render(c, "connected", true, { state: "running" }, { s: daemonPasteSession, visible: true });
+    await flush();
+    const t = xterm.all[0]!;
+    const lineText = vi.fn((y: number) => (y === 0 ? "› [Image #1]" : ""));
+    t.lineText = lineText;
+    const screen = el.querySelector<HTMLElement>(".xterm-screen")!;
+    const pane = el.querySelector<HTMLElement>('[data-testid="terminal-view"]')!;
+    screen.getBoundingClientRect = () => rect(800, 240);
+    pane.getBoundingClientRect = () => rect(800, 240);
+    await act(async () => t.onRender?.());
+    await frame();
+    expect(el.querySelectorAll('[data-testid="terminal-image-link"]')).toHaveLength(1);
+    // Hide the tab: the overlay goes away and neither render nor scroll scans the terminal cells.
+    await render(c, "connected", false, { state: "running" }, { s: daemonPasteSession, visible: false });
+    await flush();
+    expect(el.querySelectorAll('[data-testid="terminal-image-link"]')).toHaveLength(0);
+    lineText.mockClear();
+    await act(async () => {
+      t.onRender?.();
+      t.onScroll?.();
+    });
+    await frame();
+    expect(lineText).not.toHaveBeenCalled();
+    expect(el.querySelectorAll('[data-testid="terminal-image-link"]')).toHaveLength(0);
+    // Visible again: the overlay rescans without needing a new render/scroll event.
+    await render(c, "connected", true, { state: "running" }, { s: daemonPasteSession, visible: true });
+    await flush();
+    await frame();
+    await frame();
+    expect(lineText).toHaveBeenCalled();
+    expect(el.querySelectorAll('[data-testid="terminal-image-link"]')).toHaveLength(1);
+  });
+
   const hoverFirstImage = async (c: ReturnType<typeof fakeClient>, s: SessionInfo = daemonPasteSession) => {
     await render(c, "connected", true, { state: "running" }, { s });
     await flush();
@@ -2001,5 +2298,214 @@ describe("terminal [Image #N] previews", () => {
     expect(el.querySelector('[data-testid="terminal-image-thumb"]')).toBeNull();
     expect(document.querySelector('[data-testid="image-lightbox"]')).toBeNull();
     expect(el.querySelector('[data-testid="tui-session-error"]')).toBeNull();
+  });
+});
+
+describe("transcript visibility and coalesced refresh", () => {
+  const countType = (c: ReturnType<typeof fakeClient>, type: string) =>
+    (c.request as unknown as { mock: { calls: [{ type: string }][] } }).mock.calls.filter(([m]) => m.type === type).length;
+  const usage = (percentage: number) => ({
+    totalTokens: percentage * 100,
+    maxTokens: 10000,
+    percentage,
+    categories: [
+      { name: "Used", tokens: percentage * 100, kind: "used" },
+      { name: "Free", tokens: 10000 - percentage * 100, kind: "free" },
+    ],
+  });
+  const userText = (id: string, text: string) => ({ type: "user_text", id, text, images: [] });
+
+  it("keeps a hidden Transcript panel completely quiet and catches up once with the latest content on visible", async () => {
+    vi.useFakeTimers();
+    try {
+      const transcript: { parts: unknown[]; contextUsage?: unknown; transcriptId?: string } = { parts: [userText("u1", "first")], contextUsage: usage(11), transcriptId: "t" };
+      const c = fakeClient(transcript);
+      await render(c, "connected", true, { state: "running" }, { s: codexSession, transcriptTick: 0 });
+      await settle();
+      expect(countType(c, "tui.context")).toBe(1);
+      el.querySelector<HTMLElement>('[data-testid="tui-transcript-toggle"]')!.click();
+      await settle();
+      expect(countType(c, "tui.transcript")).toBe(1);
+      expect(countType(c, "tui.transcriptPrompts")).toBe(1);
+
+      // Hidden tab: ticks only mark dirty, no transcript/prompts/context requests, no merge.
+      await render(c, "connected", false, { state: "running" }, { s: codexSession, transcriptTick: 0, visible: false });
+      await settle();
+      const before = { t: countType(c, "tui.transcript"), p: countType(c, "tui.transcriptPrompts"), ctx: countType(c, "tui.context") };
+      transcript.parts = [userText("u1", "first"), userText("u2", "latest while hidden")];
+      for (let i = 1; i <= 5; i++) await render(c, "connected", false, { state: "running" }, { s: codexSession, transcriptTick: i, visible: false });
+      await settle();
+      await vi.advanceTimersByTimeAsync(500);
+      await settle();
+      expect(el.querySelector('[data-testid="tui-transcript-panel"]')?.textContent).not.toContain("latest while hidden");
+      expect(countType(c, "tui.transcript")).toBe(before.t);
+      expect(countType(c, "tui.transcriptPrompts")).toBe(before.p);
+      expect(countType(c, "tui.context")).toBe(before.ctx);
+
+      // Visible again: one coalesced catch-up round of all three requests, showing the latest page.
+      await render(c, "connected", true, { state: "running" }, { s: codexSession, transcriptTick: 5, visible: true });
+      await settle();
+      await vi.advanceTimersByTimeAsync(150);
+      await settle();
+      expect(countType(c, "tui.transcript")).toBe(before.t + 1);
+      expect(countType(c, "tui.transcriptPrompts")).toBe(before.p + 1);
+      expect(countType(c, "tui.context")).toBe(before.ctx + 1);
+      expect(el.querySelector('[data-testid="tui-transcript-panel"]')?.textContent).toContain("latest while hidden");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("coalesces 20 visible transcript.changed ticks within 100 ms into one round of transcript, prompts and context", async () => {
+    vi.useFakeTimers();
+    try {
+      const transcript: { parts: unknown[]; contextUsage?: unknown; transcriptId?: string } = { parts: [userText("u1", "one")], contextUsage: usage(11), transcriptId: "t" };
+      const c = fakeClient(transcript);
+      await render(c, "connected", true, { state: "running" }, { s: codexSession, transcriptTick: 0 });
+      await settle();
+      el.querySelector<HTMLElement>('[data-testid="tui-transcript-toggle"]')!.click();
+      await settle();
+      const before = { t: countType(c, "tui.transcript"), p: countType(c, "tui.transcriptPrompts"), ctx: countType(c, "tui.context") };
+      for (let i = 1; i <= 20; i++) {
+        transcript.contextUsage = usage(11 + i);
+        await render(c, "connected", true, { state: "running" }, { s: codexSession, transcriptTick: i });
+      }
+      await settle();
+      expect(countType(c, "tui.transcript")).toBe(before.t);
+      await vi.advanceTimersByTimeAsync(99);
+      await settle();
+      expect(countType(c, "tui.transcript")).toBe(before.t);
+      await vi.advanceTimersByTimeAsync(1);
+      await settle();
+      expect(countType(c, "tui.transcript")).toBe(before.t + 1);
+      expect(countType(c, "tui.transcriptPrompts")).toBe(before.p + 1);
+      expect(countType(c, "tui.context")).toBe(before.ctx + 1);
+      expect(el.querySelector<HTMLElement>('[data-testid="tui-session-header"] [data-testid="context-meter"]')?.dataset.percent).toBe("31");
+      // A non-external Transcript panel has no extra 3 s poll on top of the coalesced tick refresh.
+      await vi.advanceTimersByTimeAsync(3000);
+      await settle();
+      expect(countType(c, "tui.transcript")).toBe(before.t + 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("pauses the External terminal conversation poll while hidden and catches up once on visible with a single interval", async () => {
+    vi.useFakeTimers();
+    try {
+      const transcript: { parts: unknown[]; transcriptId?: string } = { parts: [userText("u1", "ext one")], transcriptId: "t" };
+      const c = fakeClient(transcript);
+      const externalSession: SessionInfo = { ...session, external: true, state: "idle" };
+      await render(c, "connected", true, { state: "idle" }, { s: externalSession });
+      await settle();
+      expect(countType(c, "tui.transcript")).toBe(1);
+      expect(countType(c, "tui.transcriptPrompts")).toBe(1);
+      await vi.advanceTimersByTimeAsync(3000);
+      await settle();
+      expect(countType(c, "tui.transcript")).toBe(2);
+
+      // Hidden pane: interval is cleared, zero requests.
+      await render(c, "connected", false, { state: "idle" }, { s: externalSession, visible: false });
+      await settle();
+      const hidden = { t: countType(c, "tui.transcript"), p: countType(c, "tui.transcriptPrompts") };
+      transcript.parts = [userText("u1", "ext one"), userText("u2", "ext latest")];
+      await vi.advanceTimersByTimeAsync(9000);
+      await settle();
+      expect(countType(c, "tui.transcript")).toBe(hidden.t);
+      expect(countType(c, "tui.transcriptPrompts")).toBe(hidden.p);
+
+      // Visible again: immediate single catch-up, then exactly one interval (3000 ms -> one round).
+      await render(c, "connected", true, { state: "idle" }, { s: externalSession, visible: true });
+      await settle();
+      await vi.advanceTimersByTimeAsync(0);
+      await settle();
+      expect(countType(c, "tui.transcript")).toBe(hidden.t + 1);
+      expect(countType(c, "tui.transcriptPrompts")).toBe(hidden.p + 1);
+      expect(el.querySelector('[data-testid="tui-transcript-panel"]')?.textContent).toContain("ext latest");
+      await vi.advanceTimersByTimeAsync(3000);
+      await settle();
+      expect(countType(c, "tui.transcript")).toBe(hidden.t + 2);
+      await vi.advanceTimersByTimeAsync(3000);
+      await settle();
+      expect(countType(c, "tui.transcript")).toBe(hidden.t + 3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("remembers open <details> and tool-card state across a Transcript panel remount", async () => {
+    const c = fakeClient({
+      parts: [
+        { type: "assistant_text", id: "a1", text: "<details>\n<summary>Plan</summary>\n\nHidden plan body\n\n</details>\n", streaming: false },
+        { type: "tool_call", id: "t1", toolUseId: "t1", tool: "Bash", input: { command: "echo persisted-open" }, status: "done" },
+        { type: "tool_result", id: "t1:result", toolUseId: "t1", output: "persisted-open\n", isError: false },
+      ],
+      transcriptId: "t",
+    });
+    await render(c, "connected", true, { state: "running" }, { transcriptTick: 0 });
+    await flush();
+    el.querySelector<HTMLElement>('[data-testid="tui-transcript-toggle"]')!.click();
+    await settle();
+    await flush();
+    expect(el.querySelector("[data-details]")?.textContent).not.toContain("Hidden plan body");
+    el.querySelector<HTMLElement>("[data-details] button")!.click();
+    await settle();
+    await flush();
+    expect(el.querySelector("[data-details]")?.textContent).toContain("Hidden plan body");
+    el.querySelector<HTMLElement>('[data-testid="tool-card"] button')!.click();
+    await settle();
+    await flush();
+    expect(el.querySelector('[data-testid="tool-card"]')?.textContent).toContain("persisted-open");
+    // Leave Transcript mode (unmounts the panel) and return: the open choices are remembered.
+    el.querySelector<HTMLElement>('[data-testid="tui-transcript-toggle"]')!.click();
+    await settle();
+    await flush();
+    el.querySelector<HTMLElement>('[data-testid="tui-transcript-toggle"]')!.click();
+    await settle();
+    await flush();
+    expect(el.querySelector("[data-details]")?.textContent).toContain("Hidden plan body");
+    expect(el.querySelector('[data-testid="tool-card"]')?.textContent).toContain("persisted-open");
+  });
+
+  it("pauses the External terminal conversation poll while the document is hidden and resumes immediately on visible", async () => {
+    vi.useFakeTimers();
+    const original = Object.getOwnPropertyDescriptor(document, "visibilityState");
+    let vis: DocumentVisibilityState = "visible";
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => vis });
+    try {
+      const transcript: { parts: unknown[]; transcriptId?: string } = { parts: [userText("u1", "ext")], transcriptId: "t" };
+      const c = fakeClient(transcript);
+      const externalSession: SessionInfo = { ...session, external: true, state: "idle" };
+      await render(c, "connected", true, { state: "idle" }, { s: externalSession });
+      await settle();
+      expect(countType(c, "tui.transcript")).toBe(1);
+      await vi.advanceTimersByTimeAsync(3000);
+      await settle();
+      expect(countType(c, "tui.transcript")).toBe(2);
+
+      vis = "hidden";
+      document.dispatchEvent(new Event("visibilitychange"));
+      await settle();
+      const before = countType(c, "tui.transcript");
+      await vi.advanceTimersByTimeAsync(9000);
+      await settle();
+      expect(countType(c, "tui.transcript")).toBe(before);
+
+      transcript.parts = [userText("u1", "ext"), userText("u2", "doc returned")];
+      vis = "visible";
+      document.dispatchEvent(new Event("visibilitychange"));
+      await settle();
+      await vi.advanceTimersByTimeAsync(0);
+      await settle();
+      expect(countType(c, "tui.transcript")).toBe(before + 1);
+      expect(el.querySelector('[data-testid="tui-transcript-panel"]')?.textContent).toContain("doc returned");
+      await vi.advanceTimersByTimeAsync(3000);
+      await settle();
+      expect(countType(c, "tui.transcript")).toBe(before + 2);
+    } finally {
+      if (original) Object.defineProperty(document, "visibilityState", original);
+      else Reflect.deleteProperty(document, "visibilityState");
+      vi.useRealTimers();
+    }
   });
 });

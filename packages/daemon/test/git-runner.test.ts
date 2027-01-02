@@ -61,6 +61,11 @@ describe("git-runner", () => {
     expect(e?.stdout.toString().split("\n")[0]).toMatch(/^[0-9a-f]{40} commit \d+$/);
   });
 
+  it("keeps the default 64 MiB maxBuffer: a 17 MiB local stdout succeeds (the 16 MiB Side forwarding cap does not apply here)", async () => {
+    const r = await runGit({ cwd: tmpdir(), file: process.execPath, args: ["-e", "process.stdout.write('x'.repeat(17 * 1024 * 1024))"], env: env() });
+    expect(r.stdout.length).toBe(17 * 1024 * 1024);
+  });
+
   it("git exiting before reading stdin does not break the thread", { tags: ["regression"] }, async () => {
     const dir = repo();
     await runGit({ cwd: dir, args: ["--version"], env: env(), input: "x".repeat(1 << 20) }).catch(() => {});

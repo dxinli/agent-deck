@@ -1,10 +1,11 @@
 // @module-tag user-visible
+import { execFileSync } from "node:child_process";
 import { type AddressInfo } from "node:net";
 import { request as httpRequest } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import type { ServerMessage, SessionListItem, WorkflowRunMeta, Worktree } from "@agent-deck/protocol";
 import { CLI_CAPABILITY_KEYS, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@agent-deck/protocol";
@@ -14,6 +15,7 @@ import { createPiAdapter } from "../src/cli/pi.ts";
 import type { PiHolderProbe, PiLiveProcess } from "../src/cli/pi-holders.ts";
 import { createProjects } from "../src/projects.ts";
 import { createDaemon } from "../src/server.ts";
+import { setGitRunner, threadRunner, type GitRunOptions } from "../src/git-runner.ts";
 import { createSettings } from "../src/settings.ts";
 import type { TuiListener, TuiManager, TuiSessionRow } from "../src/tui-session/manager.ts";
 
@@ -411,6 +413,31 @@ describe("a TUI Session whose cwd disappeared", () => {
       expect(result.projects).toContain(nestedGone);
       expect(result.worktrees?.[root]?.some((w) => w.path === nestedGone)).not.toBe(true);
       expect(result.sessions.find((s) => s.id === row.id)).toMatchObject({ id: row.id, cwd: nestedGone, missing: true });
+    } finally {
+      await d.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("reflects a missing cwd disappearing and reappearing between list rounds", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "tui-missing-toggle-")));
+    const cwd = join(root, "gone-toggle");
+    mkdirSync(cwd);
+    const row = missingRow("toggle-session", cwd);
+    const projects = createProjects();
+    projects.seed([]);
+    projects.open(root);
+    const d = await bootMissing({ root, rows: [row], projects });
+    try {
+      let result = await d.listed();
+      expect(result.sessions.find((s) => s.id === row.id)).not.toMatchObject({ missing: true });
+      rmSync(cwd, { recursive: true, force: true });
+      result = await d.listed();
+      expect(result.sessions.find((s) => s.id === row.id)).toMatchObject({ missing: true });
+      expect(result.projects).toContain(cwd);
+      mkdirSync(cwd);
+      result = await d.listed();
+      expect(result.sessions.find((s) => s.id === row.id)?.missing).toBeUndefined();
     } finally {
       await d.close();
       rmSync(root, { recursive: true, force: true });
@@ -908,3 +935,325 @@ function scratchSpecFile(cwd: string, slug: string) {
   mkdirSync(join(cwd, ".scratch", slug), { recursive: true });
   writeFileSync(join(cwd, ".scratch", slug, "spec.md"), `# ${slug}\n`);
 }
+
+describe("transcript media nonce: locator reads, TTL sweep, disconnect cleanup and decoded LRU", () => {
+  const token = "media-server-test-token-abcdefghij";
+
+  /** A daemon with a fake TUI manager whose transcript media is read from temp JSONL files through stored locators. */
+  async function bootMedia(o: { cacheMaxBytes?: number; payloads: Record<string, Buffer> } = { payloads: {} }) {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "media-server-")));
+    writeFileSync(join(root, "index.html"), "<h1>app</h1>");
+    const files = new Map<string, string>();
+    const reads = new Map<string, number>();
+    for (const [partId, buf] of Object.entries(o.payloads)) {
+      const file = join(root, `${partId}.jsonl`);
+      writeFileSync(file, buf.toString("base64"));
+      files.set(partId, file);
+      reads.set(partId, 0);
+    }
+    const tui = {
+      list: () => [],
+      conversationIds: () => new Set<string>(),
+      dismissedConversationIds: () => new Set<string>(),
+      hook: () => "ok",
+      sessionCwd: () => root,
+      start: async () => {},
+      ready: Promise.resolve(),
+      detachAll: () => {},
+      close: () => {},
+      closeProcess: () => {},
+      transcriptMedia: async (_sessionId: string, partId: string, index: number) => {
+        const buf = o.payloads[partId];
+        const file = files.get(partId);
+        if (!buf || !file) return { code: "not_found", message: "no image" };
+        return { mime: "image/png", base64: buf.toString("base64"), locator: { file, cli: "claude", transcriptId: "tx-1", cwd: root, partId, index } };
+      },
+      transcriptMediaAt: async (loc: { file: string; partId: string }) => {
+        reads.set(loc.partId, (reads.get(loc.partId) ?? 0) + 1);
+        try {
+          return { mime: "image/png", base64: readFileSync(loc.file, "utf8") };
+        } catch {
+          return undefined;
+        }
+      },
+    } as unknown as TuiManager;
+    const claude = createClaudeAdapter({ claudeBin: () => process.execPath, projectsDir: join(root, "projects"), claudeDir: join(root, "claude") });
+    const daemon = createDaemon({
+      webRoot,
+      roots: [root],
+      token,
+      tui,
+      cliAdapters: [claude],
+      uploadSweepMs: 0,
+      pingMs: 24 * 60 * 60 * 1000,
+      workflowPollMs: 24 * 60 * 60 * 1000,
+      ...(o.cacheMaxBytes !== undefined && { mediaDecodeCacheMaxBytes: o.cacheMaxBytes }),
+    });
+    await new Promise<void>((resolve) => daemon.listen(0, "127.0.0.1", resolve));
+    const port = (daemon.address() as AddressInfo).port;
+    const origin = `http://127.0.0.1:${port}`;
+    const ws = await new Promise<WebSocket>((resolve, reject) => {
+      const w = new WebSocket(`ws://127.0.0.1:${port}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}${token}`], { origin });
+      w.on("open", () => resolve(w));
+      w.on("error", reject);
+    });
+    const sign = async (partId: string, index = 0) => {
+      const out = await ask(ws, { type: "tui.transcriptMedia", sessionId: "tx-1", partId, index });
+      const reply = out.find((m) => m.type === "reply") as { result: { url: string; mime: string; size: number; mtime: number } } | undefined;
+      if (!reply) throw new Error(`sign failed: ${JSON.stringify(out)}`);
+      const nonce = /^\/media\/([0-9a-f]{32})\//.exec(reply.result.url)?.[1]!;
+      return { ...reply.result, nonce, url: `${origin}${reply.result.url}` };
+    };
+    const close = async () => {
+      try {
+        ws.close();
+      } catch {}
+      daemon.closeAllConnections?.();
+      await new Promise<void>((resolve) => daemon.close(() => resolve()));
+      rmSync(root, { recursive: true, force: true });
+    };
+    return { root, daemon, ws, origin, sign, close, files, reads };
+  }
+
+  it("serves the exact bytes and Content-Type from the stored locator, honors Range, and returns 404 when the JSONL is gone", async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 1, 2, 3, 4, 5, 6, 7]);
+    const other = Buffer.from([0x89, 0x50, 0x4e, 0x47, 9, 8, 7, 6, 5]);
+    const s = await bootMedia({ payloads: { p1: png, p2: other } });
+    try {
+      const a = await s.sign("p1");
+      expect(a.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/media\/[0-9a-f]{32}\/0\.png\?v=0$/);
+      expect(a).toMatchObject({ mime: "image/png", size: png.length, mtime: 0 });
+      const entry = s.daemon.media.get(a.nonce)!;
+      expect(entry.src).toMatchObject({ kind: "bytes", locator: { file: s.files.get("p1"), partId: "p1", index: 0 } });
+      expect(entry.createdAt).toEqual(expect.any(Number));
+      expect(JSON.stringify(entry.src)).not.toContain("base64");
+
+      const got = await fetch(a.url);
+      expect(got.status).toBe(200);
+      expect(got.headers.get("content-type")).toBe("image/png");
+      expect(Buffer.from(await got.arrayBuffer())).toEqual(png);
+
+      const ranged = await fetch(a.url, { headers: { range: "bytes=1-4" } });
+      expect(ranged.status).toBe(206);
+      expect(ranged.headers.get("content-type")).toBe("image/png");
+      expect(ranged.headers.get("content-range")).toBe(`bytes 1-4/${png.length}`);
+      expect(Buffer.from(await ranged.arrayBuffer())).toEqual(png.subarray(1, 5));
+
+      // A rotated/deleted JSONL: a fresh nonce whose source disappears before its first GET answers 404.
+      const b = await s.sign("p2");
+      rmSync(s.files.get("p2")!);
+      expect((await fetch(b.url)).status).toBe(404);
+    } finally {
+      await s.close();
+    }
+  });
+
+  it("keeps nonces valid through 2-9 minutes, sweeps them after the 10 minute TTL on the 60 s cadence, and clears them on disconnect", async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    vi.setSystemTime(new Date("2027-01-02T00:00:00Z"));
+    let s: Awaited<ReturnType<typeof bootMedia>> | undefined;
+    try {
+      s = await bootMedia({ payloads: { p1: png } });
+      const a = await s.sign("p1");
+      expect(s.daemon.media.has(a.nonce)).toBe(true);
+      expect((await fetch(a.url)).status).toBe(200);
+
+      vi.advanceTimersByTime(2 * 60_000);
+      const at2 = await fetch(a.url);
+      expect(at2.status).toBe(200);
+      expect(Buffer.from(await at2.arrayBuffer())).toEqual(png);
+
+      vi.advanceTimersByTime(7 * 60_000);
+      expect((await fetch(a.url)).status).toBe(200);
+      expect(s.daemon.media.has(a.nonce)).toBe(true);
+
+      // Past 10 minutes from issuance the 60 s sweep removes the nonce even if it was fetched at 9 minutes.
+      vi.advanceTimersByTime(2 * 60_000);
+      expect(s.daemon.media.has(a.nonce)).toBe(false);
+      expect((await fetch(a.url)).status).toBe(404);
+
+      // Disconnect clears the connection's nonces immediately (and only its own).
+      const b = await s.sign("p1", 1);
+      expect(s.daemon.media.has(b.nonce)).toBe(true);
+      const closed = new Promise<void>((resolve) => s!.ws.once("close", () => resolve()));
+      s.ws.close();
+      await closed;
+      await new Promise((r) => setTimeout(r, 50));
+      expect(s!.daemon.media.has(b.nonce)).toBe(false);
+      expect((await fetch(b.url)).status).toBe(404);
+    } finally {
+      vi.useRealTimers();
+      if (s) await s.close();
+    }
+  });
+
+  it("shares decoded media through the bounded LRU: concurrent GETs decode once, eviction keeps the nonce and rereads the file on demand", async () => {
+    const aBytes = Buffer.alloc(8, 1);
+    const bBytes = Buffer.alloc(8, 2);
+    const cBytes = Buffer.alloc(8, 3);
+    const s = await bootMedia({ payloads: { a: aBytes, b: bBytes, c: cBytes }, cacheMaxBytes: 12 });
+    try {
+      const a = await s.sign("a");
+      // Two concurrent GETs of an uncached payload share one decode/read and return identical bytes.
+      const [ra, rb] = await Promise.all([fetch(a.url), fetch(a.url)]);
+      expect(ra.status).toBe(200);
+      expect(rb.status).toBe(200);
+      expect(Buffer.from(await ra.arrayBuffer())).toEqual(aBytes);
+      expect(Buffer.from(await rb.arrayBuffer())).toEqual(aBytes);
+      expect(s.reads.get("a")).toBe(1);
+      expect(s.daemon.mediaDecodeCache.bytes).toBeLessThanOrEqual(12);
+
+      const b = await s.sign("b");
+      expect((await fetch(b.url)).status).toBe(200);
+      expect(s.reads.get("b")).toBe(1);
+      // Two 8-byte payloads exceed the 12-byte cap: the LRU evicts a, keeping a's nonce alive and within the byte bound.
+      expect(s.daemon.mediaDecodeCache.bytes).toBeLessThanOrEqual(12);
+      expect(s.daemon.mediaDecodeCache.bytes).toBe(8);
+      expect((await fetch(b.url)).status).toBe(200);
+      expect(s.reads.get("b")).toBe(1);
+
+      // a was evicted from the cache only: its nonce still serves the payload by reading the source again.
+      const reread = await fetch(a.url);
+      expect(reread.status).toBe(200);
+      expect(Buffer.from(await reread.arrayBuffer())).toEqual(aBytes);
+      expect(s.reads.get("a")).toBe(2);
+      expect(s.daemon.media.has(a.nonce)).toBe(true);
+      expect(s.daemon.mediaDecodeCache.bytes).toBeLessThanOrEqual(12);
+
+      // A payload over the cap is never retained, and its nonce remains until TTL/disconnect.
+      const c = await s.sign("c");
+      rmSync(s.files.get("c")!);
+      expect((await fetch(c.url)).status).toBe(404);
+      expect(s.daemon.media.has(c.nonce)).toBe(true);
+      expect(s.daemon.mediaDecodeCache.bytes).toBeLessThanOrEqual(12);
+    } finally {
+      await s.close();
+    }
+  });
+});
+
+describe("shared git blob cache across connections", { tags: ["user-visible"] }, () => {
+  const openAt = (p: number) =>
+    new Promise<WebSocket>((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${p}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}tui-server-test-token-abcdefghij`], { origin: `http://127.0.0.1:${p}` });
+      ws.on("open", () => resolve(ws));
+      ws.on("error", reject);
+    });
+  const getMedia = (p: number, path: string) =>
+    new Promise<{ status: number; body: Buffer }>((resolve, reject) => {
+      const req = httpRequest({ host: "127.0.0.1", port: p, path, method: "GET" }, (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (d) => chunks.push(d));
+        res.on("end", () => resolve({ status: res.statusCode!, body: Buffer.concat(chunks) }));
+      });
+      req.on("error", reject);
+      req.end();
+    });
+
+  it("shares content-addressed blobs across connections and keeps them after one connection closes", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "blob-cache-")));
+    const repo = join(root, "repo");
+    mkdirSync(repo);
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@x.test", ...args], { cwd: repo, encoding: "utf8" }).trim();
+    git("init", "-q", "-b", "main");
+    const bytes = Buffer.from(Array.from({ length: 4096 }, (_, i) => (i * 31) % 256));
+    writeFileSync(join(repo, "a.png"), bytes);
+    writeFileSync(join(repo, "b.png"), bytes);
+    git("add", ".");
+    git("commit", "-qm", "one");
+    const hash = git("rev-parse", "HEAD");
+    const daemon = createDaemon({ webRoot, roots: [root, webRoot], token: "tui-server-test-token-abcdefghij", tui: fake().mgr });
+    await new Promise<void>((r) => daemon.listen(0, "127.0.0.1", r));
+    const p = (daemon.address() as AddressInfo).port;
+    let blobReads = 0;
+    setGitRunner(async (o: GitRunOptions) => {
+      if (o.args.includes("cat-file") && o.args.includes("blob")) blobReads++;
+      return threadRunner(o);
+    });
+    const ws1 = await openAt(p);
+    const ws2 = await openAt(p);
+    try {
+      const media = async (ws: WebSocket, path: string) => {
+        const out = await ask(ws, { type: "fs.media", cwd: repo, hash, path });
+        const err = out.find((m) => m.type === "error");
+        if (err) throw new Error(JSON.stringify(err));
+        return (out.find((m) => m.type === "reply") as { result: { url: string; size: number } }).result;
+      };
+      const a1 = await media(ws1, "a.png");
+      expect(a1.size).toBe(bytes.length);
+      expect(blobReads).toBe(0);
+      expect((await getMedia(p, a1.url)).body.equals(bytes)).toBe(true);
+      expect(blobReads).toBe(1);
+      const closed = new Promise<void>((r) => ws1.once("close", () => r()));
+      ws1.close();
+      await closed;
+      const a2 = await media(ws2, "a.png");
+      const gotA2 = await getMedia(p, a2.url);
+      expect(gotA2.status).toBe(200);
+      expect(gotA2.body.equals(bytes)).toBe(true);
+      expect(blobReads).toBe(1);
+      const b = await media(ws2, "b.png");
+      const gotB = await getMedia(p, b.url);
+      expect(gotB.status).toBe(200);
+      expect(gotB.body.equals(bytes)).toBe(true);
+      expect(blobReads).toBe(1);
+    } finally {
+      setGitRunner(undefined);
+      ws1.close();
+      ws2.close();
+      await daemon.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("enforces a configurable daemon-wide cap and rereads evicted blobs from git", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "blob-cap-")));
+    const repo = join(root, "repo");
+    mkdirSync(repo);
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@x.test", ...args], { cwd: repo, encoding: "utf8" }).trim();
+    git("init", "-q", "-b", "main");
+    const a = Buffer.from(Array.from({ length: 4096 }, (_, i) => (i * 17) % 256));
+    const c = Buffer.from(Array.from({ length: 4096 }, (_, i) => (i * 19 + 1) % 256));
+    writeFileSync(join(repo, "a.png"), a);
+    writeFileSync(join(repo, "c.png"), c);
+    git("add", ".");
+    git("commit", "-qm", "one");
+    const hash = git("rev-parse", "HEAD");
+    const daemon = createDaemon({ webRoot, roots: [root, webRoot], token: "tui-server-test-token-abcdefghij", tui: fake().mgr, mediaBlobCacheMaxBytes: 5000 });
+    await new Promise<void>((r) => daemon.listen(0, "127.0.0.1", r));
+    const p = (daemon.address() as AddressInfo).port;
+    let blobReads = 0;
+    setGitRunner(async (o: GitRunOptions) => {
+      if (o.args.includes("cat-file") && o.args.includes("blob")) blobReads++;
+      return threadRunner(o);
+    });
+    const ws1 = await openAt(p);
+    const ws2 = await openAt(p);
+    try {
+      const media = async (ws: WebSocket, path: string, expected: Buffer) => {
+        const out = await ask(ws, { type: "fs.media", cwd: repo, hash, path });
+        const err = out.find((m) => m.type === "error");
+        if (err) throw new Error(JSON.stringify(err));
+        const reply = (out.find((m) => m.type === "reply") as { result: { url: string } }).result;
+        const got = await getMedia(p, reply.url);
+        expect(got.status).toBe(200);
+        expect(got.body.equals(expected)).toBe(true);
+      };
+      await media(ws1, "a.png", a);
+      expect(blobReads).toBe(1);
+      await media(ws2, "c.png", c);
+      expect(blobReads).toBe(2);
+      await media(ws2, "c.png", c);
+      expect(blobReads).toBe(2);
+      await media(ws2, "a.png", a);
+      expect(blobReads).toBe(3);
+    } finally {
+      setGitRunner(undefined);
+      ws1.close();
+      ws2.close();
+      await daemon.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
+});

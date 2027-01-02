@@ -44,9 +44,14 @@
     revealPath?: { path: string; seq: number; /** A folder. */ dir?: boolean };
     /** The reveal request was carried out: the app clears it, so a later mount does not reveal it again. */
     onRevealed?: () => void;
+    /** Per-session tree scope: a new value remounts the tree so its expanded state restores for that session. */
+    scopeKey?: string;
+    /** Expanded folders restored on mount (in-memory per-session state; default empty). */
+    expandedDirs?: ReadonlySet<string> | readonly string[];
+    onExpandedChange?: (dirs: ReadonlySet<string>) => void;
   }
 
-  let { client: rawClient, cwd, side, sideLabel, onSend, onCopy, onOpenFile, onShowChanges, onFindInFiles, repos, onShowGraph, gitStamp, visible = true, editors, revealPath, onRevealed }: Props = $props();
+  let { client: rawClient, cwd, side, sideLabel, onSend, onCopy, onOpenFile, onShowChanges, onFindInFiles, repos, onShowGraph, gitStamp, visible = true, editors, revealPath, onRevealed, scopeKey, expandedDirs, onExpandedChange }: Props = $props();
 
   const loc = localeRune(); // keys the FileTree: its texts come from helpers that read the module language
   /** The Side of this view: its editor keys carry it (`editorKey(side, path)`). */
@@ -93,7 +98,7 @@
 
 {#snippet treeNav()}
   <nav class="flex min-h-0 flex-1 flex-col overflow-auto font-mono text-xs" id="file-tree" data-testid="file-tree" data-part="file-tree" aria-label={t("files.panel.tree")}>
-    {#key `${cwd}\u0000${loc.locale}`}
+    {#key `${cwd}\u0000${loc.locale}\u0000${scopeKey ?? ""}`}
       <FileTree
         bind:this={tree}
         {client}
@@ -105,6 +110,8 @@
         {gitStamp}
         {visible}
         {gitNudge}
+        {expandedDirs}
+        {onExpandedChange}
         {onCopy}
         {onShowChanges}
         {onFindInFiles}

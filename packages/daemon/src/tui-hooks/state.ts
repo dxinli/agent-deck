@@ -15,6 +15,40 @@ export type ReduceContext = CliHookReduceContext;
 
 export { initialHookState };
 
+// The live/turn/card invariant (ADR-0051 §2): every state this reducer produces has `live === "idle"` iff no parent
+// turn is open and no permission card is displayed, and a card only exists with `live === "needs_input"`. The two
+// helpers below are the single derived predicate the manager's prompt gate and idle settlement read, so they can never
+// draw opposite conclusions from different fields (the old SubagentStop bug left live idle with turn true).
+
+/** Whether a parent Turn is unsettled: the turn flag is set or a permission card is open. */
+export const hookTurnActive = (s: HookLiveState): boolean => s.turn === true || s.card !== undefined;
+
+/** The derived turn phase shared by prompt gating and idle settlement. */
+export type HookTurnPhase = "at_prompt" | "idle_fallback" | "turn_running" | "other";
+
+/** The single derived predicate the manager's prompt gate (`at_prompt`) and both idle settlements (`idle_fallback`,
+ *  `turn_running`) read, so they can never draw opposite conclusions from different fields. */
+export const hookTurnPhase = (s: HookLiveState): HookTurnPhase =>
+  s.live === "idle" && !hookTurnActive(s) ? "at_prompt" : s.live === "running" ? (hookTurnActive(s) ? "turn_running" : "idle_fallback") : "other";
+
+/** Whether the Session is idle at its prompt (derived from `hookTurnPhase`). */
+export const hookIdleAtPrompt = (s: HookLiveState): boolean => hookTurnPhase(s) === "at_prompt";
+
+/** Whether a CLI-turn is in flight (derived from `hookTurnPhase`): the CLI's own idle status may settle it. */
+export const hookTurnRunning = (s: HookLiveState): boolean => hookTurnPhase(s) === "turn_running";
+
+/** Whether a running pane never established a turn (derived from `hookTurnPhase`): the idle timer may drop it to idle at its prompt. */
+export const hookIdleFallback = (s: HookLiveState): boolean => hookTurnPhase(s) === "idle_fallback";
+
+/** The settled idle state of a finished or abandoned turn, keeping the stopped prompt guard when requested. */
+export const hookSettleIdle = (s: HookLiveState, rememberPrompt = false): HookLiveState => ({
+  ...s,
+  live: "idle",
+  turn: false,
+  activity: undefined,
+  ...(rememberPrompt && s.promptId !== undefined ? { stoppedPromptId: s.promptId } : {}),
+});
+
 /** A live state after the event, with its open card closed as `decision` first. */
 const transition = (prev: HookLiveState, decision: "allow" | "deny" | "timeout", patch: Omit<CliHookState, "card">, effect: CliHookEffect = {}): ReduceResult => {
   const { state, resolved } = closeOpenCard(prev, decision);
@@ -95,13 +129,23 @@ export function reduce(prev: HookLiveState, ev: TuiHookEvent, ctx: ReduceContext
     }
 
     case "SubagentStop": {
-      return { next: { ...prev, live: "idle", activity: "subagent done" }, effect: {} };
+      // A subagent finishing does not end the parent turn: while a turn or card is open the session's live state stays
+      // running/needs_input (only the activity summary updates); it never becomes idle while `turn` is still set.
+      if (hookTurnActive(prev)) {
+        if (prev.live !== "running") return { next: prev, effect: {} };
+        return { next: { ...prev, activity: "subagent done" }, effect: {} };
+      }
+      // At rest (no parent turn): idle with the turn flag cleared, so prompt gating and idle settlement agree.
+      return { next: { ...prev, live: "idle", turn: false, activity: "subagent done" }, effect: {} };
     }
 
     case "Notification": {
       // `idle_prompt`: the CLI finished and waits for the user's next input. It is the only signal a TUI session that never
       // ran a turn has of its own idleness (Stop only comes after a turn), and the reason a fresh session used to spin.
       if (ev.notificationType !== "idle_prompt") return { next: prev, effect: {} };
+      // An open permission card means the CLI is waiting on the dialog, not idle at its prompt: never drop needs_input
+      // while a card remains (the card/live invariant).
+      if (prev.card) return { next: prev, effect: {} };
       if (prev.live === "idle" && prev.activity === undefined) return { next: prev, effect: {} };
       return { next: { ...prev, live: "idle", turn: false, activity: undefined }, effect: {} };
     }

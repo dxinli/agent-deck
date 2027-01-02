@@ -1,6 +1,7 @@
 <script lang="ts">
   import { LOCAL_SIDE, type TerminalAttachResult } from "@agent-deck/protocol";
-  import { inputParts } from "@web/terminal-panel-model.ts";
+  import { sendInputParts } from "@web/terminal-panel-model.ts";
+  import { createResizeThrottle, validSize } from "@web/resize-throttle.ts";
   import type { ConnectionStatus } from "@web/client.ts";
   import type { Client } from "./terminal-panel.types.ts";
   import TerminalView from "@/lib/terminal-view.svelte";
@@ -31,18 +32,30 @@
   const wireSide = $derived(side && side !== LOCAL_SIDE ? { side } : {});
 
   const sendInput = (data: string) => {
-    for (const part of inputParts(data))
-      client.request({ type: "terminal.input", terminalId: id, data: part, ...wireSide }).then(
-        () => onInputError(undefined),
-        (e: Error) => e.message !== "disconnected" && onInputError(e.message),
-      );
+    if (status !== "connected") return;
+    void sendInputParts(data, (part) => client.request({ type: "terminal.input", terminalId: id, data: part, ...wireSide })).then(
+      () => onInputError(undefined),
+      (e: Error) => e.message !== "disconnected" && onInputError(e.message),
+    );
   };
+  const resizeThrottle = createResizeThrottle((cols, rows) => {
+    if (status !== "connected" || !validSize(cols, rows)) return;
+    client.request({ type: "terminal.resize", terminalId: id, cols, rows, ...wireSide }).catch(() => {});
+  });
+  const sendResize = (cols: number, rows: number) => {
+    if (status !== "connected" || !validSize(cols, rows)) return void resizeThrottle.cancel();
+    resizeThrottle.send(cols, rows);
+  };
+  $effect(() => () => resizeThrottle.cancel());
+  $effect(() => {
+    if (status !== "connected") resizeThrottle.cancel();
+  });
   const subscribeOutput = (listener: (data: string) => void) =>
     client.onTerminal((m) => {
       if (m.terminalId !== id || m.type !== "terminal.output") return;
       if (m.side && m.side !== side) return;
       listener(m.data);
-    });
+    }, id);
 </script>
 
 <TerminalView
@@ -68,6 +81,6 @@
   subscribeOutput={subscribeOutput}
   replay={(scrollback) => scrollback}
   input={sendInput}
-  resize={(cols, rows) => status === "connected" && client.request({ type: "terminal.resize", terminalId: id, cols, rows, ...wireSide }).catch(() => {})}
+  resize={sendResize}
   detach={() => client.request({ type: "terminal.detach", terminalId: id, ...wireSide }).catch(() => {})}
 />

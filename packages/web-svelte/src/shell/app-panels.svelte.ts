@@ -184,7 +184,6 @@ export function createPanels(app: App): PanelsSlice {
   };
   /** The Project of the shown Session or new-session draft (a worktree path maps to its main Project): Project Databases shows only its sources. */
   const currentProject = $derived(app.send.project ? projectOf(app.send.project, app.conn.worktrees) : undefined);
-  const changedPaths: string[] = [];
   let listedChanges = $state.raw<PanelsSlice["listedChanges"]>();
   const changeCount = $derived(listedChanges && listedChanges.id === panelTarget?.key ? listedChanges.n : 0);
 
@@ -485,9 +484,6 @@ export function createPanels(app: App): PanelsSlice {
     },
     get projectCwd() {
       return currentProject;
-    },
-    get changedPaths() {
-      return changedPaths;
     },
     get changeCount() {
       return changeCount;

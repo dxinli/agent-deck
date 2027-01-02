@@ -333,7 +333,9 @@ describe("Codex rollout reader", () => {
     writeFileSync(index, JSON.stringify({ id: MULTI, thread_name: "Renamed title", updated_at: "2026-12-18T12:00:00Z" }) + "\n");
     expect(await reader.title(ref)).toBe("Renamed title");
     expect((await reader.page(ref)).title).toBe("Renamed title");
+    // A same-size rewrite within one timestamp tick is still detected once its stat fingerprint (mtime) changes.
     writeFileSync(index, JSON.stringify({ id: MULTI, thread_name: "Second rename", updated_at: "2026-12-18T12:01:00Z" }) + "\n");
+    utimesSync(index, new Date(Date.now() + 2_000), new Date(Date.now() + 2_000));
     expect(await reader.title(ref)).toBe("Second rename");
   });
 
@@ -613,6 +615,57 @@ it("reads compressed .jsonl.zst rollouts with the same titles, parts and context
     expect(statOf(file)).toEqual(before);
   });
 
+  it("falls back to a streaming scan for an early anchor after the prompt index cap evicts it", async () => {
+    const home = temp("codex-anchor-cap-");
+    const id = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+    const file = rolloutPath(home, id, "12-40-00");
+    mkdirSync(join(home, DAY), { recursive: true });
+    const rows: string[] = [];
+    for (let i = 0; i < 5100; i++) {
+      rows.push(JSON.stringify({ timestamp: "2026-12-18T12:00:00.000Z", ordinal: i, type: "response_item", payload: { type: "message", id: `msg_u${i}`, role: "user", content: [{ type: "input_text", text: `question ${i}` }] } }));
+    }
+    writeFileSync(file, rows.join("\n") + "\n");
+    const reader = adapterAt(home).transcript.reader!;
+    const ref = { file, id, cwd: CWD };
+    const newest = await reader.page(ref, { limit: 5 });
+    expect(newest.parts.map((p) => p.id)).toEqual(["msg_u5095", "msg_u5096", "msg_u5097", "msg_u5098", "msg_u5099"]);
+    const index = await reader.prompts!(ref);
+    expect(index.prompts).toHaveLength(5000);
+    expect(index.prompts!.some((p) => p.id === "msg_u0")).toBe(false);
+    const first = await reader.page(ref, { anchor: "msg_u0", limit: 4 });
+    expect(first.parts.map((p) => p.id)).toEqual(["msg_u0", "msg_u1", "msg_u2", "msg_u3"]);
+    expect(first.parts.map((p) => (p.type === "user_text" ? p.text : ""))).toEqual(["question 0", "question 1", "question 2", "question 3"]);
+    expect(first.older).toBeUndefined();
+    expect(first.newer).toBeTruthy();
+  });
+
+  it("salvages an over-limit 20 MiB base64 image line, keeping text and Parts and serving media", async () => {
+    const home = temp("codex-huge-line-");
+    const id = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+    const big = "A".repeat(20 * 1024 * 1024);
+    const row = (ordinal: number, type: string, payload: unknown) => JSON.stringify({ timestamp: "2026-12-18T12:00:00.000Z", ordinal, type, payload });
+    const file = rolloutPath(home, id, "12-30-00");
+    mkdirSync(join(home, DAY), { recursive: true });
+    writeFileSync(
+      file,
+      [
+        row(0, "session_meta", { id, cwd: CWD, source: "cli", thread_source: "user" }),
+        row(1, "response_item", { type: "message", id: "msg_huge_u1", role: "user", content: [{ type: "input_text", text: "huge look" }, { type: "input_image", image_url: `data:image/png;base64,${big}`, detail: "high" }] }),
+        row(2, "response_item", { type: "message", id: "msg_huge_a1", role: "assistant", content: [{ type: "output_text", text: "ok" }] }),
+      ].join("\n") + "\n",
+    );
+    const adapter = createCodexAdapter({ codexHome: home, imageBases: [] });
+    const reader = adapter.transcript.reader!;
+    const ref = { file, id, cwd: CWD };
+    const page = await reader.page(ref);
+    expect(types(page.parts)).toEqual(["user_text", "assistant_text"]);
+    const user = page.parts[0] as Extract<Part, { type: "user_text" }>;
+    expect(user).toMatchObject({ id: "msg_huge_u1", text: "huge look" });
+    expect(user.images).toEqual([omittedImage("image/png", Math.floor((big.length * 3) / 4))]);
+    expect(JSON.stringify(page).length).toBeLessThan(4096);
+    expect(await reader.media(ref, "msg_huge_u1", 0)).toEqual({ mime: "image/png", base64: big });
+  });
+
   it("ignores Codex image paths outside its temp image folder and symlinks that escape it", async () => {
     const home = temp("codex-bad-images-");
     const imageDir = temp("codex-images-");
@@ -657,6 +710,30 @@ it("reads compressed .jsonl.zst rollouts with the same titles, parts and context
     expect(part.images).toEqual([omittedImage("image/png", Buffer.from(PNG, "base64").length)]);
     expect(await reader.media(ref, "item_checked", 0)).toEqual({ mime: "image/png", base64: PNG });
     expect(await reader.media(ref, "item_checked", 1)).toBeUndefined();
+  });
+});
+
+describe("Codex recorded fixture conversion", { tags: ["contract"] }, () => {
+  it("converts every recorded rollout fixture to the same complete Part sequence", async () => {
+    const adapter = adapterAt(HOME);
+    const reader = adapter.transcript.reader!;
+    const recorded: Record<string, [string, string][]> = {
+      MULTI: [["11-05-00", MULTI]],
+      TOOLS: [["11-10-00", TOOLS]],
+      ERR: [["11-15-00", ERR]],
+      PARENT: [["11-20-00", PARENT]],
+    };
+    const expected: Record<string, unknown[]> = {
+      MULTI: [{"type":"user_text","id":"item_u1","text":"say hi","images":[]},{"type":"assistant_text","id":"msg_a1","text":"hello","streaming":false},{"type":"user_text","id":"item_u2","text":"hello again","images":[]},{"type":"assistant_text","id":"msg_a2","text":"second answer","streaming":false}],
+      TOOLS: [{"type":"user_text","id":"item_tu1","text":"run a command","images":[]},{"type":"tool_call","id":"call_resp_1","toolUseId":"call_resp_1","tool":"Bash","input":{"command":"echo hello-from-codex","workdir":"/repo/demo"},"status":"done","exitCode":0},{"type":"tool_result","id":"call_resp_1:result","toolUseId":"call_resp_1","output":"hello-from-codex\n","isError":false},{"type":"assistant_text","id":"msg_ta1","text":"command done","streaming":false},{"type":"user_text","id":"item_tu2","text":"run denied command","images":[]},{"type":"tool_call","id":"call_resp_2","toolUseId":"call_resp_2","tool":"Bash","input":{"command":"touch /repo/demo/need-approval.txt","workdir":"/repo/demo"},"status":"error","exitCode":1},{"type":"tool_result","id":"call_resp_2:result","toolUseId":"call_resp_2","output":"Command denied by sandbox","isError":true},{"type":"tool_call","id":"call_resp_3","toolUseId":"call_resp_3","tool":"Bash","input":{"command":"exit 2","workdir":"/repo/demo"},"status":"error","exitCode":2},{"type":"tool_result","id":"call_resp_3:result","toolUseId":"call_resp_3","output":"Chunk ID: def456\nProcess exited with code 2\nOutput:\nboom","isError":true},{"type":"tool_call","id":"call_resp_4","toolUseId":"call_resp_4","tool":"spawn_agent","input":{"message":"side task"},"status":"error"},{"type":"tool_result","id":"call_resp_4:result","toolUseId":"call_resp_4","output":"unsupported call: spawn_agent","isError":true},{"type":"assistant_text","id":"msg_ta2","text":"done with tools","streaming":false}],
+      ERR: [{"type":"user_text","id":"item_eu1","text":"error turn","images":[]},{"type":"notice","id":"error:turn-err-1","level":"warning","text":"stream disconnected before completion: stream closed before response.completed"},{"type":"user_text","id":"item_eu2","text":"interrupt me","images":[]},{"type":"turn_interrupted","id":"turn_interrupted:turn-err-2"},{"type":"compaction","id":"compaction:window-1","summary":"Summary of the earlier conversation."}],
+      PARENT: [{"type":"user_text","id":"item_su1","text":"spawn helper","images":[]},{"type":"subagent","id":"call_spawn_1","toolUseId":"call_spawn_1","description":"Do a tiny side task and reply with the word subok.","status":"done","startedAt":1797590000800,"endedAt":1797590000900},{"type":"assistant_text","id":"msg_sa1","text":"spawned helper","streaming":false},{"type":"user_text","id":"item_cu1","text":"Do a tiny side task and reply with the word subok.","images":[],"parentId":"call_spawn_1"},{"type":"tool_call","id":"call_child_1","toolUseId":"call_child_1","tool":"Bash","input":{"command":"echo subok","workdir":"/repo/demo"},"status":"done","exitCode":0,"parentId":"call_spawn_1"},{"type":"tool_result","id":"call_child_1:result","toolUseId":"call_child_1","output":"subok\n","isError":false,"parentId":"call_spawn_1"},{"type":"assistant_text","id":"msg_ca1","text":"subok","streaming":false,"parentId":"call_spawn_1"}],
+    };
+    for (const name of Object.keys(recorded)) {
+      const [stamp, id] = recorded[name]![0]!;
+      const page = await reader.page({ file: fileOf(HOME, id, stamp), id, cwd: CWD });
+      expect(page.parts, name).toEqual(expected[name]);
+    }
   });
 });
 

@@ -200,13 +200,101 @@ describe("settings and token lifecycle", () => {
   });
 });
 
+describe("list transcript existence", () => {
+  it("refreshes after a hook adopts the transcript path or a transcript read sees the file", async () => {
+    const s = setup();
+    const { id, token } = await created(s);
+    const own = String(s.row()["cliSessionId"]);
+    expect(s.mgr.list().find((r) => r.id === id)?.transcript).toBe(false);
+    const file = writeTranscript(s.dir, own, [userText("u1", "KEEP ME")]);
+    s.mgr.hook(id, token, payload("SessionStart", { session_id: own, transcript_path: file, source: "startup" }));
+    expect(s.mgr.list().find((r) => r.id === id)?.transcript).toBe(true);
+  });
+
+  it("SessionEnd exit and delete clear a pending activity-coalesced tui.state timer", async () => {
+    const s = setup();
+    const { id, token } = await created(s);
+    vi.useFakeTimers();
+    try {
+      const states = () => s.broadcasts.filter((m) => m.type === "tui.state") as { state: string; activity?: string }[];
+      s.mgr.hook(id, token, payload("SessionStart", { session_id: OLD, source: "startup" }));
+      s.mgr.hook(id, token, payload("UserPromptSubmit"));
+      s.broadcasts.length = 0;
+      s.mgr.hook(id, token, payload("PreToolUse", { prompt_id: "p1", tool_name: "Bash", tool_input: { command: "echo one" } }));
+      s.mgr.hook(id, token, payload("SessionEnd", { session_id: OLD, reason: "other" }));
+      expect(states()).toContainEqual(expect.objectContaining({ sessionId: id, state: "exited" }));
+      const afterExit = states().length;
+      vi.advanceTimersByTime(100);
+      expect(states()).toHaveLength(afterExit);
+    } finally {
+      s.mgr.close();
+      vi.useRealTimers();
+    }
+    const d = setup();
+    const second = await created(d);
+    vi.useFakeTimers();
+    try {
+      const states = () => d.broadcasts.filter((m) => m.type === "tui.state") as { state: string }[];
+      d.mgr.hook(second.id, second.token, payload("SessionStart", { session_id: OLD, source: "startup" }));
+      d.mgr.hook(second.id, second.token, payload("UserPromptSubmit"));
+      d.broadcasts.length = 0;
+      d.mgr.hook(second.id, second.token, payload("PreToolUse", { prompt_id: "p1", tool_name: "Bash", tool_input: { command: "echo one" } }));
+      await d.mgr.delete(second.id);
+      vi.advanceTimersByTime(100);
+      expect(states()).toEqual([]);
+    } finally {
+      d.mgr.close();
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("tui.state broadcast coalescing", () => {
+  it("broadcasts state changes immediately, coalesces activity-only changes within 100ms, and still reaches unattached sessions", async () => {
+    const s = setup();
+    const { id, token } = await created(s);
+    vi.useFakeTimers();
+    try {
+      const states = () =>
+        s.broadcasts.filter((m) => m.type === "tui.state") as { type: "tui.state"; sessionId: string; state: string; attached?: boolean; activity?: string; hooks?: string }[];
+      s.mgr.hook(id, token, payload("SessionStart", { session_id: OLD, source: "startup" }));
+      s.mgr.hook(id, token, payload("UserPromptSubmit"));
+      s.broadcasts.length = 0;
+      s.mgr.hook(id, token, payload("PreToolUse", { prompt_id: "p1", tool_name: "Bash", tool_input: { command: "echo one" } }));
+      s.mgr.hook(id, token, payload("PreToolUse", { prompt_id: "p1", tool_name: "Bash", tool_input: { command: "echo two" } }));
+      s.mgr.hook(id, token, payload("PreToolUse", { prompt_id: "p1", tool_name: "Read", tool_input: { file_path: "/x" } }));
+      expect(states()).toEqual([]);
+      vi.advanceTimersByTime(99);
+      expect(states()).toEqual([]);
+      vi.advanceTimersByTime(1);
+      expect(states()).toHaveLength(1);
+      expect(states()[0]).toMatchObject({ sessionId: id, state: "running", attached: false, hooks: "ok", activity: "Read: /x" });
+      // A state change broadcasts at once (0 ms) and cancels a pending activity frame.
+      s.broadcasts.length = 0;
+      s.mgr.hook(id, token, payload("PreToolUse", { prompt_id: "p1", tool_name: "Bash", tool_input: { command: "echo three" } }));
+      s.mgr.hook(id, token, payload("PermissionRequest", { tool_name: "Bash", tool_input: { command: "echo three" } }));
+      expect(states()).toContainEqual(expect.objectContaining({ state: "needs_input" }));
+      expect(states().every((f) => f.state === "needs_input")).toBe(true);
+      vi.advanceTimersByTime(100);
+      expect(states().filter((f) => f.state === "running")).toEqual([]);
+      // Turn end (Stop -> idle) broadcasts immediately too.
+      s.broadcasts.length = 0;
+      s.mgr.hook(id, token, payload("Stop", { prompt_id: "p1" }));
+      expect(states()).toContainEqual(expect.objectContaining({ state: "idle" }));
+    } finally {
+      s.mgr.close();
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("hook-driven state", () => {
   it("SessionStart adopts the hook's Claude Session ID and marks the channel healthy", async () => {
     const s = setup();
     const { id, token } = await created(s);
     s.broadcasts.length = 0;
     expect(s.mgr.hook(id, token, payload("SessionStart", { session_id: NEW, source: "startup" }))).toBe("ok");
-    expect(s.row()["cliSessionId"]).toBe(NEW);
+    await vi.waitFor(() => expect(s.row()["cliSessionId"]).toBe(NEW));
     expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, state: "idle", activity: "started", hooks: "ok" }));
   });
 
@@ -278,6 +366,59 @@ describe("hook-driven state", () => {
     expect(s.mgr.list()[0]!.state).toBe("idle");
   });
 
+  it("SessionEnd shows the row exited immediately while the 5 s grace still serves a snapshot-shaped attach", async () => {
+    const s = setup();
+    const { id, token } = await created(s);
+    const cli = String(s.row()["cliSessionId"]);
+    writeTranscript(s.dir, cli, [userText("u1", "KEEP ME")]);
+    s.broadcasts.length = 0;
+    expect(s.mgr.hook(id, token, payload("SessionEnd", { session_id: cli, reason: "other" }))).toBe("ok");
+    expect(s.mgr.list().find((r) => r.id === id)!.state).toBe("exited");
+    expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, state: "exited" }));
+    // During the exit grace window an attach still gets the session's screen/geometry shape (never session_not_found).
+    const attached = await s.mgr.attach(id, {}, { onOutput: () => {} });
+    expect(attached).toMatchObject({ scrollback: expect.any(String), cols: 120, rows: 36, flush: expect.any(Function) });
+    if (!("code" in attached)) attached.flush();
+  });
+
+  it("SessionEnd's exit grace attach does not subscribe to the live stream", { tags: ["regression"] }, async () => {
+    const s = setup();
+    const { id, token } = await created(s);
+    const cli = String(s.row()["cliSessionId"]);
+    writeTranscript(s.dir, cli, [userText("u1", "KEEP ME")]);
+    expect(s.mgr.hook(id, token, payload("SessionEnd", { session_id: cli, reason: "other" }))).toBe("ok");
+    expect(s.mgr.list().find((r) => r.id === id)!.state).toBe("exited");
+    const frames: string[] = [];
+    const attached = await s.mgr.attach(id, {}, { onOutput: (d) => frames.push(d) });
+    expect(attached).toMatchObject({ scrollback: expect.any(String), cols: 120, rows: 36, flush: expect.any(Function) });
+    if (!("code" in attached)) attached.flush();
+    // The list says exited: a new attach must not become a live subscriber that streams future output.
+    s.mgr.onFifoChunk(id, Buffer.from("late-output"));
+    expect(frames).toEqual([]);
+  });
+
+  it("SubagentStop during a parent turn does not look idle or deliver a prompt (prompt gate and idle settlement agree)", { tags: ["regression"] }, async () => {
+    const writes: string[] = [];
+    const s = setup({
+      hookBase: () => BASE,
+      writeMaster: (_fd, chunk) => (writes.push(chunk.toString("utf8")), chunk.length),
+    });
+    const createdSession = await s.mgr.create({ cwd: REAL, name: basename(REAL) });
+    const id = (createdSession as { session: { id: string } }).session.id;
+    const token = String(s.row()["hookToken"]);
+    expect(s.mgr.hook(id, token, payload("SessionStart", { source: "startup" }))).toBe("ok");
+    expect(s.mgr.hook(id, token, payload("UserPromptSubmit"))).toBe("ok");
+    expect(s.mgr.hook(id, token, payload("SubagentStop"))).toBe("ok");
+    expect(s.mgr.list().find((r) => r.id === id)!.state).toBe("running");
+    expect(s.mgr.sendPrompt(id, "next")).toMatchObject({ code: "session_not_idle" });
+    expect(writes).toEqual([]);
+    // Once the parent turn actually ends, the session is idle and a prompt is accepted again.
+    expect(s.mgr.hook(id, token, payload("Stop"))).toBe("ok");
+    expect(s.mgr.list().find((r) => r.id === id)!.state).toBe("idle");
+    expect(s.mgr.sendPrompt(id, "next")).toBeUndefined();
+    expect(writes).toEqual(["next\r"]);
+  });
+
   it("/clear does not exit: SessionStart source=clear adopts the new id, resets the title and signals the transcript", async () => {
     const s = setup();
     const { id, token } = await created(s);
@@ -286,10 +427,56 @@ describe("hook-driven state", () => {
     s.mgr.hook(id, token, payload("SessionEnd", { reason: "clear" }));
     expect(s.broadcasts.some((m) => m.type === "tui.state" && (m as { state: string }).state === "exited")).toBe(false);
     s.mgr.hook(id, token, payload("SessionStart", { session_id: NEW, source: "clear" }));
-    expect(s.row()["cliSessionId"]).toBe(NEW);
+    await vi.waitFor(() => expect(s.row()["cliSessionId"]).toBe(NEW));
     expect(s.mgr.list()[0]!.state).toBe("idle");
     expect(s.mgr.list()[0]!.title).toBe(basename(REAL));
-    expect(s.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: id });
+    await vi.waitFor(() => expect(s.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: id }), { timeout: 500 });
+  });
+
+  it("coalesces hook-path transcript.changed into one 50 ms trailing frame per session and clears it on close", async () => {
+    vi.useFakeTimers();
+    try {
+      const s = setup();
+      const { id, token } = await created(s);
+      s.mgr.hook(id, token, payload("SessionStart", { session_id: OLD, source: "startup" }));
+      s.broadcasts.length = 0;
+      const changes = () => s.broadcasts.filter((m) => m.type === "transcript.changed" && m.sessionId === id);
+      // Three hook changes inside one 50 ms window produce no frame yet and one frame when the window ends.
+      for (let i = 0; i < 3; i++) s.mgr.hook(id, token, payload("SessionStart", { session_id: OLD, source: "clear" }));
+      await vi.advanceTimersByTimeAsync(49);
+      expect(changes()).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(changes()).toHaveLength(1);
+      // A later change opens a new window.
+      s.mgr.hook(id, token, payload("SessionStart", { session_id: OLD, source: "clear" }));
+      await vi.advanceTimersByTimeAsync(50);
+      expect(changes()).toHaveLength(2);
+      // Closing the manager clears the pending timer: no frame after close.
+      s.mgr.hook(id, token, payload("SessionStart", { session_id: OLD, source: "clear" }));
+      s.mgr.close();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(changes()).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears a pending hook transcript.changed frame when the session exits", async () => {
+    vi.useFakeTimers();
+    try {
+      const s = setup();
+      const { id, token } = await created(s);
+      s.mgr.hook(id, token, payload("SessionStart", { session_id: OLD, source: "startup" }));
+      s.broadcasts.length = 0;
+      const changes = () => s.broadcasts.filter((m) => m.type === "transcript.changed" && m.sessionId === id);
+      s.mgr.hook(id, token, payload("SessionStart", { session_id: OLD, source: "clear" }));
+      s.mgr.hook(id, token, payload("SessionEnd", { reason: "other" }));
+      await vi.advanceTimersByTimeAsync(100);
+      expect(changes()).toHaveLength(0);
+      expect(s.mgr.list().find((r) => r.id === id)!.state).toBe("exited");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("remembers a replaced conversation as previous and drift cannot pull it back", async () => {
@@ -306,10 +493,13 @@ describe("hook-driven state", () => {
     const initial = String(s.row()["cliSessionId"]);
     s.mgr.hook(id, token, payload("SessionStart", { session_id: OLD, source: "startup" }));
     s.mgr.hook(id, token, payload("SessionStart", { session_id: NEW, source: "new" }));
-    expect(s.row()["cliSessionId"]).toBe(NEW);
-    expect(s.row()["previousCliSessionIds"]).toEqual([initial, OLD]);
+    await vi.waitFor(() => {
+      expect(s.row()["cliSessionId"]).toBe(NEW);
+      expect(s.row()["previousCliSessionIds"]).toEqual([initial, OLD]);
+    });
     expect([...s.mgr.conversationIds()].sort()).toEqual([initial, OLD, NEW].sort());
     await new Promise((r) => setTimeout(r, 80));
+    expect(s.mgr.list()[0]!.cliSessionId).toBe(NEW);
     expect(s.row()["cliSessionId"]).toBe(NEW);
   });
 
@@ -424,7 +614,7 @@ describe("M2 review findings", () => {
     expect(s.mgr.list()[0]!.title).toBe("FIRST TITLE");
     const next = writeTranscript(s.dir, NEW, [userText("u2", "SECOND TITLE")]);
     s.mgr.hook(id, token, payload("SessionStart", { session_id: NEW, transcript_path: next, source: "resume" }));
-    expect(s.row()["cliSessionId"]).toBe(NEW);
+    await vi.waitFor(() => expect(s.row()["cliSessionId"]).toBe(NEW));
     expect(s.mgr.list()[0]!.title).toBe(basename(REAL)); // the old conversation's title does not stick
     expect(((await s.mgr.transcript(id)) as { title?: string }).title).toBe("SECOND TITLE");
     expect(s.mgr.list()[0]!.title).toBe("SECOND TITLE");
@@ -484,7 +674,7 @@ describe("M2 review findings", () => {
     const { id, token } = await created(s);
     const oldFile = writeTranscript(s.dir, OLD, [userText("u1", "OLD TITLE")]);
     s.mgr.hook(id, token, payload("SessionStart", { session_id: OLD, transcript_path: oldFile, source: "startup" }));
-    expect(s.row()["cliSessionId"]).toBe(OLD);
+    await vi.waitFor(() => expect(s.row()["cliSessionId"]).toBe(OLD));
     writeTranscript(s.dir, NEW, [userText("u2", "NEW TITLE")]);
     continued = true;
     await vi.waitFor(() => expect(s.row()["cliSessionId"]).toBe(NEW), { timeout: 2_000 });
@@ -761,15 +951,20 @@ describe("delete", () => {
     expect(s.broadcasts).toContainEqual({ type: "sessions.changed", deleted: id });
   });
 
-  it("a lifecycle action during an in-flight restart is busy; the restart finishes, then delete removes it (GH-17)", async () => {
+  it("a lifecycle action during an in-flight restart queues and runs after it (GH-17)", async () => {
     const ID = "11111111-2222-3333-4444-555555555555";
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     let restarting = false;
+    let newSessionEntered!: () => void;
+    const entered = new Promise<void>((r) => (newSessionEntered = r));
     const run: TmuxRunner = async (argv) => {
       if (argv[1] === "-V") return { status: 0, stdout: "tmux 3.4\n", stderr: "" };
-      // new-session of the restart stalls until the delete is asked.
-      if (argv.includes("new-session") && restarting) await gate;
+      // new-session of the restart stalls until the queued delete is asked.
+      if (argv.includes("new-session") && restarting) {
+        newSessionEntered();
+        await gate;
+      }
       return { status: 0, stdout: "", stderr: "" };
     };
     const s = setup({ run });
@@ -778,17 +973,20 @@ describe("delete", () => {
     await s.mgr.start();
     restarting = true;
     const restart = s.mgr.restart(ID);
-    await vi.waitFor(() => expect(restarting).toBe(true));
-    // Give the restart time to reach its await on new-session.
-    await new Promise((r) => setTimeout(r, 20));
-    // The one in-flight marker serializes every lifecycle action on the record.
-    expect(await s.mgr.delete(ID)).toMatchObject({ code: "busy" });
+    await entered;
+    let deleteSettled = false;
+    const deleting = s.mgr.delete(ID);
+    deleting.then(() => (deleteSettled = true));
+    await Promise.resolve();
+    await Promise.resolve();
+    // The same-key delete waits behind the restart instead of racing it.
+    expect(deleteSettled).toBe(false);
     release();
     const outcome = await restart;
     expect(outcome).toMatchObject({ session: { id: ID, state: "idle" } });
     expect(s.mgr.list().map((r) => r.id)).toEqual([ID]);
-    // Once the marker clears the delete goes through: no restart path can resurrect the record.
-    expect(await s.mgr.delete(ID)).toBeUndefined();
+    // The queued delete then removes the restarted record: no restart path can resurrect it.
+    expect(await deleting).toBeUndefined();
     expect(s.mgr.list()).toEqual([]);
     expect(s.registry()).toEqual([]);
     expect(existsSync(join(s.dir, "tui", `${ID}.fifo`))).toBe(false);
@@ -1044,5 +1242,71 @@ describe("tui.create prompt delivery and workflow metadata (ADR-0046)", () => {
     await new Promise((r) => setTimeout(r, 100));
     expect(s.mgr.list()).toContainEqual(expect.objectContaining({ id, state: "exited", workflow: expect.objectContaining({ action: "to-tickets" }) }));
     expect(s.mgr.workflowRuns()).toHaveLength(1);
+  });
+});
+
+describe("registry commit modes and bounded previous conversations", () => {
+  it("coalesces non-critical hook metadata inside the 100ms window instead of writing synchronously in the hook", async () => {
+    const s = setup();
+    const { id, token } = await created(s);
+    const initial = String(s.row()["cliSessionId"]);
+    s.mgr.hook(id, token, payload("SessionStart", { session_id: NEW, source: "startup" }));
+    // The in-memory row switched immediately; the disk row is still the previous snapshot inside the coalescing window.
+    expect(s.mgr.list().find((r) => r.id === id)?.cliSessionId).toBe(NEW);
+    expect(s.row()["cliSessionId"]).toBe(initial);
+    await vi.waitFor(() => expect(s.row()["cliSessionId"]).toBe(NEW));
+  });
+
+  it("graceful close flushes pending non-critical metadata", async () => {
+    const s = setup();
+    const { id, token } = await created(s);
+    s.mgr.hook(id, token, payload("SessionStart", { session_id: NEW, source: "startup" }));
+    expect(s.row()["cliSessionId"]).not.toBe(NEW);
+    s.mgr.close();
+    expect(s.row()["cliSessionId"]).toBe(NEW);
+  });
+
+  it("a structural operation flushes pending metadata and is on disk before it resolves", async () => {
+    const s = setup();
+    const { id, token } = await created(s);
+    s.mgr.hook(id, token, payload("SessionStart", { session_id: NEW, source: "startup" }));
+    expect(s.row()["cliSessionId"]).not.toBe(NEW);
+    const closed = await s.mgr.closeSession(id);
+    expect(closed).toMatchObject({ session: { id, state: "exited" } });
+    expect(s.row()).toMatchObject({ sessionId: id, cliSessionId: NEW, state: "exited" });
+  });
+
+  it("caps previousCliSessionIds at the last 512 complete ids across switches, persistence and restart", async () => {
+    const s = setup();
+    const { id, token } = await created(s);
+    const initial = String(s.row()["cliSessionId"]);
+    const ids = Array.from({ length: 520 }, (_, i) => `${(i + 1).toString(16).padStart(8, "0")}-0000-4000-8000-${(i + 1).toString(16).padStart(12, "0")}`);
+    for (const next of ids) expect(s.mgr.hook(id, token, payload("SessionStart", { session_id: next, source: "new" }))).toBe("ok");
+    const expected = [initial, ...ids.slice(0, -1)].slice(-512);
+    expect(expected).toHaveLength(512);
+    expect(s.mgr.list().find((r) => r.id === id)?.cliSessionId).toBe(ids[519]);
+    const owned = s.mgr.conversationIds();
+    expect(owned.has(ids[519])).toBe(true);
+    expect(owned.has(expected[0]!)).toBe(true);
+    expect(owned.has(expected[511]!)).toBe(true);
+    expect(owned.has(initial)).toBe(false);
+    expect(owned.size).toBe(513);
+    // Ownership conflict detection still refuses a conversation inside the 512 window.
+    expect(await s.mgr.create({ cwd: REAL, name: "dup", resumeSessionId: expected[0]! })).toMatchObject({ code: "session_owned" });
+
+    // Graceful shutdown flushes the capped array; a restarted manager restores it from disk.
+    writeTranscript(s.dir, ids[519]!, [userText("u1", "KEEP ME")]);
+    s.mgr.close();
+    expect(s.row()["previousCliSessionIds"]).toEqual(expected);
+    const restarted = setup({
+      stateDir: s.dir,
+      run: async (argv) => (argv[1] === "-V" ? { status: 0, stdout: "tmux 3.4\n", stderr: "" } : { status: 0, stdout: "", stderr: "" }),
+    });
+    await restarted.mgr.start();
+    expect(restarted.mgr.list().find((r) => r.id === id)?.cliSessionId).toBe(ids[519]);
+    const restored = restarted.mgr.conversationIds();
+    expect(restored.size).toBe(513);
+    for (const prev of [expected[0]!, expected[511]!]) expect(restored.has(prev)).toBe(true);
+    expect(restored.has(initial)).toBe(false);
   });
 });

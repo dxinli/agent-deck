@@ -1,0 +1,304 @@
+{
+  "native_deps_ok": true,
+  "tickets": [
+    {
+      "T": 1,
+      "number": 218,
+      "url": "https://github.com/dxinli/agent-deck/issues/218",
+      "labels": [
+        "ready-for-agent"
+      ],
+      "state": "OPEN",
+      "sub_issue": true,
+      "native_edges": 0,
+      "expected_edges": 0,
+      "is_ticket_not_spec": true
+    },
+    {
+      "T": 2,
+      "number": 219,
+      "url": "https://github.com/dxinli/agent-deck/issues/219",
+      "labels": [
+        "ready-for-agent"
+      ],
+      "state": "OPEN",
+      "sub_issue": true,
+      "native_edges": 1,
+      "expected_edges": 1,
+      "is_ticket_not_spec": true
+    },
+    {
+      "T": 3,
+      "number": 220,
+      "url": "https://github.com/dxinli/agent-deck/issues/220",
+      "labels": [
+        "ready-for-agent"
+      ],
+      "state": "OPEN",
+      "sub_issue": true,
+      "native_edges": 1,
+      "expected_edges": 1,
+      "is_ticket_not_spec": true
+    },
+    {
+      "T": 4,
+      "number": 221,
+      "url": "https://github.com/dxinli/agent-deck/issues/221",
+      "labels": [
+        "ready-for-agent"
+      ],
+      "state": "OPEN",
+      "sub_issue": true,
+      "native_edges": 1,
+      "expected_edges": 1,
+      "is_ticket_not_spec": true
+    },
+    {
+      "T": 5,
+      "number": 222,
+      "url": "https://github.com/dxinli/agent-deck/issues/222",
+      "labels": [
+        "ready-for-agent"
+      ],
+      "state": "OPEN",
+      "sub_issue": true,
+      "native_edges": 1,
+      "expected_edges": 1,
+      "is_ticket_not_spec": true
+    },
+    {
+      "T": 6,
+      "number": 223,
+      "url": "https://github.com/dxinli/agent-deck/issues/223",
+      "labels": [
+        "ready-for-agent"
+      ],
+      "state": "OPEN",
+      "sub_issue": true,
+      "native_edges": 1,
+      "expected_edges": 1,
+      "is_ticket_not_spec": true
+    },
+    {
+      "T": 7,
+      "number": 224,
+      "url": "https://github.com/dxinli/agent-deck/issues/224",
+      "labels": [
+        "ready-for-agent"
+      ],
+      "state": "OPEN",
+      "sub_issue": true,
+      "native_edges": 1,
+      "expected_edges": 1,
+      "is_ticket_not_spec": true
+    },
+    {
+      "T": 8,
+      "number": 225,
+      "url": "https://github.com/dxinli/agent-deck/issues/225",
+      "labels": [
+        "ready-for-agent"
+      ],
+      "state": "OPEN",
+      "sub_issue": true,
+      "native_edges": 1,
+      "expected_edges": 1,
+      "is_ticket_not_spec": true
+    },
+    {
+      "T": 9,
+      "number": 226,
+      "url": "https://github.com/dxinli/agent-deck/issues/226",
+      "labels": [
+        "ready-for-agent"
+      ],
+      "state": "OPEN",
+      "sub_issue": true,
+      "native_edges": 2,
+      "expected_edges": 2,
+      "is_ticket_not_spec": true
+    },
+    {
+      "T": 10,
+      "number": 227,
+      "url": "https://github.com/dxinli/agent-deck/issues/227",
+      "labels": [
+        "ready-for-agent"
+      ],
+      "state": "OPEN",
+      "sub_issue": true,
+      "native_edges": 1,
+      "expected_edges": 1,
+      "is_ticket_not_spec": true
+    },
+    {
+      "T": 11,
+      "number": 228,
+      "url": "https://github.com/dxinli/agent-deck/issues/228",
+      "labels": [
+        "ready-for-agent"
+      ],
+      "state": "OPEN",
+      "sub_issue": true,
+      "native_edges": 1,
+      "expected_edges": 1,
+      "is_ticket_not_spec": true
+    },
+    {
+      "T": 12,
+      "number": 229,
+      "url": "https://github.com/dxinli/agent-deck/issues/229",
+      "labels": [
+        "ready-for-agent"
+      ],
+      "state": "OPEN",
+      "sub_issue": true,
+      "native_edges": 1,
+      "expected_edges": 1,
+      "is_ticket_not_spec": true
+    },
+    {
+      "T": 13,
+      "number": 230,
+      "url": "https://github.com/dxinli/agent-deck/issues/230",
+      "labels": [
+        "ready-for-agent"
+      ],
+      "state": "OPEN",
+      "sub_issue": true,
+      "native_edges": 1,
+      "expected_edges": 1,
+      "is_ticket_not_spec": true
+    },
+    {
+      "T": 14,
+      "number": 231,
+      "url": "https://github.com/dxinli/agent-deck/issues/231",
+      "labels": [
+        "ready-for-agent"
+      ],
+      "state": "OPEN",
+      "sub_issue": true,
+      "native_edges": 1,
+      "expected_edges": 1,
+      "is_ticket_not_spec": true
+    },
+    {
+      "T": 15,
+      "number": 232,
+      "url": "https://github.com/dxinli/agent-deck/issues/232",
+      "labels": [
+        "ready-for-agent"
+      ],
+      "state": "OPEN",
+      "sub_issue": true,
+      "native_edges": 1,
+      "expected_edges": 1,
+      "is_ticket_not_spec": true
+    },
+    {
+      "T": 16,
+      "number": 233,
+      "url": "https://github.com/dxinli/agent-deck/issues/233",
+      "labels": [
+        "ready-for-agent"
+      ],
+      "state": "OPEN",
+      "sub_issue": true,
+      "native_edges": 1,
+      "expected_edges": 1,
+      "is_ticket_not_spec": true
+    },
+    {
+      "T": 17,
+      "number": 234,
+      "url": "https://github.com/dxinli/agent-deck/issues/234",
+      "labels": [
+        "ready-for-agent"
+      ],
+      "state": "OPEN",
+      "sub_issue": true,
+      "native_edges": 1,
+      "expected_edges": 1,
+      "is_ticket_not_spec": true
+    },
+    {
+      "T": 18,
+      "number": 235,
+      "url": "https://github.com/dxinli/agent-deck/issues/235",
+      "labels": [
+        "ready-for-agent"
+      ],
+      "state": "OPEN",
+      "sub_issue": true,
+      "native_edges": 1,
+      "expected_edges": 1,
+      "is_ticket_not_spec": true
+    },
+    {
+      "T": 19,
+      "number": 236,
+      "url": "https://github.com/dxinli/agent-deck/issues/236",
+      "labels": [
+        "ready-for-agent"
+      ],
+      "state": "OPEN",
+      "sub_issue": true,
+      "native_edges": 1,
+      "expected_edges": 1,
+      "is_ticket_not_spec": true
+    },
+    {
+      "T": 20,
+      "number": 237,
+      "url": "https://github.com/dxinli/agent-deck/issues/237",
+      "labels": [
+        "ready-for-agent"
+      ],
+      "state": "OPEN",
+      "sub_issue": true,
+      "native_edges": 1,
+      "expected_edges": 1,
+      "is_ticket_not_spec": true
+    },
+    {
+      "T": 21,
+      "number": 238,
+      "url": "https://github.com/dxinli/agent-deck/issues/238",
+      "labels": [
+        "ready-for-agent"
+      ],
+      "state": "OPEN",
+      "sub_issue": true,
+      "native_edges": 1,
+      "expected_edges": 1,
+      "is_ticket_not_spec": true
+    },
+    {
+      "T": 22,
+      "number": 239,
+      "url": "https://github.com/dxinli/agent-deck/issues/239",
+      "labels": [
+        "ready-for-agent"
+      ],
+      "state": "OPEN",
+      "sub_issue": true,
+      "native_edges": 1,
+      "expected_edges": 1,
+      "is_ticket_not_spec": true
+    },
+    {
+      "T": 23,
+      "number": 240,
+      "url": "https://github.com/dxinli/agent-deck/issues/240",
+      "labels": [
+        "ready-for-agent"
+      ],
+      "state": "OPEN",
+      "sub_issue": true,
+      "native_edges": 3,
+      "expected_edges": 3,
+      "is_ticket_not_spec": true
+    }
+  ]
+}

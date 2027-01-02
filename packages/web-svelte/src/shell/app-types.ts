@@ -1,9 +1,8 @@
 // The shell state, split in slices (docs: development-docs/GH-1153/shell-design.md). Every slice is built by app-<slice>.svelte.ts.
 // TUI-only (ADR-0011): no SDK session view, follow, aside, discussion, worker or plan state exists.
 import type { CliCapabilities, CliName, GitRepo, ListResult, PermissionCard, RecentProject, SessionInfo, SessionListItem, SessionState, SideInfo, UpdateCheckResult, Worktree, WorktreeStatusResult } from "@agent-deck/protocol";
-import type { connect, ConnectionStatus, Request } from "@web/client.ts";
+import type { connect, ConnectionStatus, Request, RequestOptions } from "@web/client.ts";
 import type { createWorkspaceLayout, WorkspaceState } from "@web/workspace-layout.ts";
-import type { SessionView } from "@web/store.ts";
 import type { SettingsView } from "@web/settings-projection.ts";
 import type { AutoClose, CleanupRule, TabFacts, cleanupMenu } from "@web/tab-cleanup.ts";
 import type { Seen } from "@web/unread.ts";
@@ -31,6 +30,10 @@ import type { ToolOpen, ToolQuery, ToolTrigger, ToolView } from "@web/tool-route
 import type { Readable } from "@web/open-path.ts";
 import type { TabSnapshot } from "@web/tabs.ts";
 import type { DirectoryPickerOption } from "@web/resume-directory.ts";
+import type { TranscriptScrollState } from "@/tui-session/tui-transcript.svelte.ts";
+
+export type { TranscriptScrollState };
+export type SessionViewMode = "tui" | "transcript";
 
 export type Client = ReturnType<typeof connect>;
 export type WorkspaceStore = ReturnType<typeof createWorkspaceLayout>;
@@ -100,8 +103,10 @@ export interface ConnSlice {
   update: UpdateInfo | undefined; readonly updateShown: number; stale: string | undefined; dismissStale(): void;
   readonly sideOf: ReturnType<typeof sideLookup>; readonly sideState: { of: (cwd: string) => SideInfo | undefined; act: (side: string, setup?: "needed" | "updateRemote") => void };
   sideArg(cwd: string): { side?: string };
-  request<T = unknown>(m: Request, o?: { timeoutMs?: number }): Promise<T>;
+  request<T = unknown>(m: Request, o?: RequestOptions): Promise<T>;
   refreshList(): Promise<void>;
+  /** O(1) index of the current cleaned list rows (rebuilt once per list change). */
+  rowOf(id: string): SessionListItem | undefined;
   applyList(reply: ListResult, sessions: ListResult["sessions"], gen?: number): void;
   /** View cache: keeps the list cursor (the SDK event-view cache is gone, ADR-0011). */
   setListCursor(rows: ListResult["sessions"] | undefined, version: string | undefined, full?: ListResult): void;
@@ -120,8 +125,8 @@ export interface WsSlice {
   readonly tabs: string[]; readonly activeId: string | undefined;
   readonly run: WorkspaceState["run"]; readonly split: Split | undefined; readonly tabKeys: Record<string, string>; readonly heirOf: Record<string, string>; readonly closedTabs: WorkspaceState["closed"];
   readonly strip: string[]; readonly openTabIds: ReadonlySet<string>;
-  readonly currentId: string | undefined; readonly phase: Phase; readonly justFinished: boolean;
-  readonly active: SessionInfo | undefined; readonly view: SessionView | undefined; readonly shown: SessionInfo | undefined;
+  readonly currentId: string | undefined; readonly phase: Phase;
+  readonly active: SessionInfo | undefined; readonly shown: SessionInfo | undefined;
   readonly hosted: SessionInfo | undefined; readonly loadingMain: boolean; readonly mainShown: boolean;
   /** The active Session tab's owning side; undefined for the new-session tab / empty workspace. */
   readonly activeSessionSide: string | undefined;
@@ -144,6 +149,19 @@ export interface WsSlice {
   tabRetained(id: string): boolean;
   scrollKeys: Record<string, number>; bumpScroll(id: string): void;
   refocus: string | undefined;
+  /** Whether this Session tab may attach now (hidden tabs stay gated after a /tools round trip until first visible). */
+  sessionAttachAllowed(id: string, onScreen: boolean): boolean;
+  /** Notes that this Session tab first became visible (clears its lazy-attach gate after /tools). */
+  noteSessionVisible(id: string): void;
+  /** In-memory view mode of a Session tab (survives the /tools workspace unmount). */
+  sessionMode(id: string): SessionViewMode;
+  setSessionMode(id: string, mode: SessionViewMode): void;
+  /** In-memory Transcript reading position of a Session (top visible anchor + bottom-follow state). */
+  transcriptScrollOf(id: string): TranscriptScrollState | undefined;
+  saveTranscriptScroll(id: string, state: TranscriptScrollState): void;
+  /** In-memory Files tree expanded folders for a Session/panel scope. */
+  fileTreeExpandedOf(key: string): ReadonlySet<string>;
+  saveFileTreeExpanded(key: string, dirs: ReadonlySet<string>): void;
   open(id: string | undefined, keepHash?: boolean): void; openUi(id: string | undefined): void; afterOpen(before: string | undefined): void;
   /** Opens from a session entry (sidebar, deep link, notification, palette): also switches the sidebar Side selector to the session's side. */
   openFrom(id: string | undefined, opts?: { side?: string; keepHash?: boolean }): void;
@@ -151,7 +169,7 @@ export interface WsSlice {
   syncSideForSession(id: string, hint?: string): Promise<void>;
   close(id: string): boolean | void; closeTabs(gone: Set<string>): void; follow(from: string, to: string): void;
   sessionOf(id: string): SessionInfo | undefined; cwdOfOwner(o: string): string | undefined; ownerTitle(o: string): string;
-  viewOf(id: string): SessionView | undefined; loadingTab(id: string): boolean; existsTab(id: string): boolean;
+  existsTab(id: string): boolean;
   focusShownPrompt(id?: string): void;
 }
 
@@ -175,9 +193,8 @@ export interface TabsSlice {
   readonly seen: Record<string, Seen>; readonly unread: ReadonlySet<string>; readonly used: Record<string, number>;
   revealSeq: number;
   tabInfo(id: string): TabInfo; tabLabel(id: string): string;
-  closeFromList(id: string): void; closeGroup(ids: string[], asked?: boolean): { id: string; at: number }[];
+  closeFromList(id: string): void; closeGroup(ids: string[]): { id: string; at: number }[];
   closeSeveral(ids: string[], message?: (n: number, title: string | undefined) => string, onUndo?: () => void): void;
-  dirtyFileCount(ids: string[]): number; askDirtyFiles(ids: string[]): string[];
   tabFacts(): TabFacts[]; cleanUp(rule: CleanupRule): void; cleanupInfo(): ReturnType<typeof cleanupMenu>;
   tabCommand(id: string, c: TabCommand): void; revealTab(id: string): void;
   reopenClosed(): void; readonly reopen: ReturnType<typeof import("@web/workspace-layout.ts").reopenable>;
@@ -218,7 +235,7 @@ export interface PanelsSlice {
   /** The owning Side the Side panel / Bottom panel / Pane sheet panes act on (the active tab's side). */
   readonly panelSide: string;
   readonly panelCwd: string | undefined; readonly projectCwd: string | undefined;
-  readonly changedPaths: string[]; readonly changeCount: number; listedChanges: { id: string; n: number } | undefined;
+  readonly changeCount: number; listedChanges: { id: string; n: number } | undefined;
   readonly repos: GitRepo[] | null | undefined; readonly repoList: RepoList | undefined; readonly isGit: boolean; readonly treeStamp: string | undefined; readonly gitChecked: string | undefined;
   reloadRepos(): void;
   areaPanes(a: DockArea): PaneId[]; selectable(a: DockArea): PaneId[]; activeOf(a: DockArea): PaneId | undefined;

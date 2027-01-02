@@ -8,6 +8,7 @@ import { createEditorStore } from "@web/editor-store.ts";
 import { editorKey } from "@web/pane-ref.ts";
 import FilesPanel from "./files-panel.svelte";
 import FileEditorHost from "./file-editor-pane-test-host.svelte";
+import WorkPanel from "@/work/work-panel.svelte";
 
 it("editor keys: Ctrl+L selects the line and stays with the editor; Ctrl+S saves; Ctrl+Shift+S (also as a lowercase key) is left to the app", async () => {
   const { EditorState, EditorSelection } = await import("@codemirror/state");
@@ -682,4 +683,189 @@ it("a restored draft whose file changed on disk shows the conflict bar and Save 
   expect(el.textContent).toContain("Changed on disk while you have unsaved edits.");
   expect(el.querySelector<HTMLButtonElement>("[data-testid=editor-save]")!.disabled).toBe(true);
   root.render(null); await settle();
+});
+
+it("editor sync and the Work pane share one fs.watch registry: the server receives their union, hiding or unmounting one keeps the other, and the last unsubscribe sends empty paths", async () => {
+  const watches: { type: string; side?: string; paths: string[] }[] = [];
+  const request = vi.fn(async (m: { type: string; paths?: string[]; [k: string]: unknown }) => {
+    if (m.type === "fs.watch") {
+      watches.push({ type: m.type, side: m.side as string | undefined, paths: m.paths ?? [] });
+      return { watching: m.paths ?? [] };
+    }
+    if (m.type === "work.list")
+      return { specs: [{ source: "scratch", slug: "login", title: "Login", path: "/p/.scratch/login/spec.md", status: "open" }], tickets: [], artifacts: [], tracker: { kind: "local", available: true }, source: "scratch", fallback: false };
+    if (m.type === "fs.list") return { entries: [] };
+    if (m.type === "fs.read") return { content: "x", mtime: 1 };
+    return {};
+  });
+  const client = { request, onFsChanged: () => () => {}, onWorkflowRuns: () => () => {} } as unknown as ReturnType<typeof connect>;
+  const store = createEditorStore(() => client);
+  await store.open("/p/src/a.ts", { cwd: "/p", preview: false });
+  const el1 = document.createElement("div");
+  const root1 = createRoot(el1);
+  root1.render(FileEditorHost, { client, cwd: "/p", editors: store, sync: true });
+  await settle();
+  expect(watches.at(-1)).toMatchObject({ type: "fs.watch", side: "local", paths: ["/p/src/a.ts"] });
+
+  const el2 = document.body.appendChild(document.createElement("div"));
+  const root2 = createRoot(el2);
+  root2.render(WorkPanel, { client, cwd: "/p", visible: true });
+  await vi.waitFor(() => expect(watches.some((w) => w.paths.includes("/p/.scratch/login/spec.md"))).toBe(true));
+  const union = watches.at(-1)!;
+  expect(union.side).toBe("local");
+  expect(union.paths).toEqual(expect.arrayContaining(["/p/src/a.ts", "/p/.scratch/login/spec.md", "/p/.scratch/login", "/p", "/p/.scratch"]));
+  expect(union.paths[0]).toBe("/p/src/a.ts"); // editor paths win priority over .scratch paths
+
+  // Hiding the Work pane removes only its paths; the editor watch stays.
+  root2.render(WorkPanel, { client, cwd: "/p", visible: false });
+  await settle();
+  expect(watches.at(-1)).toEqual({ type: "fs.watch", side: "local", paths: ["/p/src/a.ts"] });
+
+  // Showing it again unions the paths; unmounting the editor keeps the Work pane's watches.
+  root2.render(WorkPanel, { client, cwd: "/p", visible: true });
+  await vi.waitFor(() => expect(watches.at(-1)!.paths).toEqual(expect.arrayContaining(["/p/src/a.ts", "/p/.scratch/login/spec.md"])));
+  root1.render(null);
+  await settle();
+  expect(watches.at(-1)!.side).toBe("local");
+  expect(watches.at(-1)!.paths).toContain("/p/.scratch/login/spec.md");
+  expect(watches.at(-1)!.paths).not.toContain("/p/src/a.ts");
+
+  // Unmounting the last subscriber clears the server watch.
+  root2.render(null);
+  await settle();
+  expect(watches.at(-1)).toEqual({ type: "fs.watch", side: "local", paths: [] });
+  el2.remove();
+});
+
+it("a Side watch request carries its explicit Side and a remote Side that never replies does not block the local watch", async () => {
+  const watches: { type: string; side?: string; paths: string[] }[] = [];
+  const request = vi.fn((m: { type: string; side?: string; paths?: string[]; [k: string]: unknown }) => {
+    if (m.type === "fs.watch") {
+      watches.push({ type: m.type, side: m.side as string | undefined, paths: m.paths ?? [] });
+      return m.side === "wsl:Ubuntu" ? new Promise(() => {}) : Promise.resolve({ watching: m.paths ?? [] });
+    }
+    if (m.type === "fs.read") return Promise.resolve({ content: "x", mtime: 1 });
+    if (m.type === "fs.list") return Promise.resolve({ entries: [] });
+    return Promise.resolve({});
+  });
+  const client = { request, onFsChanged: () => () => {} } as unknown as ReturnType<typeof connect>;
+  const store = createEditorStore(() => client);
+  await store.open("/p/a.ts", { cwd: "/p", preview: false });
+  await store.open("/p/b.ts", { cwd: "/p", side: "wsl:Ubuntu", preview: false });
+  const el = document.createElement("div");
+  const root = createRoot(el);
+  root.render(FileEditorHost, { client, cwd: "/p", editors: store, sync: true });
+  await settle();
+  expect(watches).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ type: "fs.watch", side: "local", paths: ["/p/a.ts"] }),
+      expect.objectContaining({ type: "fs.watch", side: "wsl:Ubuntu", paths: ["/p/b.ts"] }),
+    ]),
+  );
+  expect(watches.some((w) => w.side === "local")).toBe(true);
+  root.render(null);
+  await settle();
+});
+
+it("the per-target watch cap keeps at most 200 paths and prioritizes open editor files over .scratch paths", async () => {
+  const watches: { type: string; side?: string; paths: string[] }[] = [];
+  const request = vi.fn(async (m: { type: string; paths?: string[]; [k: string]: unknown }) => {
+    if (m.type === "fs.watch") {
+      watches.push({ type: m.type, side: m.side as string | undefined, paths: m.paths ?? [] });
+      return { watching: m.paths ?? [] };
+    }
+    if (m.type === "work.list")
+      return { specs: [{ source: "scratch", slug: "login", title: "Login", path: "/p/.scratch/login/spec.md", status: "open" }], tickets: [], artifacts: [], tracker: { kind: "local", available: true }, source: "scratch", fallback: false };
+    if (m.type === "fs.list") return { entries: [] };
+    if (m.type === "fs.read") return { content: "x", mtime: 1 };
+    return {};
+  });
+  const client = { request, onFsChanged: () => () => {}, onWorkflowRuns: () => () => {} } as unknown as ReturnType<typeof connect>;
+  const store = createEditorStore(() => client);
+  for (let i = 0; i < 205; i++) await store.open(`/p/f${i}.ts`, { cwd: "/p", preview: false });
+  const el = document.createElement("div");
+  const root = createRoot(el);
+  root.render(FileEditorHost, { client, cwd: "/p", editors: store, sync: true });
+  await settle();
+  const el2 = document.createElement("div");
+  const root2 = createRoot(el2);
+  root2.render(WorkPanel, { client, cwd: "/p", visible: true });
+  await vi.waitFor(() => expect(watches.some((w) => w.paths.length > 0)).toBe(true));
+  await settle();
+  const capped = watches.at(-1)!;
+  expect(capped.side).toBe("local");
+  expect(capped.paths.length).toBeLessThanOrEqual(200);
+  expect(capped.paths).toHaveLength(200);
+  expect(capped.paths).toContain("/p/f0.ts");
+  expect(capped.paths).toContain("/p/f199.ts");
+  expect(capped.paths).not.toContain("/p/f200.ts");
+  root.render(null);
+  root2.render(null);
+  await settle();
+});
+
+it("a burst of fs.changed events for an open file re-reads it once and bumps gitNudge once", async () => {
+  let listener: ((m: { path: string; side?: string }) => void) | undefined;
+  let reads = 0;
+  const request = vi.fn(async (m: { type: string }) => {
+    if (m.type === "fs.list") return { entries: [] };
+    if (m.type === "fs.read") {
+      reads++;
+      return { content: `v${reads}`, mtime: reads };
+    }
+    return {};
+  });
+  const client = { request, onFsChanged: (l: typeof listener) => ((listener = l), () => {}) } as unknown as ReturnType<typeof connect>;
+  const store = createEditorStore(() => client);
+  await store.open("/p/a.ts", { cwd: "/p", preview: false });
+  const el = document.createElement("div");
+  const root = createRoot(el);
+  root.render(FileEditorHost, { client, cwd: "/p", editors: store, sync: true });
+  await settle();
+  const readsBefore = reads;
+  const nudgeBefore = store.get().gitNudge;
+  for (let i = 0; i < 10; i++) listener?.({ path: "/p/a.ts" });
+  await settle();
+  expect(reads).toBe(readsBefore + 1);
+  expect(store.get().gitNudge).toBe(nudgeBefore + 1);
+  expect(store.get().tabs[editorKey("local", "/p/a.ts")]!.disk).toBe(`v${readsBefore + 1}`);
+  root.render(null);
+  await settle();
+});
+
+it("a burst of fs.changed events bumps the shared git nudge once so the timeline reloads once", async () => {
+  localStorage.setItem("agent-deck.timeline.open", "1");
+  let listener: ((m: { path: string; side?: string }) => void) | undefined;
+  const calls: { type: string }[] = [];
+  const request = vi.fn(async (m: { type: string; path?: string }) => {
+    calls.push(m);
+    if (m.type === "fs.list") return { entries: [] };
+    if (m.type === "fs.read") return { content: "x", mtime: 1 };
+    if (m.type === "history.list") return { entries: [] };
+    if (m.type === "git.log") return { log: { commits: [], more: false } };
+    if (m.type === "git.diff") return { diff: null };
+    return {};
+  });
+  const client = { request, onFsChanged: (l: typeof listener) => ((listener = l), () => {}) } as unknown as ReturnType<typeof connect>;
+  const store = createEditorStore(() => client);
+  await store.open("/p/a.ts", { cwd: "/p", preview: false });
+  const el = document.createElement("div");
+  const root = createRoot(el);
+  const el2 = document.createElement("div");
+  const root2 = createRoot(el2);
+  root2.render(FileEditorHost, { client, cwd: "/p", editors: store, sync: true });
+  root.render(FilesPanel, { client, cwd: "/p", onSend: () => {}, onOpenFile: () => {}, editors: store });
+  await settle();
+  await settle();
+  const before = calls.filter((m) => m.type === "history.list").length;
+  expect(before).toBeGreaterThan(0);
+  for (let i = 0; i < 10; i++) listener?.({ path: "/p/a.ts" });
+  await settle();
+  expect(calls.filter((m) => m.type === "history.list").length).toBe(before + 1);
+  root.render(null);
+  root2.render(null);
+  await settle();
+  el.remove();
+  el2.remove();
+  localStorage.clear();
 });

@@ -34,8 +34,11 @@ type Opts = {
 /** `connect` of a fake daemon: connects in a microtask and answers from `replies`. */
 export function fakeConnect(opts: Opts) {
   const terminalListeners = new Set<(m: unknown) => void>();
+  const terminalListenersByTerminal = new Map<string, Set<(m: unknown) => void>>();
   emitTerminal = (m) => {
     for (const l of [...terminalListeners]) l(m);
+    const id = (m as { terminalId?: unknown } | null)?.terminalId;
+    if (typeof id === "string") for (const l of [...(terminalListenersByTerminal.get(id) ?? [])]) l(m);
   };
   emit = (e) => opts.onEvents([e]);
   emitBatch = opts.onEvents;
@@ -54,7 +57,18 @@ export function fakeConnect(opts: Opts) {
     probe: () => void probed.push(1),
     search: async () => ({}),
     onFsChanged: () => () => {},
-    onTerminal: (l: (m: unknown) => void) => (terminalListeners.add(l), () => void terminalListeners.delete(l)),
+    onTerminal: (l: (m: unknown) => void, terminalId?: string) => {
+      if (terminalId === undefined) return terminalListeners.add(l), () => void terminalListeners.delete(l);
+      let set = terminalListenersByTerminal.get(terminalId);
+      if (!set) terminalListenersByTerminal.set(terminalId, (set = new Set()));
+      set.add(l);
+      return () => {
+        const current = terminalListenersByTerminal.get(terminalId);
+        if (!current) return;
+        current.delete(l);
+        if (current.size === 0) terminalListenersByTerminal.delete(terminalId);
+      };
+    },
     onMachineTerminal: () => () => {},
     close() {},
   };

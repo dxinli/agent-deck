@@ -1,6 +1,13 @@
 // @module-tag user-visible
-import { describe, expect, it, vi } from "vitest";
+import { createRawSnippet, flushSync, mount, unmount } from "svelte";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Client } from "@/files/terminal-panel.types.ts";
+import { act, settle } from "@/lib/test-root.svelte.ts";
+import { timeline } from "@web/store.ts";
+import { MAX_LOADED_TRANSCRIPT_PARTS_ENV } from "@web/transcript-window.ts";
+import { COMPACTION_EXPANDED_MAX, isExpanded, setExpanded } from "../transcript/timeline.ts";
+import { TOOL_CARD_EXPANDED_MAX, isToolCardExpanded, setToolCardExpanded } from "../transcript/tool-card.svelte.ts";
+import VirtualTimeline from "../transcript/virtual-timeline.svelte";
 import { TuiTranscript } from "./tui-transcript.svelte.ts";
 
 // The TUI transcript store (GH-7 plan §2.6): request/reply pages from tui.transcript, the newest-page merge on
@@ -21,6 +28,17 @@ const fake = (pages: Record<string, { parts: unknown[]; older?: string; title?: 
 };
 
 describe("TuiTranscript", () => {
+  it("reads maxLoadedTranscriptParts from the env channel when the constructor option is absent", () => {
+    vi.stubEnv(MAX_LOADED_TRANSCRIPT_PARTS_ENV, "250");
+    try {
+      expect(new TuiTranscript().maxLoadedTranscriptParts).toBe(250);
+      expect(new TuiTranscript({ maxLoadedTranscriptParts: 120 }).maxLoadedTranscriptParts).toBe(120);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(new TuiTranscript().maxLoadedTranscriptParts).toBe(5000);
+  });
+
   it("loads the newest page: parts, older and title", async () => {
     const pages = { newest: { parts: [user("u1", "hi"), assistant("a1", "hello")], older: "u1", title: "hi" } };
     const { client } = fake(pages);
@@ -186,6 +204,114 @@ describe("TuiTranscript", () => {
     expect(store.parts.map((p) => p.id)).toEqual(["u1", "a1", "u2", "a2", "a4", "u5"]);
   });
 
+  it("preserves object references for unchanged same-id parts across a merge while replacing changed ones", async () => {
+    const pages: Record<string, { parts: unknown[]; older?: string; transcriptId?: string }> = {
+      newest: { parts: [user("u1", "one"), assistant("a1", "alpha")], older: "u1", transcriptId: "A" },
+    };
+    const { client } = fake(pages);
+    const store = new TuiTranscript();
+    await store.load(client, "s1");
+    const heldU1 = store.parts[0];
+    const heldA1 = store.parts[1];
+    pages.newest = { parts: [user("u1", "one"), assistant("a1", "alpha edited"), user("u3", "three")], older: "u1", transcriptId: "A" };
+    await store.load(client, "s1", { merge: true });
+    expect(store.parts.map((p) => p.id)).toEqual(["u1", "a1", "u3"]);
+    expect(store.parts[0]).toBe(heldU1);
+    expect(store.parts[1]).not.toBe(heldA1);
+    expect(store.parts[1]).toMatchObject({ id: "a1", text: "alpha edited" });
+    expect(store.view.parts.get("u1")).toBe(heldU1);
+  });
+
+  it("evicts farthest old pages only past the configurable window, keeps parts and view index bounded, and reloads an evicted boundary with its cursor", async () => {
+    const part = (id: string) => user(id, `text ${id}`);
+    const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => part(`p${from + i}`));
+    const pageRequests: { anchor?: string; after?: string; before?: string }[] = [];
+    const pages: Record<string, { parts: unknown[]; older?: string; transcriptId?: string }> = {
+      newest: { parts: range(201, 300), older: "p201" },
+      p201: { parts: range(101, 200), older: "p101" },
+      p101: { parts: range(1, 100) },
+      anchor201: { parts: range(201, 300), transcriptId: "A" },
+    };
+    const client = {
+      request: vi.fn(async (m: { type: string; before?: string; anchor?: string; after?: string }) => {
+        if (m.type !== "tui.transcript") return { epoch: "e1", reset: true, prompts: [] };
+        pageRequests.push({ ...(m.before !== undefined && { before: m.before }), ...(m.anchor !== undefined && { anchor: m.anchor }), ...(m.after !== undefined && { after: m.after }) });
+        if (m.anchor) return pages.anchor201!;
+        return pages[m.before ?? "newest"] ?? { parts: [], transcriptId: "A" };
+      }),
+    } as unknown as Client;
+    const store = new TuiTranscript({ maxLoadedTranscriptParts: 250 });
+    await store.load(client, "s1");
+    await store.olderPage(client);
+    // 200 loaded parts <= 250: nothing evicted and the older cursor still pages further back.
+    expect(store.parts).toHaveLength(200);
+    expect(store.older).toBe("p101");
+    // The user is reading the oldest loaded page when one more page prepends: the farthest (newest) page is evicted.
+    store.setViewportAnchor("p101");
+    await store.olderPage(client);
+    expect(store.parts.length).toBeLessThanOrEqual(250);
+    expect(store.parts.map((p) => p.id)).toEqual([...range(1, 100), ...range(101, 200)].map((p) => p.id));
+    expect(store.view.parts.size).toBe(store.parts.length);
+    expect(store.view.parts.has("p201")).toBe(false);
+    expect(store.newer).toBeTruthy();
+    // Scrolling down past the evicted boundary reloads the newest page through its cursor, with no duplicate ids.
+    store.setViewportAnchor("p200");
+    await store.newerPage(client);
+    expect(store.parts.length).toBeLessThanOrEqual(250);
+    const ids = store.parts.map((p) => p.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toContain("p201");
+    expect(store.view.parts.size).toBe(store.parts.length);
+    expect(pageRequests.some((r) => r.anchor === "p201" || r.after !== undefined)).toBe(true);
+  });
+
+  it("keeps the default 5,000-part window bounded and synchronized with the view index", async () => {
+    const part = (id: string) => user(id, id);
+    const pages: Record<string, { parts: unknown[]; older?: string }> = {
+      newest: { parts: Array.from({ length: 100 }, (_, i) => part(`p${5001 + i}`)), older: "p5001" },
+    };
+    // Requesting `before: pX` (X = a page's first part id) returns the 100 parts before pX; it is the page's older cursor.
+    for (let n = 49; n >= 0; n--) {
+      const from = n * 100 + 1;
+      const to = from + 99;
+      pages[`p${(n + 1) * 100 + 1}`] = {
+        parts: Array.from({ length: 100 }, (_, i) => part(`p${from + i}`)),
+        ...(n > 0 ? { older: `p${from}` } : {}),
+      };
+    }
+    const client = {
+      request: vi.fn(async (m: { type: string; before?: string }) => {
+        if (m.type !== "tui.transcript") return { epoch: "e1", reset: true, prompts: [] };
+        if (!m.before) return pages.newest!;
+        return pages[m.before] ?? { parts: [] };
+      }),
+    } as unknown as Client;
+    const store = new TuiTranscript();
+    await store.load(client, "s1");
+    for (let i = 0; i < 50 && store.older; i++) await store.olderPage(client);
+    expect(store.parts.length).toBeLessThanOrEqual(5000);
+    expect(store.parts.length).toBe(5000);
+    expect(store.view.parts.size).toBe(5000);
+    expect(new Set(store.parts.map((p) => p.id)).size).toBe(5000);
+  });
+
+  it("reuses the unchanged timeline item prefix across an append merge (lineage memo)", async () => {
+    const pages: Record<string, { parts: unknown[]; older?: string; transcriptId?: string }> = {
+      newest: { parts: [user("u1", "one"), assistant("a1", "reply")], older: "u1", transcriptId: "A" },
+    };
+    const { client } = fake(pages);
+    const store = new TuiTranscript();
+    await store.load(client, "s1");
+    const before = timeline(store.view);
+    pages.newest = { parts: [user("u1", "one"), assistant("a1", "reply"), user("u2", "two")], older: "u1", transcriptId: "A" };
+    await store.load(client, "s1", { merge: true });
+    const after = timeline(store.view);
+    expect(after).toHaveLength(3);
+    expect(after[0]).toBe(before[0]);
+    expect(after[1]).toBe(before[1]);
+    expect(after[2]).toMatchObject({ kind: "part", part: { id: "u2" } });
+  });
+
   it("only ever requests tui.transcript (no session.subscribe, no event feed)", async () => {
     const { client, requests } = fake({ newest: { parts: [] } });
     const store = new TuiTranscript();
@@ -271,5 +397,158 @@ describe("TuiTranscript", () => {
     expect(calls.at(-1)).toMatchObject({ type: "tui.transcript" });
     expect(calls.at(-1)).not.toHaveProperty("anchor");
     expect(calls.at(-1)).not.toHaveProperty("after");
+  });
+});
+
+describe("VirtualTimeline", () => {
+  type Item = { id: string };
+  const itemKey = (item: Item) => item.id;
+  const renderItem = createRawSnippet((item: () => Item) => ({ render: () => `<div data-testid="row">${item().id}</div>` }));
+
+  let app: Record<string, unknown> | undefined;
+  let target: HTMLElement | undefined;
+  afterEach(() => {
+    if (app) unmount(app);
+    app = undefined;
+    target?.remove();
+    target = undefined;
+    vi.restoreAllMocks();
+    document.body.innerHTML = "";
+  });
+
+  const mountTimeline = (props: Record<string, unknown>) => {
+    target = document.body.appendChild(document.createElement("div"));
+    app = mount(VirtualTimeline, {
+      target,
+      props: {
+        items: Array.from({ length: 30 }, (_, i) => ({ id: `p${i + 1}` })),
+        itemKey,
+        renderItem,
+        ...props,
+      } as never,
+    });
+    flushSync();
+    const log = target.querySelector<HTMLElement>('[role="log"]')!;
+    Object.defineProperty(log, "clientHeight", { configurable: true, value: 200 });
+    Object.defineProperty(log, "scrollHeight", { configurable: true, value: 2400 });
+    return { el: target, log };
+  };
+
+  it("renders the visible window rows and reports the newest item as the viewport anchor while pinned", async () => {
+    const anchor = vi.fn();
+    const { el, log } = mountTimeline({ onViewportAnchor: anchor });
+    await settle();
+    expect(el.querySelectorAll('[data-testid="row"]').length).toBeGreaterThan(0);
+    // Pinned initially: the newest item is the anchor.
+    expect(anchor).toHaveBeenCalledWith("p30");
+    log.scrollTop = 0;
+    log.dispatchEvent(new Event("scroll"));
+    await settle();
+    expect(anchor).toHaveBeenCalledWith("p1");
+  });
+
+  it("reports reach-top and reach-bottom from scroll geometry and active marker by visible position", async () => {
+    const reachTop = vi.fn();
+    const reachBottom = vi.fn();
+    const active = vi.fn();
+    const { log } = mountTimeline({
+      markerKeys: new Set(["p1", "p10", "p20"]),
+      onReachTop: reachTop,
+      onReachBottom: reachBottom,
+      onActiveMarker: active,
+    });
+    await settle();
+    expect(active).toHaveBeenCalledWith("p20");
+    reachTop.mockClear();
+    reachBottom.mockClear();
+    active.mockClear();
+    log.scrollTop = 0;
+    log.dispatchEvent(new Event("scroll"));
+    await settle();
+    expect(reachTop).toHaveBeenCalled();
+    expect(active).toHaveBeenCalledWith("p1");
+    expect(reachBottom).not.toHaveBeenCalled();
+    // Pinned bottom: within BOTTOM_THRESHOLD, the bottom request fires; active marker returns to the newest marker.
+    log.scrollTop = 2400 - 200;
+    log.dispatchEvent(new Event("scroll"));
+    await settle();
+    expect(reachBottom).toHaveBeenCalled();
+    expect(active).toHaveBeenCalledWith("p20");
+  });
+
+  it("shows the sticky bar for the latest sticky item scrolled above the viewport", async () => {
+    const { log } = mountTimeline({ sticky: (item: Item) => ({ label: item.id, content: item.id }) });
+    await settle();
+    log.scrollTop = 420;
+    log.dispatchEvent(new Event("scroll"));
+    await settle();
+    const sticky = document.querySelector<HTMLElement>('[data-testid="sticky-message"]');
+    expect(sticky).not.toBeNull();
+    expect(sticky!.textContent).toContain("p6");
+  });
+
+  it("restores a saved unpinned anchor once and reports bottom-follow state changes", async () => {
+    const states: { anchor?: string; pinned: boolean }[] = [];
+    const { log } = mountTimeline({ restore: { key: "p10", pinned: false }, onScrollStateChange: (s: { anchor?: string; pinned: boolean }) => states.push(s) });
+    await settle();
+    expect(log.scrollTop).toBeGreaterThan(0);
+    expect(states.at(-1)).toMatchObject({ anchor: "p10", pinned: false });
+    log.scrollTop = 2200;
+    log.dispatchEvent(new Event("scroll"));
+    await settle();
+    expect(states.at(-1)).toMatchObject({ pinned: true });
+  });
+
+  it("keeps the visible anchor in place when an oldest prefix is evicted", async () => {
+    const props = $state({
+      items: Array.from({ length: 30 }, (_, i) => ({ id: `p${i + 1}` })),
+      itemKey,
+      renderItem,
+      onViewportAnchor: vi.fn(),
+    });
+    target = document.body.appendChild(document.createElement("div"));
+    app = mount(VirtualTimeline, { target, props: props as never });
+    flushSync();
+    const log = target.querySelector<HTMLElement>('[role="log"]')!;
+    Object.defineProperty(log, "clientHeight", { configurable: true, value: 200 });
+    Object.defineProperty(log, "scrollHeight", { configurable: true, value: 2400 });
+    await settle();
+    log.scrollTop = 800;
+    log.dispatchEvent(new Event("scroll"));
+    await settle();
+    expect(props.onViewportAnchor).toHaveBeenCalledWith("p10");
+    // Oldest five items evicted while the user reads p10 at the viewport top: p10 moves from index 9 to 4,
+    // so scrollTop follows its new start instead of jumping.
+    props.items = props.items.slice(5);
+    flushSync();
+    await settle();
+    expect(log.scrollTop).toBe(400);
+  });
+});
+
+describe("bounded expanded transcript state", () => {
+  it("bounds tool-card expanded ids as an LRU of about 5,000 entries", () => {
+    expect(TOOL_CARD_EXPANDED_MAX).toBe(5000);
+    const prefix = `tool-card-lru-${TOOL_CARD_EXPANDED_MAX}`;
+    for (let i = 0; i < TOOL_CARD_EXPANDED_MAX; i++) setToolCardExpanded(`${prefix}-${i}`, true);
+    expect(isToolCardExpanded(`${prefix}-0`)).toBe(true);
+    setToolCardExpanded(`${prefix}-${TOOL_CARD_EXPANDED_MAX}`, true);
+    expect(isToolCardExpanded(`${prefix}-0`)).toBe(true);
+    expect(isToolCardExpanded(`${prefix}-1`)).toBe(false);
+    expect(isToolCardExpanded(`${prefix}-${TOOL_CARD_EXPANDED_MAX}`)).toBe(true);
+    setToolCardExpanded(`${prefix}-${TOOL_CARD_EXPANDED_MAX}`, false);
+    expect(isToolCardExpanded(`${prefix}-${TOOL_CARD_EXPANDED_MAX}`)).toBe(false);
+  });
+
+  it("bounds opened compaction summary ids as an LRU of about 5,000 entries", () => {
+    expect(COMPACTION_EXPANDED_MAX).toBe(5000);
+    const prefix = `compaction-lru-${COMPACTION_EXPANDED_MAX}`;
+    for (let i = 0; i < COMPACTION_EXPANDED_MAX; i++) setExpanded(`compaction:${prefix}-${i}`, true);
+    expect(isExpanded(`compaction:${prefix}-0`)).toBe(true);
+    setExpanded(`compaction:${prefix}-${COMPACTION_EXPANDED_MAX}`, true);
+    expect(isExpanded(`compaction:${prefix}-0`)).toBe(true);
+    expect(isExpanded(`compaction:${prefix}-1`)).toBe(false);
+    setExpanded(`compaction:${prefix}-${COMPACTION_EXPANDED_MAX}`, false);
+    expect(isExpanded(`compaction:${prefix}-${COMPACTION_EXPANDED_MAX}`)).toBe(false);
   });
 });

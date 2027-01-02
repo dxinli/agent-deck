@@ -8,7 +8,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
-import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, isRemoteEditor, parseWorktreePath, type ArtifactPreviewResult, type ClientMessage, type CliName, type FsOpenExternalTargetResult, type HtmlPreviewResult, type MachineInfo, type MachineOpenExternalTargetResult, type ListResult, type MediaReadResult, type ServerMessage, type SessionListItem, type Settings, type Worktree, editorLabel, type EditorId } from "@agent-deck/protocol";
+import { LOCAL_SIDE, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, isRemoteEditor, parseWorktreePath, type ArtifactPreviewResult, type ClientMessage, type CliName, type FsOpenExternalTargetResult, type HtmlPreviewResult, type MachineInfo, type MachineOpenExternalTargetResult, type ListResult, type MediaReadResult, type ServerMessage, type SessionListItem, type Settings, type Worktree, editorLabel, type EditorId } from "@agent-deck/protocol";
 import { ARTIFACT_ASSET_HEADERS, ARTIFACT_PREVIEW_MAX, artifactHeaders, assetKey, assetRequestAllowed, assetType, scratchpadBases, scratchpadOf, sideArtifactUrl } from "./artifact-preview.ts";
 import { configDir } from "./token.ts";
 import { createLocalHistory } from "./local-history.ts";
@@ -20,7 +20,7 @@ import { createOutsideGrants } from "./outside-grants.ts";
 import { foreignPointer, refusedPath, winPathKind } from "./remote-path.ts";
 import { type FsOpsContext } from "./fs-ops.ts";
 import { openChecked, OPEN_READ, readAt, real } from "./fd-check.ts";
-import { MEDIA_CHUNK, MEDIA_HEADERS, MEDIA_TTL_MS, mediaType, parseRange } from "./media.ts";
+import { createMediaBlobCache, createMediaDecodeCache, MEDIA_BLOB_CACHE_MAX, MEDIA_CHUNK, MEDIA_HEADERS, MEDIA_SWEEP_MS, MEDIA_TTL_MS, mediaType, parseRange } from "./media.ts";
 import { performance } from "node:perf_hooks";
 import { createPerf, setPerf, type PerfMonitor } from "./perf.ts";
 import { connectAreas } from "./areas.ts";
@@ -108,8 +108,34 @@ const sameMachine = (req: IncomingMessage | undefined) => {
   }
 };
 
-function worktreeStamp(cwd: string) {
-  const dirs = gitDirsOf(cwd);
+type WorktreeStampCache = {
+  dirs: Map<string, { fp: string; value: { own: string; common: string } | undefined }>;
+  pointers: Map<string, { fp: string; path: string }>;
+  names: Map<string, { fp: string; value: string[] }>;
+};
+
+/** Fingerprint of a stat-able path, used to reuse parsed files/directories without caching stale results. */
+const statFp = (p: string) => {
+  try {
+    const st = statSync(p);
+    return `${st.mtimeMs}:${st.size}:${st.ino}:${st.isDirectory() ? 1 : 0}`;
+  } catch {
+    return "-";
+  }
+};
+
+/** `gitDirsOf` memoized by the `.git` entry's stat fingerprint (an input fingerprint, never a TTL). */
+function gitDirsOfCached(cwd: string, cache: WorktreeStampCache["dirs"]) {
+  const fp = statFp(join(cwd, ".git"));
+  const hit = cache.get(cwd);
+  if (hit?.fp === fp) return hit.value;
+  const value = gitDirsOf(cwd);
+  cache.set(cwd, { fp, value });
+  return value;
+}
+
+function worktreeStamp(cwd: string, cache?: WorktreeStampCache) {
+  const dirs = cache ? gitDirsOfCached(cwd, cache.dirs) : gitDirsOf(cwd);
   if (!dirs) return "-";
   const stamp = (p: string) => {
     try {
@@ -120,10 +146,20 @@ function worktreeStamp(cwd: string) {
     }
   };
   // The checkout's path (a `git worktree move` rewrites only it) and its `.git` file (gone when the folder was deleted).
-  // A relative path (worktree.useRelativePaths) is relative to the gitdir file's folder.
+  // A relative path (worktree.useRelativePaths) is relative to the gitdir file's folder. The parsed pointer is reused
+  // while the file's stat fingerprint is unchanged (no sync read on every list; the file itself stays the truth).
   const checkout = (gitdirFile: string) => {
     try {
-      const path = readFileSync(gitdirFile, "utf8").trim();
+      let path: string;
+      if (cache) {
+        const fp = stamp(gitdirFile);
+        const hit = cache.pointers.get(gitdirFile);
+        if (hit?.fp === fp) path = hit.path;
+        else {
+          path = readFileSync(gitdirFile, "utf8").trim();
+          cache.pointers.set(gitdirFile, { fp, path });
+        }
+      } else path = readFileSync(gitdirFile, "utf8").trim();
       if (foreignPointer(path, gitdirFile)) return "-";
       return `${path}@${stamp(resolve(dirname(gitdirFile), path))}`;
     } catch {
@@ -131,13 +167,38 @@ function worktreeStamp(cwd: string) {
     }
   };
   const wts = join(dirs.common, "worktrees");
+  const wtsFp = stamp(wts);
   let names: string[] = [];
-  try {
-    names = readdirSync(wts).sort();
-  } catch {
-    // No linked worktree yet.
+  const cachedNames = cache?.names.get(wts);
+  if (cache && cachedNames?.fp === wtsFp) names = cachedNames.value;
+  else {
+    try {
+      names = readdirSync(wts).sort();
+    } catch {
+      // No linked worktree yet.
+    }
+    cache?.names.set(wts, { fp: wtsFp, value: names });
   }
-  return [dirs.common, stamp(join(dirs.common, "HEAD")), stamp(wts), ...names.flatMap((n) => [n, stamp(join(wts, n, "HEAD")), checkout(join(wts, n, "gitdir"))])].join("|");
+  return [dirs.common, stamp(join(dirs.common, "HEAD")), wtsFp, ...names.flatMap((n) => [n, stamp(join(wts, n, "HEAD")), checkout(join(wts, n, "gitdir"))])].join("|");
+}
+
+/** Deep equality of the small list-metadata values (arrays, plain records and primitives) used to reuse stable references. */
+function sameListData(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!sameListData(a[i], b[i])) return false;
+    return true;
+  }
+  const ak = Object.keys(a);
+  const bk = Object.keys(b);
+  if (ak.length !== bk.length) return false;
+  for (let i = 0; i < ak.length; i++) {
+    const key = ak[i]!;
+    if (key !== bk[i] || !sameListData((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key])) return false;
+  }
+  return true;
 }
 
 /** Live TUI managers whose Attach PTYs must end at process exit (a signal ends in process.exit; tmux survives, C3). One
@@ -206,6 +267,8 @@ export function createDaemon(opts: {
   codexLogin?: Parameters<typeof createCodexConfig>[0]["login"];
   /** Longest wait for one media piece from a side before its GET is cut (default 30 s; tests shorten it). */
   sideCallTimeoutMs?: number;
+  /** Total bytes of git blobs cached across every connection for media.read pieces (default 128 MiB). */
+  mediaBlobCacheMaxBytes?: number;
   sides?: Sides;
   keepAwake?: KeepAwake;
   /** Test seam: the TUI Session manager (a fake stands in for tmux and the Attach PTY, C11). */
@@ -236,6 +299,10 @@ export function createDaemon(opts: {
   /** Test seam: the Workflow monitor's GitHub refresh interval (default 15 s) and clock. */
   workflowPollMs?: number;
   workflowNow?: () => number;
+  /** Test seam: max total bytes of the shared decoded transcript-media LRU (default 32 MiB; configurable). */
+  mediaDecodeCacheMaxBytes?: number;
+  /** Test seam: interval of the expired media nonce sweep (default 60 s). */
+  mediaSweepMs?: number;
   /** Graceful shutdown callbacks for daemon.stop / daemon.restart; absent: stop is a no-op and restart is unavailable. */
   lifecycle?: DaemonLifecycle;
   openExternal?: OpenExternalService;
@@ -326,6 +393,8 @@ export function createDaemon(opts: {
   const missingWorktreeRow = (path: string): Worktree => ({ path, main: false, missing: true });
   /** The undo records of applied `fs.replace` calls, shared by every connection. */
   const replaceUndo = createReplaceUndo();
+  /** Git blobs read for media.read/fs.media, shared by every connection (content-addressed, bounded). */
+  const mediaBlobs = createMediaBlobCache(opts.mediaBlobCacheMaxBytes ?? MEDIA_BLOB_CACHE_MAX);
   /** Local history (local-history.ts): `before()` is the one entry point for every write that replaces file content. */
   const localHistory = createLocalHistory({ dir: opts.historyDir ?? join(tmpdir(), `agent-deck-history-${randomUUID()}`), settings: (path) => historySettings(appSettings.get(), path), allowed: (p) => allowed(p) });
   const secrets = opts.secrets ?? createSecrets();
@@ -395,6 +464,15 @@ export function createDaemon(opts: {
       }),
     );
   if (!clis.length) throw new Error("createDaemon needs at least one CLI adapter");
+  /** Graceful shutdown: flush daemon-owned adapter sidecars (Pi context usage) before returning. */
+  const flushAdapters = async () => {
+    await Promise.all(
+      clis.map((a) => {
+        const flush = (a as CliAdapter & { flush?: () => Promise<void> }).flush;
+        return typeof flush === "function" ? Promise.resolve(flush.call(a)).catch(() => {}) : undefined;
+      }),
+    );
+  };
   /** The adapter for a CLI id (a row's `cli`); an absent/unknown id resolves to the registry's first adapter. */
   const cliFor = (id: CliName | undefined): CliAdapter => clis.find((a) => a.id === id) ?? clis[0]!;
   const adapterFor = (id: CliName | undefined): CliAdapter => cliFor(id);
@@ -524,12 +602,20 @@ export function createDaemon(opts: {
     }
   }
   const worktreeLists = new Map<string, { stamp: string; list: Promise<Worktree[] | null> }>();
+  const worktreeStampState: WorktreeStampCache = { dirs: new Map(), pointers: new Map(), names: new Map() };
   const worktreesOf = (cwd: string) => {
-    const stamp = worktreeStamp(cwd);
+    const stamp = worktreeStamp(cwd, worktreeStampState);
     const hit = worktreeLists.get(cwd);
     if (hit && hit.stamp === stamp) return hit.list;
     const sp = perfMon.span("worktree.list");
-    const entry = { stamp, list: listWorktrees(cwd, inside).finally(() => sp.end()) };
+    const list = (async () => {
+      try {
+        return await listWorktrees(cwd, inside);
+      } finally {
+        sp.end();
+      }
+    })();
+    const entry = { stamp, list };
     worktreeLists.set(cwd, entry);
     void entry.list.then((l) => l === null && stamp !== "-" && worktreeLists.get(cwd) === entry && worktreeLists.delete(cwd));
     return entry.list;
@@ -638,14 +724,20 @@ export function createDaemon(opts: {
             let rows: Scanned | undefined;
             if (stamp && last) {
               const sp = perfMon.span("session.scan");
-              rows = await a.transcript.patch(last, stamp);
-              sp.end();
+              try {
+                rows = await a.transcript.patch(last, stamp);
+              } finally {
+                sp.end();
+              }
               if (rows) lastScans.set(a.id, { stamp, result: rows });
             }
             if (!rows) {
               const sp = perfMon.span("session.scanAll");
-              rows = await a.transcript.list();
-              sp.end();
+              try {
+                rows = await a.transcript.list();
+              } finally {
+                sp.end();
+              }
               if (stamp === undefined) lastScans.delete(a.id);
               else lastScans.set(a.id, { stamp, result: rows });
             }
@@ -657,6 +749,15 @@ export function createDaemon(opts: {
     }
     return (nextScan ??= scan.catch(() => {}).then(() => ((nextScan = undefined), transcripts())));
   }
+  /** The CLI support tables do not change for this daemon; keep one reference so listVersions reuses its fragment. */
+  const cliCapabilities = Object.fromEntries(clis.map((a) => [a.id, a.capabilities]));
+  /** The last list metadata references: unchanged values keep their object/array identity (no TTL; compared freshly). */
+  let listMeta = {
+    projects: [] as ListResult["projects"],
+    recentProjects: [] as ListResult["recentProjects"],
+    worktrees: {} as NonNullable<ListResult["worktrees"]>,
+    origins: {} as NonNullable<ListResult["origins"]>,
+  };
   /** The single session list: TUI Sessions plus External terminal conversations (any transcript without a TUI record). */
   let listing: Promise<ListResult> | undefined;
   let nextListing: Promise<ListResult> | undefined;
@@ -676,7 +777,32 @@ export function createDaemon(opts: {
     return [...ids];
   }
   async function listNow(): Promise<ListResult> {
+    // One session snapshot for this list round; the round-local maps memoize existence/ancestor checks without TTL.
     const tuiRows = tui.list();
+    const existsMemo = new Map<string, boolean>();
+    const allowedMemo = new Map<string, string | undefined>();
+    const missingMemo = new Map<string, boolean>();
+    const removedMemo = new Map<string, boolean>();
+    const existsRound = (p: string) => {
+      if (!existsMemo.has(p)) existsMemo.set(p, existsSync(p));
+      return existsMemo.get(p)!;
+    };
+    const allowedRound = (p: string) => {
+      if (!allowedMemo.has(p)) allowedMemo.set(p, allowed(p));
+      return allowedMemo.get(p);
+    };
+    const missingRound = (path: unknown): boolean => {
+      if (typeof path !== "string" || !isAbsolute(path) || refused(path)) return false;
+      if (missingMemo.has(path)) return missingMemo.get(path)!;
+      let missing = false;
+      if (!existsRound(path)) {
+        let dir = dirname(resolve(path));
+        while (!existsRound(dir) && dirname(dir) !== dir) dir = dirname(dir);
+        missing = !!allowedRound(dir);
+      }
+      missingMemo.set(path, missing);
+      return missing;
+    };
     const rows = new Map<string, SessionListItem>();
     for (const row of tuiRows) rows.set(row.id, row);
     const ownedByTui = tui.conversationIds();
@@ -688,21 +814,27 @@ export function createDaemon(opts: {
     const holders = new Map<string, CliHolder>();
     for (const a of clis) for (const [id, h] of a.liveHolders()) if (!holders.has(id)) holders.set(id, h);
     const removedAtOrAbove = (cwd: string) => {
+      if (removedMemo.has(cwd)) return removedMemo.get(cwd)!;
+      let removed = false;
       for (let dir = cwd; ; ) {
-        if (projects.isRemoved(dir)) return true;
+        if (projects.isRemoved(dir)) {
+          removed = true;
+          break;
+        }
         const up = dirname(dir);
-        if (up === dir) return false;
+        if (up === dir) break;
         dir = up;
       }
+      removedMemo.set(cwd, removed);
+      return removed;
     };
-    const allowedCwd = new Map<string, string | undefined>();
-    const canon = (cwd: string) => (allowedCwd.has(cwd) ? allowedCwd.get(cwd) : (allowedCwd.set(cwd, allowed(cwd)), allowedCwd.get(cwd)));
+    const canon = (cwd: string) => allowedRound(cwd);
     for (const t of await transcripts()) {
       if (!t.cwd) continue;
       const existingCwd = canon(t.cwd);
       // A transcript whose cwd was deleted stays listed inside the roots (a cleaned-up worktree), so the sidebar can
       // show it under its Missing worktree row; outside the roots, or under a removed Project, it stays hidden.
-      if (!existingCwd && (!missingInRoots(t.cwd) || removedAtOrAbove(trim(t.cwd)))) continue;
+      if (!existingCwd && (!missingRound(t.cwd) || removedAtOrAbove(trim(t.cwd)))) continue;
       if (ownedByTui.has(t.sessionId) || dismissed.has(t.sessionId) || rows.has(t.sessionId)) continue;
       const holder = holders.get(t.sessionId);
       const state = !holder ? "exited" : holder.status === "busy" ? "running" : holder.status === "waiting" ? "needs_input" : "idle";
@@ -725,19 +857,19 @@ export function createDaemon(opts: {
     if (!projects.seeded)
       try {
         const saved = new Set(tuiRows.map((r) => r.id));
-        projects.seed(listed.filter((s) => saved.has(s.id) && !!allowed(s.cwd)));
+        projects.seed(listed.filter((s) => saved.has(s.id) && !!allowedRound(s.cwd)));
       } catch (err) {
         console.error("saving projects failed:", err);
       }
     // Only existing added projects stay in `projects`. Missing cwds are attributed below: under an open Project's
     // `.claude/worktrees/<name>` they become a Missing worktree row of that Project, otherwise an independent fallback group.
-    const existing = projects.list(listed).filter((cwd) => !!allowed(cwd));
+    const existing = projects.list(listed).filter((cwd) => !!allowedRound(cwd));
     const open = [...existing];
     const worktrees: Record<string, Worktree[]> = {};
     await Promise.all(
       existing.map(async (cwd) => {
         const l = await projectWorktrees(cwd);
-        if (l) worktrees[cwd] = l.map((w) => (!w.main && missingInRoots(w.path) ? missingWorktreeRow(w.path) : w));
+        if (l) worktrees[cwd] = l.map((w) => (!w.main && missingRound(w.path) ? missingWorktreeRow(w.path) : w));
       }),
     );
     const origins: Record<string, string> = {};
@@ -751,7 +883,7 @@ export function createDaemon(opts: {
     const missingCwds = new Map<string, { cwd: string; lastActivity: number }>();
     for (const s of listed) {
       const cwd = trim(s.cwd);
-      if (!missingInRoots(cwd) || removedAtOrAbove(cwd)) continue;
+      if (!missingRound(cwd) || removedAtOrAbove(cwd)) continue;
       const hit = missingCwds.get(cwd);
       if (hit) hit.lastActivity = Math.max(hit.lastActivity, s.lastActivity);
       else missingCwds.set(cwd, { cwd, lastActivity: s.lastActivity });
@@ -774,16 +906,22 @@ export function createDaemon(opts: {
       shown.add(cwd);
     }
     const topIds = new Set(listed.filter((s) => shown.has(trim(s.cwd))).map((s) => s.id));
+    const recentProjects = projects.recent(listed).filter((r) => !shown.has(r.cwd) && !missingRound(r.cwd));
+    const projectsOut = sameListData(listMeta.projects, open) ? listMeta.projects : open;
+    const recentOut = sameListData(listMeta.recentProjects, recentProjects) ? listMeta.recentProjects : recentProjects;
+    const worktreesOut = sameListData(listMeta.worktrees, worktrees) ? listMeta.worktrees : worktrees;
+    const originsOut = sameListData(listMeta.origins, origins) ? listMeta.origins : origins;
+    listMeta = { projects: projectsOut, recentProjects: recentOut, worktrees: worktreesOut, origins: originsOut };
     return {
-      projects: open,
-      recentProjects: projects.recent(listed).filter((r) => !shown.has(r.cwd) && !missingInRoots(r.cwd)),
-      worktrees,
-      origins,
-      cliCapabilities: Object.fromEntries(clis.map((a) => [a.id, a.capabilities])),
+      projects: projectsOut,
+      recentProjects: recentOut,
+      worktrees: worktreesOut,
+      origins: originsOut,
+      cliCapabilities,
       sessions: listed
         .filter((s) => topIds.has(s.id))
         .sort((a, b) => b.lastActivity - a.lastActivity)
-        .map((s) => (missingInRoots(trim(s.cwd)) ? { ...s, missing: true as const } : s)),
+        .map((s) => (missingRound(trim(s.cwd)) ? { ...s, missing: true as const } : s)),
     };
   }
 
@@ -796,6 +934,8 @@ export function createDaemon(opts: {
       .map((p) => p.trim())
       .some((p) => p.startsWith(TOKEN_PROTOCOL_PREFIX) && isToken(p.slice(TOKEN_PROTOCOL_PREFIX.length)));
   const media = new Map<string, MediaEntry>();
+  /** Shared decoded transcript-media LRU: global to this daemon (across connections), bounded by total bytes. */
+  const mediaDecodeCache = createMediaDecodeCache(opts.mediaDecodeCacheMaxBytes);
   const mediaHead = (type: string, name: string, size: number, start: number, end: number, ranged: boolean) => ({
     ...MEDIA_HEADERS,
     "content-type": type,
@@ -833,7 +973,7 @@ export function createDaemon(opts: {
   };
   const mediaEntry = (nonce: string) => {
     const e = media.get(nonce);
-    if (e && Date.now() - e.used < MEDIA_TTL_MS) return e; // closing the connection deletes its nonces
+    if (e && Date.now() - e.createdAt < MEDIA_TTL_MS) return e; // closing the connection deletes its nonces
     media.delete(nonce);
     return undefined;
   };
@@ -987,12 +1127,10 @@ export function createDaemon(opts: {
         // The type is the hub's decision from the extension, never the side's.
         const type = assetType(key);
         if (!type || !src.assets) return void res.writeHead(404).end();
-        entry.used = Date.now();
         return void serveSidePiece(req, res, entry, key, { ...ARTIFACT_ASSET_HEADERS, "content-type": type, ...(type === "image/svg+xml" && { "content-disposition": "attachment" }) }).catch(() => res.destroy());
       }
       const a = resolvePreviewKey(src, key);
       if (!a) return void res.writeHead(404).end();
-      entry.used = Date.now();
       const c = checkArtifact(a.named, "asset", a.confine);
       if ("code" in c || (a.path !== undefined && c.path !== a.path)) return void res.writeHead(404).end();
       const f = openArtifact(c.path, true);
@@ -1001,7 +1139,6 @@ export function createDaemon(opts: {
     }
     const dest = req.headers["sec-fetch-dest"];
     if (!requestOk(req) || (dest && dest !== "iframe")) return void res.writeHead(403).end();
-    entry.used = Date.now();
     if (src.kind === "sidePage") {
       const sideBase = src.assets ? `http://${new URL("http://" + req.headers.host).host}/artifact/${nonce}/` : undefined;
       return void serveSidePiece(req, res, entry, key, artifactHeaders(sideBase)).catch(() => res.destroy());
@@ -1077,7 +1214,6 @@ export function createDaemon(opts: {
     if (!requestOk(req)) return void res.writeHead(403).end();
     const entry = mediaEntry(nonce);
     if (!entry || (entry.src.kind !== "file" && entry.src.kind !== "bytes")) return void res.writeHead(404).end(); // a preview nonce never serves under /media
-    entry.used = Date.now();
     if (entry.src.kind === "bytes") {
       // The connection's close ends a response still waiting on a side's piece.
       const live = (entry.live ??= new Set());
@@ -1170,8 +1306,9 @@ export function createDaemon(opts: {
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
   });
 
-  // A side's start, failure or stop changes the side list every client shows.
-  opts.sides?.onChange(() => (broadcast({ type: "sessions.changed" }), syncRunning()));
+  // A side's start, failure or stop changes the side list every client shows: the existing `side` marker on
+  // sessions.changed distinguishes this explicit Side status signal from ordinary Hub session changes (no wire shape change).
+  opts.sides?.onChange(() => (broadcast({ type: "sessions.changed", side: LOCAL_SIDE }), syncRunning()));
   if (opts.warmUp) http.once("listening", () => void list().catch((e) => console.warn("warm-up list failed:", (e as Error).message)));
   /** This daemon has the session: a TUI record, or a transcript inside the roots. */
   const isLocalSession = async (id: string) => {
@@ -1200,15 +1337,20 @@ export function createDaemon(opts: {
           st.silent++;
           const received = st.recvMsgs - st.recvAtTick;
           const draining = buffered < st.bufAtTick;
+          st.idleTicks = !received && !draining ? st.idleTicks + 1 : 0;
           const cap = st.silent >= PING_MAX_SILENT_TICKS;
-          if (cap || (!received && !draining)) {
-            const why = cap ? `no pong for ${st.silent} ticks (${st.silent * secs}s)` : `no pong in ${secs}s`;
+          if (cap || st.idleTicks >= 2) {
+            const why = cap ? `no pong for ${st.silent} ticks (${st.silent * secs}s)` : `no pong for ${st.idleTicks} ticks (${st.idleTicks * secs}s), no upstream messages and backlog is not draining`;
             console.warn(`${new Date().toISOString()} ws: ${why}, dropped (${connections.size - 1} left); open ${Math.round((Date.now() - st.openedAt) / 1000)}s, ${statText(st, `buffered ${mbText(buffered)} (prev tick ${mbText(st.bufAtTick)})`)}`);
             drop(ws);
             continue;
           }
-          console.warn(`${new Date().toISOString()} ws: no pong in ${secs}s, kept: ${received ? `${received} msgs received` : `draining ${mbText(st.bufAtTick)} -> ${mbText(buffered)}`}`);
-        } else st.silent = 0;
+          const kept = received ? `${received} msgs received` : draining ? `draining ${mbText(st.bufAtTick)} -> ${mbText(buffered)}` : `silent ${st.idleTicks}/${2} ticks`;
+          console.warn(`${new Date().toISOString()} ws: no pong in ${secs}s, kept: ${kept}`);
+        } else {
+          st.silent = 0;
+          st.idleTicks = 0;
+        }
         st.ponged = false;
         st.recvAtTick = st.recvMsgs;
         st.bufAtTick = buffered;
@@ -1230,19 +1372,22 @@ export function createDaemon(opts: {
     const m = process.memoryUsage();
     console.warn(`${new Date().toISOString()} perf: event loop blocked ${Math.round(late)}ms, rss ${mb(m.rss)}MB, heap ${mb(m.heapUsed)}MB, ${connections.size} sockets`);
   }, LAG_TICK_MS).unref();
-  // Perf log: memory every 10 min, to see a leak over a day. Also drops expired media nonces (a preview never fetched
-  // again would otherwise stay in the map until its connection closes).
+  // Perf log: memory every 10 min, to see a leak over a day.
   const memLog = setInterval(() => {
-    const cutoff = Date.now() - MEDIA_TTL_MS;
-    for (const [nonce, entry] of media) {
-      if (entry.used >= cutoff) continue;
-      entry.live?.forEach((r) => r.destroy());
-      media.delete(nonce);
-    }
     const m = process.memoryUsage();
     console.log(`${new Date().toISOString()} perf: rss ${mb(m.rss)}MB, heap ${mb(m.heapUsed)}/${mb(m.heapTotal)}MB, ${connections.size} sockets, ${tui.list().length} TUI sessions`);
   }, MEM_LOG_MS).unref();
-  http.on("close", () => (clearInterval(pinger), clearInterval(lagWatch), clearInterval(memLog)));
+  // Expired media nonce sweep: independent 60 s cadence (the perf log's 10 min cadence would keep a never-fetched
+  // preview nonce for 10-20 min); TTL stays MEDIA_TTL_MS (10 min) from issuance. Connection close still clears its own.
+  const mediaSweep = setInterval(() => {
+    const now = Date.now();
+    for (const [nonce, entry] of media) {
+      if (now - entry.createdAt < MEDIA_TTL_MS) continue;
+      entry.live?.forEach((r) => r.destroy());
+      media.delete(nonce);
+    }
+  }, opts.mediaSweepMs ?? MEDIA_SWEEP_MS).unref();
+  http.on("close", () => (clearInterval(pinger), clearInterval(lagWatch), clearInterval(memLog), clearInterval(mediaSweep)));
 
   let workflowService: WorkflowService | undefined;
   /** The TUI Session manager: this daemon's tmux socket and config file (DESIGN section 7), gated by the same
@@ -1330,6 +1475,8 @@ export function createDaemon(opts: {
     isRemoving,
     inDir,
     media,
+    mediaDecodeCache,
+    mediaBlobs,
     fsOps,
     replaceUndo,
     uploads,
@@ -1390,7 +1537,7 @@ export function createDaemon(opts: {
     sleepWatch?.check();
     connections.add(ws);
     const openedAt = Date.now();
-    const stat: ConnStat = { openedAt, sentMsgs: 0, sentBytes: 0, recvMsgs: 0, lastRecvAt: undefined, ua: String(req?.headers["user-agent"] ?? "-").slice(0, 160), ponged: true, silent: 0, recvAtTick: 0, bufAtTick: 0 };
+    const stat: ConnStat = { openedAt, sentMsgs: 0, sentBytes: 0, recvMsgs: 0, lastRecvAt: undefined, ua: String(req?.headers["user-agent"] ?? "-").slice(0, 160), ponged: true, silent: 0, idleTicks: 0, recvAtTick: 0, bufAtTick: 0 };
     connStats.set(ws, stat);
     ws.on("pong", () => (stat.ponged = true));
     ws.on("message", () => (stat.recvMsgs++, (stat.lastRecvAt = Date.now())));
@@ -1500,7 +1647,7 @@ export function createDaemon(opts: {
         const a = await ask(offset, length);
         return a.type === "reply" ? (a.result as MediaReadResult) : undefined;
       };
-      media.set(nonce, { src: { kind: "bytes", read, mime, name: u.name }, ws, used: Date.now() });
+      media.set(nonce, { src: { kind: "bytes", read, mime, name: u.name }, ws, createdAt: Date.now() });
       return { type: "reply", reqId: msg.reqId, side: id, result: { url: `/media/${nonce}/${encodeURIComponent(u.name)}?v=${mtime}`, mime, size, mtime } };
     };
     /** fs.media of a side's file or commit: the side checks it (media.read, length 0); the hub issues its own URL and reads the bytes from the side per GET. */
@@ -1519,7 +1666,7 @@ export function createDaemon(opts: {
         const a = await ask(offset, length);
         return a.type === "reply" ? (a.result as MediaReadResult) : undefined;
       };
-      media.set(nonce, { src: { kind: "bytes", read, mime, name }, ws, used: Date.now() });
+      media.set(nonce, { src: { kind: "bytes", read, mime, name }, ws, createdAt: Date.now() });
       return { type: "reply", reqId: msg.reqId, result: { url: `/media/${nonce}/${encodeURIComponent(name)}?v=${msg.hash ?? r.mtime}`, mime, size: r.size, mtime: r.mtime } };
     };
     /** fs.htmlPreview of a side's project: the side builds the preview; the hub validates its reply, issues its own URL and reads the bytes per GET (preview.read). */
@@ -1536,7 +1683,7 @@ export function createDaemon(opts: {
         const a = await call({ type: "preview.read", reqId: "", nonce: u.nonce, key, offset, length });
         return a.type === "reply" ? (a.result as MediaReadResult) : undefined;
       };
-      media.set(nonce, { src: { kind: "sidePage", page: u.page, assets: Number.isSafeInteger(assets) && assets! > 0, read }, ws, used: Date.now() });
+      media.set(nonce, { src: { kind: "sidePage", page: u.page, assets: Number.isSafeInteger(assets) && assets! > 0, read }, ws, createdAt: Date.now() });
       return { type: "reply", reqId: msg.reqId, result: { url: `/artifact/${nonce}/${u.page.split("/").map(encodeURIComponent).join("/")}?v=${result.mtime}`, size: result.size, mtime: result.mtime, ...(result.outside === true && { outside: true }) } };
     };
     const conn: Connection = { ws, send: (m) => send(ws, m), sameHost, sameBrowser, machineTrust, fromHub: virtual.has(ws), nonceFor };
@@ -1548,6 +1695,7 @@ export function createDaemon(opts: {
         sides: opts.sides,
         machineTrust,
         send: (m) => send(ws, m),
+        sendSerialized: (data) => sendData(ws, data, data.length),
         local: (msg) => local(msg, (m) => send(ws, m)),
         localCall: (msg) =>
           new Promise<ServerMessage>((resolve) =>
@@ -1592,7 +1740,7 @@ export function createDaemon(opts: {
   let endpointStop: Promise<void> | undefined;
   const stopEndpoints = () => (endpointStop ??= databaseEndpoints.stopAll());
   void databaseEndpoints.rebuildSaved().catch((e: unknown) => console.error("databases: rebuilding Data endpoints failed:", e));
-  http.on("close", () => (workflowService?.stop(), void stopEndpoints().catch(() => {}), clearInterval(sleepTimer), addons?.close(), opts.keepAwake?.close(), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), tui.close()));
+  http.on("close", () => (workflowService?.stop(), void stopEndpoints().catch(() => {}), clearInterval(sleepTimer), addons?.close(), opts.keepAwake?.close(), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), tui.close(), replaceUndo.close(), void flushAdapters(), mediaBlobs.clear()));
   return Object.assign(http, {
     accept,
     /** The actual target of a Discovered source on this daemon (Side database relay, ADR-0048): resolved per connection. */
@@ -1608,6 +1756,8 @@ export function createDaemon(opts: {
       await stopEndpoints().catch((e) => console.error("databases: stopping Data endpoints failed:", e));
       await terminals.closeIn(() => true);
       tui.close();
+      replaceUndo.close();
+      await flushAdapters();
     },
     /** Closes every open connection (browser and attached Hub) without touching terminals or TUI sessions. */
     closeClients: () => {
@@ -1621,6 +1771,9 @@ export function createDaemon(opts: {
         }
       }
     },
+    /** Test seams: the live media nonce table and its shared decoded LRU. */
+    media,
+    mediaDecodeCache,
   });
 }
 
@@ -1656,6 +1809,8 @@ interface ConnStat {
   ponged: boolean;
   /** Ticks in a row without a pong. */
   silent: number;
+  /** Consecutive ticks with no pong, no upstream message and no lower bufferedAmount (ADR 0053). */
+  idleTicks: number;
   /** `recvMsgs` and `bufferedAmount` at the previous tick. */
   recvAtTick: number;
   bufAtTick: number;

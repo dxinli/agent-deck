@@ -124,7 +124,6 @@
     paneSheetShown={app.panels.sheetShown}
     empty={app.ws.activeId !== NEW_TAB && !app.ws.mainShown}
     phase={app.ws.phase}
-    justFinished={app.ws.justFinished}
     split={app.ws.split ? { ...app.ws.split, ratio: app.split.drawnRatio } : undefined}
     splitShown={app.split.splitShown}
     onResizeSplit={(ratio) => void app.ws.store.dispatch({ type: "resizeSplit", ratio })}

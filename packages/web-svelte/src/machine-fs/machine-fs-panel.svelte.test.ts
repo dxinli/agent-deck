@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { OpenExternal } from "@web/open-external-menu.ts";
 import { click, q, render, settle, typeInto } from "@/git/dialogs-test-utils.svelte";
 import { OpenExternalContext } from "@/lib/context.ts";
+import { bumpMachineTerminalConnectionEpoch } from "@/home-terminal/machine-terminal-events.svelte.ts";
 import { WithContext, act, constant, createRoot, h as hx } from "@/lib/test-root.svelte.ts";
 // CodeMirror measures text on animation frames; jsdom has no Range geometry.
 const rangeProto = Range.prototype as { getClientRects?: () => unknown; getBoundingClientRect?: () => unknown };
@@ -106,6 +107,16 @@ function machineFake(handler: (m: Req) => unknown) {
 }
 
 const callsOf = (calls: Req[], type: string) => calls.filter((m) => m.type === type);
+
+function deferred<T = void>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 const crumbs = () => [...document.querySelectorAll<HTMLButtonElement>('[data-testid="machine-fs-crumb"]')];
 const crumbTexts = () => crumbs().map((c) => c.textContent!.trim());
 const contentsRow = (path: string) => document.querySelector<HTMLElement>(`[data-testid="machine-fs-row"][data-path="${path}"]`);
@@ -864,7 +875,7 @@ it("10. context menu opens a Filesystem entry in an app on the explicit Side: an
   const menu = document.querySelector<HTMLElement>('[data-testid="machine-fs-row-menu"]')!;
   expect(menu.className).toContain("bg-popover");
   expect(menu.className).toContain("border");
-  const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  const items = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')];
   expect(items.map((i) => i.dataset.testid)).toEqual([
     "machine-fs-open-app-ext-menu-code",
     "machine-fs-open-app-ext-menu-cursor",
@@ -879,6 +890,7 @@ it("10. context menu opens a Filesystem entry in an app on the explicit Side: an
   expect(items[0]!.className).toContain("h-8");
   items[0]!.click();
   await settle();
+  await vi.waitFor(() => expect(document.querySelector('[data-testid="machine-fs-row-menu"]')).toBeNull());
   expect(runOnSide).toHaveBeenCalledWith("ssh:box", "/home/tester/notes.txt", "code", { isDir: false });
   expect(run).not.toHaveBeenCalled();
 
@@ -890,7 +902,7 @@ it("10. context menu opens a Filesystem entry in an app on the explicit Side: an
   const parentMenu = document.querySelector<HTMLElement>('[data-testid="machine-fs-open-app-menu"]')!;
   expect(parentMenu.className).toContain("bg-popover");
   expect(parentMenu.className).toContain("border");
-  const parentItems = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  const parentItems = [...parentMenu.querySelectorAll<HTMLElement>('[role="menuitem"]')];
   expect(parentItems.map((i) => i.dataset.testid)).toEqual(["machine-fs-open-app-ext-menu-code", "machine-fs-open-app-ext-menu-cursor"]);
   expect(parentItems[0]!.className).toContain("h-8");
   root.unmount();
@@ -927,4 +939,291 @@ it("11. Narrow screens keep only the right-hand Contents list and directory acti
     expect(button, id).not.toBeNull();
     expect(button.className, id).not.toContain("hidden");
   }
+});
+
+it("12. keepLocation refresh keeps the Contents list DOM and scroll position in place while entries update", { tags: ["regression"] }, async () => {
+  const info = machineInfo({ home: "/home/tester", roots: ["/home/tester"] });
+  const listings: Record<string, MachineEntry[]> = {
+    "/": [dirEntry("/home")],
+    "/home": [dirEntry("/home/tester")],
+    "/home/tester": [fileEntry("/home/tester/notes.txt"), dirEntry("/home/tester/projects")],
+  };
+  const infoGate = deferred<void>();
+  let holdInfo = false;
+  let infoStarted!: () => void;
+  const infoHit = new Promise<void>((r) => (infoStarted = r));
+  const listGate = deferred<void>();
+  let holdCurrentList = false;
+  let listStarted!: () => void;
+  const listHit = new Promise<void>((r) => (listStarted = r));
+  const { client, calls } = machineFake(
+    serve(
+      () => info,
+      listings,
+      (m) => {
+        if (m.type === "machine.info" && holdInfo) {
+          infoStarted();
+          return infoGate.promise.then(() => info);
+        }
+        if (m.type === "machine.list" && m.path === "/home/tester" && holdCurrentList) {
+          listStarted();
+          return listGate.promise.then(() => ({ path: "/home/tester", entries: listings["/home/tester"] ?? [] }) satisfies MachineListResult);
+        }
+        return undefined;
+      },
+    ),
+  );
+  view = render(MachineFsPanel, { side: "local", client, active: true });
+  await settle();
+
+  const contents = q("machine-fs-contents")!;
+  const row = contentsRow("/home/tester/notes.txt")!;
+  expect(row).not.toBeNull();
+  contents.scrollTop = 120;
+
+  holdInfo = true;
+  await click(q("machine-fs-refresh"));
+  await infoHit;
+
+  // While the refresh is in flight the ready page stays mounted: no full-page loading placeholder and the same nodes.
+  expect(q("machine-fs-loading")).toBeNull();
+  expect(q("machine-fs-contents")).toBe(contents);
+  expect(contentsRow("/home/tester/notes.txt")).toBe(row);
+  expect(contents.scrollTop).toBe(120);
+  expect(callsOf(calls, "machine.info")).toHaveLength(2);
+
+  // The right-column list refresh keeps the entries and scroll position in place while it is pending too.
+  holdCurrentList = true;
+  holdInfo = false;
+  infoGate.resolve();
+  await listHit;
+  await settle();
+  expect(q("machine-fs-contents")).toBe(contents);
+  expect(contentsRow("/home/tester/notes.txt")).toBe(row);
+  expect(contents.scrollTop).toBe(120);
+  expect(contents.textContent).not.toContain(en("app.filesystem.loadingDir"));
+
+  listings["/home/tester"] = [fileEntry("/home/tester/notes.txt"), fileEntry("/home/tester/added.txt")];
+  holdCurrentList = false;
+  listGate.resolve();
+  await settle();
+  expect(contentsRow("/home/tester/added.txt")).not.toBeNull();
+  expect(contentsRow("/home/tester/notes.txt")).toBe(row);
+  expect(q("machine-fs-contents")).toBe(contents);
+  expect(contents.scrollTop).toBe(120);
+});
+
+it("12b. keepLocation refresh keeps the open FileEditor node mounted", { tags: ["regression"] }, async () => {
+  const info = machineInfo({ home: "/home/tester", roots: ["/home/tester"] });
+  const listings: Record<string, MachineEntry[]> = {
+    "/": [dirEntry("/home")],
+    "/home": [dirEntry("/home/tester")],
+    "/home/tester": [fileEntry("/home/tester/a.ts")],
+  };
+  const infoGate = deferred<void>();
+  let holdInfo = false;
+  let infoStarted!: () => void;
+  const infoHit = new Promise<void>((r) => (infoStarted = r));
+  const { client } = machineFake(
+    serve(
+      () => info,
+      listings,
+      (m) => {
+        if (m.type === "machine.info" && holdInfo) {
+          infoStarted();
+          return infoGate.promise.then(() => info);
+        }
+        return undefined;
+      },
+    ),
+  );
+  view = render(MachineFsPanel, { side: "local", client, active: true });
+  await settle();
+
+  await click(contentsRow("/home/tester/a.ts")!.querySelector("button"));
+  await settle();
+  const editor = q("code-editor")!;
+  const header = q("file-path-header")!;
+  expect(editor).not.toBeNull();
+
+  holdInfo = true;
+  await click(q("machine-fs-refresh"));
+  await infoHit;
+  expect(q("machine-fs-loading")).toBeNull();
+  expect(q("code-editor")).toBe(editor);
+  expect(q("file-path-header")).toBe(header);
+
+  holdInfo = false;
+  infoGate.resolve();
+  await settle();
+  expect(q("machine-fs-loading")).toBeNull();
+  expect(q("code-editor")).toBe(editor);
+  expect(q("file-path-header")).toBe(header);
+});
+
+it("13a. A slow parent-column reply is not invalidated by a page/right refresh and both columns end on the latest data", { tags: ["regression"] }, async () => {
+  const info = machineInfo({ home: "/home/tester", roots: ["/home/tester"] });
+  const listings: Record<string, MachineEntry[]> = {
+    "/": [dirEntry("/home")],
+    "/home": [dirEntry("/home/tester"), dirEntry("/home/other")],
+    "/home/tester": [dirEntry("/home/tester/sub")],
+    "/home/tester/sub": [fileEntry("/home/tester/sub/one.txt")],
+  };
+  const parentGates: Array<{ resolve: () => void }> = [];
+  let holdParent = false;
+  let holdInfo = false;
+  let infoGate: ReturnType<typeof deferred<void>> | undefined;
+  let infoStarted!: () => void;
+  const infoHit = new Promise<void>((r) => (infoStarted = r));
+  const { client } = machineFake(
+    serve(
+      () => info,
+      listings,
+      (m) => {
+        if (m.type === "machine.info" && holdInfo) {
+          infoStarted();
+          return infoGate!.promise.then(() => info);
+        }
+        if (m.type === "machine.list" && m.path === "/home/tester" && holdParent) {
+          const gate = deferred<void>();
+          parentGates.push({ resolve: gate.resolve });
+          return gate.promise.then(() => ({ path: "/home/tester", entries: listings["/home/tester"] ?? [] }) satisfies MachineListResult);
+        }
+        return undefined;
+      },
+    ),
+  );
+  view = render(MachineFsPanel, { side: "local", client, active: true });
+  await settle();
+
+  // Navigate into /home/tester/sub: the right list resolves while the parent /home/tester reply is still in flight.
+  holdParent = true;
+  await click(contentsRow("/home/tester/sub")!.querySelector("button"));
+  expect(parentGates).toHaveLength(1);
+  expect(contentsRow("/home/tester/sub/one.txt")).not.toBeNull();
+  expect(q("machine-fs-parent")!.textContent).toContain(en("app.filesystem.loadingDir"));
+
+  // Start a page refresh whose machine.info is slow: it belongs to its own category and must not invalidate the
+  // still-latest parent request.
+  holdInfo = true;
+  infoGate = deferred<void>();
+  await click(q("machine-fs-refresh"));
+  await infoHit;
+  parentGates[0]!.resolve();
+  await settle();
+  expect(parentRow("/home/tester/sub")).not.toBeNull();
+  expect(parentRow("/home/tester/sub")!.getAttribute("aria-current")).toBe("true");
+  expect(q("machine-fs-parent")!.textContent).not.toContain(en("app.filesystem.loadingDir"));
+
+  // Release the refresh after changing both listings: the refresh's right/parent requests are the latest and both
+  // columns end on the newest data.
+  listings["/home/tester/sub"] = [fileEntry("/home/tester/sub/one.txt"), fileEntry("/home/tester/sub/two.txt")];
+  listings["/home/tester"] = [dirEntry("/home/tester/sub"), dirEntry("/home/tester/sibling")];
+  holdInfo = false;
+  infoGate.resolve();
+  await settle();
+  expect(parentGates.length).toBeGreaterThanOrEqual(2);
+  expect(contentsRow("/home/tester/sub/two.txt")).not.toBeNull();
+  parentGates.at(-1)!.resolve();
+  await settle();
+  expect(parentRow("/home/tester/sibling")).not.toBeNull();
+  expect(contentsRow("/home/tester/sub/two.txt")).not.toBeNull();
+});
+
+it("13b. A slow right-column reply is not invalidated by a page/parent refresh and both columns end on the latest data", { tags: ["regression"] }, async () => {
+  const info = machineInfo({ home: "/home/tester", roots: ["/home/tester"] });
+  const listings: Record<string, MachineEntry[]> = {
+    "/": [dirEntry("/home")],
+    "/home": [dirEntry("/home/tester")],
+    "/home/tester": [dirEntry("/home/tester/sub")],
+    "/home/tester/sub": [fileEntry("/home/tester/sub/one.txt")],
+  };
+  const rightGates: Array<{ resolve: () => void }> = [];
+  let holdRight = false;
+  let holdInfo = false;
+  let infoGate: ReturnType<typeof deferred<void>> | undefined;
+  let infoStarted!: () => void;
+  const infoHit = new Promise<void>((r) => (infoStarted = r));
+  const { client } = machineFake(
+    serve(
+      () => info,
+      listings,
+      (m) => {
+        if (m.type === "machine.info" && holdInfo) {
+          infoStarted();
+          return infoGate!.promise.then(() => info);
+        }
+        if (m.type === "machine.list" && m.path === "/home/tester/sub" && holdRight) {
+          const gate = deferred<void>();
+          rightGates.push({ resolve: gate.resolve });
+          return gate.promise.then(() => ({ path: "/home/tester/sub", entries: listings["/home/tester/sub"] ?? [] }) satisfies MachineListResult);
+        }
+        return undefined;
+      },
+    ),
+  );
+  view = render(MachineFsPanel, { side: "local", client, active: true });
+  await settle();
+
+  holdRight = true;
+  await click(contentsRow("/home/tester/sub")!.querySelector("button"));
+  expect(rightGates).toHaveLength(1);
+
+  // A slow page refresh starts while the right reply is in flight: the parent/page work must not invalidate it.
+  holdInfo = true;
+  infoGate = deferred<void>();
+  await click(q("machine-fs-refresh"));
+  await infoHit;
+  rightGates[0]!.resolve();
+  await settle();
+  expect(contentsRow("/home/tester/sub/one.txt")).not.toBeNull();
+  expect(q("machine-fs-contents")!.textContent).not.toContain(en("app.filesystem.loadingDir"));
+
+  // Release the refresh with newer listings: the refresh's right/parent requests win for both columns.
+  listings["/home/tester/sub"] = [fileEntry("/home/tester/sub/one.txt"), fileEntry("/home/tester/sub/two.txt")];
+  listings["/home/tester"] = [dirEntry("/home/tester/sub"), dirEntry("/home/tester/sibling")];
+  holdInfo = false;
+  infoGate.resolve();
+  await settle();
+  expect(rightGates.length).toBeGreaterThanOrEqual(2);
+  rightGates.at(-1)!.resolve();
+  await settle();
+  expect(contentsRow("/home/tester/sub/two.txt")).not.toBeNull();
+  expect(parentRow("/home/tester/sibling")).not.toBeNull();
+});
+
+it("14. A hidden panel only marks reconnect dirty and performs one silent keepLocation refresh when active returns", { tags: ["regression"] }, async () => {
+  const info = machineInfo({ home: "/home/tester", roots: ["/home/tester"] });
+  const listings: Record<string, MachineEntry[]> = {
+    "/": [dirEntry("/home")],
+    "/home": [dirEntry("/home/tester")],
+    "/home/tester": [fileEntry("/home/tester/a.txt")],
+  };
+  const { client, calls } = machineFake(serve(() => info, listings));
+  view = render(MachineFsPanel, { side: "local", client, active: true });
+  await settle();
+
+  const contents = q("machine-fs-contents")!;
+  const row = contentsRow("/home/tester/a.txt")!;
+  contents.scrollTop = 80;
+  view.props.active = false;
+  await settle();
+  const before = calls.length;
+
+  // Reconnect while hidden: only mark dirty, no refresh requests.
+  bumpMachineTerminalConnectionEpoch();
+  await settle();
+  expect(calls.slice(before)).toEqual([]);
+
+  // Becoming active performs exactly one silent keepLocation refresh and updates the list in place.
+  listings["/home/tester"] = [fileEntry("/home/tester/a.txt"), fileEntry("/home/tester/fresh.txt")];
+  view.props.active = true;
+  await settle();
+  await vi.waitFor(() => expect(contentsRow("/home/tester/fresh.txt")).not.toBeNull(), { timeout: 3000 });
+  const during = calls.slice(before);
+  expect(callsOf(during, "machine.info")).toHaveLength(1);
+  expect(during).toContainEqual({ type: "machine.list", side: "local", path: "/home/tester" });
+  expect(contentsRow("/home/tester/a.txt")).toBe(row);
+  expect(q("machine-fs-contents")).toBe(contents);
+  expect(contents.scrollTop).toBe(80);
 });

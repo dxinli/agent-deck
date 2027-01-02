@@ -2,9 +2,10 @@
 import { LOCAL_SIDE, type CliCapabilities, type CliName, type ListResult, type PermissionCard, type SessionInfo, type SessionListItem, type SettingsResult, type SideInfo, type SideListResult, type UpdateCheckResult, type FsMediaResult, type RecentProject, type Worktree } from "@agent-deck/protocol";
 import { clearDrafts } from "@web/drafts.ts";
 import { clearSaved } from "@web/editor-persist.ts";
+import { clearMediaCache } from "@web/media.ts";
 import { hashId, without } from "@web/app-shell.ts";
 import { connect, type ConnectionStatus, type RequestError } from "@web/client.ts";
-import { applyListReply } from "@web/list-delta.ts";
+import { applyListReply, sameListValue } from "@web/list-delta.ts";
 import { nextReloadFailed } from "@web/plugins.ts";
 import { cleanTitle } from "@web/pasted-text.ts";
 import { accountScopeOf } from "@web/project-settings.ts";
@@ -23,7 +24,25 @@ import type { App, Client, ConnSlice } from "./app-types.ts";
 import { watch } from "./runes.svelte.ts";
 
 /** Live state changes ask for the session list through this trailing window: a burst in a turn makes one request and one render. */
-export const LIST_REFRESH_COALESCE_MS = 300;
+export const LIST_REFRESH_COALESCE_MS = 100;
+/** Explicit Side status signals refresh `side.list` at most once in this bounded low-frequency window (<= 1s). */
+export const SIDE_LIST_REFRESH_COALESCE_MS = 250;
+
+type TuiStateEntry = { state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown"; hookTrust?: "pending"; error?: string };
+const sameTuiState = (a: TuiStateEntry | undefined, b: TuiStateEntry): boolean =>
+  !!a && a.state === b.state && a.attached === b.attached && a.activity === b.activity && a.hooks === b.hooks && a.hookTrust === b.hookTrust && a.error === b.error;
+
+/** A previous cleaned list row equals `s` (including its cleaned title) without allocating a new row object. */
+function sameListRow(prev: SessionListItem, s: SessionListItem, title: string): boolean {
+  if (prev.title !== title) return false;
+  const pk = Object.keys(prev) as (keyof SessionListItem)[];
+  if (pk.length !== Object.keys(s).length) return false;
+  for (const k of pk) {
+    if (k === "title") continue;
+    if (!(k in s) || !sameListValue(prev[k], s[k])) return false;
+  }
+  return true;
+}
 
 const byKey = <T,>(r: Record<string, T>) => Object.keys(r).sort().map((k) => [k, r[k]!]);
 const reposKey = (projects: string[], worktrees: Record<string, Worktree[]>, origins: Record<string, string>) => JSON.stringify([projects, byKey(worktrees), byKey(origins)]);
@@ -37,6 +56,8 @@ export function createConn(app: App): ConnSlice {
   let infos = $state.raw<Record<string, SessionInfo>>({});
   let titles = $state.raw<Record<string, string>>({});
   let list = $state.raw<SessionListItem[]>([]);
+  /** O(1) index of the shown cleaned list rows, rebuilt once per actual list change. */
+  const rowsById = $derived(new Map(list.map((s) => [s.id, s] as const)));
   let listLoaded = $state.raw(false);
   let listCached = $state.raw(false);
   let projects = $state.raw<string[]>([]);
@@ -60,7 +81,7 @@ export function createConn(app: App): ConnSlice {
   let listStarted = false;
   let nodeSeq = 0;
   /** TUI Session state per session id (fed by the tui.state broadcasts). Deep proxy: the handler writes in place. */
-  let tuiStates = $state<Record<string, { state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown"; hookTrust?: "pending"; error?: string }>>({});
+  let tuiStates = $state<Record<string, TuiStateEntry>>({});
   let tuiCards = $state<Record<string, PermissionCard>>({});
   let transcriptTicks = $state<Record<string, number>>({});
   let cwdSides = $state.raw<Record<string, string>>({});
@@ -83,6 +104,7 @@ export function createConn(app: App): ConnSlice {
   let listFlight: Promise<void> | undefined;
   let listQueued: Promise<void> | undefined;
   let refreshSoon: ReturnType<typeof setTimeout> | undefined;
+  let sideRefreshSoon: ReturnType<typeof setTimeout> | undefined;
   let gen = 0;
 
   const lbl = labels();
@@ -96,32 +118,43 @@ export function createConn(app: App): ConnSlice {
   /** The row an open shows: an old SDK-era id (a Claude Session ID) is the listed row that owns that conversation. */
   const resolveId = (id: string | undefined): string | undefined => {
     if (!id) return id;
-    if (list.some((s) => s.id === id)) return id;
+    if (rowsById.has(id)) return id;
     return list.find((s) => s.cliSessionId === id)?.id ?? id;
   };
 
-  /** Keeps the rows of one target's list (open tabs of other Sides stay renderable) and records its session ownership. */
+  /** Keeps the rows of one target's list (open tabs of other Sides stay renderable) and records its session ownership.
+   *  Rows whose content did not change keep their previous `infos` object reference. */
   function rememberRows(rows: SessionListItem[], node: string, cwdSidesOfList?: Record<string, string>) {
-    const nextSides = { ...sessionSides };
-    const nextInfos = { ...infos };
-    const nextTitles = { ...titles };
+    const prevIds = nodeRows[node];
     const ids = new Set(rows.map((s) => s.id));
-    for (const id of nodeRows[node] ?? []) {
+    let nextSides: Record<string, string> | undefined;
+    let nextInfos: Record<string, SessionInfo> | undefined;
+    let nextTitles: Record<string, string> | undefined;
+    const sides = () => (nextSides ??= { ...sessionSides });
+    const infoMap = () => (nextInfos ??= { ...infos });
+    const titleMap = () => (nextTitles ??= { ...titles });
+    for (const id of prevIds ?? []) {
       if (ids.has(id)) continue;
-      delete nextSides[id];
-      delete nextInfos[id];
-      delete nextTitles[id];
+      if (id in sessionSides) delete sides()[id];
+      if (id in infos) delete infoMap()[id];
+      if (id in titles) delete titleMap()[id];
     }
     for (const s of rows) {
       // Legacy Hub lists may still carry cwdSides for a cwd owned elsewhere; a per-Side list is always that Side.
-      nextSides[s.id] = node === LOCAL_SIDE ? (cwdSidesOfList?.[s.cwd] ?? node) : node;
-      nextInfos[s.id] = s;
-      if (s.title) nextTitles[s.id] = cleanTitle(s.title);
+      const side = node === LOCAL_SIDE ? (cwdSidesOfList?.[s.cwd] ?? node) : node;
+      if (sessionSides[s.id] !== side) sides()[s.id] = side;
+      const prevInfo = infos[s.id];
+      if (!(prevInfo === s || (prevInfo && sameListValue(prevInfo, s)))) infoMap()[s.id] = s;
+      if (s.title) {
+        const title = cleanTitle(s.title);
+        if (titles[s.id] !== title) titleMap()[s.id] = title;
+      }
     }
-    nodeRows = { ...nodeRows, [node]: ids };
-    sessionSides = nextSides;
-    infos = nextInfos;
-    titles = nextTitles;
+    const sameIds = !!prevIds && prevIds.size === ids.size && [...ids].every((id) => prevIds.has(id));
+    if (!sameIds) nodeRows = { ...nodeRows, [node]: ids };
+    if (nextSides) sessionSides = nextSides;
+    if (nextInfos) infos = nextInfos;
+    if (nextTitles) titles = nextTitles;
   }
 
   function rememberNodeMeta(node: string, reply: Partial<ListResult> | undefined, sessions: SessionListItem[]) {
@@ -218,6 +251,7 @@ export function createConn(app: App): ConnSlice {
       listVersion = listRows = undefined;
       app.cache.destroy();
       clearDrafts();
+      clearMediaCache();
       app.panels.editors.forget();
       clearSaved();
     },
@@ -286,6 +320,20 @@ export function createConn(app: App): ConnSlice {
     }, LIST_REFRESH_COALESCE_MS);
   }
 
+  /** Explicit Side status/offline-recovery signals ask for `side.list` through a bounded low-frequency window (<= 1s);
+   *  the session list refresh follows only once side.list has settled (so an offline Side is never asked for its list). */
+  function refreshSidesSoon() {
+    if (sideRefreshSoon !== undefined) return;
+    sideRefreshSoon = setTimeout(() => {
+      sideRefreshSoon = undefined;
+      const before = selectedSide;
+      void refreshSides().then(() => {
+        // A Side switch / offline fallback already started the new Side's list in reconcileSide.
+        if (selectedSide === before) refreshListSoon();
+      });
+    }, SIDE_LIST_REFRESH_COALESCE_MS);
+  }
+
   function applyList(reply: ListResult, sessions: ListResult["sessions"], g?: number, node = selectedSide) {
     const { projects: listedProjects, recentProjects: listedRecent = [], cwdSides: listedCwdSides, origins: listedOrigins = {}, worktrees: listedWorktrees = {}, cliCapabilities: listedCliCapabilities } = reply;
     const reposBefore = listShown ? reposKey(projects, worktrees, origins) : undefined;
@@ -298,22 +346,39 @@ export function createConn(app: App): ConnSlice {
     rememberRows(sessions, node, listedCwdSides);
     rememberNodeMeta(node, reply, sessions);
     staleNodes.delete(node);
-    list = sessions.map((s) => ({ ...s, title: cleanTitle(s.title) }));
+    // Keep row references for unchanged rows (and the whole array when nothing changed); tuiStates only on a real state change.
+    const prevList = list;
+    const prevById = new Map(prevList.map((r) => [r.id, r] as const));
+    let sameRows = prevList.length === sessions.length;
+    const nextList = sessions.map((s, i) => {
+      const title = cleanTitle(s.title);
+      const prev = prevById.get(s.id);
+      const row = prev && sameListRow(prev, s, title) ? prev : { ...s, title };
+      if (sameRows && (prevList[i] !== row || prevList[i]!.id !== s.id)) sameRows = false;
+      return row;
+    });
+    if (!sameRows) list = nextList;
     // The list row carries the base state: a page load or a daemon restart seeds the header from it; a later broadcast still wins.
-    for (const s of sessions) tuiStates[s.id] = { ...tuiStates[s.id], state: s.state };
-    projects = listedProjects;
+    for (const s of sessions) {
+      const prev = tuiStates[s.id];
+      if (!prev) tuiStates[s.id] = { state: s.state };
+      else if (prev.state !== s.state) tuiStates[s.id] = { ...prev, state: s.state };
+    }
+    if (!sameListValue(projects, listedProjects)) projects = listedProjects;
     if (g !== undefined) app.guide.decide(listedProjects.length);
-    recentProjects = listedRecent;
+    if (!sameListValue(recentProjects, listedRecent)) recentProjects = listedRecent;
     // One target's list: on a Side every cwd belongs to that Side; the Hub's own list keeps any legacy cwdSides it was given.
-    if (node === LOCAL_SIDE) cwdSides = listedCwdSides ?? {};
-    else {
+    if (node === LOCAL_SIDE) {
+      const nextCwdSides = listedCwdSides ?? {};
+      if (!sameListValue(cwdSides, nextCwdSides)) cwdSides = nextCwdSides;
+    } else {
       const map: Record<string, string> = { ...(listedCwdSides ?? {}) };
       for (const p of [...sessions.map((s) => s.cwd), ...listedProjects, ...listedRecent.map((r) => r.cwd), ...Object.values(listedWorktrees).flatMap((ws) => ws.map((w) => w.path))]) if (p) map[p] = node;
-      cwdSides = map;
+      if (!sameListValue(cwdSides, map)) cwdSides = map;
     }
-    origins = listedOrigins;
-    worktrees = listedWorktrees;
-    if (listedCliCapabilities) cliCapabilities = listedCliCapabilities;
+    if (!sameListValue(origins, listedOrigins)) origins = listedOrigins;
+    if (!sameListValue(worktrees, listedWorktrees)) worktrees = listedWorktrees;
+    if (listedCliCapabilities && !sameListValue(cliCapabilities, listedCliCapabilities)) cliCapabilities = listedCliCapabilities;
     if (g !== undefined) {
       if (reposBefore !== undefined && reposBefore !== reposKey(listedProjects, listedWorktrees, listedOrigins)) reposSeq += 1;
       listLoaded = true;
@@ -397,7 +462,7 @@ export function createConn(app: App): ConnSlice {
     infos = drop(infos);
     titles = drop(titles);
     for (const ids of Object.values(nodeRows)) ids.delete(sessionId);
-    list = list.filter((s) => s.id !== sessionId);
+    if (list.some((s) => s.id === sessionId)) list = list.filter((s) => s.id !== sessionId);
     app.ws.dropTabMeta(sessionId);
     const before = app.ws.store.get().active;
     app.ws.store.dispatch({ type: "forget", id: sessionId, deleted });
@@ -412,11 +477,11 @@ export function createConn(app: App): ConnSlice {
         if (m.deleted) forget(m.deleted, true);
         // Open tabs on other ready Sides refresh their rows/titles too (each hydrate stays cached until needed).
         for (const s of usableSides(sides) ?? []) if (s.id !== LOCAL_SIDE && s.id !== selectedSide) staleNodes.add(s.id);
-        const before = selectedSide;
-        void refreshSides().then(() => {
-          // A Side switch / offline fallback already started the new Side's list.
-          if (selectedSide === before) void refreshList();
-        });
+        // `side: LOCAL_SIDE` is the Hub's explicit Side status/offline/online signal: refresh side.list through its
+        // bounded low-frequency window (<= 1s), then settle the list. Ordinary session changes (and Side-forwarded session
+        // changes with their own side id) refresh only the coalesced session list and never ask for side.list.
+        if (m.side === LOCAL_SIDE) refreshSidesSoon();
+        else refreshListSoon();
       },
       onSettingsChanged: (m) => {
         // A Side's own settings_changed (stamped with its source side, ADR-0048) never edits this Hub's settings view.
@@ -452,6 +517,7 @@ export function createConn(app: App): ConnSlice {
           staleNodes.clear();
           hydrating.clear();
           sidesRefresh += 1;
+          if (sideRefreshSoon !== undefined) (clearTimeout(sideRefreshSoon), (sideRefreshSoon = undefined));
           void refreshSides();
           if (selectedSide === LOCAL_SIDE) {
             listStarted = true;
@@ -475,7 +541,8 @@ export function createConn(app: App): ConnSlice {
         if (typeof sourceSide === "string" && sourceSide && "sessionId" in m && typeof (m as { sessionId?: unknown }).sessionId === "string") rememberSessionSide((m as { sessionId: string }).sessionId, sourceSide);
         if (m.type === "tui.state") {
           const prev = tuiStates[m.sessionId];
-          tuiStates[m.sessionId] = { state: m.state, attached: m.attached ?? prev?.attached, activity: m.activity, hooks: m.hooks, hookTrust: m.hookTrust, ...(m.error !== undefined && { error: m.error }) };
+          const next: TuiStateEntry = { state: m.state, attached: m.attached ?? prev?.attached, activity: m.activity, hooks: m.hooks, hookTrust: m.hookTrust, ...(m.error !== undefined && { error: m.error }) };
+          if (!sameTuiState(prev, next)) tuiStates[m.sessionId] = next;
           if (m.state === "exited" && tuiCards[m.sessionId]) {
             const { [m.sessionId]: _closed, ...rest } = tuiCards;
             tuiCards = rest;
@@ -493,7 +560,7 @@ export function createConn(app: App): ConnSlice {
       onMachineTerminal: dispatchMachineTerminal,
     });
     client = c;
-    const onFocus = () => void refreshList();
+    const onFocus = () => refreshListSoon();
     window.addEventListener("focus", onFocus);
     const onWorkerMessage = (e: MessageEvent) => {
       if (e.data?.type !== "open" || typeof e.data.sessionId !== "string") return;
@@ -508,6 +575,7 @@ export function createConn(app: App): ConnSlice {
       window.removeEventListener("focus", onFocus);
       navigator.serviceWorker?.removeEventListener("message", onWorkerMessage);
       if (refreshSoon !== undefined) (clearTimeout(refreshSoon), (refreshSoon = undefined));
+      if (sideRefreshSoon !== undefined) (clearTimeout(sideRefreshSoon), (sideRefreshSoon = undefined));
       c.close();
     };
   }
@@ -558,6 +626,7 @@ export function createConn(app: App): ConnSlice {
     set list(v) {
       list = v;
     },
+    rowOf: (id) => rowsById.get(id),
     get listLoaded() {
       return listLoaded;
     },

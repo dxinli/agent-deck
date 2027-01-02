@@ -1,13 +1,12 @@
 // @module-tag user-visible
 // Ported from packages/web/src/viewer-dialog.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 import { WithContext, act, collapse, constant, createRoot, h, settle } from "@/lib/test-root.svelte.ts";
-import type { Part } from "@agent-deck/protocol";
 import { EditorView } from "@codemirror/view";
 import { openSearchPanel } from "@codemirror/search";
 import { afterEach, expect, it, vi } from "vitest";
 import type { connect } from "@web/client.ts";
 import { sessionDiffChoice } from "@web/diff-mode.ts";
-import { applyEvent, emptySession, type ToolCall } from "@web/store.ts";
+import { type ToolCall } from "@web/store.ts";
 import ToolCard from "@/transcript/tool-card.svelte";
 import { type ViewerTarget } from "@web/viewer.ts";
 import { CwdContext, ViewerContext } from "@/lib/context.ts";
@@ -36,8 +35,8 @@ function fakeClient(handler: (m: Req) => unknown = (m) => (m.type === "fs.read" 
 }
 const flush = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
 const call = (tool: string, input: unknown): ToolCall => ({ type: "tool_call", id: "t1", toolUseId: "t1", tool, input, status: "done" });
-const dialog = (p: { target?: Exclude<ViewerTarget, { kind: "file" }>; client?: ReturnType<typeof fakeClient>; onClose?: () => void; opener?: HTMLElement | null; sessionId?: string; view?: ReturnType<typeof emptySession>; onOpenInEditor?: (path: string, line?: number) => void }) => (
-  h(ViewerDialog, { target: p.target, client: p.client ?? fakeClient(), cwd: "/w", view: p.view, sessionId: p.sessionId, opener: p.opener, onClose: p.onClose ?? (() => {}), onOpenInEditor: p.onOpenInEditor ?? (() => {}) })
+const dialog = (p: { target?: Exclude<ViewerTarget, { kind: "file" }>; client?: ReturnType<typeof fakeClient>; onClose?: () => void; opener?: HTMLElement | null; sessionId?: string; onOpenInEditor?: (path: string, line?: number) => void }) => (
+  h(ViewerDialog, { target: p.target, client: p.client ?? fakeClient(), cwd: "/w", sessionId: p.sessionId, opener: p.opener, onClose: p.onClose ?? (() => {}), onOpenInEditor: p.onOpenInEditor ?? (() => {}) })
 );
 const open = async (p: Parameters<typeof dialog>[0]) => {
   root.render(dialog(p)); await settle();
@@ -170,10 +169,8 @@ it("Tab wraps inside the dialog", async () => {
 
 it("the changes target shows the Changes view without writing the side panel's mode", async () => {
   sessionDiffChoice.set("s1", { mode: "uncommitted" });
-  const part: Part = { type: "tool_call", id: "e1", toolUseId: "e1", tool: "Edit", input: { file_path: "/w/a.ts", old_string: "a", new_string: "b" }, status: "done" };
-  const view = applyEvent(emptySession(), { type: "event", sessionId: "s1", seq: 1, part });
   const client = fakeClient((m) => (m.type === "git.status" ? { status: { branch: "main", added: 0, removed: 0 } } : m.type === "git.diff" ? { diff: { prefix: "", base: "b".repeat(40), files: [] } } : m.type === "git.log" ? { log: { commits: [], more: false, branches: [] } } : { content: "b\n", mtime: 1 }));
-  await open({ target: { kind: "changes" }, client, view, sessionId: "s1" });
+  await open({ target: { kind: "changes" }, client, sessionId: "s1" });
   expect(q("[data-testid=diff-mode]")!.textContent).toContain("Uncommitted");
   await openSelect(q("[data-testid=diff-mode]")!);
   await pickItem(q('[data-testid="diff-mode-session"]')!);

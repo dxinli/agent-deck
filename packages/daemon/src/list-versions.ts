@@ -38,9 +38,45 @@ function sameRow(a: Row, b: Row): boolean {
   return true;
 }
 
+/** Deep equality of serialized metadata values (arrays, plain objects and primitives) without stringifying them. */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!sameValue(a[i], b[i])) return false;
+    return true;
+  }
+  const ak = Object.keys(a);
+  const bk = Object.keys(b);
+  if (ak.length !== bk.length) return false;
+  for (let i = 0; i < ak.length; i++) {
+    const k = ak[i]!;
+    if (k !== bk[i] || !sameValue((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k])) return false;
+  }
+  return true;
+}
+
 export function createListVersions(epoch: string, kept = LIST_VERSIONS_KEPT) {
   const held: Held[] = [];
+  /** Per-field serialized fragments of `others`, reused while the field value is unchanged (event/content invalidated, never TTL). */
+  const fragments = new Map<string, { value: unknown; json: string }>();
   let n = 0;
+  const serializeOthers = (others: Record<string, unknown>): string => {
+    const parts: string[] = [];
+    for (const [key, value] of Object.entries(others)) {
+      if (value === undefined) continue;
+      const cached = fragments.get(key);
+      let json: string;
+      if (cached && sameValue(cached.value, value)) json = cached.json;
+      else {
+        json = JSON.stringify(value);
+        fragments.set(key, { value, json });
+      }
+      parts.push(`${JSON.stringify(key)}:${json}`);
+    }
+    return `{${parts.join(",")}}`;
+  };
   return {
     /** The reply for `result`: a delta against version `since` when it is held, else the full result. Records `result` as a version unless it equals the newest. */
     encode<T extends Listed>(result: T, since?: unknown): Versioned<T> {
@@ -52,7 +88,7 @@ export function createListVersions(epoch: string, kept = LIST_VERSIONS_KEPT) {
         rows.set(s.id, s);
         order.push(s.id);
       }
-      const rest = JSON.stringify(others);
+      const rest = serializeOthers(others as Record<string, unknown>);
       const newest = held.at(-1);
       let current: Held;
       if (newest && newest.rest === rest && sameRows(newest, rows, order)) current = newest;

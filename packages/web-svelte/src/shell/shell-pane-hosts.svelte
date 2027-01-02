@@ -21,6 +21,7 @@
   /** Narrow Pane sheet on a new-session draft (no desktop panel target): only Project Databases is hosted, scoped to the sheet. */
   const draftSheet = $derived(!pn.panelTarget && pn.sheetShown && app.send.draftShown && !!app.send.draftProject);
   const sid = $derived(tgt?.sessionId);
+  const treeScope = $derived(tgt ? (tgt.sessionId ?? tgt.key) : "");
   // GH-54: commit message generation is Claude-only; gate it by the shown Session's capability flags.
   const shownCaps = $derived(sid ? app.ws.sessionOf(sid)?.capabilities : undefined);
   const generateGap = $derived(gapReason(shownCaps, "commitMessage"));
@@ -65,6 +66,9 @@
           repos={pn.repoList}
           onShowGraph={() => pn.reveal("git")}
           visible={pn.inSight("files")}
+          scopeKey={treeScope}
+          expandedDirs={app.ws.fileTreeExpandedOf(treeScope)}
+          onExpandedChange={(dirs) => app.ws.saveFileTreeExpanded(treeScope, dirs)}
         />
       {/await}
   </div>
@@ -110,7 +114,7 @@
         <PaneFallback />
       {:then m}
         {@const WorkPanel = m.default}
-        <WorkPanel {client} cwd={tgt.cwd} side={tgt.side} sessionView={sid ? app.ws.viewOf(sid) : undefined} visible={pn.inSight("work")} onOpenSession={openWorkflowSession} />
+        <WorkPanel {client} cwd={tgt.cwd} side={tgt.side} status={app.conn.status} visible={pn.inSight("work")} onOpenSession={openWorkflowSession} />
       {/await}
   </div>
 

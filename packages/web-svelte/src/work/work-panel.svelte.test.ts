@@ -6,7 +6,6 @@ import type {
   FsReadResult,
   FsWriteResult,
   HtmlPreviewResult,
-  Part,
   ScratchArtifact,
   TicketDetail,
   TicketDetailResult,
@@ -16,7 +15,6 @@ import type {
   WorkTicketSummary,
   WorkflowRunSummary,
 } from "@agent-deck/protocol";
-import { emptySession, type SessionView } from "@web/store.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Client } from "@/files/files-panel.types.ts";
 import WorkPanel from "./work-panel.svelte";
@@ -323,23 +321,6 @@ function fake(
   };
 }
 
-function sessionView(): SessionView {
-  const parts = new Map<string, Part>();
-  const publish: Part = {
-    type: "tool_call",
-    id: "a1",
-    toolUseId: "tu1",
-    tool: "Artifact",
-    input: { action: "publish", title: "Remote report", file_path: "/p/report.html" },
-    status: "done",
-    endedAt: 2,
-  };
-  const result: Part = { type: "tool_result", id: "tu1:result", toolUseId: "tu1", output: "Published at https://claude.ai/artifact/abc123", isError: false };
-  parts.set(publish.id, publish);
-  parts.set(result.id, result);
-  return { ...emptySession(), order: [publish.id, result.id], parts };
-}
-
 const q = <T extends HTMLElement = HTMLElement>(id: string) => document.querySelector<T>(`[data-testid="${id}"]`);
 const all = <T extends HTMLElement = HTMLElement>(id: string) => [...document.querySelectorAll<T>(`[data-testid="${id}"]`)];
 const roots: { unmount(): void }[] = [];
@@ -350,11 +331,11 @@ afterEach(() => {
   localStorage.clear();
 });
 
-async function mount(client: Client, o: { sessionView?: SessionView; visible?: boolean; side?: string; onOpenSession?: (sessionId: string) => void } = {}) {
+async function mount(client: Client, o: { visible?: boolean; side?: string; onOpenSession?: (sessionId: string) => void } = {}) {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   roots.push(root);
-  const render = (visible = o.visible ?? true) => act(() => root.render(WorkPanel, { client, cwd: "/p", side: o.side, sessionView: o.sessionView, visible, onOpenSession: o.onOpenSession }));
+  const render = (visible = o.visible ?? true) => act(() => root.render(WorkPanel, { client, cwd: "/p", side: o.side, visible, onOpenSession: o.onOpenSession }));
   await render();
   return {
     root,
@@ -428,7 +409,7 @@ it("treats a stored All filter as Open now that All is removed", async () => {
 
 it("switches to the Artifacts view, groups pages by feature, remembers the view and opens the preview dialog", async () => {
   const c = fake();
-  const first = await mount(c.client, { sessionView: sessionView() });
+  const first = await mount(c.client);
   const listsBeforeView = c.calls.filter((m) => m.type === "work.list").length;
   expect.soft(q("work-view-artifacts")!.getAttribute("aria-pressed"), "artifacts toggle starts unpressed").toBe("false");
   q("work-view-artifacts")!.click();
@@ -441,7 +422,6 @@ it("switches to the Artifacts view, groups pages by feature, remembers the view 
   expect.soft(localStorage.getItem("agent-deck.workView"), "localStorage.getItem(\"agent-deck.workView\")").toBe("artifacts");
   expect.soft(q("work-artifact-feature")!.textContent, "q(\"work-artifact-feature\")!.textContent").toBe("login");
   expect.soft(q("scratch-artifact-row")!.textContent, "q(\"scratch-artifact-row\")!.textContent").toContain("Login report");
-  expect.soft(q("session-artifact-row")!.textContent, "q(\"session-artifact-row\")!.textContent").toContain("Remote report");
 
   q("scratch-artifact-row")!.click();
   await vi.waitFor(() => expect(q("work-detail-dialog")).not.toBeNull());
@@ -451,15 +431,9 @@ it("switches to the Artifacts view, groups pages by feature, remembers the view 
   q("work-dialog-close")!.click();
   await vi.waitFor(() => expect(q("work-detail-dialog")).toBeNull());
 
-  q("session-artifact-row")!.click();
-  await vi.waitFor(() => expect(q("session-artifact-detail")).not.toBeNull());
-  expect.soft(q("session-artifact-link")!.textContent, "q(\"session-artifact-link\")!.textContent").toBe("https://claude.ai/artifact/abc123");
-  q("work-dialog-close")!.click();
-  await vi.waitFor(() => expect(q("work-detail-dialog")).toBeNull());
-
   // View choice survives a remount, showing the cached list while revalidating.
   act(() => first.root.unmount());
-  await mount(c.client, { sessionView: sessionView() });
+  await mount(c.client);
   expect.soft(q("work-artifact-list"), "q(\"work-artifact-list\")").not.toBeNull();
   expect.soft(q("work-view-artifacts")!.getAttribute("aria-pressed"), "q(\"work-view-artifacts\")!.getAttribute(\"aria-pressed\")").toBe("true");
 
@@ -474,7 +448,7 @@ it("switches to the Artifacts view, groups pages by feature, remembers the view 
 
 it("shows one compact empty state with no section headings when the Artifacts view has nothing", async () => {
   const c = fake({ artifacts: [], result: () => ({ ...resultFor("open"), artifacts: [] }) });
-  await mount(c.client, { sessionView: emptySession() });
+  await mount(c.client);
   q("work-view-artifacts")!.click();
   await settle();
   expect.soft(q("work-artifacts-empty")!.textContent, "single empty message").toBe("No artifacts yet.");
@@ -1445,15 +1419,21 @@ describe("Workflow actions and Workflow runs (ADR-0046)", () => {
   });
 
   it("watches the Project root as an existing ancestor and resubmits fs.watch after fs.changed so newly appeared .scratch paths get armed", async () => {
-    const c = fake({ result: () => blankResult() });
+    let grew = false;
+    const newSpec: WorkSpecSummary = { source: "scratch", slug: "billing", title: "Billing", path: "/p/.scratch/billing/spec.md", status: "open", progress: { done: 0, total: 0 } };
+    const c = fake({ result: () => blankResult({ specs: grew ? [specNoTickets, newSpec] : [specNoTickets] }) });
     await mount(c.client);
     await vi.waitFor(() => expect(c.calls.some((m) => m.type === "fs.watch")).toBe(true));
     const firstWatch = c.calls.filter((m) => m.type === "fs.watch").at(-1)!;
     expect.soft(firstWatch.paths, "the existing ancestor cwd is watched before .scratch exists").toEqual(expect.arrayContaining(["/p", "/p/.scratch"]));
     const watchesBefore = c.calls.filter((m) => m.type === "fs.watch").length;
-    // A root change (e.g. `.scratch` created in a fresh project) triggers a refresh and a fresh fs.watch request.
+    // A root change (e.g. `.scratch` created in a fresh project) triggers a refresh; the new `.scratch/<slug>` paths are watched.
+    grew = true;
     act(() => c.changed("/p"));
     await vi.waitFor(() => expect(c.calls.filter((m) => m.type === "fs.watch").length).toBeGreaterThan(watchesBefore));
+    expect.soft(c.calls.filter((m) => m.type === "fs.watch").at(-1)!.paths, "the newly appeared .scratch spec path is armed").toEqual(
+      expect.arrayContaining(["/p/.scratch/billing/spec.md", "/p/.scratch/billing"]),
+    );
     expect.soft(c.calls.filter((m) => m.type === "work.list").length, "root fs.changed refreshes the list").toBeGreaterThan(1);
   });
 
@@ -1510,4 +1490,95 @@ it("a Side work pane names the Side explicitly on Work, tracker, file and artifa
   await vi.waitFor(() => expect(q("artifact-preview")).not.toBeNull());
   expect(c.calls.find((m) => m.type === "fs.htmlPreview")).toMatchObject({ side: "wsl:Ubuntu" });
   expect(c.calls.find((m) => m.type === "fs.read")).toMatchObject({ side: "wsl:Ubuntu" });
+});
+
+describe("fs.watch single-source lifecycle", () => {
+  const watchCalls = (c: ReturnType<typeof fake>) => c.calls.filter((m) => m.type === "fs.watch");
+
+  it("unsubscribes on hide, cwd and Side changes, and unmount; a changed path set resubscribes only when its content differs", async () => {
+    const c = fake();
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    const render = async (p: { cwd: string; side?: string; visible?: boolean }) => {
+      await act(() => root.render(WorkPanel, { client: c.client, cwd: p.cwd, side: p.side, visible: p.visible ?? true }));
+    };
+    await render({ cwd: "/p" });
+    await vi.waitFor(() => expect(watchCalls(c).length).toBeGreaterThan(0));
+    expect(watchCalls(c).at(-1)).toMatchObject({ side: "local", paths: expect.arrayContaining(["/p", "/p/.scratch", "/p/.scratch/login/spec.md"]) });
+    // Re-fetching the same path set does not resend fs.watch.
+    const watches = watchCalls(c).length;
+    await vi.waitFor(() => expect(all("spec-row").length).toBeGreaterThan(0));
+    q<HTMLButtonElement>("work-refresh")!.click();
+    await act(() => root.render(WorkPanel, { client: c.client, cwd: "/p", visible: true }));
+    expect(watchCalls(c)).toHaveLength(watches);
+
+    // Hidden unsubscribes all its paths (last subscriber -> empty paths clears the server watch).
+    await render({ cwd: "/p", visible: false });
+    await settle();
+    expect(watchCalls(c).at(-1)).toEqual({ type: "fs.watch", side: "local", paths: [] });
+
+    // Visible again resubscribes; cwd change removes the old root and adds the new one.
+    await render({ cwd: "/p", visible: true });
+    await vi.waitFor(() => expect((watchCalls(c).at(-1)!.paths as string[]).length).toBeGreaterThan(0));
+    await render({ cwd: "/q", side: "local" });
+    await vi.waitFor(() => expect(watchCalls(c).at(-1)!.paths).toContain("/q"));
+    const afterCwd = watchCalls(c).at(-1)!;
+    expect(afterCwd.side).toBe("local");
+    expect(afterCwd.paths).not.toContain("/p");
+
+    // Side change clears the local Side's watch and sends the new Side explicitly.
+    await render({ cwd: "/q", side: "wsl:Ubuntu" });
+    await vi.waitFor(() => expect(watchCalls(c).some((m) => m.side === "wsl:Ubuntu" && (m.paths as string[]).includes("/q"))).toBe(true));
+    expect(watchCalls(c)).toContainEqual(expect.objectContaining({ type: "fs.watch", side: "local", paths: [] }));
+
+    // Unmount clears the remaining Side watch.
+    await act(() => root.render(null));
+    expect(watchCalls(c).at(-1)).toEqual({ type: "fs.watch", side: "wsl:Ubuntu", paths: [] });
+    host.remove();
+  });
+
+  it("resets and re-syncs watches on reconnect, including cwd and Side changes made while disconnected", async () => {
+    const c = fake();
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    const render = async (p: { cwd?: string; side?: string; status?: "connected" | "reconnecting" }) =>
+      act(() => root.render(WorkPanel, { client: c.client, cwd: p.cwd ?? "/p", side: p.side, status: p.status ?? "connected", visible: true }));
+    await render({});
+    await vi.waitFor(() => expect(watchCalls(c).length).toBeGreaterThan(0));
+    const initial = watchCalls(c).at(-1)!;
+    expect(initial).toMatchObject({ side: "local", paths: expect.arrayContaining(["/p", "/p/.scratch/login/spec.md"]) });
+
+    const before = watchCalls(c).length;
+    await render({ status: "reconnecting" });
+    await settle();
+    expect(watchCalls(c)).toHaveLength(before);
+    await render({ status: "connected" });
+    await vi.waitFor(() => expect(watchCalls(c).length).toBeGreaterThan(before));
+    expect(watchCalls(c).at(-1)).toMatchObject({ side: "local", paths: initial.paths });
+
+    // Changing cwd/Side while disconnected publishes only the new target after reconnecting.
+    await render({ status: "reconnecting" });
+    await render({ status: "reconnecting", cwd: "/q", side: "wsl:Ubuntu" });
+    await render({ status: "connected", cwd: "/q", side: "wsl:Ubuntu" });
+    await vi.waitFor(() => expect(watchCalls(c).some((m) => m.side === "wsl:Ubuntu" && (m.paths as string[]).includes("/q"))).toBe(true));
+    expect(watchCalls(c).at(-1)).toMatchObject({ side: "wsl:Ubuntu", paths: expect.arrayContaining(["/q"]) });
+    await act(() => root.render(null));
+    await settle();
+    expect(watchCalls(c).at(-1)).toEqual({ type: "fs.watch", side: "wsl:Ubuntu", paths: [] });
+    host.remove();
+  });
+});
+
+
+it("a burst of fs.changed events on .scratch bounds the list revalidation requests", async () => {
+  const c = fake();
+  await mount(c.client);
+  await vi.waitFor(() => expect(all("spec-row")).toHaveLength(1));
+  const before = c.calls.filter((m) => m.type === "work.list").length;
+  for (let i = 0; i < 50; i++) c.changed("/p/.scratch/login/spec.md");
+  await settle();
+  await vi.waitFor(() => expect(c.calls.filter((m) => m.type === "work.list").length).toBeGreaterThan(before));
+  const added = c.calls.filter((m) => m.type === "work.list").length - before;
+  expect(added).toBeGreaterThanOrEqual(1);
+  expect(added).toBeLessThanOrEqual(2);
 });

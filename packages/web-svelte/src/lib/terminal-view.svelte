@@ -17,12 +17,19 @@
   import { ITEM, POPUP } from "@web/session-action.ts";
   import { openContextMenuFromKey } from "@web/tab-menu.ts";
   import { TERMINAL_FONT, loadTerminalFont, terminalFontSettled } from "@web/terminal-font.ts";
-  import { inputParts } from "@web/terminal-panel-model.ts";
-  import { imageLineFromCells, imageLinkAt, imageLinksOnLine, type TerminalCell, type TerminalImageLink } from "@web/terminal-image-links.ts";
+  import { imageLineFromCellReader, imageLinkAt, imageLinksInRows, lineMayHaveImage, markerOccurrence } from "@web/terminal-image-links.ts";
+  import { extendKeyboardSelection as extendSelection, linearSelectionOf, positionAt, selectionCharCount, selectionDelete, type SelectionCharGrid } from "@web/terminal-keyboard-selection.ts";
   import { cellRect, selectionAnchorCell, terminalSnippet } from "@web/terminal-snippet.ts";
   import { createRowStepper, createTouchScroll } from "@web/terminal-touch.ts";
   import { terminalTheme } from "@web/themes.ts";
   import { isSoftwareWebgl } from "@web/webgl.ts";
+  import {
+    createTerminalSessionController,
+    sharedTerminalTicker,
+    type TerminalSessionController,
+    type TerminalSessionEffect,
+    type TerminalSessionInputs,
+  } from "@web/terminal-session-controller.ts";
   import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
   import { t } from "@/lib/runes/i18n.svelte";
   import { colorTheme, dark } from "@/lib/runes/theme.svelte";
@@ -49,8 +56,12 @@
     enabled?: boolean;
     focusShell: { current: boolean };
     focusTick: number;
-    /** Bumped to attach again without a reconnect (the TUI Session restarted: a new runtime behind the same xterm). */
+    /** Bumped to attach again without a reconnect (shell terminal panel retry / Side re-ready). */
     reattachTick?: number;
+    /** TUI Session `tuiState.attached`: the controller re-attaches once on its true → false fallback edge. */
+    attached?: boolean;
+    /** TUI Session `tuiState.state`: `exited` disables attaching and an exited → live restart re-attaches once. */
+    sessionState?: string;
     /** Bumped on every socket open: attach again even when `status` is still "connected" (a reconnect that never flipped it). */
     connectionEpoch?: number;
     focusedOnly?: boolean;
@@ -62,8 +73,10 @@
     /** `cols`/`rows`: the grid the snapshot and live frames are laid out for (a TUI attach result). The view resizes its
      *  xterm to that grid before writing the snapshot, so a snapshot of a wider/taller pane is never clipped. */
     attach(): Promise<{ scrollback: string; cols?: number; rows?: number }>;
-    /** Registers the live-frame listener (UTF-8 text for the shell, bytes for the TUI); the view writes them into its own xterm. */
-    subscribeOutput(listener: (data: string | Uint8Array) => void): () => void;
+    /** Registers the live-frame listener (UTF-8 text for the shell, bytes for the TUI); the view writes them into its own xterm.
+     *  `onReset` is called for a slow-listener reset frame (data: "" with reset: true): the controller re-attaches and
+     *  replays a fresh snapshot through the existing attach/replay path. */
+    subscribeOutput(listener: (data: string | Uint8Array) => void, onReset?: () => void): () => void;
     /** Registers the pane-geometry listener (a TUI session resized by another view): its live frames are laid out for the
      *  new `cols` x `rows`, so the terminal grid follows without sending a resize. */
     subscribeGeometry?(listener: (cols: number, rows: number) => void): () => void;
@@ -87,13 +100,17 @@
      *  viewable image URL (undefined: no preview); absent: plain text. */
     imageSrc?: (n: number, occurrence?: number) => Promise<string | undefined>;
   }
-  let { status, title, cwd, active, visible, enabled = true, focusShell, focusTick, reattachTick, connectionEpoch, focusedOnly = false, mirrorOutput = false, onSend, viewKey, attach, subscribeOutput, subscribeGeometry, replay, input, resize, detach, controller = $bindable(undefined), explicitKeyboard = false, ctrlLatched = false, onCtrlConsumed, shiftEnterNewline = false, imageSrc }: Props = $props();
+  let { status, title, cwd, active, visible, enabled = true, focusShell, focusTick, reattachTick, connectionEpoch, attached, sessionState, focusedOnly = false, mirrorOutput = false, onSend, viewKey, attach, subscribeOutput, subscribeGeometry, replay, input, resize, detach, controller = $bindable(undefined), explicitKeyboard = false, ctrlLatched = false, onCtrlConsumed, shiftEnterNewline = false, imageSrc }: Props = $props();
   // A pane that is on screen but not focused still renders its terminal; it just never drives input/size (C4).
   const shown = $derived(visible ?? active);
 
   let box = $state.raw<HTMLDivElement>();
   let wrap = $state.raw<HTMLDivElement>();
-  let term = $state.raw<{ t: Terminal; show: () => void; setGrid: (cols: number, rows: number) => void; replay: (data: string | Uint8Array | undefined) => void }>();
+  let term = $state.raw<{ t: Terminal; show: () => void; setGrid: (cols: number, rows: number) => void }>();
+  // The pure attach/replay controller and its effect runner live for one xterm instance (created inside the xterm
+  // effect below). Non-reactive: `term` changing is what wakes the sync effect after a new xterm is ready.
+  let attachController: TerminalSessionController | undefined;
+  let applyAttachEffects: ((effects: TerminalSessionEffect[]) => void) | undefined;
   const isDark = dark();
   const theme = colorTheme();
   // Selection (GH-710): `selSeq` restarts the floating menu's delay on every change, `hasSel` mirrors xterm's, `tick` makes the menu read its anchor again after a scroll.
@@ -152,58 +169,50 @@
     for (let x = 0; x < tm.cols; x++) s += line.getCell(x)?.getChars() ?? "";
     return s.trimEnd();
   };
-  const IMAGE_MARKER = "[Image #";
   /** Fast row prefilter: a marker's cells are printable ASCII, so a row whose text has no `[Image #` cannot hold one.
    *  Scanning every cell of every row on every render was thousands of getCell calls per frame during streaming. */
   const rowMayHaveImage = (tm: Terminal, y: number): boolean => {
     const line = tm.buffer.active.getLine(y);
     if (!line) return false;
     const t = line as unknown as { translateToString?: (trim?: boolean) => string };
-    return typeof t.translateToString === "function" ? t.translateToString(true).includes(IMAGE_MARKER) : true;
+    return typeof t.translateToString === "function" ? lineMayHaveImage(t.translateToString(true)) : true;
   };
-  /** The line as cell columns (`imageLineFromCells`): a wide character before `[Image #N]` must not shift its box left. */
+  /** The line as cell columns (`imageLineFromCellReader`): a wide character before `[Image #N]` must not shift its box left. */
   const imageLine = (tm: Terminal, y: number): string => {
     const line = tm.buffer.active.getLine(y);
     if (!line) return "";
-    const cells: TerminalCell[] = [];
-    let hasChars = false;
-    for (let x = 0; x < tm.cols; x++) {
+    const cells = imageLineFromCellReader(tm.cols, (x) => {
       const cell = line.getCell(x);
-      const chars = cell?.getChars() ?? "";
-      if (chars) hasChars = true;
-      cells.push({ chars, width: cell?.getWidth() ?? 1 });
-    }
-    return hasChars ? imageLineFromCells(cells) : lineText(tm, y);
+      return cell ? { chars: cell.getChars(), width: cell.getWidth() } : undefined;
+    });
+    return cells ?? lineText(tm, y);
   };
-  /** 0-based occurrence of this marker among `[Image #N]` markers of the same number in the terminal buffer, in line
-   *  order: Codex resets marker numbers per prompt, so turn order disambiguates reused numbers. */
-  const markerOccurrence = (tm: Terminal, y: number, link: TerminalImageLink): number => {
-    let occurrence = 0;
-    for (let lineY = 0; lineY <= y; lineY++) {
-      if (!rowMayHaveImage(tm, lineY)) continue;
-      for (const other of imageLinksOnLine(imageLine(tm, lineY))) {
-        if (other.n !== link.n) continue;
-        if (lineY === y && other.start === link.start && other.end === link.end) return occurrence;
-        occurrence++;
-      }
+  /** The cell-column line of a row that may hold a marker (undefined skips the row without reading its cells). */
+  const imageMarkerLine = (tm: Terminal, y: number): string | undefined => (rowMayHaveImage(tm, y) ? imageLine(tm, y) : undefined);
+  /** A terminal is visible only while its tab/pane is shown and its box is laid out: hidden tabs skip overlay scans and
+   *  the offscreen-pause resume hack. */
+  const terminalBoxVisible = (tm: Terminal | undefined, el: HTMLDivElement | undefined) =>
+    shown && !!tm?.element && !!el?.offsetParent && !!el.clientWidth && !!el.clientHeight;
+  const clearImageBoxes = () => {
+    if (imageFrame) {
+      cancelAnimationFrame(imageFrame);
+      imageFrame = 0;
     }
-    return occurrence;
+    if (imageBoxes.length) imageBoxes = [];
   };
   const refreshImageBoxes = () => {
     const tm = term?.t;
-    if (!imageSrc || !tm) {
-      if (imageBoxes.length) imageBoxes = [];
+    if (!imageSrc || !tm || !terminalBoxVisible(tm, box)) {
+      clearImageBoxes();
       return;
     }
     // Scan the buffer before touching layout: the common TUI frame has no placeholder, and reading rects after xterm's
     // DOM write would force a reflow every animation frame (it made streaming visibly slower).
-    const found: { row: number; y: number; link: TerminalImageLink }[] = [];
     const viewportY = tm.buffer.active.viewportY;
-    for (let row = 0; row < tm.rows; row++) {
-      const y = viewportY + row;
-      if (!rowMayHaveImage(tm, y)) continue;
-      for (const link of imageLinksOnLine(imageLine(tm, y))) found.push({ row, y, link });
-    }
+    const found = imageLinksInRows(
+      Array.from({ length: tm.rows }, (_, row) => viewportY + row),
+      (y) => imageMarkerLine(tm, y),
+    );
     if (!found.length) {
       if (imageBoxes.length) imageBoxes = [];
       return;
@@ -216,11 +225,11 @@
     }
     const cw = screen.width / tm.cols;
     const ch = screen.height / tm.rows;
-    const out: ImageBox[] = found.map(({ row, y, link }) => ({
+    const out: ImageBox[] = found.map(({ y, link }) => ({
       key: `${y}:${link.start}:${link.n}`,
       n: link.n,
       left: screen.left - host.left + link.start * cw,
-      top: screen.top - host.top + row * ch,
+      top: screen.top - host.top + (y - viewportY) * ch,
       width: (link.end - link.start) * cw,
       height: ch,
     }));
@@ -232,7 +241,12 @@
     if (!same) imageBoxes = out;
   };
   const scheduleImageBoxes = () => {
-    if (!imageSrc || imageFrame) return;
+    if (!imageSrc) return;
+    if (!terminalBoxVisible(term?.t, box)) {
+      clearImageBoxes();
+      return;
+    }
+    if (imageFrame) return;
     imageFrame = requestAnimationFrame(() => {
       imageFrame = 0;
       refreshImageBoxes();
@@ -247,13 +261,14 @@
     const row = Math.floor(((clientY - screen.top) / screen.height) * tm.rows);
     if (col < 0 || col >= tm.cols || row < 0 || row >= tm.rows) return undefined;
     const y = tm.buffer.active.viewportY + row;
-    if (!rowMayHaveImage(tm, y)) return undefined;
-    const link = imageLinkAt(imageLine(tm, y), col);
+    const line = imageMarkerLine(tm, y);
+    if (line === undefined) return undefined;
+    const link = imageLinkAt(line, col);
     if (!link) return undefined;
     const cw = screen.width / tm.cols;
     const ch = screen.height / tm.rows;
     const linkBox: ImageBox = { key: `${y}:${link.start}:${link.n}`, n: link.n, left: screen.left - host.left + link.start * cw, top: screen.top - host.top + row * ch, width: (link.end - link.start) * cw, height: ch };
-    return { n: link.n, occurrence: markerOccurrence(tm, y, link), box: linkBox };
+    return { n: link.n, occurrence: markerOccurrence(y, link, (rowY) => imageMarkerLine(tm, rowY)), box: linkBox };
   };
   const clearThumb = () => {
     clearTimeout(imageTimer);
@@ -262,7 +277,7 @@
     thumb = undefined;
   };
   const onImageMove = (e: PointerEvent) => {
-    if (!imageSrc || e.pointerType === "touch") return;
+    if (!imageSrc || !shown || e.pointerType === "touch") return;
     const hit = imageAtPoint(e.clientX, e.clientY);
     if (!hit) {
       if (hoveredImage) hoveredImage = undefined;
@@ -294,13 +309,13 @@
     if (url) lightbox = { n, url };
   };
   const onImagePointerDown = (e: PointerEvent) => {
-    if (e.button !== 0 || !imageSrc) return;
+    if (!shown || e.button !== 0 || !imageSrc) return;
     pointerDown = { x: e.clientX, y: e.clientY, hadSel: !!term?.t.hasSelection() };
   };
   const onImageClick = (e: MouseEvent) => {
     const down = pointerDown;
     pointerDown = undefined;
-    if (!imageSrc || !down || e.button !== 0) return;
+    if (!shown || !imageSrc || !down || e.button !== 0) return;
     if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
     // A drag that selected text is not a click on the placeholder.
     if (!down.hadSel && term?.t.hasSelection()) return;
@@ -408,14 +423,26 @@
         }
       };
       let opened = false;
+      // Coalesce fit.fit() storms (ResizeObserver, font settle, snapshot replay) into one fit per animation frame.
+      let fitFrame = 0;
+      let fitScheduled = false;
+      const scheduleFit = () => {
+        if (disposed || fitScheduled) return;
+        fitScheduled = true;
+        fitFrame = requestAnimationFrame(() => {
+          fitScheduled = false;
+          fitFrame = 0;
+          if (!disposed) fit.fit();
+        });
+      };
       // A hidden box (an inactive tab) is display:none; when it returns, the WebGL canvas may present an empty buffer.
       let wasHidden = true;
       // Adopting the daemon's pane geometry (snapshot or another view's resize) must not echo a terminal.resize back.
       let syncingGeometry = false;
       // A snapshot/scrollback replay is historical output: xterm must not answer the terminal queries or apply the OSC 52
       // clipboard copies captured in it (they would be written into the live PTY / clipboard as stale side effects).
+      // The controller owns the replay sequence; `replaying` only gates xterm's auto-replies/clipboard while its write parses.
       let replaying = false;
-      let replaySeq = 0;
       // xterm's automatic replies (queries, focus reports, window reports) are `wasUserInput = false`; keys, paste and
       // mouse reports are true. In a mirrored pane those auto replies are wrong input (tmux already answers its pane);
       // during a replay they are stale (a shell's xterm is the real terminal only for the live output that follows).
@@ -428,25 +455,6 @@
           originalTriggerDataEvent.call(coreService, data, wasUserInput);
         };
       }
-      const replaySnapshot = (data: string | Uint8Array | undefined) => {
-        const seq = ++replaySeq;
-        replaying = true;
-        tm.reset();
-        if (!data) {
-          if (seq === replaySeq) replaying = false;
-          return;
-        }
-        const done = () => {
-          if (!disposed && seq === replaySeq) replaying = false;
-        };
-        try {
-          // The callback runs right after xterm parses this chunk, before any live frame queued behind it.
-          tm.write(data, done);
-        } catch (err) {
-          done();
-          throw err;
-        }
-      };
       const applyGeometry = (cols: number, rows: number) => {
         if (disposed || !Number.isInteger(cols) || !Number.isInteger(rows) || cols < 2 || rows < 1 || cols > 1000 || rows > 1000) return;
         if (tm.cols === cols && tm.rows === rows) return;
@@ -457,7 +465,7 @@
           syncingGeometry = false;
         }
       };
-      const boxVisible = () => !disposed && !!tm.element && !!el.offsetParent && !!el.clientWidth && !!el.clientHeight;
+      const boxVisible = () => !disposed && terminalBoxVisible(tm, el);
       /** Repaint a visible terminal whose renderer was paused while the browser window was occluded. */
       const repaint = () => {
         if (!boxVisible() || document.visibilityState === "hidden") return;
@@ -475,7 +483,6 @@
       };
       const activityEvents = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
       for (const ev of activityEvents) el.addEventListener(ev, resumeIfPaused, { capture: true, passive: true });
-      const watchdog = window.setInterval(() => document.hasFocus() && resumeIfPaused(), 500);
       // Phone keyboard: xterm's hidden textarea is what opens the soft keyboard. A pane with the on-screen keyboard
       // key never lets a touch (or the mount/tab-switch auto focus) focus it: only the key bar's keyboard key does.
       // The guard wraps the textarea's focus() because xterm's own mousedown handler and public focus() both call it.
@@ -501,8 +508,9 @@
         }
       };
       const show = () => {
-        // A box of 0 size (a split squeezed out): no open, no 2-col fit sent to the shell; the ResizeObserver calls again with the size.
-        if (disposed || !fontReady || !el.offsetParent || !el.clientWidth || !el.clientHeight) {
+        // A box of 0 size (a split squeezed out) or a hidden tab: no open, no 2-col fit sent to the shell; the
+        // ResizeObserver/visibility change calls again once it is really on screen.
+        if (disposed || !fontReady || !shown || !el.offsetParent || !el.clientWidth || !el.clientHeight) {
           wasHidden = true;
           return;
         }
@@ -511,23 +519,87 @@
           opened = true;
           guardKeyboard();
         }
-        fit.fit();
+        scheduleFit();
         // A hidden tab or an occluded window can leave xterm's renderer paused: resume before repainting.
         resumePausedRenderer(tm);
         // Repaint a view that was hidden: fit only renders when the size changed, and a re-shown canvas may be blank.
         if (wasHidden) tm.refresh?.(0, tm.rows - 1);
         wasHidden = false;
         if (opened) void enableWebgl();
+        scheduleImageBoxes();
       };
-      const onWindowFocus = () => repaint();
-      const onVisibilityChange = () => document.visibilityState === "visible" && repaint();
-      // A page restored from the back/forward cache can come back with a stale (paused or blank) xterm renderer.
-      const onPageShow = () => repaint();
-      window.addEventListener("focus", onWindowFocus);
-      document.addEventListener("visibilitychange", onVisibilityChange);
-      window.addEventListener("pageshow", onPageShow);
+      // Thin adapter over the pure attach/replay controller: phases, monotonic attach/replay sequences and late-result
+      // dropping live in the controller; this closure executes its descriptive effects with xterm and the wire props.
+      const attachCtl = createTerminalSessionController();
+      const runAttachEffects = (effects: TerminalSessionEffect[]) => {
+        for (const effect of effects) {
+          switch (effect.type) {
+            case "attach": {
+              if (disposed) break;
+              const seq = effect.seq;
+              void attach().then(
+                ({ scrollback, cols, rows }) => {
+                  if (disposed) return;
+                  const data = scrollback ? replay(scrollback) : undefined;
+                  runAttachEffects(attachCtl.send({ type: "attachResult", seq, snapshot: { data, cols, rows } }));
+                },
+                () => {
+                  if (disposed) return;
+                  runAttachEffects(attachCtl.send({ type: "attachFailed", seq }));
+                },
+              );
+              break;
+            }
+            case "resetTerminal": {
+              if (disposed) break;
+              replaying = true;
+              tm.reset();
+              break;
+            }
+            case "writeSnapshot": {
+              if (disposed) break;
+              const { snapshot, replaySeq } = effect;
+              // The snapshot is laid out at the pane's own geometry with autowrap off: size the grid to it before writing,
+              // or a wider/taller pane (or a hidden tab still at the default 80x24) is clipped. Only then fit the view to
+              // its box: if that differs, the resize makes the pane repaint; if it matches, the snapshot is already whole.
+              if (snapshot.cols !== undefined && snapshot.rows !== undefined) applyGeometry(snapshot.cols, snapshot.rows);
+              if (snapshot.data !== undefined) {
+                // The callback runs right after xterm parses this chunk, before any live frame queued behind it.
+                tm.write(snapshot.data, () => {
+                  if (disposed) return;
+                  runAttachEffects(attachCtl.send({ type: "snapshotWritten", replaySeq }));
+                });
+              } else {
+                runAttachEffects(attachCtl.send({ type: "snapshotWritten", replaySeq }));
+              }
+              show();
+              // The daemon's size may be another browser's: send this view's.
+              // A focusedOnly pane (the TUI) sends its size only while active: the focused tab is the single size source (C4).
+              if (tm.element && !(focusedOnly && !active)) resize(tm.cols, tm.rows);
+              break;
+            }
+            case "replayComplete": {
+              if (disposed) break;
+              replaying = false;
+              break;
+            }
+            case "detach": {
+              detach();
+              break;
+            }
+          }
+        }
+      };
+      attachController = attachCtl;
+      applyAttachEffects = runAttachEffects;
+      // Shared singleton watchdog/focus ticker across every mounted terminal (hidden boxes are skipped).
+      const offTicker = sharedTerminalTicker().subscribe({
+        visible: () => boxVisible() && document.visibilityState !== "hidden",
+        onTick: resumeIfPaused,
+        onWake: repaint,
+      });
       const offGeometry = subscribeGeometry?.((cols, rows) => applyGeometry(cols, rows));
-      term = { t: tm, show, setGrid: applyGeometry, replay: replaySnapshot };
+      term = { t: tm, show, setGrid: applyGeometry };
       // The key bar's selection/keyboard access, live for this xterm (a reconnect replaces the terminal and this with it).
       controller = {
         hasSelection: () => tm.hasSelection(),
@@ -553,7 +625,7 @@
         if (!tm.element) return;
         tm.options.fontFamily = `${TERMINAL_FONT}, monospace`;
         tm.options.fontFamily = TERMINAL_FONT;
-        fit.fit();
+        scheduleFit();
       };
       // Typed while offline it would arrive late, out of context: dropped. A focusedOnly pane (the TUI) sends only while active.
       tm.onData((data) => {
@@ -563,7 +635,8 @@
           onCtrlConsumed?.();
           if (/^[A-Za-z]$/.test(data)) data = String.fromCharCode(data.toUpperCase().charCodeAt(0) & 0x1f);
         }
-        for (const part of inputParts(data)) input(part);
+        // The input adapter slices into 64 KiB parts and awaits each part in order.
+        input(data);
       });
       tm.onResize(({ cols, rows }) => {
         if (syncingGeometry) return;
@@ -591,57 +664,39 @@
         return true;
       });
       // Keyboard selection: Shift+arrows extend a selection from the cursor (or from a mouse selection), like a text editor.
-      // Positions are linear cell boundaries (row * cols + column, column 0..cols) in the xterm buffer.
+      // Positions are linear cell boundaries (row * cols + column, column 0..cols) in the xterm buffer; the pure
+      // arithmetic (wide-character steps, cross-line counts and delete keys) lives in terminal-keyboard-selection.ts.
       let keySel: { anchor: number; focus: number } | undefined;
-      const lineAt = (pos: number) => ({ y: Math.floor(pos / tm.cols), x: pos % tm.cols });
-      const cellWidthAt = (pos: number) => {
-        const { y, x } = lineAt(pos);
-        return tm.buffer.active.getLine(y)?.getCell(x)?.getWidth() ?? 1;
-      };
       const selectionRange = () => {
         const p = tm.getSelectionPosition();
-        if (!p) return undefined;
-        const at = (c: { x: number; y: number }) => c.y * tm.cols + c.x;
-        return { start: at(p.start), end: at(p.end) };
+        return p ? linearSelectionOf(p, tm.cols) : undefined;
       };
-      const moveSelectionFocus = (focus: number, key: string) => {
+      const selectionGrid = () => {
         const cols = tm.cols;
-        if (!cols) return focus;
-        const lines = Math.max(1, tm.buffer.active.length);
-        const max = lines * cols;
-        const clamp = (n: number) => Math.max(0, Math.min(max, n));
-        if (key === "ArrowLeft" || key === "ArrowRight") {
-          const dir = key === "ArrowLeft" ? -1 : 1;
-          let p = clamp(focus + dir);
-          // A wide character takes two cells: land on its far edge, not in the middle of it.
-          if (p !== focus && p % cols !== 0 && cellWidthAt(p) === 0) p = clamp(p + dir);
-          return p;
-        }
-        const line = lineAt(focus);
-        if (key !== "ArrowUp" && key !== "ArrowDown") return focus;
-        const nextY = Math.max(0, Math.min(lines - 1, line.y + (key === "ArrowUp" ? -1 : 1)));
-        let x = line.x;
-        if (x > 0 && x < cols && cellWidthAt(nextY * cols + x) === 0) x -= 1;
-        return nextY * cols + x;
+        const buf = tm.buffer.active;
+        return {
+          cols,
+          lines: Math.max(1, buf.length),
+          cellWidthAt: (x: number, y: number) => buf.getLine(y)?.getCell(x)?.getWidth() ?? 1,
+        };
       };
-      /** Characters in the xterm selection: each written cell of width > 0 (a wide character has one; its trailing
-       *  cell and blank unwritten cells do not), plus a line break where the selection crosses lines that are not wrapped. */
-      const selectionChars = () => {
-        const range = tm.getSelectionPosition();
-        if (!range) return 0;
-        let n = 0;
-        for (let y = range.start.y; y <= range.end.y; y++) {
-          const line = tm.buffer.active.getLine(y);
-          if (!line) continue;
-          const from = y === range.start.y ? range.start.x : 0;
-          const to = y === range.end.y ? range.end.x : tm.cols;
-          for (let x = from; x < to; x++) {
-            const cell = line.getCell(x);
-            if (cell && cell.getWidth() > 0 && cell.getChars()) n++;
-          }
-          if (y < range.end.y && !tm.buffer.active.getLine(y + 1)?.isWrapped) n++;
-        }
-        return n;
+      const selectionCharGrid = (): SelectionCharGrid => {
+        const cols = tm.cols;
+        const buf = tm.buffer.active;
+        return {
+          cols,
+          getLine: (y) => {
+            const line = buf.getLine(y);
+            if (!line) return undefined;
+            return {
+              isWrapped: line.isWrapped,
+              cellAt: (x) => {
+                const cell = line.getCell(x);
+                return cell ? { chars: cell.getChars(), width: cell.getWidth() } : undefined;
+              },
+            };
+          },
+        };
       };
       /** Backspace/Delete over a selection deletes the selected input text like a text editor: send the app one delete
        *  per selected character, from the end the terminal cursor sits at (Backspace at the selection end, forward
@@ -652,42 +707,27 @@
         if (!range || !cols) return false;
         const buf = tm.buffer.active;
         const cursor = (buf.baseY + buf.cursorY) * cols + buf.cursorX;
-        const start = range.start.y * cols + range.start.x;
-        const end = range.end.y * cols + range.end.x;
-        if (cursor !== start && cursor !== end) return false;
-        const count = selectionChars();
-        if (!count) return false;
-        const seq = cursor === end ? "\x7f" : "\x1b[3~";
+        const result = selectionDelete({ range, cursor, grid: selectionCharGrid() });
+        if (!result) return false;
         tm.clearSelection();
         keySel = undefined;
-        tm.input(seq.repeat(count));
+        tm.input(result.input);
         return true;
       };
       const extendKeyboardSelection = (key: string) => {
         const cols = tm.cols;
         if (!cols) return;
-        const current = selectionRange();
-        let sel = keySel;
-        const keyRange = sel && { start: Math.min(sel.anchor, sel.focus), end: Math.max(sel.anchor, sel.focus) };
-        const matches = !!sel && (current ? keyRange!.start === current.start && keyRange!.end === current.end : sel.anchor === sel.focus);
-        if (!sel || !matches) {
-          if (current) sel = { anchor: current.start, focus: current.end };
-          else {
-            const buf = tm.buffer.active;
-            const cursor = (buf.baseY + buf.cursorY) * cols + buf.cursorX;
-            sel = { anchor: cursor, focus: cursor };
-          }
-        }
-        sel.focus = moveSelectionFocus(sel.focus, key);
-        keySel = sel;
-        const start = Math.min(sel.anchor, sel.focus);
-        const end = Math.max(sel.anchor, sel.focus);
+        const buf = tm.buffer.active;
+        const cursor = (buf.baseY + buf.cursorY) * cols + buf.cursorX;
+        const result = extendSelection({ key, grid: selectionGrid(), current: selectionRange(), cursor, keySel });
+        keySel = result.keySel;
+        const { start, end } = result.span;
         if (start === end) tm.clearSelection();
         else {
-          const from = lineAt(start);
+          const from = positionAt(start, cols);
           tm.select(from.x, from.y, end - start);
-          const focusRow = Math.min(tm.buffer.active.length - 1, Math.floor(sel.focus / cols));
-          const top = tm.buffer.active.viewportY;
+          const focusRow = Math.min(buf.length - 1, Math.floor(result.keySel.focus / cols));
+          const top = buf.viewportY;
           if (focusRow < top) tm.scrollToLine(focusRow);
           else if (focusRow >= top + tm.rows) tm.scrollToLine(focusRow - tm.rows + 1);
         }
@@ -735,7 +775,10 @@
         // Paste: the browser's paste event, which xterm turns into input (bracketed paste when the shell asks).
         return !(mod && k === "v");
       });
-      const off = subscribeOutput((data) => tm.write(data));
+      const off = subscribeOutput(
+        (data) => tm.write(data),
+        () => runAttachEffects(attachCtl.send({ type: "reset" })),
+      );
       // Touch input (phones): the terminal owns every one-finger drag (the wrapper and xterm layers have touch-action: none).
       // A vertical drag is cancelled from its first
       // movement (the browser's touch slop must not claim it for pan, pull-to-refresh or a page reload), and its travel
@@ -818,7 +861,6 @@
       ro.observe(el);
       return () => {
         disposed = true;
-        replaySeq++;
         replaying = false;
         if (coreService && originalTriggerDataEvent) coreService.triggerDataEvent = originalTriggerDataEvent;
         ro.disconnect();
@@ -832,10 +874,7 @@
         touchHost.removeEventListener("click", onCompatMouse, true);
         offGeometry?.();
         for (const ev of activityEvents) el.removeEventListener(ev, resumeIfPaused, { capture: true });
-        clearInterval(watchdog);
-        window.removeEventListener("focus", onWindowFocus);
-        document.removeEventListener("visibilitychange", onVisibilityChange);
-        window.removeEventListener("pageshow", onPageShow);
+        offTicker();
         off();
         renderSub?.dispose();
         osc52?.dispose();
@@ -844,11 +883,17 @@
         clearTimeout(imageTimer);
         cancelAnimationFrame(imageFrame);
         imageFrame = 0;
+        if (fitFrame) cancelAnimationFrame(fitFrame);
+        fitFrame = 0;
+        fitScheduled = false;
         imageBoxes = [];
         hoveredImage = undefined;
         thumb = undefined;
         imageUrls.clear();
-        detach();
+        // The controller turns dispose into one detach effect; a disposed controller ignores late attach/replay replies.
+        runAttachEffects(attachCtl.send({ type: "dispose" }));
+        if (attachController === attachCtl) attachController = undefined;
+        if (applyAttachEffects === runAttachEffects) applyAttachEffects = undefined;
         tm.dispose();
         term = undefined;
         controller = undefined;
@@ -856,36 +901,17 @@
     });
   });
 
-  // Attach on mount and after every reconnect: the reply precedes the live output on the socket.
-  // A new xterm (or a status change) attaches again while an older reply is pending: only the newest reply replays, an older one would write after the reset and double the output.
-  let attachSeq = 0;
+  // Thin adapter for the pure attach/replay controller: one sync per reactive update, so a state flip that changes
+  // several signals together (exited→live plus a socket epoch bump) is one transition and at most one attach request.
   $effect(() => {
-    const s = status;
-    const v0 = term;
-    reattachTick; // a restart replaces the runtime behind this view: attach again, no reconnect needed
-    connectionEpoch; // a reconnect whose socket opened while status was still "connected" attaches on the new socket
-    // An exited TUI Session attaches nothing (A5). Untracked: the enabled flip on its own must not attach; the restart's
-    // reattachTick is the one re-attach path (the existing view stays mounted while exited).
-    if (s !== "connected" || !v0 || !untrack(() => enabled)) return;
-    const seq = ++attachSeq;
-    untrack(() =>
-      attach().then(
-        ({ scrollback, cols, rows }) => {
-          const v = term;
-          if (!v || seq !== attachSeq) return;
-          // The snapshot is laid out at the pane's own geometry with autowrap off: size the grid to it before writing,
-          // or a wider/taller pane (or a hidden tab still at the default 80x24) is clipped. Only then fit the view to
-          // its box: if that differs, the resize makes the pane repaint; if it matches, the snapshot is already whole.
-          if (cols !== undefined && rows !== undefined) v.setGrid(cols, rows);
-          v.replay(scrollback ? replay(scrollback) : undefined);
-          v.show();
-          // The daemon's size may be another browser's: send this view's.
-          // A focusedOnly pane (the TUI) sends its size only while active: the focused tab is the single size source (C4).
-          if (v.t.element && !(focusedOnly && !active)) resize(v.t.cols, v.t.rows);
-        },
-        () => {}, // gone (terminal.exit) or disconnected (attached again on reconnect)
-      ),
-    );
+    const v = term;
+    const ctl = attachController;
+    const apply = applyAttachEffects;
+    if (!v || !ctl || !apply) return;
+    const inputs: Partial<TerminalSessionInputs> = { status, connectionEpoch, enabled, sessionState, attached, reattachTick };
+    untrack(() => {
+      apply(ctl.send({ type: "sync", inputs }));
+    });
   });
 
   $effect(() => {
@@ -896,6 +922,26 @@
     untrack(() => {
       v.show();
       if (focusShell.current && !touchPrimary()) v.t.focus();
+    });
+  });
+
+  $effect(() => {
+    // Hidden tabs keep only tm.write (their 10k scrollback); overlays are cleared while hidden and rescanned when
+    // visible again without waiting for a render or scroll event.
+    const v = term;
+    const on = shown;
+    const hasImages = !!imageSrc;
+    if (!v) return;
+    untrack(() => {
+      if (on && hasImages && terminalBoxVisible(v.t, box)) scheduleImageBoxes();
+      else {
+        clearImageBoxes();
+        if (!on) {
+          // A hidden terminal (inactive tab or the Transcript view's keepalive terminal) clears hover overlays too.
+          hoveredImage = undefined;
+          clearThumb();
+        }
+      }
     });
   });
 

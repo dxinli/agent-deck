@@ -5,6 +5,7 @@
   import { createVirtualizer, elementScroll, measureElement, observeElementRect, type Virtualizer } from "@tanstack/svelte-virtual";
   import { markAppScroll } from "@web/scroll-rest.ts";
   import { t } from "@/lib/runes/i18n.svelte";
+  import { findActiveMarkerIndex, findStickyIndex, visibleAnchorIndex } from "./timeline.ts";
 
   /** Scrolling down to this distance from the end returns to the bottom (follow output, no scroll button). */
   const END_THRESHOLD = 80;
@@ -31,6 +32,12 @@
     /** Item keys that are Turn navigator anchors; the active one is reported on scroll. */
     markerKeys?: ReadonlySet<string>;
     onActiveMarker?: (key: string | undefined) => void;
+    /** Key of the item at the viewport top (or the newest item while pinned to the bottom), for the bounded transcript window. */
+    onViewportAnchor?: (key: string | undefined) => void;
+    /** Reports the current reading position (top visible anchor, or the newest item while pinned; bottom-follow state). */
+    onScrollStateChange?: (state: { anchor?: string; pinned: boolean }) => void;
+    /** Restores a saved reading position once: pinned follows the bottom; `{ key, pinned: false }` opens at that item. */
+    restore?: { key?: string; pinned: boolean } | undefined;
     /** Item key briefly highlighted (a Turn navigator jump). */
     highlightKey?: string;
     /** A detached window has newer pages (`newer` cursor): the jump button loads them instead of scrolling the window. */
@@ -53,7 +60,7 @@
    * exist; the caller guards repeated calls. Prepended items keep the view in place (`anchorTo: "end"`). `loadingOlder` shows the overlay.
    * `onJump`: runs after "Jump to latest" is activated; the button turns inert at the bottom, so the caller moves the focus.
    */
-  let { items, itemKey, renderItem, footer, reveal, sticky, onJump, onReachTop, loadingOlder, onReachBottom, loadingNewer, markerKeys, onActiveMarker, highlightKey, hasNewer, onJumpLatest, endSeq }: Props = $props();
+  let { items, itemKey, renderItem, footer, reveal, sticky, onJump, onReachTop, loadingOlder, onReachBottom, loadingNewer, markerKeys, onActiveMarker, onViewportAnchor, onScrollStateChange, restore, highlightKey, hasNewer, onJumpLatest, endSeq }: Props = $props();
 
   /** A text field that opens the on-screen keyboard on a touch screen. */
   const typesText = (el: EventTarget | null) =>
@@ -66,8 +73,10 @@
   // Own state from scroll events, not the virtualizer's followOnAppend: that misses appends that arrive before the
   // scroll event of the previous follow (event log replay), and its scrollToEnd keeps re-aiming at the end for up to
   // 5 s while items get measured, pulling back a user who scrolls up.
-  let pinned = $state(true);
-  let pin = true;
+  const initialRestore = untrack(() => restore);
+  let pin = initialRestore?.pinned !== false;
+  let pinned = $state(pin);
+  let restoring = initialRestore?.pinned === false && !!initialRestore.key;
   let offset = 0;
   // A hidden tab (zero size) keeps its position and gets it back when shown again; hidden until the first layout.
   let hidden = true;
@@ -83,7 +92,7 @@
   /** `user`: caused by a scroll event (the caller may retry a failed page then, not on every layout pass). */
   const reachTop = (user = false) => {
     const el = scrollEl;
-    if (el && !hidden && el.clientHeight && el.scrollTop < el.clientHeight * TOP_THRESHOLD) onReachTop?.(user);
+    if (!restoring && el && !hidden && el.clientHeight && el.scrollTop < el.clientHeight * TOP_THRESHOLD) onReachTop?.(user);
   };
 
   type V = Virtualizer<HTMLDivElement, HTMLDivElement>;
@@ -172,21 +181,25 @@
     return v.getTotalSize();
   });
 
-  // The last sticky item whose top is above the viewport top (-1: none). ponytail: linear scan, binary search if 10k+ items.
+  // The last sticky item whose top is above the viewport top (-1: none). Sticky indices are computed once per items/
+  // sticky change; each scroll event binary-searches the measurements instead of scanning every item.
+  const stickyIndices = $derived.by(() => {
+    if (!sticky) return [] as number[];
+    const out: number[] = [];
+    for (let i = 0; i < items.length; i++) if (sticky(items[i]!, i)) out.push(i);
+    return out;
+  });
+  const markerIndices = $derived.by(() => {
+    if (!markerKeys?.size) return [] as number[];
+    const out: number[] = [];
+    for (let i = 0; i < items.length; i++) if (markerKeys.has(itemKey(items[i]!))) out.push(i);
+    return out;
+  });
   const updateStuck = () => {
     const top = scrollEl!.scrollTop;
-    let found = -1;
-    if (sticky) {
-      for (let i = Math.min(items.length, v.measurementsCache.length) - 1; i >= 0; i--) {
-        const m = v.measurementsCache[i]!;
-        // A sticky item that starts under the bar is the newest: it is in view, so nothing is stuck (no bar over its top).
-        if (m.start < top + BAR && sticky(items[i]!, i)) {
-          if (m.start < top - 1) found = i;
-          break;
-        }
-      }
-    }
-    stuck = found;
+    if (!sticky || !stickyIndices.length) return void (stuck = -1);
+    const count = Math.min(items.length, v.measurementsCache.length);
+    stuck = findStickyIndex(v.measurementsCache, stickyIndices, count, top, BAR);
   };
 
   const reachBottom = () => {
@@ -200,41 +213,71 @@
     if (!onActiveMarker) return;
     if (!v?.measurementsCache) return;
     let found: string | undefined;
-    if (markerKeys?.size && items.length) {
-      if (pinned) {
-        for (let i = items.length - 1; i >= 0; i--) {
-          const k = itemKey(items[i]!);
-          if (markerKeys.has(k)) {
-            found = k;
-            break;
-          }
-        }
-      } else {
-        const top = (scrollEl?.scrollTop ?? 0) + 24;
-        for (let i = 0; i < items.length; i++) {
-          const k = itemKey(items[i]!);
-          if (!markerKeys.has(k)) continue;
-          const m = v.measurementsCache[i];
-          if (!m) continue;
-          if (m.start <= top) found = k;
-          else break;
-        }
-        if (!found) {
-          for (const it of items) {
-            const k = itemKey(it);
-            if (markerKeys.has(k)) {
-              found = k;
-              break;
-            }
-          }
-        }
-      }
+    if (markerIndices.length && items.length) {
+      const idx = findActiveMarkerIndex(v.measurementsCache, markerIndices, Math.min(items.length, v.measurementsCache.length), (scrollEl?.scrollTop ?? 0) + 24, pinned);
+      if (idx !== undefined && items[idx]) found = itemKey(items[idx]!);
     }
     if (found !== lastActiveMarker) {
       lastActiveMarker = found;
       onActiveMarker(found);
     }
   };
+
+  let lastViewportAnchor: string | undefined;
+  let lastReportedPinned: boolean | undefined;
+  let lastAnchorKeyForLayout: string | undefined;
+  let lastAnchorDelta = 0;
+  const reportAnchor = () => {
+    if (restoring || (!onViewportAnchor && !onScrollStateChange) || !v?.measurementsCache || !items.length) return;
+    const top = scrollEl?.scrollTop ?? 0;
+    const idx = pinned ? items.length - 1 : visibleAnchorIndex(v.measurementsCache, Math.min(items.length, v.measurementsCache.length), top, items.length);
+    const key = idx >= 0 && items[idx] ? itemKey(items[idx]!) : undefined;
+    const m = idx >= 0 ? v.measurementsCache[idx] : undefined;
+    lastAnchorKeyForLayout = key;
+    lastAnchorDelta = !pinned && m ? top - m.start : 0;
+    if (key !== lastViewportAnchor || pinned !== lastReportedPinned) {
+      const anchorChanged = key !== lastViewportAnchor;
+      lastViewportAnchor = key;
+      lastReportedPinned = pinned;
+      if (anchorChanged) onViewportAnchor?.(key);
+      onScrollStateChange?.({ ...(key !== undefined && { anchor: key }), pinned });
+    }
+  };
+  // Evicting oldest pages removes a prefix above the viewport: keep the visible anchor item at the same visual offset
+  // (pinned timelines follow the bottom through the existing follow effect).
+  let previousLayoutItems: T[] | undefined;
+  let previousFirstKey: string | undefined;
+  let previousCount = 0;
+  $effect(() => {
+    const current = items;
+    if (current === previousLayoutItems) return;
+    untrack(() => {
+      const firstKey = current.length ? itemKey(current[0]!) : undefined;
+      if (
+        previousLayoutItems !== undefined &&
+        current.length < previousCount &&
+        !pin &&
+        firstKey !== previousFirstKey &&
+        lastAnchorKeyForLayout !== undefined &&
+        v?.measurementsCache
+      ) {
+        const idx = current.findIndex((it) => itemKey(it) === lastAnchorKeyForLayout);
+        const m = idx >= 0 ? v.measurementsCache[idx] : undefined;
+        const el = scrollEl;
+        if (m && el) {
+          const target = Math.max(0, m.start + lastAnchorDelta);
+          if (Math.abs(el.scrollTop - target) > 1) {
+            el.scrollTop = target;
+            offset = el.scrollTop;
+            markAppScroll(el);
+          }
+        }
+      }
+      previousLayoutItems = current;
+      previousFirstKey = firstKey;
+      previousCount = current.length;
+    });
+  });
 
   // The scroll listener and the on-screen keyboard (React useLayoutEffect on mount and useTouchKeyboard).
   $effect(() => {
@@ -247,6 +290,7 @@
       reachTop(true);
       reachBottom();
       reportActive();
+      reportAnchor();
       const dist = el.scrollHeight - el.clientHeight - top;
       const next = dist <= 1 || (top >= offset && (pin || dist <= END_THRESHOLD));
       offset = top;
@@ -316,9 +360,12 @@
   $effect(() => {
     void [rev, items, scrollEl, pinned, markerKeys];
     untrack(() => {
-      if (!scrollEl || hidden) return;
-      reachBottom();
-      reportActive();
+      if (!scrollEl) return;
+      if (!hidden) {
+        reachBottom();
+        reportActive();
+      }
+      reportAnchor();
     });
   });
   $effect(() => {
@@ -357,6 +404,48 @@
       const go = () => reveal === r && v.scrollToIndex(i, { align: "start" });
       if (v.scrollElement) go();
       else void tick().then(go);
+    });
+  });
+  // Restores a saved reading position once (after /tools or a view remount): unpinned opens at the saved top item;
+  // pinned keeps bottom-follow semantics. Scroll reporting waits until the restore scroll has settled.
+  let restoredFor: unknown;
+  $effect(() => {
+    const r = restore;
+    if (!r || r === restoredFor) return;
+    untrack(() => {
+      restoredFor = r;
+      if (r.pinned !== false) {
+        setPinned(true);
+        return;
+      }
+      if (!r.key) return;
+      setPinned(false);
+      restoring = true;
+      const go = () => {
+        if (restoredFor !== r || !v) return false;
+        const i = items.findIndex((item) => itemKey(item) === r.key);
+        if (i < 0) {
+          restoring = false;
+          return false;
+        }
+        padding = 0;
+        v.options.scrollPaddingStart = 0;
+        const el = scrollEl;
+        const m = v.measurementsCache?.[i];
+        if (el && m) {
+          el.scrollTop = Math.max(0, m.start);
+          offset = el.scrollTop;
+          markAppScroll(el);
+        } else v.scrollToIndex(i, { align: "start" });
+        void tick().then(() => {
+          if (restoredFor !== r) return;
+          restoring = false;
+          untrack(() => reportAnchor());
+        });
+        return true;
+      };
+      if (v?.scrollElement && go()) return;
+      void tick().then(go);
     });
   });
 

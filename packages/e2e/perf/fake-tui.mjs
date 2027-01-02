@@ -2,7 +2,11 @@
 // A fake Claude Code TUI for the Q1/Q2 harness (C11: automated runs never start the real `claude`). It draws a fixed
 // 24x80 full-screen frame at FAKE_TUI_FPS (30 by default) with a unique `TICK <n>` on the last row, and echoes every
 // stdin chunk immediately as `ECHO:<hex>` so key-to-echo can be measured end to end. Point AGENT_DECK_CLAUDE_BIN at this
-// file; the TUI manager passes the usual --session-id/--settings arguments, which it ignores.
+// file; the TUI manager passes the usual --session-id/--resume/--settings arguments, which it ignores unless the
+// optional --fake-hook mode is enabled (fixed-seed synthetic Hook Events posted to the hook URL in --settings).
+import { readFileSync } from "node:fs";
+import { createHookSequence } from "./synthetic-workload.mjs";
+
 const fps = Number(process.env.FAKE_TUI_FPS ?? "30");
 const rows = 24;
 const cols = 80;
@@ -91,6 +95,61 @@ process.stdin.on("data", (chunk) => {
 if (fps > 0) {
   const timer = setInterval(() => !paused && write(frame(++ticks)), Math.max(1, Math.round(1000 / fps)));
   timer.unref?.();
+}
+// Optional synthetic Hook Event mode (default off: with no --fake-hook argument the TUI behaves exactly as before).
+// The Claude adapter's --settings JSON carries the per-session loopback hook URL; the payload session_id comes from
+// --resume/--session-id (never guessed: an absent id would adopt a different conversation).
+const argv = process.argv.slice(2);
+const argOf = (name) => {
+  const eq = argv.find((a) => a.startsWith(`${name}=`));
+  if (eq !== undefined) return eq.slice(name.length + 1);
+  const at = argv.indexOf(name);
+  return at >= 0 ? argv[at + 1] : undefined;
+};
+if (argv.includes("--fake-hook")) {
+  const seedRaw = argOf("--fake-hook-seed");
+  const seed = seedRaw !== undefined && Number.isFinite(Number(seedRaw)) ? Number(seedRaw) : 219;
+  const intervalRaw = argOf("--fake-hook-interval-ms");
+  const interval = Math.max(50, Number(intervalRaw ?? "1000") || 1000);
+  const cliSessionId = argOf("--resume") ?? argOf("--session-id");
+  const settingsFile = argOf("--settings");
+  let hookUrl;
+  if (settingsFile) {
+    try {
+      const settings = JSON.parse(readFileSync(settingsFile, "utf8"));
+      const hooks = settings?.hooks;
+      const candidate = hooks?.UserPromptSubmit?.[0]?.hooks?.[0]?.url ?? hooks?.PreToolUse?.[0]?.hooks?.[0]?.url ?? hooks?.Stop?.[0]?.hooks?.[0]?.url;
+      if (typeof candidate === "string" && candidate.startsWith("http")) hookUrl = candidate;
+    } catch {
+      // Unreadable settings: hook mode degrades to no hooks (the TUI itself is unaffected).
+    }
+  }
+  if (hookUrl && cliSessionId) {
+    const events = createHookSequence({ seed, sessionId: cliSessionId, cwd: process.cwd() });
+    let index = 0;
+    let inFlight = false;
+    const post = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const res = await fetch(hookUrl, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(events[index % events.length]),
+          signal: AbortSignal.timeout(1500),
+        });
+        // Advance only on acceptance: the Session record may appear a moment after launch (404 -> retry same event).
+        if (res.ok) index++;
+      } catch {
+        // The daemon is not reachable yet or is shutting down: retry on the next tick.
+      }
+      inFlight = false;
+    };
+    const timer = setInterval(() => void post(), interval);
+    timer.unref?.();
+    const first = setTimeout(() => void post(), Math.min(300, interval));
+    first.unref?.();
+  }
 }
 const stop = () => process.exit(0);
 process.on("SIGTERM", stop);
