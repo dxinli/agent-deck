@@ -90,7 +90,9 @@ const scanZstdFramePrefix = (buf: Buffer, pos: number, maxBlocks: number): ZstdF
   }
 };
 
-/** Reads the compressed rollout prefix in bounded chunks and decompresses complete zstd frames (or their leading blocks). */
+/** Reads the compressed rollout prefix in bounded chunks and decompresses complete zstd frames (or their leading blocks).
+ *  Metadata/locate callers are synchronous and the prefix cap is small, so this stays a bounded synchronous per-block
+ *  decompression (never a whole-file decompress); full rollout rows use the async streamRolloutJsonl path. */
 const readCompressedPrefix = (file: string, maxBytes: number): string | undefined => {
   if (typeof zlib.zstdDecompressSync !== "function") return undefined;
   if (maxBytes <= 0) return "";

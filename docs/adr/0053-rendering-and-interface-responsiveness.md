@@ -1,6 +1,6 @@
 # ADR-0053：渲染调度、接口响应与推送扇出收敛
 
-- 状态：draft（2027-01-02 盘问确认，评审后 accepted）
+- 状态：accepted（2027-01-02 盘问确认；已实现）
 - 关联：总纲、≤100ms 微批窗口/禁止裸 TTL/不可见无感追平原则见 [ADR-0050](0050-runtime-performance-budgets.md)；终端生命周期控制器与 `latestRequest` 见 [ADR-0051](0051-state-machine-and-concurrency.md)；Transcript 数据窗口、`held` 与 `reset` 缓冲预算见 [ADR-0052](0052-memory-and-bounded-buffers.md)；Side 管道写背压数值见 ADR-0052 第 6 条；纯模块登记见 [ADR-0054](0054-hotspot-refactoring-and-structure-guardrails.md)；沿用 [ADR-0007](0007-bounded-buffers-backpressure.md)、[ADR-0048](0048-side-full-support-and-discovery.md)；[CONTEXT.md](../../CONTEXT.md)
 
 ## 背景
@@ -74,7 +74,8 @@
    - **Codex 标题、路径定位、`zstd` 与 holder 探测去同步重活**：
      - `indexTitles()`（`cli/codex.ts:395-400`）改为先 `stat`（`mtimeMs` + `size`）比对缓存指纹，**文件未变直接返回内存 Map 不 `readFileSync`**（不再常驻 `raw` 原文，见 ADR-0052 第 5 条）；`manager` 的 `checkTranscript`（`manager.ts:836-845`）改为只在 `(transcript stamp, index mtimeMs/size)` 联合指纹变化时才调用 `reader.title()`（联合指纹保证 `session_index.jsonl` 标题变化即使 transcript 未变也能被发现）。
      - `locate` / `transcript.file`（`cli/codex.ts:239-257,289-318,761`）对已知 `cliSessionId` 缓存已解析出的 rollout 文件路径（命中时先 `exists`/轻量校验，失效再重扫），避免每次 `session.list` / `checkTranscript` 递归 `readdirSync` 全部 `$CODEX_HOME/sessions/YYYY/MM/DD`；对未找到的 `cliSessionId` 做 **5s 负缓存退避**（5s 内不重复全树扫描）。写明代价：某 Codex 会话**尚未定位到** rollout 文件时，磁盘新出现的对应文件最晚在负缓存到期（≤5s）后被发现（已定位到路径的会话不受任何影响）；`manager` 无 `transcriptPath` 时的 1s 轮询受负缓存保护不会每秒扫盘。
-     - `.jsonl.zst` 的 `readRolloutPrefix`（`codex-jsonl.ts:36-61,80,93-94`）由 `zstdDecompressSync` 整段解压 + 超限时二分重试多次改为**单次流式解压按 prefix 字节上限截断读取**（读到足够 metadata 前缀或达上限即停止关闭流，不在主线程同步解压整份大 rollout）。`.zst` 正文 `buildEntry` 全量重建逻辑本身不在本轮重写为线性增量（风险大），只消除 prefix 元数据的重复同步解压峰值。
+     - `.jsonl.zst` 的 `readRolloutPrefix`（`codex-jsonl.ts`）不再用 `zstdDecompressSync` 整段解压 + 超限时二分重试，改为**有界同步按块解压（bounded synchronous-per-block decompression）**：先扫描 zstd 帧/块头（正确处理 Node 22/24 下的拼接帧与 skippable 帧），只取覆盖 prefix 字节上限所需的完整前导块，用 `maxOutputLength` 限制单次解压输出并在达到上限后停止，不再整份同步解压大 rollout；`.zst` 正文行仍走异步流式 `streamRolloutJsonl`（逐帧流式、带解压字节与单行硬上限）。`.zst` 正文 `buildEntry` 全量重建逻辑本身不在本轮重写为线性增量（风险大）。
+       - **偏差与理由**：未把 prefix 路径改为真异步流式解压。`readRolloutPrefix` 的调用链（`firstLine`/`parseMeta`/`firstUserMessage`/`metaOf`/`locate`/`rollouts`/`listInfos`/`transcriptStamp`）是同步的 Codex 元数据与定位路径，`CodexFs` 接口与 adapter 缓存均按同步调用组织；改成异步会扩散到这些接口与所有调用方的状态/缓存失效路径，回归面远大于收益。当前按块有界同步方案已把同步解压峰值限制在 prefix 上限 + 单块余量内，且由 `codex-jsonl.test.ts` 锁定精确字节截断、拼接帧与损坏数据降级行为；**不得退回整份同步解压**。prefix 路径的进一步异步化登记为后续候选（若实测证明大 rollout 目录的 metadata 读取成为主线程长任务）。
      - Codex holder `defaultHolders` 回退分支（`cli/codex.ts:551,566-595`）把对每个 lock 文件 `statSync` + **`spawnSync("flock")`** 改为**异步 `execFile`（带超时与并发上限）批量探测 + 短期结果合并缓存**（一次 `listNow`/`driftTick` 内共享同一 Promise，不重复并发探测），消除主线程同步 spawn 子进程；`/proc/locks` 可读分支（`:524-533`）在一次调用内只读一次并避免无界 `matchAll` 重复正则扫描（预编译或简化行匹配）。
    - **Claude 增量 `appendSync` 时间片让出**：`packages/daemon/src/tui-hooks/timeline.ts:304,384-444,494` 目前在一个不让出的同步 `while` 循环里逐行 `parseJsonlLine` + `feedLinearRow` + `compactMedia`（≤1 MiB append）。改为按 **≤8ms 时间片**处理，片间通过 `setImmediate`（或注入调度器）让出后继续；**严格保持行序、offset 记录与解析产物逐字节不变**（per-file Promise 锁 `timeline.ts:537-548` 已有，外部 `load` Promise 仍在全部行处理完后 resolve），使外部请求与终端输出处理能在分片间隙进入事件循环。
    - **`fs.upload` 先估长再解码 + 异步写（阈值不变）**：`area-sessions.ts:66-67` 在 `Buffer.from(msg.data, "base64")` 之前先检查 `msg.data.length` 上界（`Math.floor(len * 3 / 4)` 超过 `MAX_UPLOAD_BYTES`（20 MiB，允许少量 padding 误差用精确长度公式判断）时直接 `fail("too_large", ...)`，**20 MiB 阈值与 `too_large` 错误码完全不变**），不再为超限请求先付整帧 base64 解码；合法上传的落盘由 `writeFileSync` 改为异步写（`uploads.ts:70-75` 改为 `fs.promises.writeFile` 并保留原路径/权限/临时目录安全校验）。
@@ -82,9 +83,11 @@
      - 改为**异步文件描述符写流程**：保留 `writeChecked`/`openChecked` 的 fd/路径安全检查与防符号链接竞争语义，但用异步 `fs.promises.open` / handle `stat` / handle `write` / handle `truncate` / `close`（必要时用临时文件 + 原子 rename 若原实现依赖原地 fd 写则保持原地 fd 异步写以保留 inode/hardlink 语义——以不破坏现有 `writeChecked` 测试断言的实现为准），`localHistory.before` 的备份读也改异步，消除主线程同步磁盘阻塞。
      - 新增 `fs.write` 内容大小上限：**32 MiB**（UTF-8 字节数，数值常量 `FS_WRITE_MAX_BYTES` 可配），超过返回**既有 `too_large`**（`r.fail("too_large", ...)`），并更新 `wire.ts` 中 `fs.write` 上方注释（只更新该注释与错误说明，不改类型结构）。理由与边界：`fs.read` 本来就限制 2 MiB（`MAX_FILE_BYTES`），正常编辑器能打开的文件远低于 32 MiB；此上限只拦截直接发超大 WS 帧的异常/脚本写入，避免几十 MiB 同步/缓冲写盘拖垮 Daemon。**ADR-0050 已登记这是对外的边界微调，`wire.ts` 该注释修改与 ADR-0052 的 `reset` 字段同批落地，合并计算一次 `wire.ts` 触发的全量测试成本**（若 `reset` 批次未同批，则接受各自修改触发的一次重跑，并在 ADR 后果记录——最优执行：把 `wire.ts` 所有批准改动合并到同一次提交以只触发一次全量测试）。
    - **列表装配与 git 主线程后处理记忆化/去重（不加裸 TTL）**：
-     - `missingInRoots`（`server.ts:312-317,753-754,786`）在每轮 `listNow` 内用 Map 记忆化路径判定结果（同一路径及祖先判定在一轮列表装配里只 `existsSync` 一次）；`worktreesOf`/`worktreeStamp`（`server.ts:111-141,526-530,737-741`）与 `tui.list()` 的 `existsSync`（`manager.ts:1036`）按输入文件指纹（目录/`HEAD` mtime 或事件失效标记）缓存——**事件失效，不设 TTL 陈旧**；`syncRunning`/`sessionIds`/`isLocalSession` 对同一轮 tick 内的重复 `tui.list()` 做单次快照共享（每次 tick 开头取一次快照供本轮所有检查用）。
+     - `missingInRoots`（`server.ts`）在每轮 `listNow` 内用 Map 记忆化路径判定结果（同一路径及祖先判定在一轮列表装配里只 `existsSync` 一次）；`worktreesOf`/`worktreeStamp`（`server.ts`）与 `tui.list()` 的 `existsSync`（`manager.ts`）按输入文件指纹（目录/`HEAD` mtime 或事件失效标记）缓存——**事件失效，不设 TTL 陈旧**。
+     - **本地会话快照共享的实际范围**：`claimSideList`（§6）通过 `localSessionIds` → `sessionIds()` 在每次 Side `session.list` 取一次本地会话 ID 快照（一次 `tui.list()` + 共享的 `transcripts()` 扫描），以 O(1) 过滤本地优先/contested，并配合 §6 的有界并发认领；`isLocalSession` 每次调用取一次 `tui.list()` 后按 adapter 异步查 `transcript.find`（`transcript.find` 的异步行为不变）；`syncRunning` 每次事件回调取一次 `tui.list()`。其余 `server.ts` 的 `tui.list()` 均是一次独立事件/请求内的同步内存行读取（行内 `transcriptExists` 已有事件失效缓存），**不引入跨事件/跨 tick 的全局 `tui.list()` 快照**。
+       - **偏差与理由**：没有实现“每轮 tick 开头取一次 `tui.list()` 快照供所有检查共享”。`tui.list()` 是小型同步内存行组装（不是磁盘热点）；若用 `setImmediate` 重置的全局 tick 快照，在同一 turn 内发生同步/微任务会话删除或状态变更后会让后续检查读到陈旧行，违反“不加 TTL/事件失效新鲜度”的约束；真正昂贵的每行 `transcript.find` 磁盘扫描已由 `claimSideList` 的单次本地快照 + 有界并发消除，其余路径按请求/事件调用一次。因此 ADR 将该项收窄为上述已实现范围，不保留未实现的全局 tick 快照承诺。
      - `git.diff` 未跟踪文件换行计数（`git.ts:1675-1691,1799-1803`）把 `for (const c of t)` 逐码点 JS 迭代改为在 Buffer/字符串上用 `indexOf("\n", pos)` 跳扫计数（结果与统计行数语义完全一致——保持对末尾无换行文件的原有计数规则），并在 1,000 个文件处理过程中按批次（如每 100 个文件）`setImmediate` 让出，16 并发 I/O 不变但消除主线程长同步循环。`git status` 的 `refsStamp` 遍历（`git.ts:267-299`）改异步 `fs.promises` + 限流遍历（上限 `MAX_STAMP_DIRS` 不变），**不放宽失效判定的准确性**（`git.log` 与 `git.status` 的 `refsStamp` 结果在同一 tick 内共享一次，不重复算两次）。git 子进程 `limiter(4)` 与 worker `execFile`（`git-runner.ts`）保留。
-     - **不动 `git-write.ts` 写命令的进程调用与锁/并发结构**（不塞进 `gitSlot` 以免引入写锁死或互相阻塞）；`git.rollbackHunk` 的同步写与 `git.ts:853` worktree `appendFileSync` 仅在没有读路径证据时不强求重写（`rollbackHunk` 是用户显式低频写操作且 ≤2 MiB），聚焦高频读路径。
+     - **不动 `git-write.ts` 写命令的进程调用与锁/并发结构**（不塞进 `gitSlot` 以免引入写锁死或互相阻塞）；`git.rollbackHunk` 的同步写与 `git.ts` worktree `info/exclude` 的 `appendFileSync` 仅在没有读路径证据时不强求重写（`rollbackHunk` 是用户显式低频写操作且 ≤2 MiB），聚焦高频读路径。
 
    - **registry `commit()` 微批合并落盘（结构操作强刷，崩溃窗口已批准）**：
      - 现状 `manager.ts:1044-1051` → `json-file.ts:54-84` 每次 `commit()` 都全量 `JSON.stringify` + 同步写临时文件 + `renameSync`。
@@ -92,6 +95,14 @@
        - **结构性生命周期操作**（新建会话记录创建、close/delete/remove/restart 完成、启动迁移/claim 归属变更）：**在操作 resolve 前强制同步/原子 flush 落盘**，保证操作返回即持久化（对齐生命周期语义）；
        - **非关键高频元数据变更**（hook `adopt`/`titleReset` 标题更新、`previousCliSessionIds` 追加、`transcriptStamp`/`transcriptActivity` 等派生元数据）：合并到 **≤100ms 微批窗口**一次序列化 + 原子 `rename` 落盘（沿用 `json-file.ts` 的临时文件 + rename 原子机制，写盘本身改异步且串行化避免并发 rename 乱序——后一次落盘必须等前一次写完再写最新快照，杜绝旧快照晚 rename 覆盖新快照）。优雅停机与结构性操作前 flush 挂起队列。
      - **已接受的崩溃窗口**：非关键元数据写入后 ≤100ms 内进程被 `SIGKILL` 强杀，最多回退这一窗口内的标题/活动时间等元数据（重启 reconcile 与后续 Hook Event 会恢复；结构性会话记录操作因强刷不受影响）。
+   - **仍保留的同步 I/O（复核后接受或明确不在本轮）**：
+     - `git.ts` worktree `info/exclude` 的 `appendFileSync`、`git-write.ts` 写命令、`rollbackHunk` 同步写：用户显式低频写操作（`rollbackHunk` ≤2 MiB），ADR 明确不动 `git-write.ts` 的进程/并发结构；不做无关重写。
+     - `json-file.ts` 结构性 `change()` 的 `writeFileSync` + `renameSync`：生命周期/结构操作要求在返回前同步强刷（与上文 registry `commit()` 的“结构强刷、非关键 ≤100ms 合并异步落盘”一致），不是热路径。
+     - `pi-context-store.ts` 启动时 `readFileSync`：Daemon 启动一次性加载，运行期 hook 写入已是 500ms 防抖异步原子写（见上文 Pi context store）。
+     - `cli/codex.ts` `rolloutFiles()` 的全树 `readdirSync` + 每文件 `statSync`（`metaCache` 只避免重复解析 header，`transcriptStamp`/`listInfos`/`patchTranscripts` 仍会调用 `rollouts()`）与 `infoOf` 每次调用 `firstUserMessage` 同步读 prefix：本轮复核后保留现状（`locate` 正/负缓存与 `indexTitles` 指纹缓存已覆盖高频重复路径，Codex rollout 目录在规模包络内有限）；登记为后续热点候选——若大 rollout 目录实测出现主线程长任务，再补目录指纹缓存或 `infoOf` prefix 指纹缓存，本轮不做未测优化。
+     - `server.ts` `statFp`/`worktreeStamp` 的 `statSync`/`readFileSync`/`readdirSync`：指纹缓存本身的同步成本（每次列表对每个 project 少量 stat），是事件失效缓存正确性的一部分，接受。
+     - `tui-hooks/timeline.ts`、`codex-transcript.ts` 的 `statSync`，以及 `area-files.ts`/`server.ts` 在主题 CSS、artifact/media 预览、上传目录等请求路径上的 `fstatSync`/`lstatSync`/`statSync`/`readFileSync`：不在 §5 清单内、按请求低频或安全检查需要（fd/路径校验），本轮不扩面改动，登记为已知边界。
+     - `sides.ts` 的 `claimSession`/`isLocalSession` 慢路径仍可能在缓存未命中或 contested/未知 session 时触发 `tui.list()` + 磁盘 `transcript.find`：§6 的 `terminal.output` 快路径已与慢认领解耦，`claimSideList` 已用本地快照 + 有界并发；其余慢路径只在归属未建立时发生，属设计接受范围。
    - **未纳入本轮的次要缓存（只登记，不改代码）**：审计另记录了 `git.ts` `lastStatus` Map、`server.ts` `worktreeLists`/`originKeys`/`lastScans` 与 `cli/codex.ts` `pendingImages` 等次要缓存的驻留情况；它们不在本轮已批准的热点清单内，**本轮不改这些代码**，仅在此登记为后续观察项，避免借本轮顺手扩大改动面。
 
 6. **Side 转发可靠性、背压、`tail` 保序解阻塞与保活（拓扑不变）。**
@@ -121,7 +132,7 @@
        - `onSide` 收到 Side 帧时，对 **`terminal.output` / `terminal.exit` / `terminal.geometry` 流式终端帧**在链外先做**纯同步 O(1) 归属查找**（查 `(side, terminalId)` 或已建立的 session 归属缓存 `sessionSide`/`terminalSide`）；缓存命中时**直接同步/微任务投递给对应浏览器连接**（不进 `await` 磁盘的后缀链），终端实时输出不再等无关 `reply` 的磁盘认领。
        - 仅当某 session 的归属缓存**尚未命中**（刚通过 Side 创建/attach 的最初窗口）时，把慢 `claimSession` 放到链外并行执行，期间到达的该 session 少量帧放入 **per-session 有界暂存队列（默认上限 ≤2 MiB 字节，超出按 ADR-0052 的恢复路径触发该会话重新 attach 拉当前屏快照，绝不静默乱序拼接）**，归属确认后按到达顺序 flush。
        - **`tui` 会话终端输出的相对顺序约束**：同一 `(side, terminalId)` 的所有 `terminal.output` 帧彼此之间严格按 Side 发出顺序交付；慢 `claim` 只影响“它自己的 reply 何时发出”，不再阻塞后续无需认领即可确定归属的 `terminal.output` 帧。跨消息类型若存在协议要求的先后关系（如 `tui.attach.result` 必须先于其后继 live 帧——注意 Daemon `area-tui.ts:47-52` 已在 Side 侧保证 snapshot 回复先发、held live 随后发，且按 `c` 连接投递）：**`tui.attach.result` 与该 `reqId`/`terminalId` 绑定的暂存 output 作为同一原子交付单元按序投递**（先 deliver attach result，紧接着 flush 该 attach 期间为该 terminal 暂存的 live frames），既保“快照先、live 后”不撕裂，又不会被**其他会话**的慢 claim 卡住！实施时用专门测试模拟 Side 帧序 `[replyA(慢claim), outputB1, attachResultC, outputC1, outputB2]` 断言 outputB1/B2 不被 A 的 claim 延迟且 B 顺序为 B1→B2、C 顺序为 attachResultC→C1（`user-visible`）。
-     - `claimSideList`（`sides.ts:2205-2220`）把逐行 `await isLocal` / `await claimSession` 改为：先一次性获取本地 `sessionIds` 快照集合（复用 ADR-0053 第 5 条的轮内快照）O(1) 过滤本地优先/contested，再对需要认领的远端项用**有界并发（如 8）`Promise.all`** 认领，消除 N 行串行 microtask 与重复磁盘 `sessionIds()`。
+     - `claimSideList`（`sides.ts`）把逐行 `await isLocal` / `await claimSession` 改为：先一次性获取本地 `sessionIds` 快照集合（复用 ADR-0053 第 5 条的每轮本地会话快照 `localSessionIds` → `sessionIds()`）O(1) 过滤本地优先/contested，再对需要认领的远端项用**有界并发（如 8）`Promise.all`** 认领，消除 N 行串行 microtask 与重复磁盘 `sessionIds()`。
 
    - **管道写背压、大帧预算与保活（与 ADR-0052 内存上限配合）**：
      - Hub→Side `proc.stdin.write`（`sides.ts:886-892`）与 `runSide` `opts.output.write`（`:2591`）：检查返回值与 `writableLength`；未冲刷字节超过 **16 MiB（可配）** 时暂停上游源读取（如暂停读取对应转发或停止接收新非关键帧）直至 `drain`，或在持续超时未 drain 时**快速失败关闭该慢 Side 连接**（触发既有重连状态机，不在 Node 流内存里无限堆积）。具体暂停策略优先选“达到高水位暂停向管道写新的大数据帧（git/文件块）并在恢复后按原序继续，小控制帧（hb/pong/ack）始终允许通过”——实现时用有界优先小缓冲保证控制帧不丢且小帧队列也有硬上限（如 ≤1,000 条）。
@@ -173,6 +184,7 @@
   - 外部一次保存改动很多文件时，Changes/编辑器/Timeline 不再连发几十波 `git.diff`/`fs.read`；`fs.watch` 不再出现编辑器与 Work 面板互相把对方 watch 清掉的隐蔽故障（原本被冲掉而不刷新的路径会恢复正常刷新——这是恢复代码注释与功能本意的行为，配合 ≤200 预算与 100ms 合帧不会引起请求风暴）。
   - `session.list` 更新不再让全量 tab/pane 白重算；Tool view Filesystem 切 Side/重连不再全屏闪 loading、不丢滚动；长 Transcript 隐藏时不再后台空转拉取。
   - 新增小边界：`fs.write` 超 32 MiB 返回 `too_large`；远端 Side 单次 `git` 输出超 16 MiB 返回 `too_large`（本机 git 不变）；尚未定位到的 Codex rollout 路径发现最晚延迟 5s（负缓存）；Pi context 显示缓存 500ms 防抖、registry 非关键元数据 ≤100ms 合并落盘带来极短的 `SIGKILL` 丢失窗口（结构操作不受影响）。
+- **与初稿的偏差（已复核接受）**：`codex-jsonl.ts` 的 `.jsonl.zst` prefix 读取保留有界同步按块解压（正文行仍异步流式），不改为全异步流式 prefix；`tui.list()` 快照共享收窄为 `claimSideList` 的每轮本地会话快照（`localSessionIds`/`sessionIds`），不引入全局 tick 快照。其余同步 I/O 保留项与理由见第 5 条“仍保留的同步 I/O（复核后接受或明确不在本轮）”。
 - **协议面**：`SIDE_SCHEMA` 保持 `[2,2]`；Routing class 全部不变；`wire.ts` 类型结构不变（仅 ADR-0052 的 `reset?: true` 可选字段与本 ADR `fs.write` 注释更新——建议同批一次改完只触发一次全量 Vitest）；Side 超时回错复用既有 `internal_error`/`side_not_ready` code。
 - **测试与性能验证**：所有合并窗口测试用 fake timers/注入时钟，覆盖“窗口内合并次数、窗口末立即追平最新、无丢尾部更新”；Side `tail` 解阻塞有专门的乱序/并发保序测试；既有 `docs/testing.md` 列出的 Side 零回归与路由 contract 测试（`sides.test.ts`、`side-routes.test.ts`、`side-tui.test.ts`、`app-core`/`side-session` 等）必须全部通过；性能相关改动按 ADR-0050 跑 `npm run test:perf` 对比基线。
 

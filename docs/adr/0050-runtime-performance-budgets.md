@@ -1,8 +1,8 @@
 # ADR-0050：运行时性能优化总纲、规模包络与 measure-first 门禁
 
-- 状态：draft（2027-01-02 盘问确认，评审后 accepted）
+- 状态：accepted（2027-01-02 盘问确认；已实现）
 - 关联：扩展 [ADR-0009](0009-performance-budgets.md)（性能预算与回归门禁的适用范围由 TUI 会话区扩展到整个 Session 工作台与 Daemon 运行时）；关联 [ADR-0007](0007-bounded-buffers-backpressure.md)（有界缓冲与背压的落地差距与慢端恢复闭环修订，具体见 [ADR-0052](0052-memory-and-bounded-buffers.md)）；沿用 [ADR-0011](0011-tui-only-remove-sdk.md)、[ADR-0041](0041-session-only-main-area.md)、[ADR-0042](0042-unified-tool-view.md)、[ADR-0048](0048-side-full-support-and-discovery.md)；[CONTEXT.md](../../CONTEXT.md)
-- 配套切面 ADR（同一批次，均为 draft）：[ADR-0051](0051-state-machine-and-concurrency.md)（状态机与并发互斥）、[ADR-0052](0052-memory-and-bounded-buffers.md)（内存与有界缓冲）、[ADR-0053](0053-rendering-and-interface-responsiveness.md)（渲染与接口响应）、[ADR-0054](0054-hotspot-refactoring-and-structure-guardrails.md)（结构解耦登记护栏）
+- 配套切面 ADR（同一批次，均为 accepted）：[ADR-0051](0051-state-machine-and-concurrency.md)（状态机与并发互斥）、[ADR-0052](0052-memory-and-bounded-buffers.md)（内存与有界缓冲）、[ADR-0053](0053-rendering-and-interface-responsiveness.md)（渲染与接口响应）、[ADR-0054](0054-hotspot-refactoring-and-structure-guardrails.md)（结构解耦登记护栏）
 
 ## 背景
 
@@ -60,7 +60,7 @@
      | (d) 工作台 ↔ Tool view 往返 | 恢复首屏可交互 p95、第 6–10 轮 vs 第 1–5 轮内存均值差、是否单调爬升 | 恢复首屏可交互 p95 315.4 ms（单轮中位约 283–293 ms）；Daemon RSS 6–10 vs 1–5 +0.2%、强 GC heap +0.1%；browser 强 GC heap +5.3% 但 10 轮单调爬升（该 run 基线门禁 FAIL）；>50ms long task 6 次、max 52 ms（一次运行出现连续轮次，基线门禁 FAIL） | 恢复 p95 ≤346.9 ms；内存 6–10 vs 1–5 ≤10% 且不单调（当前基线 browser heap 单调，不达标）；持续 >50ms long task 0（当前基线偶发连续，不达标） | 恢复 p95 退化 >10% | E1（见注） |
      | (e) 多 Side 扇出与接口 | WS 广播字节/帧数、会话列表与面板接口 RTT p95、Daemon ELU/ELD p95、daemon 自身 RSS | 窗口约 35 s 内浏览器 WS 广播 1,668 帧 / 3,633,435 B（≈3.46 MiB；本机侧主要为 terminal.output，3 Side 侧主要为 Hook Event 广播）；RTT p95：session.list local 4.8 ms / Side 6.5 ms、fs.list 1.2、git.status 175.7、work.list 1.3、databases.list 834.4、tui.transcript 1.8、transcriptPrompts 1.2；Daemon ELU/ELD：Hub ELD excess p95 1.08 ms / ELU 8.9%，Side ELD 0.85–0.95 ms / ELU 5.4–5.6%；Hub RSS 129.9 MB（强 GC heap 24.8 MB），3 Side RSS 合计 395.6 MB（heap 合计 73.4 MB）；>50ms long task 0；内存 10 轮窗口 PASS（各指标 6–10 vs 1–5 增长 ≤+2% 且非单调） | 广播帧 ≤1,835 / 字节 ≤3,996,779 B；RTT p95：session.list local ≤5.3 ms / Side ≤7.2 ms、git.status ≤193.3 ms、databases.list ≤917.9 ms；Hub ELD excess p95 ≤1.2 ms；Hub RSS ≤142.9 MB、Side RSS 合计 ≤435.2 MB；内存窗口 6–10 vs 1–5 ≤10% 且不单调；持续 >50ms long task 0 | p95 退化 >10% | E1（见注） |
 
-     **Phase 0 基线记录（2027-01-02 实测，短档；ADR 保持 draft）**
+     **Phase 0 基线记录（2027-01-02 实测，短档）**
      - **环境 E1**：WSL2 Ubuntu 24.04.5 LTS；kernel `6.6.87.2-microsoft-standard-WSL2`；AMD Ryzen 7 8745H（16 logical CPUs）；19.5 GB RAM；cgroup `cpu.max` 不可读（null）、`memory.max` = max；Node `v24.22.2`（V8 `13.6.233.17-node.63`）；Chromium `159.0.8154.6`（headless）；tmux 3.4；git 2.43.0。注：ADR §3 的默认参考为 8 vCPU/16 GB；本机实际为 16 logical CPU/19.5 GB，绝对值只与本机基线比较，不跨机器比较。
      - **实测命令与口径**：`npm run test:perf -- --suite all --runs 3 --duration-min 1 --label phase0 --write-baseline .vitest/perf/baseline.json`（非 `--quick` 短档；seed 219、latency-ms 15、keys 40、kbps 0、webRoot `packages/web-svelte/dist`）。旅程 (a) 的 1 分钟短档代替默认 10 分钟全量档（每 worker 内部 3 次交互运行并合并原始样本；内存窗口 10 轮 ×6 s）；旅程 (b)(c)(d)(e) 各为 3 个独立拓扑/子进程 run，指标取 3 次中位数（(e) 的 30 次中位数为 3 个 run 的中位数）。基线文件与原始报告位于 git-ignored `.vitest/perf/`。
      - **校准口径与门禁自证**：p95/RTT/帧/耗时类预算 = 3 次中位数 ×1.10 向上取整（见上表）；内存固定为 6–10 轮均值相对 1–5 轮增长 ≤10% 且不得逐轮单调爬升；long task 固定为不得持续 >50ms（同阶段 ≥2 个，或任意两个连续阶段出现即失败；单次偶发仅 WARN 并要求归因）。`--self-check`（含合成 fixture 确定性自检）通过；同一命令加 `--baseline .vitest/perf/baseline.json` 复跑，相对退化门禁 PASS（0 failed / 1 warn，退化 6.3% 的 `a.outputToPaintP95` 落在 >5%≤10% 区间，按规则记录为同机噪声）；`--inject-regression` 注入 11% 相对退化时 exit 1（`gate FAIL 1.110x`）。
@@ -130,7 +130,7 @@
     - 状态机收敛、协议解析、渲染/请求管线、结构解耦一律**单路径直接替换**，**不保留新旧两套状态机或渲染管线并存**，也不做用户可切换新旧实现的设置项。
     - 允许保留为可调配置的只有**数值型资源/时间预算参数**（如驻留 xterm 上限、PartWindow 字节上限、Transcript 窗口 parts 上限、RingBuffer/缓冲与 `held` 上限、慢监听 `bufferedAmount` 阈值、合并窗口毫秒数、Side 管道缓冲阈值等，均在本组 ADR 给出默认值）：设合理默认值，复用现有环境变量 / 内部 settings 读取通道，**不新建设置 UI 分组**（若写入现有 Settings 类型需保持向后兼容默认值，非必要不新增 settings 字段，优先环境变量/常量默认）。
     - 极个别风险极高的改动若确需临时布尔回退开关，必须在对应切面 ADR 或 PR 描述写明**默认走新路径、旧路径的删除条件与清理期限（最迟下一个 release）**，不允许无限期并存。
-    - **文档真实性（Q2/Q8 约束）**：本 ADR 与配套 ADR 在评审前保持 `draft`；实现合入并经测试与测量验证后才按仓库惯例更新状态。**在代码落地前，不把 `docs/architecture/*` / `docs/reference/*` 的既有行为描述改写成目标态**，只按本轮约定在指定架构文档头部放本 ADR 的提案指针；`CONTEXT.md` 不新增工程内部术语（本次未产生新业务领域名词）。
+    - **文档真实性（Q2/Q8 约束）**：本 ADR 与配套 ADR 在评审前保持 `draft`；实现合入并经测试与测量验证后才按仓库惯例更新状态（本批次已实现并更新为 `accepted`）。**在代码落地前，不把 `docs/architecture/*` / `docs/reference/*` 的既有行为描述改写成目标态**，只按本轮约定在指定架构文档头部放本 ADR 的提案指针；`CONTEXT.md` 不新增工程内部术语（本次未产生新业务领域名词）。
 
 ## 被拒绝的方案
 
@@ -149,8 +149,9 @@
 - **成本与代价**：
   - Phase 0 需要先投入测量基建修复（独立进程 daemon、`tui-budgets` 改造、`reconnect-burst` TUI 化、合成 hook/JSONL/git 负载与多本地 Side 编排）和一次 `npm install` + 前端构建；这是后续所有优化的前置门票，不做就无法证明任何“优化”。
   - `npm run test:perf` 需要真实 tmux、Chromium 与 WSL2/类 Linux 环境，不能在任意 CI runner 上直接跑，需要团队遵守“性能敏感 PR 本地必跑并附摘要”的纪律。
-  - 文档在实现前保持 `draft`，会出现一组“已盘问确认但尚未实现”的 ADR；这是刻意为之，防止文档跑在代码前面（符合 AGENTS.md 文档与代码一致原则）。
+  - 文档在实现前保持 `draft`，会出现一组“已盘问确认但尚未实现”的 ADR；这是刻意为之，防止文档跑在代码前面（符合 AGENTS.md 文档与代码一致原则）。本批次实现并复核后已统一更新为 `accepted`。
 - **对 ADR 的影响**：扩展 ADR-0009 的适用范围（ADR-0009 本身状态保持 `draft`）；落实并局部修订 ADR-0007 的慢监听恢复闭环口径（以 ADR-0052 的“暂停 + 可选 `reset` 恢复当前屏快照”替代原 draft 中未落地的“队列满丢弃 + 客户端队列语义”）；不改 ADR-0041/0042 关于 `/tools` 工作台卸载的决策（只在其约束内优化恢复质量）。
+- **实现与复核记录**：本批次 ADR-0050～0054 已实现并复核为 `accepted`；ADR-0053 第 5 条与后果记录了 `.jsonl.zst` prefix 有界同步按块解压、`tui.list()` 快照共享收窄为 `claimSideList` 每轮本地快照两项落地偏差，以及复核后保留的同步 I/O 清单与理由。
 
 ## 证据
 

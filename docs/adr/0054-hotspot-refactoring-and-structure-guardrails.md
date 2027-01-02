@@ -1,6 +1,6 @@
 # ADR-0054：热点解耦与代码结构登记护栏
 
-- 状态：draft（2027-01-02 盘问确认，评审后 accepted）
+- 状态：accepted（2027-01-02 盘问确认；已实现）
 - 关联：总纲与测试/门禁规则见 [ADR-0050](0050-runtime-performance-budgets.md)；各切面决策见 [ADR-0051](0051-state-machine-and-concurrency.md)、[ADR-0052](0052-memory-and-bounded-buffers.md)、[ADR-0053](0053-rendering-and-interface-responsiveness.md)；沿用 [ADR-0011](0011-tui-only-remove-sdk.md)、[ADR-0028](0028-svelte-5-replaces-react-for-the-web-ui.md)、[ADR-0042](0042-unified-tool-view.md)；[CONTEXT.md](../../CONTEXT.md)
 
 ## 背景
@@ -58,7 +58,7 @@
    | `packages/e2e/perf/reconnect-burst.ts` | 原地重写为 TUI-only | 替换已删除 SDK 调用与旧 IndexedDB 断言，复用其 TCP 限速/断连代理、CDP `Profiler`、强 GC 驻留测量、字节分类与非零退出码框架，覆盖旅程 b/c/d/e（ADR-0050 第 8 条） |
    | `packages/e2e/perf/synthetic-workload.mjs` | **唯一允许在该目录新建的辅助脚本** | 固定种子生成 50 MB / 5,000-Part JSONL、2,000 变更文件合成 git 仓库与合成 Hook Event 序列，供上面脚本共享 import |
 
-   **登记表补充说明**：W9 是实施过程中评审发现 W1/W4/W5/W6/W7/W8 六个已登记纯模块重复同一段 User Timing 辅助代码后，按本 ADR 登记制先补登记再抽取的共享纯模块；不改变既有 W1–W8 的职责与文件名，ADR 状态仍保持 `draft`。
+   **登记表补充说明**：W9 是实施过程中评审发现 W1/W4/W5/W6/W7/W8 六个已登记纯模块重复同一段 User Timing 辅助代码后，按本 ADR 登记制先补登记再抽取的共享纯模块；不改变既有 W1–W8 的职责与文件名；本批次复核后 ADR 状态已更新为 `accepted`。
 
    **测试放置与 `npm test` 隔离注意**：Vitest 会收集 `packages/*/src/**/*.test.ts` 与 `packages/*/test/**` 下符合配置的测试文件并要求 keep-group tag（`docs/testing.md`）。因此 W1–W9、D1–D6 的单测放在各包已被 Vitest project 覆盖的目录中并带正确 keep-tag；而 `packages/e2e/perf/` 下的合成数据/fixture 自检**不写成会被 `npm test` 收集的重型 `.test.ts`**（避免 `npm test` 依赖 tmux/浏览器/大 fixture 生成）——fixture 确定性（同种子两次生成哈希一致、文件大小达标）由 `test:perf` 运行前的轻量自检步骤（或 `synthetic-workload` 的纯函数自检入口）验证。新增纯模块测试**只测公开输入输出**，tag 规则按 ADR-0050 第 10 条。
 
@@ -112,7 +112,7 @@
 
 - **正面**：把“代码结构优化”约束为**可枚举、可评审、可用 diff 验证**的有限集合——审查者只需对照第 2 条登记表就能判断某个新文件该不该出现；抽出的 13 个模块全部直接对应已立项热点，都有明确输入输出与纯函数单测，后续维护者改状态机/竞态逻辑不再需要 mount 整棵组件或启动 tmux；恒空 plumbing 清理消除了读代码时的误导性分支，同时不碰公共导出类型和无关 `wire.ts` 内容，控制全量测试重跑与合并冲突面。
 - **成本与约束**：登记表制度要求实施者在 PR 描述里说明每个新文件对应表中的哪一行（W1–W9 / D1–D6 / C 类脚本）；如果实施中发现某个热点确实还需要一个未登记的小纯模块，**必须先更新本 ADR 登记表再写代码**（不能先斩后奏），这是刻意保留的流程摩擦，用来防止结构范围自然膨胀。
-- **不改现状文档语义**：本 ADR 及配套 ADR 落地前均保持 `draft`；`docs/architecture/*` 对 `manager.ts`、`sides.ts` 等现有模块结构的描述在代码实施前保持原样，不为规划中的新模块提前改写现状文档。
+- **不改现状文档语义**：本 ADR 及配套 ADR 在落地前保持 `draft`（落地并复核后已统一更新为 `accepted`）；`docs/architecture/*` 对 `manager.ts`、`sides.ts` 等现有模块结构的描述在代码实施前保持原样，不为规划中的新模块提前改写现状文档。
 
 ## 证据
 

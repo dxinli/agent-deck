@@ -1,6 +1,6 @@
 # ADR-0052：内存占用、驻留策略与有界缓冲预算
 
-- 状态：draft（2027-01-02 盘问确认，评审后 accepted）
+- 状态：accepted（2027-01-02 盘问确认；已实现）
 - 关联：总纲、门禁与不可见降级/无 TTL 原则见 [ADR-0050](0050-runtime-performance-budgets.md)；attach 并发原子订阅与 `held` 联动见 [ADR-0051](0051-state-machine-and-concurrency.md) 第 4 条；刷新时机与请求超时见 [ADR-0053](0053-rendering-and-interface-responsiveness.md)；新抽纯模块登记见 [ADR-0054](0054-hotspot-refactoring-and-structure-guardrails.md)；关联 [ADR-0007](0007-bounded-buffers-backpressure.md)、沿用 [ADR-0041](0041-session-only-main-area.md)、[ADR-0042](0042-unified-tool-view.md)；[CONTEXT.md](../../CONTEXT.md)
 
 ## 背景

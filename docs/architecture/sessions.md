@@ -1,6 +1,6 @@
 # 会话
 
-> 相关提案：[ADR-0050](../adr/0050-runtime-performance-budgets.md)（draft，运行时性能优化）。
+> 相关 ADR：[ADR-0050](../adr/0050-runtime-performance-budgets.md)（accepted，运行时性能优化）。
 
 一个 **Session** 是一个 CLI 在一个工作目录里的一次对话。只有两种：
 - **TUI Session**：由拥有它的 Daemon（**Hub** 或 **Side**）在 tmux 里运行、浏览器能驱动；有记录（`tui-sessions.json`）。

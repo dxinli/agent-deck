@@ -1,6 +1,6 @@
 # ADR-0051：运行时状态机收敛与并发互斥
 
-- 状态：draft（2027-01-02 盘问确认，评审后 accepted）
+- 状态：accepted（2027-01-02 盘问确认；已实现）
 - 关联：总纲与测试/门禁规则见 [ADR-0050](0050-runtime-performance-budgets.md)；缓冲上限与 `reset` 恢复闭环见 [ADR-0052](0052-memory-and-bounded-buffers.md)；懒 attach 的恢复与挂载语义见 ADR-0052 第 2 条；抽出的纯模块登记与结构排除清单见 [ADR-0054](0054-hotspot-refactoring-and-structure-guardrails.md)；沿用 [ADR-0011](0011-tui-only-remove-sdk.md)、[ADR-0012](0012-multi-cli-tui-sessions.md)；[CONTEXT.md](../../CONTEXT.md)
 
 ## 背景
